@@ -1,8 +1,8 @@
-# Creator Agent 0.14.0
+# Creator Agent 0.14.1
 
 Open the app, finish the short interview, and talk in Main Chat. A greeting opens today’s brief. Ideas appear from your goals, memory, and unfinished work. Attach notes or files from the composer. Production can stop at research, outline, shot list, or a full 1080×1920 cut. Publishing stays behind an exact approval.
 
-Windows install: run `Creator-Agent-Setup.exe`. The app opens from `%LOCALAPPDATA%\Programs\Creator Agent\Creator Agent.exe`. Desktop and Start Menu shortcuts stay on that path after updates. Docs live in the `docs` folder and open from **Settings → Help**. **Settings → Updates** checks GitHub Releases; nothing installs until you click **Download and install**. Optional **Start with Windows** is off by default and opens minimized to the tray so the 9 AM brief can still run. Close hides to the tray; tray **Quit** exits. The phone keeps a local notebook, can use the owner gateway for chat, and can play a Short produced on Windows.
+Windows install: run `Creator-Agent-Setup.exe`. The app opens from `%LOCALAPPDATA%\Programs\Creator Agent\Creator Agent.exe`. The local engine starts on its own. If it stays down after retries, use **Fix it** on the home screen. Engine status and logs are under **Models → Advanced / Diagnostics**. Desktop and Start Menu shortcuts stay on that path after updates. Docs live in the `docs` folder and open from **Settings → Help**. **Settings → Updates** checks GitHub Releases; nothing installs until you click **Download and install**. Optional **Start with Windows** is off by default and opens minimized to the tray so the 9 AM brief can still run. Close hides to the tray; tray **Quit** exits. The phone keeps a local notebook, can use the owner gateway for chat, and can play a Short produced on Windows.
 
 # Creator Agent 0.10.0
 

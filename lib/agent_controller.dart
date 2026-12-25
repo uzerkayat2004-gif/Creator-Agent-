@@ -15,6 +15,7 @@ import 'provider.dart';
 import 'intent.dart';
 import 'openclaw_client.dart';
 import 'mcp_manager.dart';
+import 'engine_supervisor.dart';
 import 'openclaw_runtime.dart';
 import 'openclaw_secrets.dart';
 import 'proactive.dart';
@@ -131,6 +132,9 @@ class AgentController extends ChangeNotifier {
     _approvalSub = this.client.approvalEvents.listen(_onApprovalEvent);
     _connSub = this.client.onConnected.listen((_) => _onReconnected());
     this.client.addListener(_onClientChanged);
+    _engineExitSub = this.runtime.ownedExits.listen((_) {
+      unawaited(_restartEngineAfterExit());
+    });
   }
 
   final Workspace workspace;
@@ -188,6 +192,11 @@ class AgentController extends ChangeNotifier {
   bool bootstrapping = false;
   bool runtimeReady = false;
   String? runtimeDiagnostic;
+  bool engineDownAfterRetries = false;
+  final EngineRestartPolicy enginePolicy = EngineRestartPolicy();
+  bool _engineRestarting = false;
+  bool _engineStopRequested = false;
+  StreamSubscription<int>? _engineExitSub;
   bool _disposed = false;
   bool _checking = false;
   void _scheduleChanged(){if(!_disposed)notifyListeners();}
@@ -257,38 +266,30 @@ class AgentController extends ChangeNotifier {
         return;
       }
       if (autoStartRuntime) {
-        client.setExternalPhase(GatewayPhase.starting, null);
-        final res = await runtime.ensureRunning();
-        runtimeDiagnostic = runtime.lastDiagnostic;
-        switch (res) {
-          case RuntimeStartResult.startedOwned:
-          case RuntimeStartResult.reusedOwned:
-            runtimeReady = true;
-            break;
-          case RuntimeStartResult.runtimeMissing:
-            runtimeReady = false;
-            client.setExternalPhase(
-              GatewayPhase.runtimeMissing,
-              runtime.lastDiagnostic,
-            );
-            return;
-          case RuntimeStartResult.portConflict:
-            runtimeReady = false;
-            client.setExternalPhase(
-              GatewayPhase.portConflict,
-              runtime.lastDiagnostic,
-            );
-            return;
-          case RuntimeStartResult.failed:
-            runtimeReady = false;
-            client.setExternalPhase(
-              GatewayPhase.offline,
-              runtime.lastDiagnostic,
-            );
-            return;
+        _engineStopRequested = false;
+        if (runtime.locate() == null) {
+          runtimeReady = false;
+          engineDownAfterRetries = true;
+          runtimeDiagnostic = 'OpenClaw runtime or Node.js was not found on this PC.';
+          client.setExternalPhase(
+            GatewayPhase.runtimeMissing,
+            runtimeDiagnostic,
+          );
+          return;
         }
+        final ready = await startEngineWithBackoff(
+          policy: enginePolicy,
+          start: _startLocalEngineOnce,
+        );
+        if (!ready) {
+          engineDownAfterRetries = true;
+          runtimeReady = false;
+          return;
+        }
+        engineDownAfterRetries = false;
+      } else {
+        await client.connect().catchError((_) {});
       }
-      await client.connect().catchError((_) {});
       await refreshStatus();
     } finally {
       bootstrapping = false;
@@ -302,13 +303,102 @@ class AgentController extends ChangeNotifier {
     await start();
   }
 
+  Future<bool> _startLocalEngineOnce() async {
+    client.setExternalPhase(GatewayPhase.starting, null);
+    final res = await runtime.ensureRunning();
+    runtimeDiagnostic = runtime.lastDiagnostic;
+    workspace.data['gatewayPort'] = runtime.port;
+    workspace.save();
+    client.retarget(runtime.wsUri);
+    switch (res) {
+      case RuntimeStartResult.startedOwned:
+      case RuntimeStartResult.reusedOwned:
+        runtimeReady = true;
+        await client.connect().catchError((_) {});
+        if (!client.isConnected) {
+          runtimeDiagnostic = client.lastError ?? runtime.lastDiagnostic;
+          return false;
+        }
+        try {
+          await client.health();
+        } catch (e) {
+          runtimeDiagnostic = SecretVault.redact('Local engine health check failed: $e');
+          return false;
+        }
+        return true;
+      case RuntimeStartResult.runtimeMissing:
+        runtimeReady = false;
+        client.setExternalPhase(
+          GatewayPhase.runtimeMissing,
+          runtime.lastDiagnostic,
+        );
+        return false;
+      case RuntimeStartResult.portConflict:
+      case RuntimeStartResult.failed:
+        runtimeReady = false;
+        client.setExternalPhase(
+          res == RuntimeStartResult.portConflict
+              ? GatewayPhase.portConflict
+              : GatewayPhase.offline,
+          runtime.lastDiagnostic,
+        );
+        return false;
+    }
+  }
+
+  Future<void> _restartEngineAfterExit() async {
+    if (_disposed || _engineStopRequested || _engineRestarting || !autoStartRuntime) {
+      return;
+    }
+    if (!Platform.isWindows) return;
+    _engineRestarting = true;
+    runtimeReady = false;
+    engineDownAfterRetries = false;
+    notifyListeners();
+    try {
+      enginePolicy.noteFailure();
+      if (enginePolicy.exhausted) {
+        engineDownAfterRetries = true;
+        client.setExternalPhase(
+          GatewayPhase.offline,
+          runtimeDiagnostic ?? 'Local engine stopped.',
+        );
+        return;
+      }
+      await Future<void>.delayed(enginePolicy.delayFor(enginePolicy.failures - 1));
+      if (_disposed || _engineStopRequested) return;
+      final ready = await startEngineWithBackoff(
+        policy: enginePolicy,
+        start: _startLocalEngineOnce,
+      );
+      engineDownAfterRetries = !ready;
+      if (ready) await refreshStatus();
+    } finally {
+      _engineRestarting = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> restartEngine() async {
+    if (_disposed) return;
+    _engineStopRequested = false;
+    enginePolicy.noteSuccess();
+    engineDownAfterRetries = false;
+    await client.disconnect();
+    await runtime.stopOwned();
+    await start();
+  }
+
   Future<void> stopOwnedGateway() async {
+    _engineStopRequested = true;
     await client.disconnect();
     await runtime.stopOwned();
     runtimeReady = false;
-    runtimeDiagnostic = 'Creator Agent Gateway stopped.';
+    runtimeDiagnostic = 'Local engine stopped.';
     notifyListeners();
   }
+
+  String engineLogs() => runtime.readLogs();
 
   Future<void> _syncGatewayEnv() async {
     toolkit.gatewayUrl = gateway.url;
@@ -1745,6 +1835,7 @@ ${run.toolRound < 6 ? 'If you need another step (for example, clicking an `[eN]`
     unawaited(_agentSub?.cancel());
     unawaited(_approvalSub?.cancel());
     unawaited(_connSub?.cancel());
+    unawaited(_engineExitSub?.cancel());
     runtime.loginJob.close();
     client.removeListener(_onClientChanged);
     unawaited(bridge?.stop());

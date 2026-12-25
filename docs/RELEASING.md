@@ -22,6 +22,8 @@ flutter build apk --release
 
 Install path is `%LOCALAPPDATA%\Programs\Creator Agent\Creator Agent.exe`. Version files live in a hidden `app-<version>` folder. Shortcuts always point at the stable launcher. The same sparkles-on-sky icon is used for the Windows executables, the installer, and the Android launcher.
 
+`tool\fetch-bundled-runtime.ps1` drops source maps, declaration files, tests, docs, and compiled-away `.ts` files from the bundled `node_modules`. It writes `openclaw/openclaw.mjs` as a shim to `node_modules/openclaw/openclaw.mjs` and fails unless `node openclaw.mjs --version` succeeds. `tool\release-windows.ps1` fails if any staged path would exceed 240 characters under the install directory, if `dist/entry.(m)js` is missing, or if the staged `openclaw.mjs --version` check fails. If `rc.exe` is missing, the build uses `tool\windows-version.res`. Install failures are written to `%TEMP%\CreatorAgentSetup.log`.
+
 ## Code signing
 
 Signing is not set up. SmartScreen will warn. To sign later, set `CREATOR_AGENT_SIGN_CERT` to a PFX path and `CREATOR_AGENT_SIGN_PASSWORD` if needed. `tool\release-windows.ps1` calls `signtool` only when that variable is present. Do not buy a certificate from this repo.

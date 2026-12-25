@@ -40,9 +40,71 @@ New-Item -ItemType Directory -Force -Path $openclawDir | Out-Null
 $npm = Join-Path $nodeSrc.FullName 'npm.cmd'
 & $npm install --prefix $openclawDir "openclaw@$OpenClawVersion" --omit=dev
 if ($LASTEXITCODE) { throw 'OpenClaw npm install failed' }
-$mjs = Get-ChildItem $openclawDir -Recurse -Filter 'openclaw.mjs' | Select-Object -First 1
-if (-not $mjs) { throw 'openclaw.mjs was not found after npm install' }
-Copy-Item $mjs.FullName (Join-Path $openclawDir 'openclaw.mjs') -Force
+$mjs = Join-Path $openclawDir 'node_modules\openclaw\openclaw.mjs'
+if (-not (Test-Path -LiteralPath $mjs)) { throw 'openclaw.mjs was not found after npm install' }
+$distJs = Join-Path $openclawDir 'node_modules\openclaw\dist\entry.js'
+$distMjs = Join-Path $openclawDir 'node_modules\openclaw\dist\entry.mjs'
+if (-not (Test-Path -LiteralPath $distJs) -and -not (Test-Path -LiteralPath $distMjs)) {
+    throw 'OpenClaw dist/entry.(m)js is missing after npm install'
+}
+# Keep the historical data\openclaw\openclaw.mjs path, but do not copy the real
+# entry upward. The package resolves ./dist relative to its own folder.
+$shim = Join-Path $openclawDir 'openclaw.mjs'
+[System.IO.File]::WriteAllText($shim, "import './node_modules/openclaw/openclaw.mjs';`n")
+$nodeExe = Join-Path $nodeSrc.FullName 'node.exe'
+$versionOut = & $nodeExe $shim --version 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0 -or $versionOut -notmatch 'OpenClaw') {
+    throw "Bundled OpenClaw failed --version: $versionOut"
+}
+
+function Get-LongFsPath([string]$Path) {
+    $full = [System.IO.Path]::GetFullPath($Path)
+    if ($full.StartsWith('\\?\')) { return $full }
+    if ($full.StartsWith('\\')) { return '\\?\UNC\' + $full.Substring(2) }
+    return '\\?\' + $full
+}
+
+function Test-InsideNodeModules([string]$Path) {
+    return $Path -match '[\\/]node_modules[\\/]'
+}
+
+function Remove-BundledDevFiles([string]$Root) {
+    if (-not (Test-Path -LiteralPath $Root)) { return }
+    $longRoot = Get-LongFsPath $Root
+    $before = 0
+    $afterDrop = 0
+    foreach ($file in [System.IO.Directory]::EnumerateFiles($longRoot, '*', [System.IO.SearchOption]::AllDirectories)) {
+        $before++
+        if (-not (Test-InsideNodeModules $file)) { continue }
+        $name = [System.IO.Path]::GetFileName($file)
+        $lower = $name.ToLowerInvariant()
+        $drop = $false
+        if ($lower.EndsWith('.map') -or $lower.EndsWith('.d.ts') -or $lower.EndsWith('.d.mts') -or $lower.EndsWith('.d.cts') -or $lower.EndsWith('.tsbuildinfo')) {
+            $drop = $true
+        } elseif ($lower.EndsWith('.ts') -or $lower.EndsWith('.tsx') -or $lower.EndsWith('.mts') -or $lower.EndsWith('.cts')) {
+            $stem = $file.Substring(0, $file.Length - [System.IO.Path]::GetExtension($file).Length)
+            foreach ($ext in '.js', '.mjs', '.cjs') {
+                if ([System.IO.File]::Exists($stem + $ext)) { $drop = $true; break }
+            }
+        }
+        if ($drop) {
+            try { [System.IO.File]::Delete($file); $afterDrop++ } catch { }
+        }
+    }
+    $devDirs = @('test', 'tests', '__tests__', 'docs', 'doc', 'example', 'examples', '.github')
+    $dirs = @([System.IO.Directory]::EnumerateDirectories($longRoot, '*', [System.IO.SearchOption]::AllDirectories))
+    foreach ($dir in ($dirs | Sort-Object { $_.Length } -Descending)) {
+        if (-not (Test-InsideNodeModules $dir)) { continue }
+        $leaf = [System.IO.Path]::GetFileName($dir.TrimEnd('\')).ToLowerInvariant()
+        if ($devDirs -notcontains $leaf) { continue }
+        $parent = [System.IO.Path]::GetFileName([System.IO.Path]::GetDirectoryName($dir.TrimEnd('\')))
+        if ($parent -eq 'node_modules' -or $parent.StartsWith('@')) { continue }
+        try { [System.IO.Directory]::Delete($dir, $true) } catch { }
+    }
+    Write-Host "Pruned bundled node_modules dev files ($afterDrop of $before files removed)."
+}
+
+Remove-BundledDevFiles $openclawDir
 
 # Embeddable CPython
 $pyZip = Join-Path $cache "python-$PythonVersion-embed-amd64.zip"

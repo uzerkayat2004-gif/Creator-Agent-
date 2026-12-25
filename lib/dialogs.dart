@@ -754,14 +754,16 @@ extension _AppDialogs on _DeskState {
           choose(c, 'Built-in tools', 'Local engines and role scopes', Icons.extension_outlined, tools),
         ]),
         groupLabel('Preferences'),
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: studioCard,
+        Material(
+          color: studioCard,
+          shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: studioLine),
+            side: const BorderSide(color: studioLine),
           ),
-          child: Column(
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text('Thinking speed', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ink)),
@@ -817,17 +819,20 @@ extension _AppDialogs on _DeskState {
               ),
               const Divider(height: 22, color: studioLine),
               if (Platform.isWindows)
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Start with Windows'),
-                  subtitle: const Text('Off by default. Opens minimized to the tray so the 9 AM brief can still run.', style: caption),
-                  value: ws.data['startWithWindows'] == true,
-                  onChanged: (v) async {
-                    ws.data['startWithWindows'] = v;
-                    ws.save();
-                    await DesktopShell.setStartsWithWindows(v);
-                    u(() {});
-                  },
+                Material(
+                  type: MaterialType.transparency,
+                  child: SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Start with Windows'),
+                    subtitle: const Text('Off by default. Opens minimized to the tray so the 9 AM brief can still run.', style: caption),
+                    value: ws.data['startWithWindows'] == true,
+                    onChanged: (v) async {
+                      ws.data['startWithWindows'] = v;
+                      ws.save();
+                      await DesktopShell.setStartsWithWindows(v);
+                      u(() {});
+                    },
+                  ),
                 ),
               const Divider(height: 22, color: studioLine),
               Row(
@@ -869,6 +874,7 @@ extension _AppDialogs on _DeskState {
               ),
             ],
           ),
+          ),
         ),
         groupLabel('Memory, data & updates'),
         groupCard([
@@ -896,7 +902,7 @@ extension _AppDialogs on _DeskState {
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Text('Creator Agent 0.14.0', style: caption),
+            const Text('Creator Agent 0.14.1', style: caption),
             TextButton.icon(
               onPressed: () async {
                 await Clipboard.setData(
