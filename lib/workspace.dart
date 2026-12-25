@@ -11,6 +11,8 @@ import 'intent.dart';
 
 part 'post_reviews.dart';
 part 'continuity.dart';
+part 'product_contract.dart';
+part 'round2.dart';
 
 typedef Data = Map<String, dynamic>;
 
@@ -35,13 +37,13 @@ const roleAgentIds = [
 ];
 
 const duties = [
-  'Plan milestones, coordinate work and surface the next decision.',
-  'Collect evidence and compare similar ideas. Flag anything that still needs verification.',
-  'Compare only available metrics across comparable windows. Suggest one measurable test.',
-  'Develop distinct angles for X and LinkedIn using confirmed facts only.',
-  'Plan scenes, timings, captions and shots needed for the next cut.',
-  'Assemble, review pacing and suggest precise versioned revisions.',
-  'Plan covers, typography and visual alternatives.',
+  'I run this project’s plan, coordinate specialists, and bring decisions and blockers to you.',
+  'I find credible evidence, audience signals, and angles we can make our own.',
+  'I compare available metrics and suggest one measurable test.',
+  'I develop distinct angles for X and LinkedIn using confirmed facts only.',
+  'I turn your idea into a production plan and tell you exactly what I need from you.',
+  'I assemble and revise cuts, check pacing and captions, and flag anything that needs your review.',
+  'I design covers and visuals that fit your brand, your audience, and the platform.',
 ];
 
 const kinds = [
@@ -52,13 +54,15 @@ const kinds = [
   'Live stream',
   'Daily content',
 ];
+/// Every project kind uses the same five-role roster: manager, researcher,
+/// producer, editor, designer. Analyst and social drafting stay behind the manager.
 const teams = [
   [0, 1, 4, 5, 6],
-  [0, 3, 2, 1],
-  [0, 2, 1],
-  [0],
-  [0, 1, 4, 3, 5, 6],
-  [0, 1, 3, 2, 4, 5],
+  [0, 1, 4, 5, 6],
+  [0, 1, 4, 5, 6],
+  [0, 1, 4, 5, 6],
+  [0, 1, 4, 5, 6],
+  [0, 1, 4, 5, 6],
 ];
 const channels = ['X', 'LinkedIn', 'YouTube'];
 
@@ -171,7 +175,7 @@ class Workspace {
     'audit': <Data>[],
     'sessionMap': <String, dynamic>{},
     'scroll': <String, dynamic>{},
-    'chatMode': chatModeReview,
+    'chatMode': chatModeDirect,
     'activeOpenClawModel': '',
     'gatewayPort': 19489,
     'themeMode': 'auto',
@@ -181,8 +185,24 @@ class Workspace {
     'roleNotes': <String, dynamic>{},
     'feedback': <Data>[],
     'experiments': <Data>[],
-    'offerDailyBrief': false,
+    'ideas': <Data>[],
+    'accounts': <Data>[],
+    'publications': <Data>[],
+    'incidents': <Data>[],
+    'standingRules': <Data>[],
+    'handoffs': <Data>[],
+    'captures': <Data>[],
+    'publicationSchedules': <Data>[],
+    'performance': <Data>[],
+    'attachments': <Data>[],
+    'streams': <Data>[],
+    'sponsors': <Data>[],
+    'collaborators': <Data>[],
+    'connectors': <Data>[],
+    'acceptanceNotes': <Data>[],
+    'offerDailyBrief': true,
     'dailyBriefShownDate': '',
+    'lastBriefAt': null,
     'lastSuccessfulModelAt': null,
     'lastSuccessfulRoute': null,
     'first': now(),
@@ -235,13 +255,30 @@ class Workspace {
     data['feedback'] ??= <Data>[];
     data['experiments'] ??= <Data>[];
     data['releases'] ??= <Data>[];
-    data['offerDailyBrief'] ??= false;
+    data['ideas'] ??= <Data>[];
+    data['accounts'] ??= <Data>[];
+    data['publications'] ??= <Data>[];
+    data['incidents'] ??= <Data>[];
+    data['standingRules'] ??= <Data>[];
+    data['handoffs'] ??= <Data>[];
+    data['captures'] ??= <Data>[];
+    data['publicationSchedules'] ??= <Data>[];
+    data['performance'] ??= <Data>[];
+    data['attachments'] ??= <Data>[];
+    data['streams'] ??= <Data>[];
+    data['sponsors'] ??= <Data>[];
+    data['collaborators'] ??= <Data>[];
+    data['connectors'] ??= <Data>[];
+    data['acceptanceNotes'] ??= <Data>[];
+    data['offerDailyBrief'] ??= true;
     data['dailyBriefShownDate'] ??= '';
+    data['lastBriefAt'] ??= '';
+    for (final project in projects) {
+      project['team'] = [0, 1, 4, 5, 6];
+    }
     if (data['chatMode'] == null) {
-      // Preserve owner's existing review requirement until explicitly changed.
-      data['chatMode'] = data['reviewOnEnter'] == true
-          ? chatModeReview
-          : chatModeReview;
+      // Existing workspaces keep review-before-send until the owner changes it.
+      data['chatMode'] = chatModeReview;
     }
     if (schema == 1) {
       data['schema'] = 2;
@@ -404,7 +441,7 @@ class Workspace {
     }
   }
 
-  String get chatMode => (data['chatMode'] as String?) ?? chatModeReview;
+  String get chatMode => (data['chatMode'] as String?) ?? chatModeDirect;
   set chatMode(String mode) {
     data['chatMode'] = mode;
     // Keep legacy flag aligned for backward visibility.
@@ -543,15 +580,17 @@ class Workspace {
     if (existing != null) return existing;
     if (clean(name).isEmpty) throw ArgumentError('Name required');
     final boundedKind = kind.clamp(0, kinds.length - 1);
+    final backlog = active.where((p) => p['backlog'] != true).length >= 3;
     final p = <String, dynamic>{
       'name': clean(name),
       'id': id(),
       'goal': goal.trim(),
       'kind': boundedKind,
-      'team': teams[boundedKind].toList(),
+      'team': [0, 1, 4, 5, 6],
       'steps': <Data>[],
       'at': now(),
       'closed': false,
+      'backlog': backlog,
     };
     projects.insert(0, p);
     // Register stable OpenClaw session mappings for all team roles.
@@ -735,6 +774,9 @@ class Workspace {
     m['status'] = 'forgotten';
     m['text'] = '[Removed by owner]';
     m['forgottenAt'] = now();
+    for (final post in rows('posts')) {
+      post['needsRecheck'] = true;
+    }
     recordAudit(
       actor: 'creator',
       projectId: m['projectId']?.toString(),
@@ -755,7 +797,9 @@ class Workspace {
     return memoryItems.where((m) {
       if (m['status'] == 'forgotten') return false;
       if (!includeHistorical && m['status'] != 'active') return false;
-      if (!includePrivate && m['private'] == true) return false;
+      if (!includePrivate && (m['private'] == true || m['excluded'] == true)) {
+        return false;
+      }
       final exp = m['expiresAt']?.toString();
       if (exp != null && exp.isNotEmpty) {
         final expDt = DateTime.tryParse(exp);
@@ -1424,6 +1468,24 @@ class Workspace {
         return 'help';
       case MessageKind.privateNote:
         return 'note';
+      case MessageKind.openProject:
+        final match = active
+            .where(
+              (p) =>
+                  p['name'].toString().toLowerCase() ==
+                  (intent.name ?? '').toLowerCase(),
+            )
+            .firstOrNull;
+        add(
+          key,
+          match == null
+              ? 'No single project matched that name.'
+              : 'Opening ${match["name"]}.',
+          project: match?['id'],
+          source: 'Workspace',
+          origin: 'local',
+        );
+        return 'open';
       case MessageKind.greetingOnly:
         return 'greeting';
       case MessageKind.chat:

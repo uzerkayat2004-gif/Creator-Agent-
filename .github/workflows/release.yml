@@ -1,0 +1,59 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Fetch bundled Windows runtime
+        shell: pwsh
+        run: .\tool\fetch-bundled-runtime.ps1
+      - name: Build desktop payload
+        shell: pwsh
+        run: .\tool\build-desktop.ps1
+      - name: Build installer
+        shell: pwsh
+        run: .\tool\release-windows.ps1
+      - name: Build Android APK
+        run: flutter build apk --release
+      - name: Collect artifacts
+        shell: pwsh
+        run: |
+          $version = '${{ github.ref_name }}'.TrimStart('v')
+          $out = Join-Path (Resolve-Path '..\output') "release-$version"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item (Join-Path $out 'Creator-Agent-Setup.exe') dist\
+          Copy-Item build\app\outputs\flutter-apk\app-release.apk dist\Creator-Agent.apk
+          $setup = Get-FileHash dist\Creator-Agent-Setup.exe -Algorithm SHA256
+          $apk = Get-FileHash dist\Creator-Agent.apk -Algorithm SHA256
+          @(
+            ($setup.Hash.ToLower() + '  Creator-Agent-Setup.exe')
+            ($apk.Hash.ToLower() + '  Creator-Agent.apk')
+          ) | Set-Content dist\SHA256SUMS
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Creator-Agent-Setup.exe
+            dist/Creator-Agent.apk
+            dist/SHA256SUMS
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -50,7 +50,7 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
   @override
   void initState() {
     super.initState();
-    _tab = widget.initialTab.clamp(0, 2);
+    _tab = widget.initialTab == 2 ? 2 : 0;
     _load();
     _reloadMcp();
   }
@@ -168,11 +168,11 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Tools & MCP Hub', style: label.copyWith(fontSize: 19)),
+                        Text('Built-in tools', style: label.copyWith(fontSize: 19)),
                         Text(
                           _loading
-                              ? 'Probing local OpenClaw & Python engines…'
-                              : '$readyCount/$totalCount engines ready · ${_mcpServers.length} MCP server${_mcpServers.length == 1 ? "" : "s"} · ${roleTools.length} tools for ${widget.activeAgentId}',
+                              ? 'Probing local engines…'
+                              : '$readyCount/$totalCount engines ready · ${roleTools.length} tools for ${widget.activeAgentId}',
                           style: small,
                         ),
                       ],
@@ -189,7 +189,6 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
                 children: [
                   for (final entry in const [
                     (0, 'Local Engines', Icons.memory_rounded),
-                    (1, 'OpenClaw MCP', Icons.cable_rounded),
                     (2, 'Role Permissions', Icons.admin_panel_settings_outlined),
                   ])
                     ChoiceChip(
@@ -204,7 +203,6 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
               Flexible(
                 child: switch (_tab) {
                   0 => _buildEnginesTab(items),
-                  1 => _buildMcpTab(),
                   _ => _buildPermissionsTab(),
                 },
               ),
@@ -288,7 +286,7 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
                         ),
                       const SizedBox(height: 6),
                       const Text(
-                        'Optional upgrades: run `pip install typing_extensions` in Python 3.14 for edge-tts neural voices (offline Windows SAPI works today). Official X/LinkedIn/YouTube APIs, Brave/Tavily/Exa search keys, cloud sandboxes, and sync remain opt-in.',
+                        'Local engines ship with the app. Paid search, voice, and image routes use the owner gateway. You do not install tools, add MCP servers, or paste API keys.',
                         style: caption,
                       ),
                     ],

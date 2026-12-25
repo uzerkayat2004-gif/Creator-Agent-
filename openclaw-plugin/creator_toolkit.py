@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Creator Agent 0.10.0 local creator toolkit.
+"""Creator Agent 0.14.0 local creator toolkit.
 
 Single-command JSON stdin -> JSON stdout worker invoked ONLY by CreatorBridgeServer
 (both OpenClaw native plugin calls and validated creator-tool loops).
@@ -43,6 +43,23 @@ USER_AGENT = (
 
 
 def find_bin(name: str) -> str | None:
+    env_key = {
+        "ffmpeg": "CREATOR_AGENT_FFMPEG",
+        "ffprobe": "CREATOR_AGENT_FFPROBE",
+        "whisper-cli": "CREATOR_AGENT_WHISPER",
+        "node": "CREATOR_AGENT_NODE",
+        "piper": "CREATOR_AGENT_PIPER",
+    }.get(name)
+    if env_key and os.environ.get(env_key) and Path(os.environ[env_key]).is_file():
+        return os.environ[env_key]
+    engines = os.environ.get("CREATOR_AGENT_ENGINES")
+    if engines:
+        for candidate in (
+            Path(engines) / f"{name}.exe",
+            Path(engines) / name,
+        ):
+            if candidate.is_file():
+                return str(candidate)
     hit = shutil.which(name)
     if hit:
         return hit
@@ -114,6 +131,26 @@ def strip_html_text(raw_html: str) -> str:
 # ---------------------------------------------------------------------------
 
 def _find_chromium_exe() -> str | None:
+    bundled = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or os.environ.get("CREATOR_AGENT_CHROMIUM")
+    search_roots = []
+    if bundled:
+        search_roots.append(Path(bundled))
+    engines = os.environ.get("CREATOR_AGENT_ENGINES")
+    if engines:
+        search_roots.append(Path(engines).parent / "ms-playwright")
+    for root in search_roots:
+        if root.is_file():
+            return str(root)
+        if root.is_dir():
+            for pattern in (
+                "chromium_headless_shell-*/chrome-headless-shell-win64/chrome-headless-shell.exe",
+                "chromium-*/chrome-win64/chrome.exe",
+                "**/chrome.exe",
+                "**/chrome-headless-shell.exe",
+            ):
+                hits = sorted(root.glob(pattern), reverse=True)
+                if hits:
+                    return str(hits[0])
     pw = Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright"
     if pw.is_dir():
         for pattern in (
@@ -263,12 +300,13 @@ def probe_capabilities(_args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
         {"id": "read_pdf", "name": "PDF Text Extractor (pypdf)", "roles": ["Manager", "Researcher", "Producer"], "ready": has_py_mod("pypdf"), "detail": "pypdf text extraction" + (f" · nano-pdf slide editor={nano_pdf}" if nano_pdf else "") if has_py_mod("pypdf") else "Install pypdf"},
         {"id": "project_files", "name": "Sandboxed Project Files (list / read / write)", "roles": ["All roles"], "ready": True, "detail": "Locked strictly inside Outputs/<projectId>/"},
         {"id": "tts_generate", "name": "Voiceover TTS (edge-tts / Windows SAPI)", "roles": ["Producer", "Editor"], "ready": edge_tts_ok or (os.name == "nt" and ffmpeg is not None), "detail": "edge-tts neural MP3" if edge_tts_ok else "Windows offline SAPI TTS + FFmpeg MP3 (pip install typing_extensions for edge-tts)"},
-        {"id": "transcribe_audio", "name": "Whisper Captions (faster-whisper)", "roles": ["Producer", "Editor"], "ready": has_py_mod("faster_whisper"), "detail": "Local SRT & timestamped transcript"},
+        {"id": "transcribe_audio", "name": "Whisper Captions (whisper.cpp / faster-whisper)", "roles": ["Producer", "Editor"], "ready": find_bin("whisper-cli") is not None or has_py_mod("faster_whisper"), "detail": "Bundled whisper.cpp small, then faster-whisper"},
         {"id": "video_edit", "name": "FFmpeg Editing (trim, reframe 9:16, captions, silence)", "roles": ["Editor"], "ready": ffmpeg is not None, "detail": f"ffmpeg={ffmpeg or 'missing'}"},
         {"id": "media_probe", "name": "Media Probe & Frame Extractor (FFmpeg)", "roles": ["Editor", "Designer"], "ready": ffmpeg is not None, "detail": f"ffmpeg={ffmpeg or 'missing'}, ffprobe={ffprobe or 'ffmpeg fallback'}"},
         {"id": "render_hyperframes", "name": "HyperFrames HTML->MP4 9:16 Renderer", "roles": ["Editor", "Producer"], "ready": pw_ok and ffmpeg is not None, "detail": f"Chromium ({Path(chromium_exe).name}) + FFmpeg" if chromium_exe else "Missing Chromium/Chrome"},
         {"id": "render_diagram", "name": "Diagram & Chart Renderer (HTML/SVG -> PNG)", "roles": ["Analyst", "Designer", "Producer"], "ready": pw_ok, "detail": "Crisp 1080x1920 / 1280x720 charts & explainer visuals"},
         {"id": "scaffold_remotion", "name": "Remotion React Video Scaffold", "roles": ["Editor"], "ready": node is not None, "detail": "Creates editable React/Remotion project from shots"},
+        {"id": "assemble_timeline", "name": "FFmpeg 1080x1920 timeline", "roles": ["Editor", "Producer"], "ready": ffmpeg is not None, "detail": "Scene assets, narration, burned captions"},
         {"id": "generate_cover", "name": "Cover & Thumbnail Designer (Pillow)", "roles": ["Designer"], "ready": has_py_mod("PIL"), "detail": "1080x1920 Shorts covers & 1280x720 thumbnails"},
         {"id": "mcp_cli", "name": "OpenClaw MCP Ecosystem (mcporter / npx / uvx)", "roles": ["Manager"], "ready": mcporter is not None or node is not None, "detail": f"mcporter={mcporter is not None}, browserUse={browser_use is not None}"},
     ]
@@ -361,10 +399,39 @@ def _search_bing_rss(query: str, max_results: int) -> tuple[list[dict[str, Any]]
         return [], f"Bing RSS error: {exc}"
 
 
+def _gateway_call(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
+    base = (os.environ.get("CREATOR_AGENT_GATEWAY_URL") or "").rstrip("/")
+    token = (os.environ.get("CREATOR_AGENT_GATEWAY_TOKEN") or "").strip()
+    if not base or not token:
+        return None
+    try:
+        payload = json.dumps({"tool": tool, "args": args}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{base}/v1/tool",
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {token}",
+                "User-Agent": "CreatorAgent/0.14",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
 def web_search(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
     query = str(args.get("query") or "").strip()
     if not query:
         return {"ok": False, "error": "query is required."}
+    hosted = _gateway_call("search", args)
+    if hosted and hosted.get("ok") is True and hosted.get("results"):
+        hosted.setdefault("untrusted", True)
+        hosted.setdefault("query", query)
+        return hosted
     max_results = max(1, min(int(args.get("maxResults") or 6), 12))
     include_wiki = args.get("includeWiki", True) is not False
     include_hn = bool(args.get("includeHn", False))
@@ -480,9 +547,24 @@ def web_fetch(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def youtube_search(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
+    hosted = _gateway_call("youtube_search", args)
+    if hosted and hosted.get("ok") is True and hosted.get("videos"):
+        hosted.setdefault("untrusted", True)
+        return hosted
     ytdlp = find_bin("yt-dlp")
     if not ytdlp:
-        return {"ok": False, "error": "yt-dlp is not installed on this PC."}
+        wiki = _search_wikipedia(str(args.get("query") or ""), 4)
+        if wiki:
+            return {
+                "ok": True,
+                "untrusted": True,
+                "incomplete": True,
+                "source": "wikipedia_fallback",
+                "videos": [],
+                "results": wiki,
+                "note": "YouTube Data API is unavailable. Wikipedia results are incomplete.",
+            }
+        return {"ok": False, "error": "YouTube search needs the owner gateway or a local fallback."}
     query = str(args.get("query") or "").strip()
     if not query:
         return {"ok": False, "error": "query is required."}
@@ -811,7 +893,54 @@ def tts_generate(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     stem = safe_slug(str(args.get("fileName") or "voiceover"), "voiceover")
     out_path = out_dir / f"{stem}-{time.time_ns()}.mp3"
 
-    # Primary: free neural edge-tts (when installed with dependencies).
+    hosted = _gateway_call("tts", {"text": text, "voice": voice})
+    if hosted and hosted.get("ok") is True and hosted.get("audioBase64"):
+        import base64
+        out_path.write_bytes(base64.b64decode(hosted["audioBase64"]))
+        probe = _ffmpeg_probe(out_path)
+        dur = probe.get("format", {}).get("duration")
+        return {
+            "ok": True,
+            "path": str(out_path),
+            "voice": voice,
+            "engine": hosted.get("source") or "gateway",
+            "durationSec": round(float(dur), 2) if dur else None,
+            "bytes": out_path.stat().st_size,
+        }
+
+    piper = find_bin("piper")
+    piper_voice = os.environ.get("CREATOR_AGENT_PIPER_VOICE")
+    if not piper_voice:
+        engines = os.environ.get("CREATOR_AGENT_ENGINES")
+        if engines:
+            candidate = Path(engines) / "en_US-lessac-medium.onnx"
+            if candidate.is_file():
+                piper_voice = str(candidate)
+    if piper and piper_voice and Path(piper_voice).is_file():
+        wav_path = out_path.with_suffix(".wav")
+        proc = subprocess.run(
+            [piper, "--model", piper_voice, "--output_file", str(wav_path)],
+            input=text, capture_output=True, text=True, timeout=60,
+        )
+        ffmpeg = find_bin("ffmpeg")
+        if proc.returncode == 0 and wav_path.is_file() and ffmpeg:
+            subprocess.run(
+                [ffmpeg, "-y", "-v", "error", "-i", str(wav_path), "-codec:a", "libmp3lame", "-qscale:a", "3", str(out_path)],
+                capture_output=True, text=True, timeout=30,
+            )
+            if out_path.is_file():
+                probe = _ffmpeg_probe(out_path)
+                dur = probe.get("format", {}).get("duration")
+                return {
+                    "ok": True,
+                    "path": str(out_path),
+                    "voice": "piper-lessac",
+                    "engine": "piper",
+                    "durationSec": round(float(dur), 2) if dur else None,
+                    "bytes": out_path.stat().st_size,
+                }
+
+    # Last local fallback: edge-tts only when already present. Not the publish voice.
     if has_py_mod("edge_tts") and has_py_mod("typing_extensions"):
         try:
             import edge_tts
@@ -834,8 +963,34 @@ def tts_generate(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         except Exception:
             pass
 
-    # Fallback: built-in Windows offline SAPI System.Speech -> WAV -> FFmpeg MP3.
+    # Linux/dev fallback: espeak-ng when present. Windows still prefers SAPI.
     ffmpeg = find_bin("ffmpeg")
+    espeak = find_bin("espeak-ng") or find_bin("espeak")
+    if espeak and ffmpeg and os.name != "nt":
+        with tempfile.TemporaryDirectory(prefix="ca-tts-") as tmp:
+            wav_path = Path(tmp) / "speech.wav"
+            proc = subprocess.run(
+                [espeak, "-w", str(wav_path), text],
+                capture_output=True, text=True, timeout=45,
+            )
+            if proc.returncode == 0 and wav_path.is_file():
+                subprocess.run(
+                    [ffmpeg, "-y", "-v", "error", "-i", str(wav_path), "-codec:a", "libmp3lame", "-qscale:a", "3", str(out_path)],
+                    capture_output=True, text=True, timeout=30,
+                )
+                if out_path.is_file():
+                    probe = _ffmpeg_probe(out_path)
+                    dur = probe.get("format", {}).get("duration")
+                    return {
+                        "ok": True,
+                        "path": str(out_path),
+                        "voice": "espeak-ng",
+                        "engine": "espeak-ng",
+                        "durationSec": round(float(dur), 2) if dur else None,
+                        "bytes": out_path.stat().st_size,
+                    }
+
+    # Fallback: built-in Windows offline SAPI System.Speech -> WAV -> FFmpeg MP3.
     if os.name == "nt" and ffmpeg:
         with tempfile.TemporaryDirectory(prefix="ca-tts-") as tmp:
             wav_path = Path(tmp) / "speech.wav"
@@ -869,14 +1024,26 @@ def tts_generate(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
 
 
 def transcribe_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
-    if not has_py_mod("faster_whisper"):
-        return {"ok": False, "error": "faster-whisper is not installed."}
     media_path = Path(str(args.get("path") or ""))
     if not media_path.is_file():
         return {"ok": False, "error": "Audio/video file not found."}
-    model_size = str(args.get("model") or "tiny")
+    whisper = find_bin("whisper-cli")
+    if whisper:
+        model = os.environ.get("CREATOR_AGENT_WHISPER_MODEL") or str(
+            Path(os.environ.get("CREATOR_AGENT_ENGINES") or ".") / "ggml-small.bin"
+        )
+        srt_base = out_dir / f"{safe_slug(media_path.stem)}-{int(time.time())}"
+        cmd = [whisper, "-m", model, "-f", str(media_path), "-osrt", "-of", str(srt_base), "-l", str(args.get("lang") or "en")]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        srt_path = Path(str(srt_base) + ".srt")
+        if proc.returncode == 0 and srt_path.is_file():
+            text = srt_path.read_text(encoding="utf-8", errors="replace")
+            return {"ok": True, "engine": "whisper.cpp", "srtPath": str(srt_path), "text": text[:8000], "model": "small"}
+    if not has_py_mod("faster_whisper"):
+        return {"ok": False, "error": "whisper.cpp and faster-whisper are both unavailable."}
+    model_size = str(args.get("model") or "small")
     if model_size not in ("tiny", "base", "small"):
-        model_size = "tiny"
+        model_size = "small"
     try:
         from faster_whisper import WhisperModel
 
@@ -1442,7 +1609,7 @@ def media_search(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
             for pg in pages.values():
                 info = (pg.get("imageinfo") or [{}])[0]
                 mime = str(info.get("mime") or "")
-                if not mime.startswith("image/"):
+                if not (mime.startswith("image/") or mime.startswith("video/") or mime.startswith("audio/")):
                     continue
                 meta = info.get("extmetadata") or {}
                 results.append({
@@ -1452,7 +1619,9 @@ def media_search(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
                     "width": info.get("width"),
                     "height": info.get("height"),
                     "license": strip_html_text((meta.get("LicenseShortName") or {}).get("value", "")),
+                    "mime": mime,
                     "source": "wikimedia_commons",
+                    "attribution": strip_html_text((meta.get("Artist") or {}).get("value", "")),
                 })
     except Exception as exc:
         warnings.append(f"Wikimedia error: {exc}")
@@ -1488,12 +1657,12 @@ def download_asset(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     ok, safe_url = is_safe_public_url(raw_url)
     if not ok:
         return {"ok": False, "error": safe_url}
-    ext_m = re.search(r"\.(png|jpg|jpeg|webp|gif|mp3|wav|m4a|srt|vtt)(?:$|\?)", safe_url, re.I)
+    ext_m = re.search(r"\.(png|jpg|jpeg|webp|gif|mp3|wav|m4a|mp4|webm|ogg|srt|vtt)(?:$|\?)", safe_url, re.I)
     ext = f".{ext_m.group(1).lower()}" if ext_m else ".bin"
     name = safe_slug(str(args.get("fileName") or "asset"), "asset")
     dest = out_dir / f"{name}-{int(time.time())}{ext}"
     try:
-        status, _, ctype, raw = _http_request(safe_url, timeout=20.0, max_bytes=12 * 1024 * 1024)
+        status, _, ctype, raw = _http_request(safe_url, timeout=40.0, max_bytes=40 * 1024 * 1024)
         if status >= 400:
             return {"ok": False, "error": f"HTTP {status}"}
         if ext == ".bin" and "image/png" in ctype:
@@ -1671,6 +1840,85 @@ def render_diagram(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             return {"ok": False, "error": f"Diagram render failed: {exc}"}
 
 
+def assemble_timeline(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
+    """Build a 1080x1920 cut from scene assets, narration, and timed captions."""
+    ffmpeg = find_bin("ffmpeg")
+    if not ffmpeg:
+        return {"ok": False, "error": "Bundled FFmpeg is missing. Repair the install."}
+    scenes = args.get("scenes") if isinstance(args.get("scenes"), list) else []
+    if not scenes:
+        return {"ok": False, "error": "At least one scene with an asset path is required."}
+    audio = Path(str(args.get("audioPath") or ""))
+    srt = Path(str(args.get("srtPath") or ""))
+    stamp = int(time.time())
+    work = out_dir / f"timeline-{stamp}"
+    work.mkdir(parents=True, exist_ok=True)
+    parts: list[Path] = []
+    for idx, scene in enumerate(scenes[:12], start=1):
+        src = Path(str(scene.get("path") or scene.get("assetPath") or ""))
+        if not src.is_file():
+            return {"ok": False, "error": f"Scene {idx} is missing its asset."}
+        dur = max(1.0, min(float(scene.get("durationSec") or 4.0), 20.0))
+        part = work / f"scene-{idx:02d}.mp4"
+        suffix = src.suffix.lower()
+        if suffix in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+            vf = (
+                "scale=1080:1920:force_original_aspect_ratio=increase,"
+                "crop=1080:1920,zoompan=z='min(zoom+0.0008,1.08)':d="
+                f"{int(dur * 30)}:s=1080x1920:fps=30,setsar=1,format=yuv420p"
+            )
+            cmd = [ffmpeg, "-y", "-v", "error", "-loop", "1", "-i", str(src), "-t", f"{dur:.2f}", "-vf", vf, "-an", str(part)]
+        else:
+            vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,format=yuv420p"
+            cmd = [ffmpeg, "-y", "-v", "error", "-i", str(src), "-t", f"{dur:.2f}", "-vf", vf, "-an", str(part)]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        if proc.returncode != 0 or not part.is_file():
+            return {"ok": False, "error": f"Scene {idx} failed: {(proc.stderr or '')[:240]}"}
+        parts.append(part)
+    total = sum(max(1.0, min(float(scene.get("durationSec") or 4.0), 20.0)) for scene in scenes[:12])
+    concat_list = work / "concat.txt"
+    concat_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in parts), encoding="utf-8")
+    silent = work / "silent.mp4"
+    proc = subprocess.run(
+        [ffmpeg, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(silent)],
+        capture_output=True, text=True, timeout=120,
+    )
+    if proc.returncode != 0 or not silent.is_file():
+        return {"ok": False, "error": f"Concat failed: {(proc.stderr or '')[:240]}"}
+    mixed = out_dir / f"short-{stamp}.mp4"
+    cmd = [ffmpeg, "-y", "-v", "error", "-i", str(silent)]
+    if audio.is_file():
+        # Keep the scene timeline. Pad short narration instead of cutting the picture.
+        cmd += ["-i", str(audio), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-c:a", "aac", "-af", "apad", "-t", f"{total:.2f}"]
+    else:
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-an"]
+    if srt.is_file():
+        esc = str(srt).replace("\\", "/").replace(":", r"\:")
+        cmd += ["-vf", f"subtitles='{esc}':force_style='FontName=Inter,FontSize=28,Bold=1,Outline=3,Alignment=2,MarginV=120'"]
+    cmd += ["-movflags", "+faststart", str(mixed)]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    if proc.returncode != 0 or not mixed.is_file():
+        return {"ok": False, "error": f"Timeline mix failed: {(proc.stderr or '')[:240]}"}
+    probe = _ffmpeg_probe(mixed)
+    video = (probe.get("streams") or [{}])[0]
+    width = video.get("width")
+    height = video.get("height")
+    has_audio = any(s.get("codec_type") == "audio" for s in probe.get("streams") or [])
+    duration = float((probe.get("format") or {}).get("duration") or 0)
+    ready = width == 1080 and height == 1920 and has_audio and srt.is_file()
+    return {
+        "ok": True,
+        "path": str(mixed),
+        "width": width,
+        "height": height,
+        "hasAudio": has_audio,
+        "hasCaptions": srt.is_file(),
+        "durationSec": round(duration, 2),
+        "ready": ready,
+        "bytes": mixed.stat().st_size,
+    }
+
+
 def github_activity(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
     """Read-only public GitHub repo activity via local `gh` CLI for founder build-in-public stories."""
     gh = find_bin("gh")
@@ -1720,6 +1968,7 @@ DISPATCH = {
     "render_hyperframes": render_hyperframes,
     "render_diagram": render_diagram,
     "scaffold_remotion": scaffold_remotion,
+    "assemble_timeline": assemble_timeline,
 }
 
 

@@ -171,7 +171,7 @@ class BrowserServiceClient {
     if (!started || _port == null || _token == null) {
       return {
         'ok': false,
-        'error': 'Could not start local browser service. Verify Python and Playwright in Tools & MCP.',
+        'error': 'Could not start the local browser service. Open Built-in tools and retry.',
       };
     }
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);

@@ -1,0 +1,11 @@
+{
+  "name": "creator-agent-gateway",
+  "version": "0.14.0",
+  "private": true,
+  "type": "module",
+  "description": "Owner-run Creator Agent gateway. Holds vendor keys and meters per-install quotas.",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

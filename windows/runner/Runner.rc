@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "studio.creator" "\0"
-            VALUE "FileDescription", "creator_agent" "\0"
+            VALUE "CompanyName", "Uzer Kayat" "\0"
+            VALUE "FileDescription", "Creator Agent" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "creator_agent" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 studio.creator. All rights reserved." "\0"
-            VALUE "OriginalFilename", "creator_agent.exe" "\0"
-            VALUE "ProductName", "creator_agent" "\0"
+            VALUE "InternalName", "Creator Agent" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Uzer Kayat. All rights reserved." "\0"
+            VALUE "OriginalFilename", "Creator Agent.exe" "\0"
+            VALUE "ProductName", "Creator Agent" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

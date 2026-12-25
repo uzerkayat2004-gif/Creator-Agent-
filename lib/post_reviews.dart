@@ -194,6 +194,14 @@ extension PostReviews on Workspace {
 
   String nextAction(DateTime time) {
     final due = dueChecks(time);
+    final filmingTomorrow = tasks.where((t) {
+      if (t['done'] == true || t['due'] == null) return false;
+      return t['due'].toString() == day(time.add(const Duration(days: 1))) &&
+          t['text'].toString().toLowerCase().contains('film');
+    }).firstOrNull;
+    if (filmingTomorrow != null && pendingApprovals.isNotEmpty) {
+      return 'Filming is due tomorrow. Clear the script approval before starting another project.';
+    }
     if (pendingApprovals.isNotEmpty) {
       return 'Review the pending ${pendingApprovals.first["action"]} decision in Activity.';
     }
@@ -206,8 +214,8 @@ extension PostReviews on Workspace {
     if (feedback != null) {
       return 'Check this ${feedback["channel"]} audience ${feedback["kind"]} before planning another post — ${clip(feedback["text"], 95)}';
     }
-    if (active.length >= 3) {
-      return 'Finish the next milestone in “${active.first["name"]}” before adding another project.';
+    if (active.where((p) => p['backlog'] != true).length >= 3) {
+      return 'Three productions already fill the available time. Improve one of them before opening a fourth.';
     }
     if (tasks.any((t) => t['done'] != true)) {
       return 'Start with ${tasks.firstWhere((t) => t["done"] != true)["text"]}.';

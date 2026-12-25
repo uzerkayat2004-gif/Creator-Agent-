@@ -21,8 +21,25 @@ Copy-Item 'openclaw-plugin\index.mjs' $pluginDest -Force
 Copy-Item 'openclaw-plugin\antigravity.mjs' $pluginDest -Force
 Copy-Item 'openclaw-plugin\creator_toolkit.py' $pluginDest -Force
 Copy-Item 'openclaw-plugin\browser_service.py' $pluginDest -Force
+$bundled = Join-Path $PWD 'build\bundled-runtime'
+if (Test-Path -LiteralPath $bundled) {
+    foreach ($name in 'runtime', 'openclaw', 'python', 'engines', 'ms-playwright', 'piper') {
+        $src = Join-Path $bundled $name
+        if (Test-Path -LiteralPath $src) {
+            Copy-Item $src (Join-Path $assets $name) -Recurse -Force
+        }
+    }
+    if (Test-Path (Join-Path $bundled 'MANIFEST.json')) {
+        Copy-Item (Join-Path $bundled 'MANIFEST.json') (Join-Path $assets 'runtime-manifest.json') -Force
+    }
+} else {
+    Write-Warning 'build\bundled-runtime is missing. Run tool\fetch-bundled-runtime.ps1 before a zero-setup release.'
+}
 $cs = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-& $cs /nologo /target:winexe /optimize+ /platform:x64 /win32icon:windows\runner\resources\app_icon.ico "/out:$dest\Creator Agent.exe" tool\WindowsHost.cs
+$res = & "$PSScriptRoot\compile-windows-res.ps1"
+$hostArgs = @('/nologo', '/target:winexe', '/optimize+', '/platform:x64', '/win32icon:windows\runner\resources\app_icon.ico', "/out:$dest\Creator Agent.exe", 'tool\WindowsHost.cs')
+if ($res) { $hostArgs = @('/win32res:' + $res) + $hostArgs }
+& $cs @hostArgs
 if ($LASTEXITCODE) { throw 'Windows launcher build failed' }
 & $cs /nologo /target:exe /optimize+ /platform:x64 "/out:$assets\DeviceLogin.exe" tool\DeviceLogin.cs
 if ($LASTEXITCODE) { throw 'Windows login helper build failed' }

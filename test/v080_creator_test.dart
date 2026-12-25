@@ -20,14 +20,35 @@ class _Media extends CreatorBridgeServer {
   bool fail = false;
   @override
   Future<Data> dispatch(String tool, Data args, Data caller) async {
-    if (fail && tool == 'ca_render_hyperframes') return {'ok': false};
+    if (fail &&
+        (tool == 'ca_render_hyperframes' || tool == 'ca_assemble_timeline')) {
+      return {'ok': false};
+    }
+    if (tool == 'ca_media_search') {
+      return {'ok': true, 'images': <Map<String, dynamic>>[]};
+    }
+    if (tool == 'ca_download_asset') return {'ok': false};
+    if (tool == 'ca_transcribe_audio') {
+      final file = File('${dir.path}/test.srt')
+        ..writeAsStringSync('1\n00:00:00,000 --> 00:00:04,000\nA road.\n');
+      return {'ok': true, 'srtPath': file.path, 'path': file.path};
+    }
     final ext = {
       'ca_render_hyperframes': 'mp4',
+      'ca_assemble_timeline': 'mp4',
       'ca_generate_cover': 'png',
       'ca_tts_generate': 'mp3',
     }[tool]!;
     final file = File('${dir.path}/test.$ext')..writeAsStringSync('fixture');
-    return {'ok': true, 'path': file.path, 'hasAudio': true, 'durationSec': 4};
+    return {
+      'ok': true,
+      'path': file.path,
+      'hasAudio': true,
+      'durationSec': 45,
+      'width': 1080,
+      'height': 1920,
+      'hasCaptions': true,
+    };
   }
 }
 

@@ -140,6 +140,7 @@ void main() {
     'Sunday check-in runs once, catches up after restart and is local',
     () async {
       final t = DateTime(2026, 6, 7, 10);
+      ws.data['offerDailyBrief'] = false;
       await ctrl.runChecks(t);
       expect(ws.messages('home'), isEmpty);
       ws.data['offerDailyBrief'] = true;
@@ -229,6 +230,8 @@ void main() {
 
   test('Deadline alert appears once per day and respects opt out', () async {
     final t = DateTime(2026, 8, 20, 10);
+    ws.data['offerDailyBrief'] = false;
+    ws.data['ideaPrompt'] = false;
     ws.task('Review the film', due: t);
     await ctrl.runChecks(t);
     await ctrl.runChecks(t);

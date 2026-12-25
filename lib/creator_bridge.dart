@@ -786,6 +786,42 @@ class CreatorBridgeServer {
         }
         return _auditAndReturn(inferredAgentId, p?['id']?.toString() ?? scopedProjectId, tool, res);
 
+      case 'ca_assemble_timeline':
+        final p = resolveProjectArg();
+        final shots = p != null ? workspace.projectShots(p) : const [];
+        final scenes = (args['scenes'] as List?) ??
+            [
+              for (final s in shots)
+                {
+                  'path': s['assetPath'] ?? s['path'],
+                  'durationSec': s['durationSec'] ?? 4,
+                },
+            ];
+        final res = await toolkit.invoke(
+          'assemble_timeline',
+          {
+            'scenes': scenes,
+            'audioPath': args['audioPath'],
+            'srtPath': args['srtPath'],
+          },
+          projectId: p?['id']?.toString() ?? scopedProjectId,
+          timeout: const Duration(seconds: 180),
+        );
+        if (res['ok'] == true && p != null && res['path'] != null) {
+          workspace.addArtifact(
+            projectId: p['id'].toString(),
+            role: 5,
+            kind: 'video',
+            title: 'Assembled vertical cut',
+            path: res['path'].toString(),
+            summary: res['ready'] == true
+                ? '1080x1920 with audio and captions'
+                : 'Timeline assembled; quality gate still open',
+          );
+          workspace.save();
+        }
+        return _auditAndReturn(inferredAgentId, p?['id']?.toString() ?? scopedProjectId, tool, res);
+
       // --- 0.13.0 Per-Project, Per-Agent Persistent Native Browser Tools ---
       case 'ca_browser_open':
         final p = resolveProjectArg();

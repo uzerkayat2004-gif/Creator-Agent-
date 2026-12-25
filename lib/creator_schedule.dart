@@ -83,7 +83,8 @@ extension CreatorSchedule on AgentController {
       if (!isBusy('home')) {
         final brief = workspace.checkIn(time);
         final alert = workspace.alertIfDue(time);
-        if (brief || alert) _scheduleChanged();
+        final idea = _ideaPromptIfDue(time);
+        if (brief || alert || idea) _scheduleChanged();
       }
       for (final job in schedules.toList()) {
         if (_disposed) return;
@@ -154,6 +155,46 @@ extension CreatorSchedule on AgentController {
     } finally {
       _checking = false;
     }
+  }
+
+  bool _ideaPromptIfDue(DateTime time) {
+    if (workspace.data['ideaPrompt'] == false) return false;
+    if (time.hour < 17) return false;
+    final today = day(time);
+    if ((workspace.data['ideaPromptShownDate'] ?? '').toString() == today) {
+      return false;
+    }
+    workspace.refreshIdeas(at: time);
+    final story = (workspace.profile['founder'] ?? workspace.profile['youtube'] ?? '')
+        .toString()
+        .trim();
+    workspace.data['ideaPromptShownDate'] = today;
+    if (story.isEmpty) {
+      final idea = workspace.openIdeas.firstOrNull;
+      if (idea == null) return false;
+      workspace.add(
+        'home',
+        'Idea for today · ${idea["title"]}\n${idea["reason"]}\nReview only. No post was created. Say skip or pause to stop this check-in.',
+        source: 'Creator manager',
+        origin: 'local',
+        state: 'local',
+      );
+    } else {
+      final post = workspace.draftFounderPair(
+        story: story,
+        origin: 'Daily founder prompt',
+      );
+      workspace.add(
+        'home',
+        'Private drafts for today. Nothing was posted.\n\nX\n${(post["X"] as List).last}\n\nLinkedIn\n${(post["LinkedIn"] as List).last}\n\nEdit either draft, or say skip or pause.',
+        source: 'Creator manager',
+        origin: 'local',
+        state: 'local',
+        post: post['id'],
+      );
+    }
+    workspace.save();
+    return true;
   }
 
   void startChecks() {

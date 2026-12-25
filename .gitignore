@@ -46,3 +46,9 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Bundled Windows engines are fetched at build time, never committed.
+/build/bundled-runtime/
+/build/runtime-cache/
+/gateway/node_modules/
+

@@ -15,6 +15,7 @@ enum MessageKind {
   task,
   milestone,
   status,
+  openProject,
 }
 
 class ParsedIntent {
@@ -138,10 +139,25 @@ ParsedIntent classifyMessage(
     }
   }
 
+  final openCmd = RegExp(
+    r'^(?:please\s+)?(?:open|show|go to|switch to)\s+(?:the\s+)?(.+?)(?:\s+project)?$',
+    caseSensitive: false,
+  ).firstMatch(normalized);
+  if (openCmd != null) {
+    final target = openCmd.group(1)!.trim();
+    final hits = activeProjectNames
+        .where((n) => n.toLowerCase().contains(target.toLowerCase()))
+        .toList();
+    if (hits.length == 1) {
+      return ParsedIntent(MessageKind.openProject, name: hits.single, raw: text);
+    }
+  }
+
   // Pure greetings with NO substantive request attached.
+  final greeting = normalized.replaceAll(',', ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
   if (RegExp(
-    r'^(?:hey|hi|hello|yo|good\s+(?:morning|afternoon|evening)|what.?s\s+up|sup)(?:\s+(?:there|manager|team|creator\s+agent))?$',
-  ).hasMatch(normalized)) {
+    r'^(?:hey|hi|hello|yo|good\s+(?:morning|afternoon|evening)|what.?s\s+up|sup)(?:\s+(?:there|manager|team|creator\s+agent|what.?s\s+up))?$',
+  ).hasMatch(greeting)) {
     return ParsedIntent(MessageKind.greetingOnly, raw: text);
   }
 

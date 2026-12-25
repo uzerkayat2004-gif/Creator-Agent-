@@ -1,6 +1,6 @@
 {
   "name": "creator-agent-openclaw-plugin",
-  "version": "0.10.0",
+  "version": "0.14.0",
   "private": true,
   "type": "module",
   "description": "Typed project-scoped creator tools for Creator Agent via OpenClaw.",

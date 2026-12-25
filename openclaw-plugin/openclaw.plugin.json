@@ -2,7 +2,7 @@
   "id": "creator-agent",
   "name": "Creator Agent Tools",
   "description": "Project-scoped research, scraping, media, editing, design, and workspace tools connecting OpenClaw to Creator Agent.",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "activation": {
     "onStartup": true
   },
@@ -46,6 +46,7 @@
       "ca_generate_cover",
       "ca_render_hyperframes",
       "ca_scaffold_remotion",
+      "ca_assemble_timeline",
       "ca_browser_open",
       "ca_browser_snapshot",
       "ca_browser_act",

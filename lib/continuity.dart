@@ -61,15 +61,24 @@ extension Continuity on Workspace {
       .toSet();
   bool canRecall(Data m) {
     if (!recallEnabled ||
-        m['origin'] != 'openclaw' ||
         m['automated'] == true ||
         m['noRecall'] == true ||
         m['delegationId'] != null) {
       return false;
     }
-    if (m['me'] == true
-        ? m['state'] != 'sent'
-        : !['complete', 'recovered'].contains(m['state'])) {
+    final origin = m['origin']?.toString() ?? '';
+    if (origin != 'openclaw' && origin != 'local') {
+      return false;
+    }
+    if (origin == 'local' && m['state'] == 'local' && m['source'] == null) {
+      return false;
+    }
+    if (m['me'] == true) {
+      if (m['state'] != null && m['state'] != 'sent') {
+        return false;
+      }
+    } else if (!['complete', 'recovered'].contains(m['state']) &&
+        m['state'] != null) {
       return false;
     }
     final text = m['body']?.toString() ?? '';
@@ -121,6 +130,12 @@ extension Continuity on Workspace {
     msg['learnChecked'] = true;
     final raw = clean(msg['body']);
     if (raw.length > 380 || raw.contains('?') || raw.contains('://')) return;
+    if (RegExp(
+      r'\b(just this once|for this (?:email|draft|post|message)|one[- ]off|only this time|today only)\b',
+      caseSensitive: false,
+    ).hasMatch(raw)) {
+      return;
+    }
     final match = RegExp(
       r"^(?:please )?(?:(?:remember (?:that )?|keep in mind (?:that )?)(.+)|(i (?:prefer|always use|never use|no longer|decided to) .+|my (?:name|channel|audience|goal|style|timezone|series|posting schedule|brand|preferred .{1,24}) is .+|we (?:decided|agreed) .+))$",
       caseSensitive: false,
@@ -159,6 +174,8 @@ extension Continuity on Workspace {
                     m['source'] == 'Your chat',
               )
               .firstOrNull;
+    final todayOnly = RegExp(r'\btoday\b', caseSensitive: false).hasMatch(raw);
+    final endOfDay = DateTime.now();
     final saved = saveMemory(
       category: field != null
           ? 'fact'
@@ -169,6 +186,10 @@ extension Continuity on Workspace {
       projectId: pid,
       source: 'Your chat',
       supersedesId: old?['id'],
+      expiresAt: todayOnly
+          ? DateTime(endOfDay.year, endOfDay.month, endOfDay.day, 23, 59)
+              .toIso8601String()
+          : null,
       reason:
           'Explicit statement on ${day(DateTime.parse(msg["at"]).toLocal())}',
     );
@@ -190,7 +211,11 @@ extension Continuity on Workspace {
     );
     final ranked = <({int score, int index, Data row})>[];
     for (final (i, m) in rows.indexed) {
-      if (m['private'] == true || containsProtectedContent(m['text'])) continue;
+      if (m['private'] == true ||
+          m['excluded'] == true ||
+          containsProtectedContent(m['text'])) {
+        continue;
+      }
       final score = terms(m['text']).intersection(words).length;
       if (m['status'] != 'active' && score == 0) continue;
       if (pid == null && m['projectId'] != null && score == 0) continue;
@@ -316,6 +341,7 @@ extension Continuity on Workspace {
   bool get localAlerts => data['localAlerts'] != false;
   bool alertIfDue(DateTime time) {
     if (!localAlerts) return false;
+    if (inQuietHours(time) && pendingApprovals.isEmpty) return false;
     final date = day(time);
     final seen = (data['alertDays'] ??= <String, dynamic>{}) as Map;
     seen.removeWhere(
@@ -406,23 +432,33 @@ extension Continuity on Workspace {
   }
 
   bool checkIn(DateTime time) {
-    if (!dailyEnabled || time.hour * 60 + time.minute < dailyMinute) {
+    final local = creatorLocal(time);
+    if (!dailyEnabled || local.hour * 60 + local.minute < dailyMinute) {
       return false;
     }
-    final today = day(time);
+    final today = day(local);
     if ((data['dailyBriefShownDate'] ?? '').toString().compareTo(today) >= 0) {
       return false;
     }
+    time = local;
+    final lastWeekly = (data['weeklyBriefShownDate'] ?? '').toString();
+    final lastMonthly = (data['monthlyBriefShownDate'] ?? '').toString();
+    final sunday = time.subtract(Duration(days: time.weekday % 7));
+    final monthStart = DateTime(time.year, time.month, 1);
+    final needWeekly = lastWeekly.compareTo(day(sunday)) < 0;
+    final needMonthly = lastMonthly.compareTo(day(monthStart)) < 0;
     final summary = [
       brief(time),
-      if (time.weekday == DateTime.sunday)
-        periodicBrief(monthly: false, asOf: time),
-      if (time.day == 1) periodicBrief(monthly: true, asOf: time),
+      if (needWeekly) periodicBrief(monthly: false, asOf: time),
+      if (needMonthly) periodicBrief(monthly: true, asOf: time),
     ];
+    if (needWeekly) data['weeklyBriefShownDate'] = day(time);
+    if (needMonthly) data['monthlyBriefShownDate'] = day(time);
     data['dailyBriefShownDate'] = today;
+    data['lastBriefAt'] = time.toIso8601String();
     add(
       'home',
-      summary.join('\n\n'),
+      '${summary.join('\n\n')}\n\nLast brief run · ${data["lastBriefAt"]}',
       source: 'Scheduled brief',
       origin: 'local',
       state: 'local',

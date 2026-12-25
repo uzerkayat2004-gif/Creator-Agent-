@@ -2,15 +2,24 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'runtime_paths.dart';
+
 /// Invokes the bundled `openclaw-plugin/creator_toolkit.py` helper for real
 /// key-free research, scraping, YouTube yt-dlp, X public search/oEmbed, Reddit,
 /// RSS, edge-tts narration, faster-whisper captions, Pillow cover design,
 /// HyperFrames HTML->MP4 rendering, and Remotion scaffolding.
 class CreatorToolkit {
-  CreatorToolkit({required this.dataDir, this.scriptOverride});
+  CreatorToolkit({
+    required this.dataDir,
+    this.scriptOverride,
+    this.gatewayUrl,
+    this.gatewayToken,
+  });
 
   final String dataDir;
   final String? scriptOverride;
+  String? gatewayUrl;
+  String? gatewayToken;
 
   Map<String, dynamic>? _cachedProbe;
   DateTime? _probeAt;
@@ -19,32 +28,11 @@ class CreatorToolkit {
     if (scriptOverride != null && File(scriptOverride!).existsSync()) {
       return scriptOverride;
     }
-    final exeDir = File(Platform.resolvedExecutable).parent.path;
-    for (final candidate in [
-      '$exeDir\\data\\openclaw-plugin\\creator_toolkit.py',
-      '${Directory.current.path}\\openclaw-plugin\\creator_toolkit.py',
-    ]) {
-      if (File(candidate).existsSync()) return candidate;
-    }
-    return null;
+    return RuntimePaths.toolkitScript();
   }
 
   String? locatePython() {
-    if (!Platform.isWindows) return 'python3';
-    for (final candidate in [
-      'C:\\Python314\\python.exe',
-      'C:\\Python313\\python.exe',
-      'C:\\Python312\\python.exe',
-      '${Platform.environment["LOCALAPPDATA"] ?? ""}\\Programs\\Python\\Python314\\python.exe',
-      '${Platform.environment["LOCALAPPDATA"] ?? ""}\\Programs\\Python\\Python313\\python.exe',
-      '${Platform.environment["LOCALAPPDATA"] ?? ""}\\Programs\\Python\\Python312\\python.exe',
-      '${Platform.environment["USERPROFILE"] ?? ""}\\.local\\bin\\python3.12.exe',
-    ]) {
-      if (candidate.isNotEmpty && File(candidate).existsSync()) {
-        return candidate;
-      }
-    }
-    return 'python';
+    return RuntimePaths.pythonExe() ?? (Platform.isWindows ? 'python' : 'python3');
   }
 
   Directory outputDirFor(String? projectId) {
@@ -103,6 +91,11 @@ class CreatorToolkit {
         environment: {
           ...Platform.environment,
           'PYTHONIOENCODING': 'utf-8',
+          ...RuntimePaths.engineEnvironment(),
+          if ((gatewayUrl ?? '').trim().isNotEmpty)
+            'CREATOR_AGENT_GATEWAY_URL': gatewayUrl!.trim(),
+          if ((gatewayToken ?? '').trim().isNotEmpty)
+            'CREATOR_AGENT_GATEWAY_TOKEN': gatewayToken!.trim(),
         },
         runInShell: false,
       );

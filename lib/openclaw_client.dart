@@ -252,7 +252,7 @@ class OpenClawClient extends ChangeNotifier {
   OpenClawClient({
     required this.uri,
     required this.tokenProvider,
-    this.clientVersion = '0.13.5',
+    this.clientVersion = '0.14.0',
     this.scopes = const [
       'operator.read',
       'operator.write',
