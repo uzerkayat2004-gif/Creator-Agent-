@@ -64,7 +64,7 @@ Device and live-account proof:
 | R48 | done | Approvals inbox, cut vs publish | Acceptance test: approving a private cut does not authorize a different publish version. |
 | R49 | done | `lib/attachments.dart` per-project folders | Unit test: Project A files are invisible to Project B. Device attach: verify scripts. |
 | R50 | done | `Operations.exportWorkspace` | Acceptance and product tests: export opens as JSON and omits secrets and private notes. |
-| R51 | done | Models panel, gateway fallback | Provider cards and no key entry. Live provider failure with an eligible alternative is a Live test notes item. |
+| R51 | done | Models panel, local engine fallback | Provider cards and no key entry. The local engine starts on launch; status lives under Advanced / Diagnostics. Live provider failure with an eligible alternative is a Live test notes item. |
 | R52 | done | Isolated browser panel | Stub browser tests pass. Project A/B isolation on the Windows browser service: `tool\verify-windows.ps1`. |
 | R53 | done | Quick capture, Windows speech, Android speech-to-text | Widget test saves a private capture. Live speech-to-speech stays excluded. Android dictation: `tool\verify-android.ps1`. |
 | R54 | done | Onboarding, account cards | First launch opens the interview. Returning from sign-in to the initiating task is a live account step in OWNER-SETUP. |

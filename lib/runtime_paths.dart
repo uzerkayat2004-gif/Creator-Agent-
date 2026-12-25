@@ -51,9 +51,19 @@ class RuntimePaths {
   }
 
   static String? openclawMjs() {
+    // Prefer the package entry so ./dist resolves next to node_modules/openclaw.
+    // Keep the historical top-level openclaw.mjs path for older installs and the shim.
     return firstExisting([
       for (final root in searchRoots) ...[
+        join(
+          join(join(join(join(root, 'data'), 'openclaw'), 'node_modules'), 'openclaw'),
+          'openclaw.mjs',
+        ),
         join(join(join(root, 'data'), 'openclaw'), 'openclaw.mjs'),
+        join(
+          join(join(join(root, 'openclaw'), 'node_modules'), 'openclaw'),
+          'openclaw.mjs',
+        ),
         join(join(root, 'openclaw'), 'openclaw.mjs'),
       ],
     ]);

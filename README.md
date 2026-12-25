@@ -2,7 +2,7 @@
 
 Creator Agent is a proactive content-creator manager. One Main Chat plans the whole operation, suggests ideas and next moves, tracks goals, runs briefs, and delegates to pre-built specialists. Users never create agents. Chat and Projects keep the Hark style. An opened project keeps the 0.13.5 studio.
 
-Zero setup: bundled Windows engines, no MCP recipes, no pasted API keys. Paid search, YouTube data, covers, and optional model chat go through the owner-run `/gateway`. Live voice and cloud computers stay later.
+Zero setup: bundled Windows engines, no MCP recipes, no pasted API keys. The local engine starts with the app. Paid search, YouTube data, covers, and optional model chat go through the owner-run `/gateway`. Live voice and cloud computers stay later.
 
 ## Windows build and install
 

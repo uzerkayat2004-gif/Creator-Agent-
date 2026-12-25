@@ -5,6 +5,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
+$fetch = Get-Content -LiteralPath 'tool\fetch-bundled-runtime.ps1' -Raw
+if ($fetch -notmatch "import '\./node_modules/openclaw/openclaw\.mjs'") {
+    throw 'tool\fetch-bundled-runtime.ps1 must write the openclaw.mjs shim so dist resolves beside the package.'
+}
 if (-not $ReportDir) {
     $ReportDir = Join-Path $PWD ("build\verify-android-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 }

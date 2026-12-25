@@ -262,7 +262,11 @@ class OpenClawClient extends ChangeNotifier {
     this.connector,
   });
 
-  final Uri uri;
+  Uri uri;
+
+  void retarget(Uri next) {
+    uri = next;
+  }
   final String? Function() tokenProvider;
   final String clientVersion;
   final List<String> scopes;

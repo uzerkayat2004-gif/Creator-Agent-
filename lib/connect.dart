@@ -13,13 +13,13 @@ import 'openclaw_client.dart';
 import 'openclaw_secrets.dart';
 import 'workspace.dart';
 
-/// Models & OpenClaw Gateway control panel.
+/// Models control panel.
 ///
 /// Clearly separates:
-/// 1. OpenClaw Gateway health (app-owned isolated loopback process)
-/// 2. Provider auth inside Creator Agent's isolated OpenClaw profile
-/// 3. Model selection & availability (never conflated with sign-in)
-/// 4. Last successful inference timestamp & route
+/// 1. Provider auth inside Creator Agent's isolated OpenClaw profile
+/// 2. Model selection & availability (never conflated with sign-in)
+/// 3. Last successful inference timestamp & route
+/// Local engine status lives in a collapsed Advanced / Diagnostics section.
 ///
 /// Google Antigravity CLI is preserved cleanly as an unmodified local tool and
 /// is never proxied or fed into OpenClaw OAuth.
@@ -244,7 +244,7 @@ class _ModelPanelState extends State<ModelPanel> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Models & OpenClaw Gateway',
+                          'Models',
                           style: TextStyle(
                             fontSize: 21,
                             fontWeight: FontWeight.w600,
@@ -273,87 +273,8 @@ class _ModelPanelState extends State<ModelPanel> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // 1. OpenClaw Gateway health
-                      pane(
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                const Expanded(
-                                  child: Text(
-                                    '1 · OpenClaw Gateway',
-                                    style: label,
-                                  ),
-                                ),
-                                statusBadge(
-                                  _phaseLabel(p),
-                                  color: _phaseColor(p),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              'Loopback 127.0.0.1:${ctrl.runtime.port}'
-                              '${ctrl.client.serverVersion != null ? ' · OpenClaw ${ctrl.client.serverVersion}' : ''}'
-                              '${ctrl.client.negotiatedProtocol != null ? ' · Protocol v${ctrl.client.negotiatedProtocol}' : ''}',
-                              style: small,
-                            ),
-                            if (ctrl.client.lastError != null &&
-                                p != GatewayPhase.connected) ...[
-                              const SizedBox(height: 6),
-                              Text(
-                                ctrl.client.lastError!,
-                                style: small.copyWith(color: amber),
-                              ),
-                            ],
-                            if (ctrl.runtimeDiagnostic != null) ...[
-                              const SizedBox(height: 4),
-                              Text(ctrl.runtimeDiagnostic!, style: caption),
-                            ],
-                            const SizedBox(height: 10),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 6,
-                              children: [
-                                if (p != GatewayPhase.connected)
-                                  FilledButton.icon(
-                                    onPressed: ctrl.bootstrapping
-                                        ? null
-                                        : () => ctrl.start(),
-                                    icon: const Icon(
-                                      Icons.play_arrow_rounded,
-                                      size: 18,
-                                    ),
-                                    label: const Text('Start / Connect'),
-                                  )
-                                else ...[
-                                  OutlinedButton.icon(
-                                    onPressed: () => ctrl.reconnect(),
-                                    icon: const Icon(
-                                      Icons.sync_rounded,
-                                      size: 17,
-                                    ),
-                                    label: const Text('Reconnect'),
-                                  ),
-                                  TextButton.icon(
-                                    onPressed: () => ctrl.stopOwnedGateway(),
-                                    icon: const Icon(
-                                      Icons.stop_circle_outlined,
-                                      size: 17,
-                                    ),
-                                    label: const Text('Stop owned'),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ],
-                        ),
-                        color: const Color(0xFFF5F5F6),
-                      ),
-                      gap,
+                      // Provider auth stays first. Local engine controls are under Advanced.
 
-                      // 2. Provider auth (separate from Gateway health!)
                       pane(
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -718,6 +639,69 @@ class _ModelPanelState extends State<ModelPanel> {
                           ],
                         ),
                         color: const Color(0xFFF5F5F6),
+                      ),
+                      gap,
+
+                      Material(
+                        color: const Color(0xFFF5F5F6),
+                        borderRadius: BorderRadius.circular(16),
+                        child: ExpansionTile(
+                          title: const Text('Advanced / Diagnostics'),
+                          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                          children: [
+                            Row(
+                              children: [
+                                const Expanded(
+                                  child: Text('Local engine', style: label),
+                                ),
+                                statusBadge(
+                                  _phaseLabel(p),
+                                  color: _phaseColor(p),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Loopback 127.0.0.1:${ctrl.runtime.port}'
+                              '${ctrl.client.serverVersion != null ? ' · OpenClaw ${ctrl.client.serverVersion}' : ''}'
+                              '${ctrl.client.negotiatedProtocol != null ? ' · Protocol v${ctrl.client.negotiatedProtocol}' : ''}',
+                              style: small,
+                            ),
+                            if (ctrl.client.lastError != null &&
+                                p != GatewayPhase.connected) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                ctrl.client.lastError!,
+                                style: small.copyWith(color: amber),
+                              ),
+                            ],
+                            if (ctrl.runtimeDiagnostic != null) ...[
+                              const SizedBox(height: 4),
+                              Text(ctrl.runtimeDiagnostic!, style: caption),
+                            ],
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: ctrl.bootstrapping
+                                      ? null
+                                      : () => ctrl.restartEngine(),
+                                  icon: const Icon(Icons.restart_alt, size: 17),
+                                  label: const Text('Restart'),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () => unawaited(
+                                    _copyText(ctrl.engineLogs(), 'Engine logs'),
+                                  ),
+                                  icon: const Icon(Icons.copy, size: 16),
+                                  label: const Text('Copy logs'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                       gap,
 

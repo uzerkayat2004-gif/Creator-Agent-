@@ -40,9 +40,22 @@ New-Item -ItemType Directory -Force -Path $openclawDir | Out-Null
 $npm = Join-Path $nodeSrc.FullName 'npm.cmd'
 & $npm install --prefix $openclawDir "openclaw@$OpenClawVersion" --omit=dev
 if ($LASTEXITCODE) { throw 'OpenClaw npm install failed' }
-$mjs = Get-ChildItem $openclawDir -Recurse -Filter 'openclaw.mjs' | Select-Object -First 1
-if (-not $mjs) { throw 'openclaw.mjs was not found after npm install' }
-Copy-Item $mjs.FullName (Join-Path $openclawDir 'openclaw.mjs') -Force
+$mjs = Join-Path $openclawDir 'node_modules\openclaw\openclaw.mjs'
+if (-not (Test-Path -LiteralPath $mjs)) { throw 'openclaw.mjs was not found after npm install' }
+$distJs = Join-Path $openclawDir 'node_modules\openclaw\dist\entry.js'
+$distMjs = Join-Path $openclawDir 'node_modules\openclaw\dist\entry.mjs'
+if (-not (Test-Path -LiteralPath $distJs) -and -not (Test-Path -LiteralPath $distMjs)) {
+    throw 'OpenClaw dist/entry.(m)js is missing after npm install'
+}
+# Keep the historical data\openclaw\openclaw.mjs path, but do not copy the real
+# entry upward. The package resolves ./dist relative to its own folder.
+$shim = Join-Path $openclawDir 'openclaw.mjs'
+[System.IO.File]::WriteAllText($shim, "import './node_modules/openclaw/openclaw.mjs';`n")
+$nodeExe = Join-Path $nodeSrc.FullName 'node.exe'
+$versionOut = & $nodeExe $shim --version 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0 -or $versionOut -notmatch 'OpenClaw') {
+    throw "Bundled OpenClaw failed --version: $versionOut"
+}
 
 function Get-LongFsPath([string]$Path) {
     $full = [System.IO.Path]::GetFullPath($Path)

@@ -69,6 +69,86 @@ Add-Result 'engine-ffprobe' ($ffprobe -and (Test-Path -LiteralPath $ffprobe)) $(
 Add-Result 'engine-node' ($payload -and (Test-Path -LiteralPath (Join-Path $payload 'data\runtime\node.exe'))) $(if ($payload) { "Bundled Node under app-$version" } else { 'current.txt did not name an app-<ver> payload' })
 Add-Result 'engine-python' ($payload -and (Test-Path -LiteralPath (Join-Path $payload 'data\python\python.exe'))) $(if ($payload) { "Bundled Python under app-$version" } else { 'current.txt did not name an app-<ver> payload' })
 
+$nodeExe = if ($payload) { Join-Path $payload 'data\runtime\node.exe' } else { '' }
+$openclawMjs = if ($payload) { Join-Path $payload 'data\openclaw\openclaw.mjs' } else { '' }
+$distJs = if ($payload) { Join-Path $payload 'data\openclaw\node_modules\openclaw\dist\entry.js' } else { '' }
+$distMjs = if ($payload) { Join-Path $payload 'data\openclaw\node_modules\openclaw\dist\entry.mjs' } else { '' }
+$distOk = ($distJs -and (Test-Path -LiteralPath $distJs)) -or ($distMjs -and (Test-Path -LiteralPath $distMjs))
+Add-Result 'engine-openclaw-dist' $distOk $(if ($distOk) { 'node_modules\openclaw\dist\entry.(m)js' } else { 'OpenClaw dist/entry.(m)js is missing' })
+$versionOk = $false
+$versionDetail = 'OpenClaw --version did not run'
+if ($nodeExe -and $openclawMjs -and (Test-Path -LiteralPath $nodeExe) -and (Test-Path -LiteralPath $openclawMjs)) {
+    Push-Location $payload
+    try {
+        $versionOut = & $nodeExe $openclawMjs --version 2>&1 | Out-String
+        $versionOk = ($LASTEXITCODE -eq 0 -and $versionOut -match 'OpenClaw')
+        $versionDetail = $versionOut.Trim()
+    } finally {
+        Pop-Location
+    }
+}
+Add-Result 'engine-openclaw-version' $versionOk $versionDetail
+
+$healthReport = Join-Path $ReportDir 'engine-health.txt'
+$healthOk = $false
+$healthDetail = 'Local engine health check did not run'
+if ($versionOk -and $payload) {
+    $healthPort = 19489
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $healthPort = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
+    $listener.Stop()
+    $engineHome = Join-Path $ReportDir 'engine-home'
+    New-Item -ItemType Directory -Force -Path $engineHome, (Join-Path $engineHome 'state'), (Join-Path $engineHome 'workspace') | Out-Null
+    $token = [guid]::NewGuid().ToString('N')
+    $env:OPENCLAW_HOME = $engineHome
+    $env:OPENCLAW_STATE_DIR = Join-Path $engineHome 'state'
+    $env:OPENCLAW_CONFIG_PATH = Join-Path $engineHome 'openclaw.json'
+    $env:OPENCLAW_PROFILE = 'creator-agent-verify'
+    $env:OPENCLAW_GATEWAY_TOKEN = $token
+    $env:OPENCLAW_SUPPRESS_UPDATE_CHECK = '1'
+    $cfg = @{
+        gateway = @{
+            mode = 'local'
+            port = $healthPort
+            bind = 'loopback'
+            auth = @{ mode = 'token' }
+        }
+    } | ConvertTo-Json -Depth 5
+    Set-Content -LiteralPath $env:OPENCLAW_CONFIG_PATH -Value $cfg -Encoding utf8
+    $proc = Start-Process -FilePath $nodeExe -ArgumentList @($openclawMjs, 'gateway', 'run', '--port', "$healthPort", '--bind', 'loopback', '--auth', 'token', '--compact') -WorkingDirectory (Join-Path $engineHome 'workspace') -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $ReportDir 'engine-stdout.txt') -RedirectStandardError (Join-Path $ReportDir 'engine-stderr.txt')
+    try {
+        $deadline = (Get-Date).AddSeconds(90)
+        while ((Get-Date) -lt $deadline -and -not $healthOk) {
+            if ($proc.HasExited) { break }
+            foreach ($path in '/health', '/healthz') {
+                try {
+                    $response = Invoke-WebRequest -Uri "http://127.0.0.1:$healthPort$path" -Headers @{ Authorization = "Bearer $token" } -UseBasicParsing -TimeoutSec 3
+                    $healthDetail = "HTTP $($response.StatusCode) $path $($response.Content)"
+                    if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 300) {
+                        $healthOk = $true
+                        break
+                    }
+                } catch {
+                    $healthDetail = $_.Exception.Message
+                }
+            }
+            if (-not $healthOk) { Start-Sleep -Milliseconds 500 }
+        }
+        if ($proc.HasExited) {
+            $healthDetail = "Gateway exited $($proc.ExitCode). $healthDetail"
+        }
+    } finally {
+        if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+    }
+    @(
+        "port=$healthPort"
+        "ok=$healthOk"
+        $healthDetail
+    ) | Set-Content -LiteralPath $healthReport -Encoding utf8
+}
+Add-Result 'engine-gateway-health' $healthOk $healthDetail $healthReport
+
 $mediaReport = Join-Path $ReportDir 'short-render.txt'
 flutter test test\short_render_test.dart --reporter expanded *> $mediaReport
 Add-Result 'roman-roads-short' ($LASTEXITCODE -eq 0) "See $mediaReport" $mediaReport

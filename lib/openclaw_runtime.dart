@@ -71,7 +71,7 @@ class OpenClawRuntime {
 
   final String dataDir;
   final SecretVault vault;
-  final int port;
+  int port;
   final OpenClawPaths? overridePaths;
 
   final _gatewayJob = WindowsJob();
@@ -79,6 +79,11 @@ class OpenClawRuntime {
   Process? _ownedProcess;
   int? _ownedPid;
   String? lastDiagnostic;
+  bool _stopping = false;
+  final _exitController = StreamController<int>.broadcast();
+
+  Stream<int> get ownedExits => _exitController.stream;
+  File get logFile => File('$rootDir${Platform.pathSeparator}engine.log');
 
   String get rootDir => '$dataDir${Platform.pathSeparator}openclaw';
   String get homeDir => '$rootDir${Platform.pathSeparator}home';
@@ -466,15 +471,65 @@ Direct OS shell (`exec`/`bash`), file edits (`write`/`edit`), raw browser cookie
     }
   }
 
-  Future<bool> _portInUse() async {
+  Future<bool> portInUse([int? checkPort]) async {
     try {
       final socket = await Socket.connect(
         InternetAddress.loopbackIPv4,
-        port,
+        checkPort ?? port,
         timeout: const Duration(milliseconds: 500),
       );
       await socket.close();
       return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _portInUse() => portInUse();
+
+  void appendLog(String chunk) {
+    final clean = SecretVault.redact(chunk).trim();
+    if (clean.isEmpty) return;
+    try {
+      Directory(rootDir).createSync(recursive: true);
+      logFile.writeAsStringSync(
+        '${DateTime.now().toIso8601String()} $clean\n',
+        mode: FileMode.append,
+        flush: true,
+      );
+    } catch (_) {}
+  }
+
+  String readLogs() {
+    try {
+      if (!logFile.existsSync()) return lastDiagnostic ?? 'No local engine logs yet.';
+      final text = logFile.readAsStringSync();
+      if (text.length <= 12000) return SecretVault.redact(text);
+      return SecretVault.redact(text.substring(text.length - 12000));
+    } catch (e) {
+      return SecretVault.redact('Could not read local engine logs: $e');
+    }
+  }
+
+  /// Prefer the saved port. If something else owns it, take the next free port.
+  Future<int?> choosePort() async {
+    if (await _ownedListening()) return port;
+    if (!await portInUse(port)) return port;
+    for (var next = port + 1; next < port + 32 && next <= 65535; next++) {
+      if (!await portInUse(next)) return next;
+    }
+    return null;
+  }
+
+  Future<bool> _ownedListening() async {
+    if (!pidMarkerFile.existsSync()) return false;
+    try {
+      final marker = jsonDecode(pidMarkerFile.readAsStringSync());
+      final pid = marker is Map ? marker['pid'] as int? : null;
+      final markedPort = marker is Map ? (marker['port'] as num?)?.toInt() : null;
+      if (pid == null || marker['owner'] != 'creator-agent') return false;
+      if (markedPort != null && markedPort != port) return false;
+      return _pidMatchesOwned(pid) && await portInUse(port);
     } catch (_) {
       return false;
     }
@@ -503,25 +558,31 @@ Direct OS shell (`exec`/`bash`), file edits (`write`/`edit`), raw browser cookie
       lastDiagnostic = 'OpenClaw runtime or Node.js was not found on this PC.';
       return RuntimeStartResult.runtimeMissing;
     }
+    final chosen = await choosePort();
+    if (chosen == null) {
+      lastDiagnostic =
+          'No free loopback port was available near $port for the local engine.';
+      return RuntimeStartResult.portConflict;
+    }
+    if (chosen != port) {
+      port = chosen;
+      appendLog('Port was busy. Local engine moved to 127.0.0.1:$port.');
+    }
     ensureConfig(paths);
 
-    // Check if an existing process is already listening on our dedicated port.
+    // Reuse the app-owned engine when it is already listening.
+    if (await _ownedListening()) {
+      try {
+        final marker = jsonDecode(pidMarkerFile.readAsStringSync());
+        final pid = marker is Map ? marker['pid'] as int? : null;
+        if (pid != null) _ownedPid = pid;
+      } catch (_) {}
+      lastDiagnostic = 'Reused healthy local engine (PID $_ownedPid) on 127.0.0.1:$port.';
+      return RuntimeStartResult.reusedOwned;
+    }
     if (await _portInUse()) {
-      if (pidMarkerFile.existsSync()) {
-        try {
-          final marker = jsonDecode(pidMarkerFile.readAsStringSync());
-          final pid = marker is Map ? marker['pid'] as int? : null;
-          if (pid != null &&
-              marker['owner'] == 'creator-agent' &&
-              _pidMatchesOwned(pid)) {
-            _ownedPid = pid;
-            lastDiagnostic = 'Reused healthy Creator Agent Gateway (PID $pid).';
-            return RuntimeStartResult.reusedOwned;
-          }
-        } catch (_) {}
-      }
       lastDiagnostic =
-          'Port $port is already in use by another process. Close the conflicting service before starting Creator Agent Gateway.';
+          'Port $port is already in use by another process.';
       return RuntimeStartResult.portConflict;
     }
 
@@ -551,12 +612,26 @@ Direct OS shell (`exec`/`bash`), file edits (`write`/`edit`), raw browser cookie
       _ownedPid = proc.pid;
       // Drain stdout/stderr into bounded sanitized ring buffer (no tokens).
       final errBuf = StringBuffer();
-      proc.stdout.drain<void>();
+      proc.stdout.transform(const Utf8Decoder(allowMalformed: true)).listen((
+        chunk,
+      ) {
+        appendLog(chunk);
+      });
       proc.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen((
         chunk,
       ) {
         if (errBuf.length < 4000) errBuf.write(SecretVault.redact(chunk));
+        appendLog(chunk);
       });
+      unawaited(proc.exitCode.then((code) {
+        if (_ownedPid == proc.pid) {
+          _ownedProcess = null;
+          _ownedPid = null;
+        }
+        if (!_stopping && !_exitController.isClosed) {
+          _exitController.add(code);
+        }
+      }));
 
       pidMarkerFile.writeAsStringSync(
         jsonEncode({
@@ -600,6 +675,7 @@ Direct OS shell (`exec`/`bash`), file edits (`write`/`edit`), raw browser cookie
 
   /// Stop ONLY the app-owned Gateway process. Never kills unrelated processes.
   Future<void> stopOwned() async {
+    _stopping = true;
     final proc = _ownedProcess;
     _gatewayJob.close();
     final pid = _ownedPid;
@@ -619,6 +695,7 @@ Direct OS shell (`exec`/`bash`), file edits (`write`/`edit`), raw browser cookie
     try {
       if (pidMarkerFile.existsSync()) pidMarkerFile.deleteSync();
     } catch (_) {}
+    _stopping = false;
   }
 
   /// Read-only auth inspection strictly inside Creator Agent's isolated state dir.

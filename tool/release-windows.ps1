@@ -58,6 +58,24 @@ function Remove-StagedDevFiles([string]$Root) {
 
 Remove-StagedDevFiles $stage
 
+$stageOpenclaw = Join-Path $stage 'data\openclaw'
+$stageNode = Join-Path $stage 'data\runtime\node.exe'
+$stageMjs = Join-Path $stageOpenclaw 'openclaw.mjs'
+$stageDistJs = Join-Path $stageOpenclaw 'node_modules\openclaw\dist\entry.js'
+$stageDistMjs = Join-Path $stageOpenclaw 'node_modules\openclaw\dist\entry.mjs'
+if (-not (Test-Path -LiteralPath $stageDistJs) -and -not (Test-Path -LiteralPath $stageDistMjs)) {
+    throw 'Staged OpenClaw is missing node_modules\openclaw\dist\entry.(m)js'
+}
+Push-Location $stage
+try {
+    $versionOut = & $stageNode $stageMjs --version 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0 -or $versionOut -notmatch 'OpenClaw') {
+        throw "Staged OpenClaw failed --version from the stage folder: $versionOut"
+    }
+} finally {
+    Pop-Location
+}
+
 foreach ($doc in 'QUICKSTART.md', 'README.md', 'CREATOR-WORKFLOW-AUDIT.md', 'THIRD_PARTY_NOTICES.md') {
     if (Test-Path -LiteralPath $doc) { Copy-Item $doc "$stage\docs" -Force }
 }

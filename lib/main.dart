@@ -2970,27 +2970,22 @@ class _DeskState extends State<Desk> {
               ),
               textAlign: TextAlign.center,
             ),
-            if (isHome && !ctrl.isConnected && !ctrl.bootstrapping) ...[
+            if (isHome && ctrl.engineDownAfterRetries) ...[
               gap,
-              Container(
-                decoration: lightHero
-                    ? BoxDecoration(
-                        color: const Color(0xE0FFFFFF),
-                        borderRadius: BorderRadius.circular(99),
-                      )
-                    : null,
-                child: statusBadge(
-                  'OpenClaw ${_gatewayShortLabel()} — tap Models to connect',
-                  color: lightHero
-                      ? (_gatewayColor() == muted
-                          ? const Color(0xFF475569)
-                          : _gatewayColor() == mint
-                          ? const Color(0xFF0A7F5A)
-                          : _gatewayColor() == amber
-                          ? const Color(0xFF9A5A00)
-                          : const Color(0xFFB42336))
-                      : _gatewayColor(),
-                ),
+              Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  statusBadge(
+                    'Local engine is offline',
+                    color: lightHero ? const Color(0xFFB42336) : coral,
+                  ),
+                  TextButton(
+                    onPressed: () => unawaited(ctrl.restartEngine()),
+                    child: const Text('Fix it'),
+                  ),
+                ],
               ),
             ],
             const SizedBox(height: 22),

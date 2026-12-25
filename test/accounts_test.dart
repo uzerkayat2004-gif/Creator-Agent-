@@ -102,7 +102,9 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('1 · OpenClaw Gateway'), findsOneWidget);
+        expect(find.text('1 · OpenClaw Gateway'), findsNothing);
+        expect(find.text('Models & OpenClaw Gateway'), findsNothing);
+        expect(find.text('Advanced / Diagnostics'), findsOneWidget);
         expect(find.text('2 · ChatGPT / Codex'), findsOneWidget);
         expect(find.text('3 · Model Selection'), findsOneWidget);
         expect(find.text('4 · Last Successful Request'), findsOneWidget);

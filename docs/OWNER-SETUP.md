@@ -151,7 +151,7 @@ On the Windows laptop, after installing this build:
 .\tool\verify-windows.ps1
 ```
 
-The script inspects the installed app and does not run `git pull`. Engine checks follow `current.txt` to `app-<version>`.
+The script inspects the installed app and does not run `git pull`. Engine checks follow `current.txt` to `app-<version>`. It also runs bundled `openclaw.mjs --version`, checks `dist/entry.(m)js`, starts the local engine, and calls its loopback health endpoint.
 
 On a phone with USB debugging:
 
