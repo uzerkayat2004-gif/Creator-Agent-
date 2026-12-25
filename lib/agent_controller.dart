@@ -6,14 +6,20 @@ import 'package:flutter/foundation.dart';
 
 import 'action_protocol.dart';
 import 'agent_timeline.dart';
+import 'app_version.dart';
 import 'creator_bridge.dart';
+import 'creator_toolkit.dart';
 import 'accounts.dart';
+import 'gateway_client.dart';
 import 'provider.dart';
 import 'intent.dart';
 import 'openclaw_client.dart';
 import 'mcp_manager.dart';
 import 'openclaw_runtime.dart';
 import 'openclaw_secrets.dart';
+import 'proactive.dart';
+import 'publishing.dart';
+import 'quality_gate.dart';
 import 'role_capabilities.dart';
 import 'workspace.dart';
 
@@ -102,16 +108,22 @@ class AgentController extends ChangeNotifier {
           uri: this.runtime.wsUri,
           tokenProvider: () => this.runtime.gatewayToken,
         );
-    if (Platform.isWindows) {
-      bridge = CreatorBridgeServer(
-        workspace: workspace,
-        token: this.runtime.bridgeToken,
-        portFile: this.runtime.bridgePortFile,
-        dataDir: dataDir,
-        onSave: () => notifyListeners(),
-        onDelegate: _handleDelegation,
-      );
-    }
+    gateway = GatewayClient(vault: vault);
+    toolkit = CreatorToolkit(dataDir: dataDir);
+    publishing = PublishingService(
+      workspace: workspace,
+      vault: vault,
+      gateway: gateway,
+    );
+    bridge = CreatorBridgeServer(
+      workspace: workspace,
+      token: this.runtime.bridgeToken,
+      portFile: this.runtime.bridgePortFile,
+      dataDir: dataDir,
+      toolkit: toolkit,
+      onSave: () => notifyListeners(),
+      onDelegate: _handleDelegation,
+    );
     _cronSub = this.client.cronEvents.listen(reportCron);
     _chatSub = this.client.chatEvents.listen(_onChatEvent);
     _agentSub = this.client.agentEvents.listen(_onAgentEvent);
@@ -126,6 +138,9 @@ class AgentController extends ChangeNotifier {
   late final OpenClawRuntime runtime;
   late final OpenClawClient client;
   CreatorBridgeServer? bridge;
+  late final GatewayClient gateway;
+  late final CreatorToolkit toolkit;
+  late final PublishingService publishing;
   final bool autoStartRuntime;
 
   StreamSubscription<GatewayChatEvent>? _chatSub;
@@ -185,6 +200,7 @@ class AgentController extends ChangeNotifier {
 
   GatewayPhase get phase => client.phase;
   bool get isConnected => client.isConnected;
+  bool get canConverse => client.isConnected || gateway.configured;
   String get activeModel =>
       (workspace.data['activeOpenClawModel'] as String?) ?? '';
 
@@ -204,16 +220,10 @@ class AgentController extends ChangeNotifier {
   /// and connect the Protocol v4 WebSocket client.
   Future<void> start() async {
     if (_disposed || bootstrapping) return;
-    if (!Platform.isWindows) {
-      client.setExternalPhase(
-        GatewayPhase.offline,
-        'Direct mobile AI requires a paired remote Gateway (not configured).',
-      );
-      return;
-    }
     bootstrapping = true;
     notifyListeners();
     try {
+      await _syncGatewayEnv();
       // Reconcile any stale delegations left "running" from a previous app session.
       var reconciled = false;
       for (final d in workspace.delegations) {
@@ -226,6 +236,24 @@ class AgentController extends ChangeNotifier {
       }
       if (reconciled) workspace.save();
       await bridge?.start();
+      if (!Platform.isWindows) {
+        if (gateway.configured) {
+          final health = await gateway.health();
+          if (health['ok'] == true) {
+            runtimeReady = true;
+            client.setExternalPhase(
+              GatewayPhase.connected,
+              'Owner gateway is ready for this phone.',
+            );
+            return;
+          }
+        }
+        client.setExternalPhase(
+          GatewayPhase.offline,
+          'This phone can keep the local notebook. Pair the owner gateway or the Windows engine for live agent work.',
+        );
+        return;
+      }
       if (autoStartRuntime) {
         client.setExternalPhase(GatewayPhase.starting, null);
         final res = await runtime.ensureRunning();
@@ -278,6 +306,46 @@ class AgentController extends ChangeNotifier {
     runtimeReady = false;
     runtimeDiagnostic = 'Creator Agent Gateway stopped.';
     notifyListeners();
+  }
+
+  Future<void> _syncGatewayEnv() async {
+    toolkit.gatewayUrl = gateway.url;
+    if (!gateway.configured) return;
+    try {
+      toolkit.gatewayToken = await gateway.ensureToken();
+    } catch (_) {
+      toolkit.gatewayToken = vault.read('gateway-install-token');
+    }
+  }
+
+  Future<SendResult> _sendViaOwnerGateway({
+    required String text,
+    required String threadKey,
+    required Data? project,
+    required int roleIdx,
+    required String scopedPrompt,
+  }) async {
+    workspace.add(threadKey, text, me: true, origin: 'local', state: 'sent');
+    final reply = await gateway.chat(scopedPrompt);
+    if (reply['ok'] != true) {
+      workspace.save();
+      notifyListeners();
+      return SendResult(
+        SendOutcome.failed,
+        message: reply['error']?.toString() ?? 'Owner gateway chat failed.',
+      );
+    }
+    workspace.add(
+      threadKey,
+      reply['text']?.toString() ?? '',
+      source: project == null ? 'Creator manager' : roles[roleIdx],
+      origin: 'openclaw',
+      state: 'complete',
+      project: project?['id']?.toString(),
+    );
+    workspace.save();
+    notifyListeners();
+    return const SendResult(SendOutcome.sentToOpenClaw);
   }
 
   Future<void> refreshStatus() async {
@@ -380,6 +448,12 @@ class AgentController extends ChangeNotifier {
     }
     final voice = (workspace.profile['voice'] as String? ?? '').trim();
     if (voice.isNotEmpty) ctx.add('Voice preference: $voice');
+    for (final channel in ['X', 'LinkedIn', 'YouTube']) {
+      final channelVoice = workspace.channelVoice(channel);
+      if (channelVoice.isNotEmpty) ctx.add('$channel voice: $channelVoice');
+    }
+    final window = workspace.planningWindowNote();
+    if (window.isNotEmpty) ctx.add(window);
     final recentPosts = workspace.rows('posts').take(2).map((p) => '- ${clip(p["source"].toString(), 90)}');
     if (forcePair) {
       final founder = (workspace.profile['founder'] as String? ?? '').trim();
@@ -480,14 +554,14 @@ class AgentController extends ChangeNotifier {
         return const SendResult(SendOutcome.handledLocally);
       }
 
-      if (intent.kind == MessageKind.greetingOnly && !client.isConnected) {
-        workspace.add(threadKey, text, me: true, origin: 'local');
+      if (intent.kind == MessageKind.greetingOnly) {
+        workspace.add(threadKey, text, me: true, origin: 'local', state: 'local');
         workspace.add(
           threadKey,
-          'Hey! OpenClaw Gateway isn’t connected yet, so I can’t run a live conversation right now. '
-          'You can connect in Models (Ctrl+M), create projects, or tap My brief when you want today’s summary.',
-          source: 'Creator Agent',
-          origin: 'system',
+          workspace.greetingCheckIn(),
+          source: 'Creator manager',
+          origin: 'local',
+          state: 'local',
         );
         workspace.save();
         notifyListeners();
@@ -529,6 +603,15 @@ class AgentController extends ChangeNotifier {
     }
 
     if (!client.isConnected) {
+      if (gateway.configured) {
+        return _sendViaOwnerGateway(
+          text: text,
+          threadKey: threadKey,
+          project: project,
+          roleIdx: roleIdx,
+          scopedPrompt: scopedPrompt,
+        );
+      }
       return const SendResult(
         SendOutcome.gatewayUnavailable,
         message: 'OpenClaw Gateway is offline. Your draft is preserved — open Models to reconnect.',
@@ -999,6 +1082,12 @@ class AgentController extends ChangeNotifier {
       role: roleIndex,
       instruction: instruction,
     );
+    workspace.recordHandoff(
+      projectId: projectId,
+      fromThread: fromThread,
+      role: roleIndex,
+      instruction: instruction,
+    );
     del['status'] = 'running';
     del['updatedAt'] = now();
     workspace.add(
@@ -1080,6 +1169,14 @@ class AgentController extends ChangeNotifier {
         workspace.messages(fromThread).last['artifactPath'] =
             latest!['artifactPath'];
       }
+      final handoff = workspace.handoffs
+          .where((h) => h['projectId'] == projectId && h['role'] == roleIndex)
+          .firstOrNull;
+      if (handoff != null) {
+        handoff['status'] = del['status'];
+        handoff['result'] = clip(replyText, 800);
+      }
+      workspace.reconcileHandoffs(projectId);
       workspace.save();
       notifyListeners();
       return {
@@ -1428,19 +1525,22 @@ ${run.toolRound < 6 ? 'If you need another step (for example, clicking an `[eN]`
   }
 
   /// Prepare a private, reviewable short from real project materials.
+  /// Stops at the project's deliverableMode: research, outline, shot_list, or full_cut.
   Future<Data> runProjectGoal({required Data project,required String objective}) async{
     final pid=project['id'].toString();
     final existing=workspace.goals.where((g)=>g['projectId']==pid&&g['status']=='running').firstOrNull;
     if(existing!=null)return existing;
+    final mode=(project['deliverableMode'] as String?) ?? 'full_cut';
     final steps=<Data>[
       {'id':'research','role':'Researcher','title':'Check source evidence','status':'pending'},
-      {'id':'script','role':'Producer','title':'Check scenes and narrate','status':'pending'},
-      {'id':'render','role':'Editor','title':'Render vertical cut with audio','status':'pending'},
-      {'id':'cover','role':'Designer','title':'Generate cover','status':'pending'},
-      {'id':'review','role':'Owner','title':'Review this cut','status':'pending'},
+      if(mode!='research'){'id':'script','role':'Producer','title':'Check scenes and narrate','status':'pending'},
+      if(mode=='full_cut'){'id':'render','role':'Editor','title':'Render vertical cut with audio','status':'pending'},
+      if(mode=='full_cut'){'id':'cover','role':'Designer','title':'Generate cover','status':'pending'},
+      {'id':'review','role':'Owner','title':'Review this deliverable','status':'pending'},
     ];
     final goal=workspace.createGoal(projectId:pid,title:objective,steps:steps);
     goal['status']='running';
+    goal['deliverableMode']=mode;
     var stage=0;
     void commit(){
       if(_disposed)return;
@@ -1450,7 +1550,9 @@ ${run.toolRound < 6 ? 'If you need another step (for example, clicking an `[eN]`
     }
     void advance(){
       steps[stage]['status']='done';
-      steps[++stage]['status']='running';
+      if(stage+1<steps.length){
+        steps[++stage]['status']='running';
+      }
       commit();
     }
     Data stop(String why,{bool error=false}){
@@ -1461,12 +1563,21 @@ ${run.toolRound < 6 ? 'If you need another step (for example, clicking an `[eN]`
       commit();
       return goal;
     }
+    Data finishEarly(String message){
+      steps[stage]['status']='done';
+      steps.last['status']='pending';
+      goal['status']='awaiting_review';
+      goal['reason']=message;
+      workspace.add('$pid/0',message,source:'Project manager',origin:'local',project:pid);
+      commit();
+      return goal;
+    }
     final server=bridge??CreatorBridgeServer(workspace:workspace,token:'local',
-      portFile:runtime.bridgePortFile,dataDir:dataDir,onDelegate:_handleDelegation);
+      portFile:runtime.bridgePortFile,dataDir:dataDir,toolkit:toolkit,onDelegate:_handleDelegation);
     Future<Data> tool(int role,String name,Data args)=>server.dispatch(name,args,
       {'sessionKey':workspace.sessionKeyFor('$pid/$role'),'agentId':roleAgentIds[role]});
     bool valid(Data result,String ext){
-      final file=File(result['path']?.toString()??'');
+      final file=File(result['path']?.toString()??result['srtPath']?.toString()??'');
       return result['ok']==true && file.path.toLowerCase().endsWith(ext)&&file.existsSync()&&file.lengthSync()>0;
     }
     steps.first['status']='running';
@@ -1489,7 +1600,17 @@ ${run.toolRound < 6 ? 'If you need another step (for example, clicking an `[eN]`
       if(!sources.any((s)=>s['status']=='verified'&&s['reviewedByOwner']==true)){
         return stop('Open Production → Sources. Check a reference against your story, mark it “I checked this”, then run the goal again.');
       }
+      if(mode=='research'){
+        return finishEarly('Research stop: checked sources are ready. No outline, scenes, or cut were produced.');
+      }
       advance();
+      if(mode=='outline'){
+        final outline=workspace.projectShots(project);
+        if(outline.isEmpty){
+          return stop('Add an outline or shot notes in Production → Scenes, then run again.');
+        }
+        return finishEarly('Outline stop: ${outline.length} scene notes are saved. No cut was rendered.');
+      }
       final shots=workspace.projectShots(project);
       if(shots.isEmpty)return stop('Open Production → Scenes and ask the Producer for a shot plan, or add your own. Review the narration before running again.');
       if(shots.length>12)return stop('This renderer supports up to 12 scenes. Split the plan into shorter cuts.');
@@ -1500,30 +1621,77 @@ ${run.toolRound < 6 ? 'If you need another step (for example, clicking an `[eN]`
         return stop('Replace the old placeholder scenes with your own narration before recording.');
       }
       if(isBlockedContent(narration)||isBlockedContent(project['name']))return stop('Protected text detected. Revise the plan before generating media.');
+      if(mode=='shot_list'){
+        return finishEarly('Shot-list stop: ${shots.length} scenes are ready. No voiceover or cut was produced.');
+      }
       final version=workspace.productionVersion(project);
       bool changed()=>project['closed']==true||workspace.productionVersion(project)!=version;
       const changedMessage='The project or shot plan changed. Check the current version and run again.';
       final tts=await tool(4,'ca_tts_generate',{'projectId':pid,'text':narration});
-      if(!valid(tts,'.mp3')&&!valid(tts,'.wav'))return stop('Voiceover failed. Check the speech engine in Tools and retry.',error:true);
+      if(!valid(tts,'.mp3')&&!valid(tts,'.wav'))return stop('Voiceover failed. Check the speech engine in Built-in tools and retry.',error:true);
       if(changed())return stop(changedMessage);
       workspace.add('$pid/4','Voiceover ready for ${shots.length} scenes.',source:'Producer',origin:'local',project:pid,artifactPath:tts['path']);
+      final captions=await tool(4,'ca_transcribe_audio',{'projectId':pid,'path':tts['path']});
+      final srtPath=captions['srtPath']?.toString();
+      for(final shot in shots){
+        final existingPath=shot['assetPath']?.toString()??shot['path']?.toString()??'';
+        if(existingPath.isNotEmpty && File(existingPath).existsSync()) continue;
+        final query=shot['visual']?.toString()??shot['caption']?.toString()??objective;
+        final found=await tool(4,'ca_media_search',{'query':query,'maxResults':3});
+        final hits=(found['images'] as List?) ?? (found['results'] as List?) ?? (found['items'] as List?) ?? const [];
+        if(hits.isEmpty) continue;
+        final first=hits.first;
+        final url=first is Map ? (first['url']??first['downloadUrl']??'').toString() : '';
+        if(url.isEmpty) continue;
+        final downloaded=await tool(4,'ca_download_asset',{'projectId':pid,'url':url});
+        if(downloaded['ok']==true && downloaded['path']!=null){
+          shot['assetPath']=downloaded['path'];
+        }
+      }
+      workspace.save();
       advance();
-      final hf=await tool(5,'ca_render_hyperframes',{'projectId':pid,'title':project['name'],'theme':'twilight','fps':10,'audioPath':tts['path']});
-      if(!valid(hf,'.mp4')||hf['hasAudio']!=true)return stop('No complete narrated cut was produced. Check scene timings, FFmpeg and Chromium in Tools, then retry.',error:true);
+      Data cut=await tool(5,'ca_assemble_timeline',{
+        'projectId':pid,
+        'audioPath':tts['path'],
+        'srtPath':srtPath,
+        'scenes':[
+          for(final s in shots){
+            'path': s['assetPath'] ?? s['path'],
+            'durationSec': s['durationSec'] ?? 4,
+          }
+        ],
+      });
+      if(!valid(cut,'.mp4')){
+        cut=await tool(5,'ca_render_hyperframes',{'projectId':pid,'title':project['name'],'theme':'twilight','fps':24,'audioPath':tts['path']});
+      }
+      if(!valid(cut,'.mp4')||cut['hasAudio']!=true)return stop('No complete narrated cut was produced. Check scene assets, FFmpeg and captions in Built-in tools, then retry.',error:true);
       if(changed())return stop(changedMessage);
-      workspace.add('$pid/5','Vertical review cut · ${hf["durationSec"]}s',source:'Editor',origin:'local',project:pid,artifactPath:hf['path']);
+      workspace.add('$pid/5','Vertical review cut · ${cut["durationSec"]}s',source:'Editor',origin:'local',project:pid,artifactPath:cut['path']);
       advance();
       final cover=await tool(6,'ca_generate_cover',{'projectId':pid,'title':project['name'],'subtitle':clip(objective,65),'badge':kinds[project['kind'] as int],'format':'short','palette':'twilight'});
+      final alt=await tool(6,'ca_generate_cover',{'projectId':pid,'title':project['name'],'subtitle':'Alternate hook','badge':'B','format':'short','palette':'crimson'});
       if(!valid(cover,'.png'))return stop('The cover failed. The video remains available in Files. Retry when the design tool is ready.',error:true);
       if(changed())return stop(changedMessage);
-      workspace.add('$pid/6','Vertical cover ready.',source:'Designer',origin:'local',project:pid,artifactPath:cover['path']);
+      workspace.add('$pid/6','Cover A ready${valid(alt,'.png')?' · cover B saved as an alternative':''}.',source:'Designer',origin:'local',project:pid,artifactPath:cover['path']);
+      final gate=QualityGate.evaluateShort(
+        width:(cut['width'] as num?)?.toInt(),
+        height:(cut['height'] as num?)?.toInt(),
+        hasAudio:cut['hasAudio']==true,
+        hasCaptions:srtPath!=null && File(srtPath).existsSync(),
+        durationSec:(cut['durationSec'] as num?)?.toDouble()??0,
+        noveltyHit:workspace.repeated(objective),
+      );
+      goal['qualityGate']=gate;
+      if(gate['ok']!=true){
+        return stop('Quality gate: ${(gate['issues'] as List).join(' ')}');
+      }
       advance();
       steps.last['status']='pending';
       goal['status']='awaiting_review';
       goal['version']=version;
-      final files=[hf['path'],cover['path'],tts['path']].cast<String>();
+      final files=[cut['path'],cover['path'],tts['path'], if(srtPath!=null) srtPath].cast<String>();
       goal['files']=files;
-      goal['fileVersion']=workspace.mediaVersion(files);
+      goal['fileVersion']=workspace.mediaVersion(files.where((p)=>File(p).existsSync()).toList());
       if(goal['fileVersion']=='') {
         return stop('A required file is missing. Run the goal again.',error:true);
       }
@@ -1532,7 +1700,7 @@ ${run.toolRound < 6 ? 'If you need another step (for example, clicking an `[eN]`
         preview:'${project["name"]} · ${shots.length} scenes\n${files.map((s)=>File(s).uri.pathSegments.last).join("\n")}\nReview only. No upload or publication.',
         projectId:pid,actor:'goal-runner');
       goal['approvalId']=approval['id'];
-      workspace.add('$pid/0','Your narrated cut and cover are ready. Check Files, then accept or return this version in Activity. Nothing has been published.',source:'Project manager',origin:'local',project:pid,artifactPath:hf['path']);
+      workspace.add('$pid/0','Your narrated cut and cover are ready. Check Files, then accept or return this version in Activity. Nothing has been published.',source:'Project manager',origin:'local',project:pid,artifactPath:cut['path']);
       commit();
       return goal;
     }catch(_){
@@ -1541,7 +1709,7 @@ ${run.toolRound < 6 ? 'If you need another step (for example, clicking an `[eN]`
   }
   /// Strictly sanitized diagnostics bundle (zero secrets, tokens, emails, or private chat text).
   Map<String, dynamic> diagnostics() => {
-    'version': '0.13.5',
+    'version': creatorAgentVersion,
     'platform': Platform.operatingSystem,
     'runtimeReady': runtimeReady,
     'runtimeDiagnostic': runtimeDiagnostic == null

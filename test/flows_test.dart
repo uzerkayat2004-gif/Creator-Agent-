@@ -32,7 +32,7 @@ void main() {
       await hit('Creator profile');
       await t.enterText(find.byType(TextField).last, 'Mia');
       await hit('Next');
-      for (int i = 0; i < 5; i++) {
+      for (int i = 0; i < 12; i++) {
         await hit('Skip');
       }
       await hit('Review summary');

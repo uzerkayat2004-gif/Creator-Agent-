@@ -389,7 +389,7 @@ extension _AppDialogs on _DeskState {
              value:ws.recallEnabled,onChanged:(v){ws.data['chatRecall']=v;refresh();u((){});}),
           SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Learn from my messages'),
              subtitle:const Text('Save clear preferences and decisions from sent messages. Correct or forget them below. Saved memories remain available separately.',style:small),
-             value:ws.learnEnabled&&ws.recallEnabled,onChanged:!ws.recallEnabled?null:(v){ws.data['learnPreferences']=v;refresh();u((){});}),
+             value:ws.learnEnabled,onChanged:(v){ws.data['learnPreferences']=v;refresh();u((){});}),
           const Text('Use /remember for a lasting instruction or /recall to look up past conversations. Forgetting a saved note does not erase provider sessions.',style:caption),
           gap,
           Wrap(
@@ -452,6 +452,28 @@ extension _AppDialogs on _DeskState {
                           },
                         ),
                         IconButton(
+                          tooltip: 'Mark private',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.lock_outline, size: 17),
+                          onPressed: () {
+                            ws.markMemoryPrivate(m['id'].toString());
+                            ws.save();
+                            refresh();
+                            u(() {});
+                          },
+                        ),
+                        IconButton(
+                          tooltip: 'Exclude from recall',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.visibility_off_outlined, size: 17),
+                          onPressed: () {
+                            ws.excludeMemory(m['id'].toString());
+                            ws.save();
+                            refresh();
+                            u(() {});
+                          },
+                        ),
+                        IconButton(
                           tooltip: 'Forget',
                           visualDensity: VisualDensity.compact,
                           icon: const Icon(Icons.delete_outline, size: 17, color: coral),
@@ -467,7 +489,7 @@ extension _AppDialogs on _DeskState {
                   const SizedBox(height: 5),
                   Text(m['text'].toString()),
                   Text(
-                    'Source: ${m["source"]} · ${m["scope"]}${m["reason"] != null ? " · Why: ${m["reason"]}" : ""}',
+                    'Source: ${m["source"]} · ${m["scope"]} · ${m["createdAt"] ?? ""}${m["reason"] != null ? " · Why: ${m["reason"]}" : ""}${m["excluded"] == true ? " · excluded" : ""}',
                     style: caption,
                   ),
                 ],
@@ -691,14 +713,15 @@ extension _AppDialogs on _DeskState {
           choose(c, 'Creator profile', 'Name, channels, voice and privacy words', Icons.person_outline, profile),
           choose(
             c,
-            'Models & OpenClaw',
-            ctrl.isConnected
+            'Models & usage',
+            ctrl.canConverse
                 ? 'Connected · ${ctrl.activeModel.isEmpty ? "Gateway default" : ctrl.activeModel.split("/").last}'
                 : 'Gateway ${_gatewayShortLabel().toLowerCase()} · manage providers',
             Icons.hub_outlined,
             modelSettings,
           ),
-          choose(c, 'Tools & MCP', 'Local engines, MCP servers & role scopes', Icons.extension_outlined, tools),
+          choose(c, 'Accounts', 'YouTube, LinkedIn, X · read is not publish', Icons.manage_accounts_outlined, accountsDialog),
+          choose(c, 'Built-in tools', 'Local engines and role scopes', Icons.extension_outlined, tools),
         ]),
         groupLabel('Preferences'),
         Container(
@@ -803,9 +826,17 @@ extension _AppDialogs on _DeskState {
             ],
           ),
         ),
+        groupLabel('Memory, data & updates'),
+        groupCard([
+          choose(c, 'Memory & routines', 'Preferences, today-only notes, idea prompt', Icons.psychology_outlined, memoryDialog),
+          choose(c, 'Export & erase', 'Export without secrets · erase a project or everything', Icons.folder_zip_outlined, dataDialog),
+          choose(c, 'Updates', 'Version 0.14.0 · Windows installer steps in README', Icons.system_update_alt, () {
+            tell('Creator Agent 0.14.0. Rebuild on Windows with tool\\release-windows.ps1.');
+          }),
+        ]),
         groupLabel('Safety & system'),
         groupCard([
-          choose(c, 'Permissions & safety', 'Publishing off · approvals & audit log', Icons.lock_outline, permissions),
+          choose(c, 'Approvals', 'Publishing, spend, and deletes wait here', Icons.lock_outline, permissions),
         ]),
         const SizedBox(height: 14),
         Wrap(
@@ -814,7 +845,7 @@ extension _AppDialogs on _DeskState {
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Text('Creator Agent 0.13.5', style: caption),
+            const Text('Creator Agent 0.14.0', style: caption),
             TextButton.icon(
               onPressed: () async {
                 await Clipboard.setData(
@@ -847,9 +878,17 @@ extension _AppDialogs on _DeskState {
           'Browser control',
           'Unrestricted shell / files',
           'Live voice',
+          'Cloud computers',
           'Cloud sync',
         ])
-          tile(s, 'Off / approval required', Icons.lock_outline, null),
+          tile(
+            s,
+            s == 'Live voice' || s == 'Cloud computers' || s == 'Cloud sync'
+                ? 'Planned later · not in this upgrade'
+                : 'Off / approval required',
+            Icons.lock_outline,
+            null,
+          ),
         const Divider(),
         const Text('Recent audit events', style: label),
         gap,
@@ -963,6 +1002,200 @@ extension _AppDialogs on _DeskState {
           refresh();
         },
       ),
+    );
+  }
+
+  Future<void> attachFile() async {
+    final service = AttachmentService(
+      dataDir: ctrl.dataDir,
+      toolkit: ctrl.toolkit,
+    );
+    final path = await service.pickPath();
+    if (path == null || path.isEmpty) {
+      tell('No file selected.');
+      return;
+    }
+    final ingested = await service.ingest(
+      path,
+      projectId: project?['id']?.toString(),
+    );
+    if (ingested['ok'] != true) {
+      tell(ingested['error']?.toString() ?? 'Could not attach that file.');
+      return;
+    }
+    input.text = AttachmentService.composePrompt(input.text.trim(), ingested);
+    tell('Attached ${ingested["name"]}. Review the text, then send.');
+    refresh();
+  }
+
+  void ideasDialog() {
+    ws.refreshIdeas();
+    ws.save();
+    panel<void>(
+      'Ideas',
+      (c, u) => [
+        Text(ws.capacityNote(), style: small),
+        gap,
+        if (ws.openIdeas.isEmpty)
+          const Text('No open ideas yet. The manager will suggest next moves from your goals and work.', style: small),
+        for (final idea in ws.openIdeas.take(8))
+          pane(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(idea['title'].toString(), style: label),
+                Text('${idea["kind"]} · ${idea["reason"]}', style: small),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    TextButton(
+                      onPressed: () {
+                        ws.setIdeaStatus(idea['id'].toString(), 'accepted');
+                        final title = idea['title'].toString();
+                        final kind = idea['channel'] == 'X' || idea['channel'] == 'LinkedIn' ? 1 : 0;
+                        ws.create(title, idea['reason'].toString(), kind);
+                        ws.save();
+                        Navigator.pop(c);
+                        refresh();
+                      },
+                      child: const Text('Accept'),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        input.text = 'Adapt this idea: ${idea["title"]}. ${idea["reason"]}';
+                        ws.setIdeaStatus(idea['id'].toString(), 'adapted');
+                        ws.save();
+                        Navigator.pop(c);
+                        refresh();
+                      },
+                      child: const Text('Adapt'),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        ws.setIdeaStatus(idea['id'].toString(), 'saved');
+                        ws.save();
+                        u(() {});
+                      },
+                      child: const Text('Save'),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        ws.setIdeaStatus(idea['id'].toString(), 'dismissed');
+                        ws.save();
+                        u(() {});
+                      },
+                      child: const Text('Dismiss'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  void accountsDialog() {
+    panel<void>(
+      'Accounts',
+      (c, u) => [
+        const Text(
+          'Connect a channel when you want official reads or publishing. Decline keeps private drafting. Read access never grants publish. Direct platform adapters stay labeled Next until a connected account passes read, preview, write, receipt, and revocation.',
+          style: small,
+        ),
+        gap,
+        for (final provider in PublishingService.providers)
+          choose(
+            c,
+            provider.toUpperCase(),
+            '${ctrl.publishing.accountFor(provider)["status"]} · ${ctrl.publishing.accountFor(provider)["identity"] ?? ""}',
+            Icons.link,
+            () async {
+              final res = await ctrl.publishing.connect(provider);
+              tell(res['ok'] == true
+                  ? 'Connected $provider for this device.'
+                  : (res['error']?.toString() ?? 'Could not start $provider connect.'));
+              u(() {});
+            },
+          ),
+        TextButton(
+          onPressed: () {
+            for (final provider in PublishingService.providers) {
+              ctrl.publishing.decline(provider);
+            }
+            tell('Accounts stay disconnected. Private drafting continues.');
+            u(() {});
+          },
+          child: const Text('Decline all for now'),
+        ),
+      ],
+    );
+  }
+
+  void memoryDialog() {
+    panel<void>(
+      'Memory & routines',
+      (c, u) => [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Daily brief'),
+          subtitle: Text('Arrives at ${ws.dailyTime} while this app is open or in the tray. Last run: ${ws.data["lastBriefAt"] ?? "not yet"}.'),
+          value: ws.dailyEnabled,
+          onChanged: (v) {
+            ws.data['offerDailyBrief'] = v;
+            ws.save();
+            u(() {});
+          },
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Daily idea prompt'),
+          subtitle: const Text('Around 17:00, prepare private drafts if no story arrives. Skip or pause anytime. Nothing is posted.'),
+          value: ws.data['ideaPrompt'] != false,
+          onChanged: (v) {
+            ws.data['ideaPrompt'] = v;
+            ws.save();
+            u(() {});
+          },
+        ),
+        const Text('Say “casual tone today” to save a today-only preference.', style: small),
+      ],
+    );
+  }
+
+  Future<void> dataDialog() async {
+    panel<void>(
+      'Export & erase',
+      (c, u) => [
+        FilledButton(
+          onPressed: () async {
+            final file = await Operations.exportWorkspace(ws, ctrl.dataDir);
+            tell('Exported ${file.path}');
+          },
+          child: const Text('Export workspace'),
+        ),
+        gap,
+        TextButton(
+          onPressed: () {
+            if (project == null) {
+              tell('Open a project first to erase it.');
+              return;
+            }
+            Operations.eraseProject(ws, project!['id'].toString());
+            go(Scene.list);
+            tell('Project erased from this device.');
+          },
+          child: const Text('Erase open project'),
+        ),
+        TextButton(
+          onPressed: () {
+            Operations.eraseAll(ws);
+            tell('Local workspace erased. Secrets in the vault were left in place.');
+            refresh();
+          },
+          child: const Text('Erase all local workspace data'),
+        ),
+      ],
     );
   }
 }

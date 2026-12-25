@@ -160,7 +160,7 @@ void main() {
   );
 
   testWidgets(
-    'ToolsHealthDialog opens and cancels custom MCP dialog repeatedly without controller leaks',
+    'ToolsHealthDialog hides MCP setup and stays free of controller leaks',
     (t) async {
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = const Size(1100, 780);
@@ -198,13 +198,9 @@ void main() {
         }
         await t.pumpAndSettle();
 
-        for (var i = 0; i < 2; i++) {
-          await t.tap(find.text('Add custom MCP'));
-          await t.pumpAndSettle();
-          await t.enterText(find.byType(TextField).first, 'notes-mcp-$i');
-          await t.tap(find.text('Cancel'));
-          await t.pumpAndSettle();
-        }
+        expect(find.text('Built-in tools'), findsOneWidget);
+        expect(find.text('Add custom MCP'), findsNothing);
+        expect(find.text('Safe one-click OpenClaw MCP recipes'), findsNothing);
         expect(t.takeException(), isNull);
       } finally {
         await t.pumpWidget(const SizedBox());
@@ -273,7 +269,7 @@ void main() {
 
   for (final size in [const Size(1280, 720), const Size(360, 760)]) {
     testWidgets(
-      'Project Studio 0.12.0 fixes: Tools & MCP label, light file preview, saved sources card, Retry button at $size',
+      'Project Studio 0.12.0 fixes: Built-in tools label, light file preview, saved sources card, Retry button at $size',
       (t) async {
         t.view.devicePixelRatio = 1;
         t.view.physicalSize = size;
@@ -350,8 +346,7 @@ void main() {
           expect(find.text('Check Models'), findsOneWidget);
 
           if (size.width >= 980) {
-            expect(find.text('Tools & MCP'), findsOneWidget);
-            expect(find.text('Built-in tools'), findsNothing);
+            expect(find.text('Built-in tools'), findsOneWidget);
             expect(find.text('Production library ready'), findsOneWidget);
             expect(find.text('1 source'), findsOneWidget);
             expect(find.text('Plan milestones & delegate'), findsOneWidget);

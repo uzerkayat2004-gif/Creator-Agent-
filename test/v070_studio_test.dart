@@ -18,10 +18,10 @@ import 'package:sqlite3/sqlite3.dart';
 import 'openclaw_test.dart' show FakeGatewaySocket, buildFakeClient;
 
 void main() {
-  test('0.13.1 contract assigns all 51 ca_* tools with strict role isolation', () {
-    expect(creatorContractVersion, '0.13.1');
+  test('0.14.0 contract assigns all 52 ca_* tools with strict role isolation', () {
+    expect(creatorContractVersion, '0.14.0');
     final allAssigned = roleToolAllowlist.values.expand((e) => e).toSet();
-    expect(allAssigned.length, 51);
+    expect(allAssigned.length, 52);
     for (final t in const [
       'ca_browser_open',
       'ca_browser_snapshot',
@@ -36,6 +36,7 @@ void main() {
       'ca_video_edit',
       'ca_render_diagram',
       'ca_github_activity',
+      'ca_assemble_timeline',
     ]) {
       expect(allAssigned.contains(t), isTrue, reason: 'Missing assignment for $t');
       expect(toolSummaries.containsKey(t), isTrue, reason: 'Missing summary for $t');
@@ -277,8 +278,8 @@ void main() {
           Directory.current = previousDirectory;
         }
         await t.pumpAndSettle();
-        expect(find.text('Tools & MCP Hub'), findsOneWidget);
-        expect(find.text('Safe one-click OpenClaw MCP recipes'), findsOneWidget);
+        expect(find.text('Built-in tools'), findsOneWidget);
+        expect(find.text('Safe one-click OpenClaw MCP recipes'), findsNothing);
         final permTab = find.widgetWithText(ChoiceChip, 'Role Permissions');
         await t.ensureVisible(permTab);
         await t.pumpAndSettle();

@@ -94,7 +94,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
                   ),
                   onPressed: widget.onOpenTools,
                   icon: const Icon(Icons.extension_outlined, size: 17),
-                  label: const Text('Tools & MCP'),
+                  label: const Text('Built-in tools'),
                 ),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(

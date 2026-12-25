@@ -215,12 +215,13 @@ Yes — **3D animation explainers** are strong **evergreen** formats.
       expect(find.text('ACCOUNT & ENGINE'), findsOneWidget);
       expect(find.text('PREFERENCES'), findsOneWidget);
       expect(find.text('SAFETY & SYSTEM'), findsOneWidget);
-      expect(find.text('Models & OpenClaw'), findsOneWidget);
-      expect(find.text('Tools & MCP'), findsOneWidget);
+      expect(find.text('Models & usage'), findsOneWidget);
+      expect(find.text('Built-in tools'), findsOneWidget);
+      expect(find.text('Accounts'), findsOneWidget);
+      expect(find.text('Memory & routines'), findsOneWidget);
       // Verify removed duplicate content entries are no longer cluttering Settings!
       expect(find.descendant(of: find.byType(Dialog), matching: find.text('Private drafts')), findsNothing);
       expect(find.descendant(of: find.byType(Dialog), matching: find.text('Channel review')), findsNothing);
-      expect(find.descendant(of: find.byType(Dialog), matching: find.text('Memory & routines')), findsNothing);
       // Verify inline preference toggles work cleanly.
       await t.ensureVisible(find.widgetWithText(ChoiceChip, 'Fast'));
       await t.tap(find.widgetWithText(ChoiceChip, 'Fast'));

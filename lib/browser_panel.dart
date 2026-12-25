@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show compute;
@@ -105,7 +104,6 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
   void _syncPoll() {
     final shouldPoll =
         widget.browser != null &&
-        Platform.isWindows &&
         widget.isAgentBusy;
     if (shouldPoll && _pollTimer == null) {
       _pollTimer = Timer.periodic(const Duration(milliseconds: 2400), (_) {
@@ -185,7 +183,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     bool captureWhenAwake = false,
   }) async {
     final client = widget.browser;
-    if (client == null || !Platform.isWindows || _refreshGeneration != null || _loading) return;
+    if (client == null || _refreshGeneration != null || _loading) return;
     final generation = _requestGeneration;
     _refreshGeneration = generation;
     try {
@@ -214,7 +212,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     bool updateUrl = true,
   }) async {
     final client = widget.browser;
-    if (client == null || !Platform.isWindows || _loading) return;
+    if (client == null || _loading) return;
     final generation = ++_requestGeneration;
     _refreshGeneration = null;
     setState(() {
@@ -272,7 +270,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
 
   @override
   Widget build(BuildContext context) {
-    if (!Platform.isWindows || widget.browser == null) {
+    if (widget.browser == null) {
       return pane(
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,

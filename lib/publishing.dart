@@ -1,0 +1,297 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'gateway_client.dart';
+import 'openclaw_secrets.dart';
+import 'workspace.dart';
+
+/// Account registry, approval-bound publication queue, receipts, and incidents.
+/// Official APIs run only after an exact approval. Simulated destinations are
+/// used in tests. Standing publish rules stay paused.
+class PublishingService {
+  PublishingService({
+    required this.workspace,
+    required this.vault,
+    this.gateway,
+    this.simulate = false,
+  });
+
+  final Workspace workspace;
+  final SecretVault vault;
+  final GatewayClient? gateway;
+  final bool simulate;
+  bool simulateTimeout = false;
+  final Map<String, Map<String, dynamic>> _destinationReceipts = {};
+
+  static const providers = ['youtube', 'linkedin', 'x'];
+
+  List<Data> get accounts => workspace.rows('accounts');
+  List<Data> get queue => workspace.rows('publications');
+  List<Data> get incidents => workspace.rows('incidents');
+  List<Data> get standingRules => workspace.rows('standingRules');
+
+  Data accountFor(String provider) {
+    final existing = accounts.where((a) => a['provider'] == provider).firstOrNull;
+    if (existing != null) return existing;
+    final row = <String, dynamic>{
+      'provider': provider,
+      'status': 'disconnected',
+      'canRead': false,
+      'canPublish': false,
+      'identity': '',
+      'scopes': <String>[],
+      'lastUse': null,
+    };
+    accounts.add(row);
+    return row;
+  }
+
+  void decline(String provider) {
+    final row = accountFor(provider);
+    row['status'] = 'declined';
+    row['canRead'] = false;
+    row['canPublish'] = false;
+    workspace.recordAudit(
+      actor: 'creator',
+      action: 'account_declined',
+      outcome: 'ok',
+      detail: provider,
+    );
+    workspace.save();
+  }
+
+  Future<Data> connect(String provider) async {
+    final row = accountFor(provider);
+    if (simulate) {
+      row['status'] = 'connected';
+      row['canRead'] = true;
+      row['canPublish'] = true;
+      row['identity'] = 'simulated-$provider';
+      row['scopes'] = provider == 'youtube'
+          ? ['youtube.readonly', 'youtube.upload']
+          : ['read', 'write'];
+      row['lastUse'] = now();
+      workspace.save();
+      return {'ok': true, 'account': row};
+    }
+    final client = gateway;
+    if (client == null || !client.configured) {
+      return {
+        'ok': false,
+        'error':
+            'Owner gateway is not configured. Private drafting still works. Connect later from Accounts.',
+      };
+    }
+    final start = await client.tool('oauth_start', {'provider': provider});
+    if (start['ok'] != true) return start;
+    row['status'] = 'pending';
+    row['authUrl'] = start['url'];
+    workspace.save();
+    return start;
+  }
+
+  Data enqueue({
+    required String approvalId,
+    required String provider,
+    required String destination,
+    required String contentVersion,
+    required String body,
+    String visibility = 'private',
+    String? projectId,
+    String? mediaPath,
+  }) {
+    final approval = workspace.approvals
+        .where((a) => a['id'] == approvalId)
+        .firstOrNull;
+    if (approval == null || approval['status'] != 'approved') {
+      throw StateError('Publication needs an approved decision for this exact version.');
+    }
+    if (approval['contentVersion'] != contentVersion) {
+      throw StateError('Approval is bound to a different version.');
+    }
+    final expires = DateTime.tryParse(approval['expiresAt']?.toString() ?? '');
+    if (expires != null && expires.isBefore(DateTime.now())) {
+      approval['status'] = 'expired';
+      throw StateError('Approval expired. Request a fresh decision.');
+    }
+    if (projectId != null) {
+      final project = workspace.find(projectId);
+      if (project != null && workspace.publishBlocked(project)) {
+        throw StateError(
+          project['unreadyReason']?.toString() ??
+              'This cut is not ready. Publishing stays blocked.',
+        );
+      }
+    }
+    if (workspace.data['quotaPaused'] == true) {
+      throw StateError('Quota is paused. Inputs are kept and no paid route was used.');
+    }
+    final existing = queue
+        .where(
+          (q) =>
+              q['approvalId'] == approvalId &&
+              q['contentVersion'] == contentVersion &&
+              q['status'] != 'failed',
+        )
+        .firstOrNull;
+    if (existing != null) return existing;
+    final job = <String, dynamic>{
+      'id': id(),
+      'approvalId': approvalId,
+      'provider': provider,
+      'destination': destination,
+      'contentVersion': contentVersion,
+      'body': body,
+      'visibility': provider == 'youtube' ? 'private' : visibility,
+      'projectId': ?projectId,
+      'mediaPath': ?mediaPath,
+      'status': 'queued',
+      'createdAt': now(),
+    };
+    queue.insert(0, job);
+    workspace.save();
+    return job;
+  }
+
+  Future<Data> dispatch(String publicationId) async {
+    final job = queue.where((q) => q['id'] == publicationId).firstOrNull;
+    if (job == null) return {'ok': false, 'error': 'Publication not found.'};
+    if (job['status'] == 'published') {
+      return {'ok': true, 'receipt': job['receipt'], 'duplicate': true};
+    }
+    if (job['status'] == 'unknown') {
+      final existing = _destinationReceipts[job['id'].toString()];
+      if (existing != null) {
+        job['status'] = 'published';
+        job['receipt'] = existing;
+        workspace.save();
+        return {'ok': true, 'receipt': existing, 'reconciled': true};
+      }
+      return {
+        'ok': false,
+        'error': 'Outcome is unknown. Check the destination before retrying.',
+        'unknown': true,
+      };
+    }
+    final approval = workspace.approvals
+        .where((a) => a['id'] == job['approvalId'])
+        .firstOrNull;
+    if (approval == null || approval['status'] != 'approved') {
+      job['status'] = 'blocked';
+      workspace.save();
+      return {'ok': false, 'error': 'Approval is missing, stale, or revoked.'};
+    }
+    if (workspace.data['publishPaused'] == true) {
+      job['status'] = 'paused';
+      workspace.save();
+      return {'ok': false, 'error': 'Publishing is paused.'};
+    }
+    job['status'] = 'sending';
+    workspace.save();
+    try {
+      if (simulate && simulateTimeout) {
+        job['status'] = 'unknown';
+        workspace.save();
+        return {
+          'ok': false,
+          'error': 'Platform response timed out. Check the destination before retry.',
+          'unknown': true,
+        };
+      }
+      final receipt = simulate
+          ? await _simulate(job)
+          : await _official(job);
+      if (receipt['verified'] != true && receipt['id'] == null) {
+        job['status'] = 'unknown';
+        workspace.save();
+        return {
+          'ok': false,
+          'error': 'No confirmed receipt yet. Check the destination before retry.',
+          'unknown': true,
+        };
+      }
+      job['status'] = 'published';
+      job['receipt'] = receipt;
+      _destinationReceipts[job['id'].toString()] = receipt;
+      job['publishedAt'] = now();
+      workspace.rows('releases').insert(0, {
+        'id': id(),
+        'publicationId': job['id'],
+        'provider': job['provider'],
+        'receipt': receipt,
+        'at': now(),
+      });
+      workspace.save();
+      return {'ok': true, 'receipt': receipt};
+    } catch (e) {
+      job['status'] = 'failed';
+      job['error'] = e.toString();
+      final incident = {
+        'id': id(),
+        'publicationId': job['id'],
+        'provider': job['provider'],
+        'detail': e.toString(),
+        'status': 'open',
+        'at': now(),
+      };
+      incidents.insert(0, incident);
+      workspace.save();
+      return {'ok': false, 'error': e.toString(), 'incidentId': incident['id']};
+    }
+  }
+
+  Future<Map<String, dynamic>> _simulate(Data job) async {
+    return {
+      'id': 'sim-${job["id"]}',
+      'provider': job['provider'],
+      'visibility': job['visibility'],
+      'url': 'https://example.invalid/${job["provider"]}/${job["id"]}',
+      'verified': true,
+      'simulated': true,
+    };
+  }
+
+  Future<Map<String, dynamic>> _official(Data job) async {
+    final client = gateway;
+    if (client == null || !client.configured) {
+      throw StateError(
+        'Official publish needs the owner gateway. Use the labeled handoff instead.',
+      );
+    }
+    final token = vault.read('${job["provider"]}-access-token');
+    if (token == null || token.isEmpty) {
+      throw StateError('Connect ${job["provider"]} before publishing.');
+    }
+    final media = job['mediaPath']?.toString();
+    String? mediaBase64;
+    if (media != null && File(media).existsSync()) {
+      mediaBase64 = base64Encode(File(media).readAsBytesSync());
+    }
+    final res = await client.tool('publish', {
+      'provider': job['provider'],
+      'accessToken': token,
+      'body': job['body'],
+      'visibility': job['visibility'],
+      'mediaBase64': mediaBase64,
+    });
+    if (res['ok'] != true) {
+      throw StateError(res['error']?.toString() ?? 'Publish failed.');
+    }
+    return Map<String, dynamic>.from(res['receipt'] as Map? ?? res);
+  }
+
+  Data scaffoldStandingRule({required String provider, required String rule}) {
+    final row = {
+      'id': id(),
+      'provider': provider,
+      'rule': rule,
+      'enabled': false,
+      'paused': true,
+      'note': 'Standing publish rules stay off until one-off posts work.',
+      'createdAt': now(),
+    };
+    standingRules.insert(0, row);
+    workspace.save();
+    return row;
+  }
+}

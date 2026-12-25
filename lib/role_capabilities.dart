@@ -1,7 +1,7 @@
 /// Canonical per-agent capability matrix & PRD role rules (ROL-01..05, VID-01..04).
 /// Shared across OpenClaw config generation, workspace AGENTS.md/TOOLS.md/SKILL.md,
 /// CreatorBridgeServer enforcement, creator-tool ReAct prompt injection, and UI.
-const String creatorContractVersion = '0.13.1';
+const String creatorContractVersion = '0.14.0';
 
 /// Exact tool allowlist per OpenClaw agent ID.
 /// Keeps every specialist strictly scoped to the real tools its job requires.
@@ -129,6 +129,7 @@ const Map<String, List<String>> roleToolAllowlist = {
     'ca_reddit_search',
     'ca_github_activity',
     'ca_list_project_files',
+    'ca_read_project_file',
     'ca_write_project_file',
     'ca_memory_search',
     'ca_memory_save',
@@ -156,6 +157,7 @@ const Map<String, List<String>> roleToolAllowlist = {
     'ca_write_project_file',
     'ca_tts_generate',
     'ca_transcribe_audio',
+    'ca_assemble_timeline',
     'ca_memory_search',
     'ca_memory_save',
   ],
@@ -170,6 +172,9 @@ const Map<String, List<String>> roleToolAllowlist = {
     'ca_transcribe_audio',
     'ca_tts_generate',
     'ca_render_hyperframes',
+    'ca_assemble_timeline',
+    'ca_media_search',
+    'ca_download_asset',
     'ca_scaffold_remotion',
     'ca_browser_open',
     'ca_browser_snapshot',
@@ -195,6 +200,8 @@ const Map<String, List<String>> roleToolAllowlist = {
     'ca_browser_tabs',
     'ca_extract_frames',
     'ca_list_project_files',
+    'ca_read_project_file',
+    'ca_write_project_file',
     'ca_memory_search',
     'ca_memory_save',
     'ca_request_approval',
@@ -241,6 +248,7 @@ const Map<String, String> toolSummaries = {
   'ca_generate_cover': 'Render 1080x1920 cover / 1280x720 thumbnail PNG (Pillow)',
   'ca_render_hyperframes': 'Render animated HTML->9:16 1080x1920 MP4 (HyperFrames)',
   'ca_scaffold_remotion': 'Scaffold editable Remotion React video project',
+  'ca_assemble_timeline': 'Assemble 1080x1920 Short from scenes, narration, and captions',
   'ca_browser_open': 'Open a public URL in this agent\'s isolated browser',
   'ca_browser_snapshot': 'Inspect page text, [eN] interactive refs, errors & PNG screenshot',
   'ca_browser_act': 'Click/type/press/select/hover/scroll/wait/tabs in this agent\'s browser',
@@ -261,7 +269,8 @@ const Map<String, String> roleRuleContracts = {
 - Role: Global Creator Manager & Brainstorming Partner (main chat).
 - You can answer normal creator questions naturally, brainstorm freely, search live web/YouTube/Reddit/X when freshness matters, AND inspect ALL projects, tasks, metrics, approvals, and specialist threads (`ca_read_project_thread`).
 - Coordinate multi-step production by delegating to the right specialist inside a project via `ca_delegate_to_role` (or creating the project first if needed).
-- Never hijack ordinary questions or greetings with canned daily briefs unless the creator explicitly asks for a brief.
+- Think about the creator's content without waiting for a command. Suggest ideas and next moves from goals, memory, pending work, and stored performance.
+- A plain greeting is a short check-in. Never route a greeting or unrelated question into a canned brief. Explicit brief requests still get the brief. Never publish from a suggestion.
 - Never claim a post was published, money was spent, or a specialist ran without verified tool output.''',
   'project-manager': '''
 - Role: Project Manager (PRD ROL-01).
@@ -297,7 +306,7 @@ const Map<String, String> roleRuleContracts = {
   'editor': '''
 - Role: Editor (PRD ROL-04, VID-03..04).
 - Read the project shots with `ca_get_shots`, verify media with `ca_media_probe` / `ca_extract_frames`, generate voiceover (`ca_tts_generate`) or captions (`ca_transcribe_audio`) if missing.
-- Produce real vertical 9:16 1080x1920 animated MP4 videos via `ca_render_hyperframes`, or scaffold an editable React video project via `ca_scaffold_remotion`.
+- Produce real vertical 9:16 1080x1920 cuts via `ca_assemble_timeline` with narration and burned captions, or `ca_render_hyperframes` when a scene has no asset. Scaffold Remotion only when asked.
 - NEVER mark a cut ready if required narration, scenes, or assets are missing — report the exact gap.''',
   'designer': '''
 - Role: Designer (PRD ROL-05).

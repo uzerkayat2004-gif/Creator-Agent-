@@ -1,0 +1,212 @@
+import 'workspace.dart';
+
+/// Local proactive manager: ideas, capacity, next moves, and greeting briefs.
+/// Suggestions never publish. Research tools can refresh trend notes later.
+extension ProactiveOps on Workspace {
+  List<Data> get ideas => rows('ideas');
+
+  List<Data> get openIdeas => ideas
+      .where((i) => i['status'] == 'open' || i['status'] == 'saved')
+      .toList();
+
+  int get priorityProjectCount =>
+      active.where((p) => p['backlog'] != true).length;
+
+  Data addIdea({
+    required String title,
+    required String reason,
+    String kind = 'hypothesis',
+    String channel = 'YouTube',
+    String? projectId,
+    String source = 'Creator manager',
+  }) {
+    final cleaned = clean(title);
+    final existing = ideas
+        .where(
+          (i) =>
+              i['status'] != 'dismissed' &&
+              clean(i['title'].toString()).toLowerCase() ==
+                  cleaned.toLowerCase(),
+        )
+        .firstOrNull;
+    if (existing != null) return existing;
+    final record = <String, dynamic>{
+      'id': id(),
+      'title': cleaned,
+      'reason': clean(reason),
+      'kind': kind,
+      'channel': channel,
+      'projectId': ?projectId,
+      'status': 'open',
+      'source': source,
+      'createdAt': now(),
+    };
+    ideas.insert(0, record);
+    recordAudit(
+      actor: source,
+      projectId: projectId,
+      action: 'idea_suggested',
+      outcome: 'ok',
+      detail: clip(cleaned, 80),
+    );
+    return record;
+  }
+
+  Data? ideaById(String ideaId) =>
+      ideas.where((i) => i['id'] == ideaId).firstOrNull;
+
+  void setIdeaStatus(String ideaId, String status, {String? note}) {
+    final idea = ideaById(ideaId);
+    if (idea == null) return;
+    idea['status'] = status;
+    idea['updatedAt'] = now();
+    if (note != null && note.trim().isNotEmpty) {
+      idea['note'] = clean(note);
+    }
+    recordAudit(
+      actor: 'creator',
+      action: 'idea_$status',
+      outcome: 'ok',
+      detail: clip(idea['title'].toString(), 80),
+    );
+  }
+
+  /// Build local idea cards from goals, memory, pending work, and stored results.
+  List<Data> refreshIdeas({DateTime? at}) {
+    final time = at ?? DateTime.now();
+    final created = <Data>[];
+    final founder = (profile['founder'] ?? '').toString().trim();
+    final youtube = (profile['youtube'] ?? '').toString().trim();
+    final voice = (profile['voice'] ?? '').toString().trim();
+
+    if (youtube.isNotEmpty) {
+      created.add(
+        addIdea(
+          title: 'Next history Short from your YouTube goal',
+          reason:
+              'Your YouTube goal is “${clip(youtube, 90)}”. Pick one checked story and stop at the deliverable you chose.',
+          kind: 'goal',
+          channel: 'YouTube',
+        ),
+      );
+    }
+    if (founder.isNotEmpty) {
+      created.add(
+        addIdea(
+          title: 'Founder post from a real recent decision',
+          reason:
+              'Your X/LinkedIn goal is “${clip(founder, 90)}”. Use one confirmed fact, then write distinct X and LinkedIn drafts.',
+          kind: 'goal',
+          channel: 'X',
+        ),
+      );
+    }
+
+    for (final p in active.take(4)) {
+      final st = Workspace.status(p);
+      if (st == 'Planning') {
+        created.add(
+          addIdea(
+            title: 'Plan the first milestone for ${p["name"]}',
+            reason:
+                '${p["name"]} is still Planning. Add one milestone or ask the project manager for a plan.',
+            kind: 'next_move',
+            channel: kinds[p['kind'] as int],
+            projectId: p['id'].toString(),
+          ),
+        );
+      } else {
+        created.add(
+          addIdea(
+            title: 'Finish the next step in ${p["name"]}',
+            reason: '${p["name"]} is $st. $pendingFocus',
+            kind: 'next_move',
+            projectId: p['id'].toString(),
+          ),
+        );
+      }
+    }
+
+    final openFeedback = feedbackItems.where((f) => f['status'] == 'open');
+    for (final f in openFeedback.take(2)) {
+      created.add(
+        addIdea(
+          title: 'Answer a ${f["channel"]} audience ${f["kind"]}',
+          reason: clip(f['text'].toString(), 140),
+          kind: 'audience',
+          channel: f['channel'].toString(),
+        ),
+      );
+    }
+
+    final lessons = searchMemory(query: '', includePrivate: false)
+        .where((m) => m['category'] == 'lesson')
+        .take(2);
+    for (final lesson in lessons) {
+      created.add(
+        addIdea(
+          title: 'Reuse a lesson that already worked',
+          reason: clip(lesson['text'].toString(), 140),
+          kind: 'memory',
+        ),
+      );
+    }
+
+    if (voice.isNotEmpty && rows('posts').isEmpty) {
+      created.add(
+        addIdea(
+          title: 'Write the first draft in your saved voice',
+          reason: 'Voice preference: ${clip(voice, 100)}',
+          kind: 'preference',
+        ),
+      );
+    }
+
+    if (priorityProjectCount >= 3) {
+      created.add(
+        addIdea(
+          title: 'Keep a fourth idea in the quiet backlog',
+          reason:
+              'Three priority projects are already active. Save new work as backlog until one ships.',
+          kind: 'capacity',
+        ),
+      );
+    }
+
+    data['ideasRefreshedAt'] = time.toIso8601String();
+    return created;
+  }
+
+  String capacityNote() {
+    if (priorityProjectCount < 3) {
+      return '$priorityProjectCount priority project${priorityProjectCount == 1 ? "" : "s"} active.';
+    }
+    return 'Three priority projects are active. New work stays in the quiet backlog until one finishes.';
+  }
+
+  String greetingBrief([DateTime? when]) {
+    final time = when ?? DateTime.now();
+    refreshIdeas(at: time);
+    final today = day(time);
+    final already = (data['dailyBriefShownDate'] ?? '').toString() == today;
+    final lines = <String>[
+      if (already) 'Here is today’s brief again.',
+      brief(time),
+      '',
+      capacityNote(),
+    ];
+    final cards = openIdeas.take(3).toList();
+    if (cards.isNotEmpty) {
+      lines.add('\nSuggested next moves');
+      for (final idea in cards) {
+        lines.add(
+          '• ${idea["title"]} — ${clip(idea["reason"].toString(), 110)}',
+        );
+      }
+      lines.add(
+        'Open Ideas to accept, adapt, save, or dismiss. Nothing is published.',
+      );
+    }
+    return lines.join('\n');
+  }
+}

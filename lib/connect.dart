@@ -487,7 +487,7 @@ class _ModelPanelState extends State<ModelPanel> {
                       ),
                       gap,
 
-                      if (Platform.isWindows) ...[
+                      ...[
                         GooglePanel(
                           backend: widget.backend,
                           active: ctrl.activeModel,

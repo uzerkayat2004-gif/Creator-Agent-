@@ -23,11 +23,18 @@ class OnboardingDialog extends StatefulWidget {
 class _OnboardingDialogState extends State<OnboardingDialog> {
   static const _steps = [
     ('name', 'Your name', 'What should your creator manager call you?', false),
-    ('channels', 'Platforms & formats', 'Which channels and formats do you focus on?', true),
+    ('professional', 'Professional identity', 'Who are you professionally, and what do you make?', true),
+    ('channels', 'Channels and accounts', 'Which channels and accounts do you use? Sponsors and streaming are optional.', true),
+    ('audience', 'Audience', 'Who do you want to reach on each channel?', true),
+    ('week', 'A normal week', 'What does a normal week look like, including cadence and capacity?', true),
     ('hours', 'Schedule & time zone', 'Your local time zone and preferred briefing hours.', true),
     ('founder', 'X & LinkedIn goal', 'What should founder posts achieve on X and LinkedIn?', true),
     ('youtube', 'YouTube goal', 'What kind of history Shorts or videos are you making?', true),
-    ('voice', 'Voice & tone', 'How should drafts sound? Mention things to avoid.', true),
+    ('xVoice', 'X voice', 'How should X posts sound? This stays separate from LinkedIn.', true),
+    ('linkedinTone', 'LinkedIn tone', 'How should LinkedIn posts sound? Changing this leaves X unchanged.', true),
+    ('historyNarration', 'History narration', 'How should history Shorts be narrated?', true),
+    ('voice', 'Shared voice notes', 'Any shared tone notes that are not channel-specific.', true),
+    ('support', 'Support and examples', 'What help do you want, and any examples of work you like?', true),
     ('private', 'Private topics', 'Comma-separated words never sent to AI models or drafts.', true),
   ];
 
@@ -80,9 +87,11 @@ class _OnboardingDialogState extends State<OnboardingDialog> {
       'at': now(),
       'profile': Map.of(widget.workspace.profile)..remove('private'),
     });
-    widget.workspace.data['profile'] = draft;
+    widget.workspace.applyInterviewProfile(draft);
     widget.workspace.data.remove('interview');
     widget.workspace.data.remove('interviewStep');
+    widget.workspace.data['offerDailyBrief'] = true;
+    widget.workspace.data['chatMode'] = 'direct_enter';
     widget.workspace.save();
     widget.onSaved();
     Navigator.pop(context);

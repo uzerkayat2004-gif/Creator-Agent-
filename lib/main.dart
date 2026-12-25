@@ -9,6 +9,7 @@ import 'accounts.dart';
 import 'activity_panel.dart';
 import 'agent_controller.dart';
 import 'agent_timeline.dart';
+import 'attachments.dart';
 import 'browser_panel.dart';
 import 'channel_panel.dart';
 import 'chat_finish.dart';
@@ -17,6 +18,9 @@ import 'design.dart';
 import 'appearance.dart';
 import 'intent.dart';
 import 'onboarding.dart';
+import 'operations.dart';
+import 'proactive.dart';
+import 'publishing.dart';
 import 'project_outputs.dart';
 import 'openclaw_client.dart';
 import 'render.dart';
@@ -200,6 +204,18 @@ class _DeskState extends State<Desk> {
     if (widget.autoStart) {
       unawaited(ctrl.start());
     }
+    if (widget.autoStart || Platform.isAndroid) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (ws.profile.isEmpty && ws.data['interview'] == null) {
+          unawaited(profile());
+        } else if (ws.data['interview'] != null) {
+          unawaited(profile());
+        }
+        ws.refreshIdeas();
+        ws.save();
+      });
+    }
   }
 
   @override
@@ -291,11 +307,20 @@ class _DeskState extends State<Desk> {
   }
 
   void openFileDirect(String rawPath) {
-    if (!Platform.isWindows || rawPath.trim().isEmpty) return;
+    if (rawPath.trim().isEmpty) return;
     if (!File(rawPath).existsSync() && !Directory(rawPath).existsSync()) {
       tell('File not found: $rawPath');
       return;
     }
+    if (Platform.isAndroid) {
+      unawaited(
+        const MethodChannel('studio.creator/files').invokeMethod('open', {
+          'path': rawPath,
+        }),
+      );
+      return;
+    }
+    if (!Platform.isWindows) return;
     unawaited(Process.run('cmd.exe', ['/c', 'start', '', rawPath]));
   }
 
@@ -760,9 +785,7 @@ class _DeskState extends State<Desk> {
       activeProjectNames: ws.active.map((p) => p['name'].toString()).toList(),
     );
 
-    final goesToOpenClaw = forceAi ||
-        intent.kind == MessageKind.chat ||
-        (intent.kind == MessageKind.greetingOnly && ctrl.isConnected);
+    final goesToOpenClaw = forceAi || intent.kind == MessageKind.chat;
 
     if (goesToOpenClaw) {
       // Check secrets/private terms before showing review or sending.
@@ -770,7 +793,7 @@ class _DeskState extends State<Desk> {
         tell('A private word or possible secret blocked this message. Nothing was sent.');
         return;
       }
-      if (!ctrl.isConnected) {
+      if (!ctrl.canConverse) {
         tell('OpenClaw Gateway is offline. Your draft is saved — open Models (Ctrl+M) to reconnect.');
         return;
       }
@@ -1769,7 +1792,7 @@ class _DeskState extends State<Desk> {
                 Icons.movie_creation_outlined,
                 cuts,
               ),
-            tile('Tools & MCP', '', Icons.extension_outlined, tools),
+            tile('Built-in tools', '', Icons.extension_outlined, tools),
             tile('Main chat', '', Icons.home_outlined, () => go(Scene.chat)),
             tile('Settings', '', Icons.settings_outlined, settings),
           ],
@@ -2418,17 +2441,18 @@ class _DeskState extends State<Desk> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Expanded(
-                        child: Text(
-                          'Assigned tools (${roleTools.length})',
-                          style: label.copyWith(fontSize: 13.5),
-                        ),
+                      Text(
+                        'Assigned tools (${roleTools.length})',
+                        style: label.copyWith(fontSize: 13.5),
                       ),
                       TextButton(
                         onPressed: tools,
-                        child: const Text('Tools & MCP'),
+                        child: const Text('Built-in tools'),
                       ),
                     ],
                   ),
@@ -2578,7 +2602,7 @@ class _DeskState extends State<Desk> {
                   onChanged: (v) => unawaited(ctrl.toggleRoutine(r, v)),
                 ),
             const Divider(color: studioLine),
-            tile('Tools & MCP Hub', '21 engines, MCP & role scopes', Icons.extension_outlined, tools),
+            tile('Built-in tools', 'Engines and roles', Icons.extension_outlined, tools),
             ],
           ],
         ),
@@ -2708,6 +2732,7 @@ class _DeskState extends State<Desk> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   action(Icons.add, 'Create or quick actions', quickMenu),
+                  action(Icons.attach_file, 'Attach a file', () => unawaited(attachFile())),
                   Expanded(
                     child: Focus(
                       onKeyEvent: (node, event) {
@@ -2894,6 +2919,7 @@ class _DeskState extends State<Desk> {
               children: [
                 if (isHome) ...[
                   chip(Icons.wb_twilight, 'My brief', () => unawaited(send('/brief'))),
+                  chip(Icons.lightbulb_outline, 'Ideas', ideasDialog),
                   chip(Icons.create_new_folder_outlined, 'New project', newProject),
                   chip(Icons.hub_outlined, 'Models', modelSettings),
                 ] else

@@ -1,0 +1,98 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+
+import 'creator_toolkit.dart';
+import 'workspace.dart';
+
+/// Composer attachments. Files stay on this device. PDF text is extracted
+/// locally when the toolkit can read it.
+class AttachmentService {
+  AttachmentService({required this.dataDir, this.toolkit});
+
+  final String dataDir;
+  final CreatorToolkit? toolkit;
+
+  Future<String?> pickPath() async {
+    if (Platform.isWindows) {
+      final script = r'''
+Add-Type -AssemblyName System.Windows.Forms
+$d = New-Object System.Windows.Forms.OpenFileDialog
+$d.Filter = "Notes and media|*.txt;*.md;*.pdf;*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.wav;*.mp3|All files|*.*"
+if ($d.ShowDialog() -eq "OK") { $d.FileName }
+''';
+      final res = await Process.run(
+        'powershell.exe',
+        ['-NoProfile', '-STA', '-Command', script],
+      );
+      final path = res.stdout.toString().trim();
+      return path.isEmpty ? null : path;
+    }
+    if (Platform.isAndroid) {
+      try {
+        return await const MethodChannel('studio.creator/files')
+            .invokeMethod<String>('pick');
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  Future<Data> ingest(String path, {String? projectId}) async {
+    final file = File(path);
+    if (!file.existsSync()) {
+      return {'ok': false, 'error': 'Attachment not found.'};
+    }
+    final name = file.uri.pathSegments.isEmpty
+        ? file.path
+        : file.uri.pathSegments.last;
+    final destDir = Directory(
+      '$dataDir${Platform.pathSeparator}Attachments',
+    )..createSync(recursive: true);
+    final dest = File(
+      '${destDir.path}${Platform.pathSeparator}${DateTime.now().millisecondsSinceEpoch}-$name',
+    );
+    await file.copy(dest.path);
+    var extracted = '';
+    final lower = name.toLowerCase();
+    if (lower.endsWith('.txt') ||
+        lower.endsWith('.md') ||
+        lower.endsWith('.csv') ||
+        lower.endsWith('.srt')) {
+      extracted = await dest.readAsString();
+    } else if (lower.endsWith('.pdf') && toolkit != null) {
+      final res = await toolkit!.invoke(
+        'read_pdf',
+        {'path': dest.path},
+        projectId: projectId,
+      );
+      extracted = res['text']?.toString() ?? '';
+    } else if (RegExp(r'\.(png|jpe?g|webp|gif)$').hasMatch(lower)) {
+      extracted = '[Image attached: $name. Describe only what you can verify.]';
+    }
+    return {
+      'ok': true,
+      'name': name,
+      'path': dest.path,
+      'bytes': dest.lengthSync(),
+      'text': extracted.length > 8000 ? extracted.substring(0, 8000) : extracted,
+    };
+  }
+
+  static String composePrompt(String draft, Data attachment) {
+    final text = attachment['text']?.toString().trim() ?? '';
+    final name = attachment['name'] ?? 'file';
+    if (text.isEmpty) {
+      return '$draft\n\nAttached file: $name (${attachment["path"]}).';
+    }
+    return '$draft\n\nAttached file: $name\n$text';
+  }
+
+  static String encodeMeta(Data attachment) => jsonEncode({
+        'name': attachment['name'],
+        'path': attachment['path'],
+        'bytes': attachment['bytes'],
+      });
+}

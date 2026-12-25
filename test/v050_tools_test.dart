@@ -98,11 +98,11 @@ Checking YouTube now.
   test('Live stream and Daily content project kinds infer properly with full specialist teams', () {
     expect(Workspace.infer('Plan my Friday live stream on OBS'), 4);
     expect(kinds[4], 'Live stream');
-    expect(teams[4], containsAll([0, 1, 4, 3, 5, 6]));
+    expect(teams[4], [0, 1, 4, 5, 6]);
 
     expect(Workspace.infer('Build a daily content pipeline automation'), 5);
     expect(kinds[5], 'Daily content');
-    expect(teams[5], containsAll([0, 1, 3, 2, 4, 5]));
+    expect(teams[5], [0, 1, 4, 5, 6]);
   });
 
   test('OpenClawRuntime.ensureConfig enables web plugins, agentToAgent, per-agent tools, and SKILL.md playbooks', () {
@@ -130,9 +130,13 @@ Checking YouTube now.
       expect(rAllow, isNot(contains('ca_render_hyperframes')));
       expect((researcher['tools']['deny'] as List), contains('exec'));
 
-      final skillFile = File('${rt.workspaceDir}\\researcher\\skills\\youtube-shorts-research\\SKILL.md');
+      final skillFile = File(
+        '${rt.workspaceDir}${Platform.pathSeparator}researcher${Platform.pathSeparator}skills${Platform.pathSeparator}youtube-shorts-research${Platform.pathSeparator}SKILL.md',
+      );
       expect(skillFile.existsSync(), true);
-      final agentsMd = File('${rt.workspaceDir}\\researcher\\AGENTS.md').readAsStringSync();
+      final agentsMd = File(
+        '${rt.workspaceDir}${Platform.pathSeparator}researcher${Platform.pathSeparator}AGENTS.md',
+      ).readAsStringSync();
       expect(agentsMd, contains(creatorContractVersion));
       expect(agentsMd, contains('ca_youtube_search'));
     } finally {
@@ -243,6 +247,8 @@ Checking YouTube now.
     addTearDown(t.view.resetPhysicalSize);
     addTearDown(t.view.resetDevicePixelRatio);
     final dir = Directory.systemTemp.createTempSync('ca-v050-ui-');
+    final previousDirectory = Directory.current;
+    Directory.current = dir;
     final ws = Workspace(sqlite3.openInMemory());
     final ctrl = AgentController(
       workspace: ws,
@@ -255,11 +261,13 @@ Checking YouTube now.
         body: ToolsHealthDialog(controller: ctrl, activeAgentId: 'researcher'),
       ),
     ));
-    await t.pump(const Duration(milliseconds: 100));
+    await t.pump(const Duration(seconds: 2));
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(milliseconds: 50));
     ctrl.dispose();
     ws.dispose();
+    Directory.current = previousDirectory;
     dir.deleteSync(recursive: true);
   });
 }
