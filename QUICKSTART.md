@@ -1,4 +1,4 @@
-# Creator Agent 0.14.0
+# Creator Agent 0.14.1
 
 Open the app, finish the short interview, and talk in Main Chat. A greeting opens today’s brief. Ideas appear from your goals, memory, and unfinished work. Attach notes or files from the composer. Production can stop at research, outline, shot list, or a full 1080×1920 cut. Publishing stays behind an exact approval.
 

@@ -151,6 +151,8 @@ On the Windows laptop, after installing this build:
 .\tool\verify-windows.ps1
 ```
 
+The script inspects the installed app and does not run `git pull`. Engine checks follow `current.txt` to `app-<version>`.
+
 On a phone with USB debugging:
 
 ```powershell

@@ -13,11 +13,13 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Creator Agent Setup")]
 [assembly: AssemblyProduct("Creator Agent")]
 [assembly: AssemblyCompany("Uzer Kayat")]
-[assembly: AssemblyVersion("0.14.0.0")]
-[assembly: AssemblyFileVersion("0.14.0.20")]
-[assembly: AssemblyInformationalVersion("0.14.0")]
+[assembly: AssemblyDescription("Creator Agent Setup")]
+[assembly: AssemblyCopyright("Copyright (C) 2026 Uzer Kayat")]
+[assembly: AssemblyVersion("0.14.1.0")]
+[assembly: AssemblyFileVersion("0.14.1.21")]
+[assembly: AssemblyInformationalVersion("0.14.1")]
 internal static class Setup {
-    const string Version = "0.14.0";
+    const string Version = "0.14.1";
     const string App = "Creator Agent";
     const string Publisher = "Uzer Kayat";
     const string AppId = "UzerKayat.CreatorAgent";
@@ -28,6 +30,8 @@ internal static class Setup {
     static readonly string Uninstaller = Path.Combine(InstallBase, "Uninstall.exe");
     static readonly string CurrentFile = Path.Combine(InstallBase, "current.txt");
     static string previousCurrent = "";
+    static readonly string StagingDir = Path.Combine(InstallBase, "~new");
+    static readonly string RollbackDir = Path.Combine(InstallBase, "~old");
     static readonly string[] Links = {
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), App + ".lnk"),
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), App + ".lnk")
@@ -36,9 +40,58 @@ internal static class Setup {
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     static extern int SetCurrentProcessExplicitAppUserModelID(string appID);
 
+    static void EnableLongPaths() {
+        try {
+            AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+            AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
+        } catch { }
+    }
+
+    static string FullPath(string path) {
+        if (String.IsNullOrEmpty(path)) return path;
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal)) {
+            path = path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)
+                ? @"\\" + path.Substring(8)
+                : path.Substring(4);
+        }
+        return Path.GetFullPath(path);
+    }
+
+    static string LongPath(string path) {
+        string full = FullPath(path);
+        if (full.StartsWith(@"\\?\", StringComparison.Ordinal)) return full;
+        if (full.StartsWith(@"\\", StringComparison.Ordinal)) return @"\\?\UNC\" + full.Substring(2);
+        return @"\\?\" + full;
+    }
+
+    static bool DirExists(string path) {
+        return Directory.Exists(LongPath(path)) || Directory.Exists(path);
+    }
+
+    static bool FileExists(string path) {
+        return File.Exists(LongPath(path)) || File.Exists(path);
+    }
+
+    static bool IsTransientName(string name) {
+        return String.Equals(name, "~new", StringComparison.OrdinalIgnoreCase)
+            || String.Equals(name, "~old", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static void Log(string message) {
+        try {
+            var path = Path.Combine(Path.GetTempPath(), "CreatorAgentSetup.log");
+            File.AppendAllText(path, DateTime.Now.ToString("o") + " " + message + Environment.NewLine);
+        } catch { }
+    }
+
     static string Destination(string root, string relative) {
-        string f = Path.GetFullPath(Path.Combine(root, relative.Replace('/', '\\')));
-        if (!f.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase) && !String.Equals(f, root, StringComparison.OrdinalIgnoreCase)) {
+        string rel = relative.Replace('/', '\\');
+        if (rel.IndexOf(':') >= 0 || rel.StartsWith("\\", StringComparison.Ordinal)) {
+            throw new IOException("Invalid package path.");
+        }
+        string f = FullPath(Path.Combine(root, rel));
+        string r = FullPath(root);
+        if (!f.StartsWith(r + "\\", StringComparison.OrdinalIgnoreCase) && !String.Equals(f, r, StringComparison.OrdinalIgnoreCase)) {
             throw new IOException("Invalid package path.");
         }
         return f;
@@ -155,23 +208,44 @@ internal static class Setup {
     }
 
     static long DirectorySize(string dir) {
-        if (!Directory.Exists(dir)) return 0;
-        return Directory.GetFiles(dir, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length);
+        if (!DirExists(dir)) return 0;
+        long total = 0;
+        foreach (var file in Directory.GetFiles(LongPath(dir), "*", SearchOption.AllDirectories)) {
+            try { total += new FileInfo(file).Length; } catch { }
+        }
+        return total;
     }
 
     static void Hide(string dir) {
-        if (!Directory.Exists(dir)) return;
+        if (!DirExists(dir)) return;
         var info = new DirectoryInfo(dir);
         info.Attributes |= FileAttributes.Hidden;
     }
 
+    static void DeleteTree(string dir) {
+        if (!DirExists(dir)) return;
+        string root = LongPath(dir);
+        foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories)) {
+            try { File.SetAttributes(file, FileAttributes.Normal); } catch { }
+            try { File.Delete(file); } catch { }
+        }
+        foreach (var sub in Directory.GetDirectories(root, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length)) {
+            try { Directory.Delete(sub, false); } catch { }
+        }
+        try { Directory.Delete(root, false); } catch { }
+        if (DirExists(dir)) {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
     static void MigrateOldLayouts() {
-        if (!Directory.Exists(InstallBase)) return;
+        if (!DirExists(InstallBase)) return;
         foreach (var dir in Directory.GetDirectories(InstallBase)) {
             var name = Path.GetFileName(dir);
+            if (IsTransientName(name)) continue;
             if (name.StartsWith("app-", StringComparison.OrdinalIgnoreCase)) continue;
             if (System.Text.RegularExpressions.Regex.IsMatch(name, @"^\d+\.\d+\.\d+$")) {
-                try { Directory.Delete(dir, true); } catch { }
+                try { DeleteTree(dir); } catch { }
             }
         }
         foreach (var file in new[] { "QUICKSTART.md", "README.md", "CREATOR-WORKFLOW-AUDIT.md", "THIRD_PARTY_NOTICES.md" }) {
@@ -195,48 +269,56 @@ internal static class Setup {
     static void Install() {
         CheckClosed();
         Directory.CreateDirectory(InstallBase);
-        var previous = File.Exists(CurrentFile) ? File.ReadAllText(CurrentFile).Trim() : "";
+        var previous = FileExists(CurrentFile) ? File.ReadAllText(CurrentFile).Trim() : "";
         previousCurrent = previous;
-        var staging = PayloadRoot + ".staging";
-        if (Directory.Exists(staging)) Directory.Delete(staging, true);
-        Directory.CreateDirectory(staging);
+        Log("Install " + Version + " starting. Previous=" + previous);
+        if (DirExists(RollbackDir) && !DirExists(PayloadRoot)) Directory.Move(RollbackDir, PayloadRoot);
+        if (DirExists(StagingDir)) DeleteTree(StagingDir);
+        Directory.CreateDirectory(LongPath(StagingDir));
         using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))
         using (var archive = new ZipArchive(stream, ZipArchiveMode.Read)) {
             foreach (var item in archive.Entries) {
                 if (item.Name.Length == 0) continue;
-                var file = Destination(staging, item.FullName);
-                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                var file = Destination(StagingDir, item.FullName);
+                Directory.CreateDirectory(LongPath(Path.GetDirectoryName(file)));
                 using (var input = item.Open())
-                using (var output = File.Create(file)) input.CopyTo(output);
+                using (var output = File.Create(LongPath(file))) input.CopyTo(output);
             }
         }
-        if (!File.Exists(Path.Combine(staging, App + ".exe"))) throw new IOException("Incomplete application package.");
-        if (Directory.Exists(PayloadRoot)) {
-            var backup = PayloadRoot + ".rollback";
-            if (Directory.Exists(backup)) Directory.Delete(backup, true);
-            Directory.Move(PayloadRoot, backup);
+        if (!FileExists(Path.Combine(StagingDir, App + ".exe"))) throw new IOException("Incomplete application package.");
+        if (DirExists(PayloadRoot)) {
+            if (DirExists(RollbackDir)) DeleteTree(RollbackDir);
+            Directory.Move(PayloadRoot, RollbackDir);
         }
-        Directory.Move(staging, PayloadRoot);
+        Directory.Move(StagingDir, PayloadRoot);
         Hide(PayloadRoot);
         File.WriteAllText(CurrentFile, Version);
         try { File.SetAttributes(CurrentFile, File.GetAttributes(CurrentFile) | FileAttributes.Hidden); } catch { }
-        var rollback = Path.Combine(InstallBase, "app-" + previous);
-        if (!String.IsNullOrEmpty(previous) && previous != Version && Directory.Exists(rollback)) Hide(rollback);
-        foreach (var dir in Directory.GetDirectories(InstallBase, "app-*")) {
+        var previousPayload = Path.Combine(InstallBase, "app-" + previous);
+        if (!String.IsNullOrEmpty(previous) && previous != Version && DirExists(previousPayload)) Hide(previousPayload);
+        foreach (var dir in Directory.GetDirectories(InstallBase)) {
             var name = Path.GetFileName(dir);
+            if (IsTransientName(name)) continue;
+            if (!name.StartsWith("app-", StringComparison.OrdinalIgnoreCase)) continue;
             if (name == "app-" + Version) continue;
             if (!String.IsNullOrEmpty(previous) && name == "app-" + previous) continue;
-            if (name.EndsWith(".rollback") || name.EndsWith(".staging")) continue;
-            try { Directory.Delete(dir, true); } catch { }
+            if (name.EndsWith(".rollback") || name.EndsWith(".staging")) {
+                try { DeleteTree(dir); } catch { }
+                continue;
+            }
+            try { DeleteTree(dir); } catch { }
         }
+        if (DirExists(RollbackDir)) DeleteTree(RollbackDir);
         var launcherSrc = Path.Combine(PayloadRoot, "Launcher.exe");
-        if (File.Exists(launcherSrc)) File.Copy(launcherSrc, Launcher, true);
+        if (FileExists(launcherSrc)) File.Copy(LongPath(launcherSrc), Launcher, true);
         var uninstallSrc = Path.Combine(PayloadRoot, "Uninstall.exe");
-        if (File.Exists(uninstallSrc)) File.Copy(uninstallSrc, Uninstaller, true);
+        if (FileExists(uninstallSrc)) File.Copy(LongPath(uninstallSrc), Uninstaller, true);
+        var uninstallConfig = Path.Combine(PayloadRoot, "Uninstall.exe.config");
+        if (FileExists(uninstallConfig)) File.Copy(LongPath(uninstallConfig), Uninstaller + ".config", true);
         var docsSrc = Path.Combine(PayloadRoot, "docs");
         var docsDst = Path.Combine(InstallBase, "docs");
-        if (Directory.Exists(docsSrc)) {
-            if (Directory.Exists(docsDst)) Directory.Delete(docsDst, true);
+        if (DirExists(docsSrc)) {
+            if (DirExists(docsDst)) DeleteTree(docsDst);
             CopyDir(docsSrc, docsDst);
         }
         MigrateOldLayouts();
@@ -257,12 +339,12 @@ internal static class Setup {
     }
 
     static void CopyDir(string src, string dst) {
-        Directory.CreateDirectory(dst);
-        foreach (var file in Directory.GetFiles(src)) {
-            File.Copy(file, Path.Combine(dst, Path.GetFileName(file)), true);
+        Directory.CreateDirectory(LongPath(dst));
+        foreach (var file in Directory.GetFiles(LongPath(src))) {
+            File.Copy(file, LongPath(Path.Combine(dst, Path.GetFileName(file))), true);
         }
-        foreach (var dir in Directory.GetDirectories(src)) {
-            CopyDir(dir, Path.Combine(dst, Path.GetFileName(dir)));
+        foreach (var dir in Directory.GetDirectories(LongPath(src))) {
+            CopyDir(dir, Path.Combine(dst, Path.GetFileName(dir.TrimEnd('\\'))));
         }
     }
 
@@ -271,25 +353,26 @@ internal static class Setup {
         Shortcuts(false);
         try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\creatoragent", false); } catch { }
         try { Registry.CurrentUser.DeleteSubKey(Key, false); } catch { }
-        if (Directory.Exists(InstallBase)) {
+        if (DirExists(InstallBase)) {
             foreach (var entry in Directory.GetFileSystemEntries(InstallBase)) {
                 try {
-                    if (Directory.Exists(entry)) Directory.Delete(entry, true);
-                    else File.Delete(entry);
-                } catch { }
+                    if (DirExists(entry)) DeleteTree(entry);
+                    else File.Delete(LongPath(entry));
+                } catch (Exception e) { Log("Uninstall skip " + entry + ": " + e.Message); }
             }
             try { if (Directory.GetFileSystemEntries(InstallBase).Length == 0) Directory.Delete(InstallBase); } catch { }
         }
         if (deleteUserData) {
             var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CreatorAgent");
-            if (Directory.Exists(data)) {
-                try { Directory.Delete(data, true); } catch { }
+            if (DirExists(data)) {
+                try { DeleteTree(data); } catch (Exception e) { Log("User data delete: " + e.Message); }
             }
         }
     }
 
     [STAThread]
     static int Main(string[] args) {
+        EnableLongPaths();
         SetCurrentProcessExplicitAppUserModelID(AppId);
         Application.EnableVisualStyles();
         bool quiet = Array.IndexOf(args, "/quiet") >= 0;
@@ -314,15 +397,18 @@ internal static class Setup {
 #else
             if (!quiet && MessageBox.Show("Install Creator Agent " + Version + " for this Windows account?\n\n" + InstallBase + "\n\nShortcuts stay on this folder. Older version folders are removed. Your workspace is kept.", App, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return 0;
             Install();
+            Log("Install " + Version + " succeeded.");
             if (!quiet || relaunch) Process.Start(new ProcessStartInfo(Launcher) { WorkingDirectory = InstallBase });
 #endif
             return 0;
         } catch (Exception e) {
+            Log("FAILED: " + e.Message);
+            Log(e.ToString());
             try {
-                var rollback = PayloadRoot + ".rollback";
-                if (Directory.Exists(rollback) && !Directory.Exists(PayloadRoot)) Directory.Move(rollback, PayloadRoot);
+                if (DirExists(RollbackDir) && !DirExists(PayloadRoot)) Directory.Move(RollbackDir, PayloadRoot);
+                if (DirExists(StagingDir)) DeleteTree(StagingDir);
                 if (!String.IsNullOrEmpty(previousCurrent)) File.WriteAllText(CurrentFile, previousCurrent);
-            } catch { }
+            } catch (Exception rollbackError) { Log("Rollback failed: " + rollbackError.Message); }
             if (!quiet) MessageBox.Show("Close Creator Agent and try again.\n\n" + e.Message, App, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }

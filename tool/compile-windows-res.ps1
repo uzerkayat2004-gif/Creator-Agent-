@@ -1,4 +1,6 @@
 # Compile the Win32 version resource when rc.exe is available.
+# Without the Windows SDK, fall back to the committed tool\windows-version.res
+# so csc /win32res still stamps FileDescription, ProductName, and CompanyName.
 param(
     [string]$OutRes = ''
 )
@@ -19,10 +21,18 @@ if (Test-Path -LiteralPath $kits) {
         ForEach-Object { $_.FullName }
 }
 $rc = $candidates | Select-Object -First 1
-if (-not $rc) {
-    Write-Warning 'rc.exe is missing. Executables keep assembly version attributes only.'
-    return $null
+if ($rc) {
+    & $rc /nologo /fo $OutRes (Join-Path $PWD 'tool\windows-version.rc')
+    if ($LASTEXITCODE) { throw 'Windows version resource compile failed' }
+    Write-Output $OutRes
+    return
 }
-& $rc /nologo /fo $OutRes (Join-Path $PWD 'tool\windows-version.rc')
-if ($LASTEXITCODE) { throw 'Windows version resource compile failed' }
-Write-Output $OutRes
+$prebuilt = Join-Path $PWD 'tool\windows-version.res'
+if (Test-Path -LiteralPath $prebuilt) {
+    Copy-Item -LiteralPath $prebuilt -Destination $OutRes -Force
+    Write-Warning 'rc.exe is missing. Using the committed tool\windows-version.res.'
+    Write-Output $OutRes
+    return
+}
+Write-Warning 'rc.exe is missing and tool\windows-version.res is absent. Executables keep assembly version attributes only.'
+return $null

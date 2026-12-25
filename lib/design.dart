@@ -126,31 +126,34 @@ Widget tile(
   VoidCallback? tap, {
   Color? iconColor,
   Widget? trailing,
-}) => ListTile(
-  dense: true,
-  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-  contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-  leading: Icon(icon, color: iconColor ?? iris, size: 20),
-  onTap: tap,
-  title: Text(
-    title,
-    style: label.copyWith(fontSize: 14.5),
-    maxLines: 2,
-    overflow: TextOverflow.ellipsis,
+}) => Material(
+  type: MaterialType.transparency,
+  child: ListTile(
+    dense: true,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+    leading: Icon(icon, color: iconColor ?? iris, size: 20),
+    onTap: tap,
+    title: Text(
+      title,
+      style: label.copyWith(fontSize: 14.5),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+    ),
+    subtitle: subtitle.isEmpty
+        ? null
+        : Text(
+            subtitle,
+            style: small.copyWith(fontSize: 12),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+    trailing:
+        trailing ??
+        (tap == null
+            ? null
+            : const Icon(Icons.chevron_right_rounded, size: 18, color: dim)),
   ),
-  subtitle: subtitle.isEmpty
-      ? null
-      : Text(
-          subtitle,
-          style: small.copyWith(fontSize: 12),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-  trailing:
-      trailing ??
-      (tap == null
-          ? null
-          : const Icon(Icons.chevron_right_rounded, size: 18, color: dim)),
 );
 
 Widget pane(
