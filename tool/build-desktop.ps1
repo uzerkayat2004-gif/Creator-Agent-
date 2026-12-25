@@ -1,0 +1,29 @@
+$ErrorActionPreference = 'Stop'
+Set-Location (Join-Path $PSScriptRoot '..')
+$flutter = (Get-Command flutter.bat).Source
+$engine = Join-Path (Split-Path $flutter) 'cache\artifacts\engine'
+$runtime = Join-Path $engine 'windows-x64-release'
+$dest = Join-Path $PWD 'build\desktop'
+$assets = Join-Path $dest 'data'
+$pluginDest = Join-Path $assets 'openclaw-plugin'
+New-Item -ItemType Directory -Force -Path $assets, $pluginDest | Out-Null
+& $flutter assemble "--output=$assets" -dTargetPlatform=windows-x64 -dBuildMode=release "-dTargetFile=lib/main.dart" -dTreeShakeIcons=false release_bundle_windows-x64_assets
+if ($LASTEXITCODE) { throw 'Flutter assemble failed' }
+Copy-Item "$assets\windows\app.so" "$assets\app.so" -Force
+Copy-Item "$engine\windows-x64\icudtl.dat" $assets -Force
+Copy-Item "$runtime\flutter_windows.dll" $dest -Force
+Copy-Item "$runtime\license.windows_flutter.md" $dest -Force
+Copy-Item 'THIRD_PARTY_NOTICES.md' $dest -Force
+# Bundle the verified OpenClaw Creator Agent tool plugin (no secrets, no node_modules).
+Copy-Item 'openclaw-plugin\package.json' $pluginDest -Force
+Copy-Item 'openclaw-plugin\openclaw.plugin.json' $pluginDest -Force
+Copy-Item 'openclaw-plugin\index.mjs' $pluginDest -Force
+Copy-Item 'openclaw-plugin\antigravity.mjs' $pluginDest -Force
+Copy-Item 'openclaw-plugin\creator_toolkit.py' $pluginDest -Force
+Copy-Item 'openclaw-plugin\browser_service.py' $pluginDest -Force
+$cs = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+& $cs /nologo /target:winexe /optimize+ /platform:x64 /win32icon:windows\runner\resources\app_icon.ico "/out:$dest\Creator Agent.exe" tool\WindowsHost.cs
+if ($LASTEXITCODE) { throw 'Windows launcher build failed' }
+& $cs /nologo /target:exe /optimize+ /platform:x64 "/out:$assets\DeviceLogin.exe" tool\DeviceLogin.cs
+if ($LASTEXITCODE) { throw 'Windows login helper build failed' }
+Write-Output $dest

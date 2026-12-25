@@ -1,0 +1,177 @@
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+
+final class _DataBlob extends Struct {
+  @Uint32()
+  external int cbData;
+  external Pointer<Uint8> pbData;
+}
+
+typedef _CryptProtectNative = Int32 Function(
+  Pointer<_DataBlob> dataIn,
+  Pointer<Utf16> description,
+  Pointer<_DataBlob> optionalEntropy,
+  Pointer<Void> reserved,
+  Pointer<Void> promptStruct,
+  Uint32 flags,
+  Pointer<_DataBlob> dataOut,
+);
+typedef _CryptProtectDart = int Function(
+  Pointer<_DataBlob> dataIn,
+  Pointer<Utf16> description,
+  Pointer<_DataBlob> optionalEntropy,
+  Pointer<Void> reserved,
+  Pointer<Void> promptStruct,
+  int flags,
+  Pointer<_DataBlob> dataOut,
+);
+
+typedef _LocalFreeNative = Pointer<Void> Function(Pointer<Void> hMem);
+typedef _LocalFreeDart = Pointer<Void> Function(Pointer<Void> hMem);
+
+/// OS-protected secret storage using Windows DPAPI (`CRYPTPROTECT_UI_FORBIDDEN`)
+/// scoped to the current Windows user account. Falls back to memory-only when
+/// running on non-Windows platforms or in unit tests without disk persistence.
+class SecretVault {
+  SecretVault(this.dir);
+
+  final String dir;
+  final Map<String, String> _memory = {};
+
+  static const int _uiForbidden = 0x1;
+
+  static String generateToken([int bytes = 32]) {
+    final rng = Random.secure();
+    final raw = Uint8List.fromList(List<int>.generate(bytes, (_) => rng.nextInt(256)));
+    return base64UrlEncode(raw).replaceAll('=', '');
+  }
+
+  static bool constantTimeEquals(String a, String b) {
+    final ab = utf8.encode(a);
+    final bb = utf8.encode(b);
+    if (ab.length != bb.length) return false;
+    var diff = 0;
+    for (var i = 0; i < ab.length; i++) {
+      diff |= ab[i] ^ bb[i];
+    }
+    return diff == 0;
+  }
+
+  File _fileFor(String name) {
+    if (!RegExp(r'^[a-z0-9_-]{1,40}$').hasMatch(name)) {
+      throw ArgumentError('Invalid secret key name.');
+    }
+    return File('$dir${Platform.pathSeparator}$name.dpapi');
+  }
+
+  String readOrCreate(String name) {
+    final existing = read(name);
+    if (existing != null && existing.isNotEmpty) return existing;
+    final fresh = generateToken();
+    write(name, fresh);
+    return fresh;
+  }
+
+  String? read(String name) {
+    final cached = _memory[name];
+    if (cached != null && cached.isNotEmpty) return cached;
+    if (!Platform.isWindows) return null;
+    final file = _fileFor(name);
+    if (!file.existsSync()) return null;
+    try {
+      final cipher = file.readAsBytesSync();
+      final plain = _unprotect(cipher);
+      final value = utf8.decode(plain).trim();
+      if (value.isEmpty) return null;
+      _memory[name] = value;
+      return value;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void write(String name, String secret) {
+    final trimmed = secret.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError('Secret cannot be empty.');
+    }
+    _memory[name] = trimmed;
+    if (!Platform.isWindows) return;
+    Directory(dir).createSync(recursive: true);
+    final cipher = _protect(Uint8List.fromList(utf8.encode(trimmed)));
+    final target = _fileFor(name);
+    final temp = File('${target.path}.tmp.${Random.secure().nextInt(1 << 24)}');
+    temp.writeAsBytesSync(cipher, flush: true);
+    if (target.existsSync()) target.deleteSync();
+    temp.renameSync(target.path);
+  }
+
+  static Uint8List _protect(Uint8List bytes) => _transform(bytes, encrypt: true);
+  static Uint8List _unprotect(Uint8List bytes) => _transform(bytes, encrypt: false);
+
+  static Uint8List _transform(Uint8List input, {required bool encrypt}) {
+    final crypt32 = DynamicLibrary.open('crypt32.dll');
+    final kernel32 = DynamicLibrary.open('kernel32.dll');
+    final fn = crypt32.lookupFunction<_CryptProtectNative, _CryptProtectDart>(
+      encrypt ? 'CryptProtectData' : 'CryptUnprotectData',
+    );
+    final localFree = kernel32.lookupFunction<_LocalFreeNative, _LocalFreeDart>('LocalFree');
+    final inBuf = malloc<Uint8>(input.length);
+    final inBlob = malloc<_DataBlob>();
+    final outBlob = malloc<_DataBlob>();
+    try {
+      inBuf.asTypedList(input.length).setAll(0, input);
+      inBlob.ref
+        ..cbData = input.length
+        ..pbData = inBuf;
+      final ok = fn(
+        inBlob,
+        nullptr,
+        nullptr,
+        nullptr,
+        nullptr,
+        _uiForbidden,
+        outBlob,
+      );
+      if (ok == 0) {
+        throw StateError('Windows credential protection failed.');
+      }
+      final len = outBlob.ref.cbData;
+      final ptr = outBlob.ref.pbData;
+      try {
+        return Uint8List.fromList(ptr.asTypedList(len));
+      } finally {
+        if (ptr != nullptr) localFree(ptr.cast());
+      }
+    } finally {
+      // Wipe plaintext bytes from temporary native memory before freeing.
+      inBuf.asTypedList(input.length).fillRange(0, input.length, 0);
+      malloc.free(inBuf);
+      malloc.free(inBlob);
+      malloc.free(outBlob);
+    }
+  }
+
+  /// Redact common token/key shapes and emails from sanitized diagnostics.
+  static String redact(String text) {
+    var s = text;
+    s = s.replaceAll(
+      RegExp(r'(?:sk-[\w-]{12,}|AIza[\w-]{16,}|gh[pousr]_[\w-]{20,}|xox[baprs]-[\w-]{12,})'),
+      '[REDACTED_KEY]',
+    );
+    s = s.replaceAll(
+      RegExp(r'Bearer\s+[A-Za-z0-9._~+/=-]{8,}', caseSensitive: false),
+      'Bearer [REDACTED]',
+    );
+    s = s.replaceAll(
+      RegExp(r'([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})'),
+      r'$1***@$2',
+    );
+    return s;
+  }
+}

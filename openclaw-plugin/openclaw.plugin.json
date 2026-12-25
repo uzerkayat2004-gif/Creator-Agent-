@@ -1,0 +1,78 @@
+{
+  "id": "creator-agent",
+  "name": "Creator Agent Tools",
+  "description": "Project-scoped research, scraping, media, editing, design, and workspace tools connecting OpenClaw to Creator Agent.",
+  "version": "0.13.1",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": [
+      "ca_list_tools",
+      "ca_list_projects",
+      "ca_find_project",
+      "ca_read_project_thread",
+      "ca_create_project",
+      "ca_add_milestone",
+      "ca_toggle_milestone",
+      "ca_list_tasks",
+      "ca_add_task",
+      "ca_complete_task",
+      "ca_get_brief",
+      "ca_get_metrics",
+      "ca_record_draft",
+      "ca_list_recent_drafts",
+      "ca_memory_search",
+      "ca_memory_save",
+      "ca_list_approvals",
+      "ca_request_approval",
+      "ca_delegate_to_role",
+      "ca_web_search",
+      "ca_web_fetch",
+      "ca_youtube_search",
+      "ca_youtube_channel",
+      "ca_youtube_transcript",
+      "ca_x_search",
+      "ca_reddit_search",
+      "ca_feed_fetch",
+      "ca_add_source",
+      "ca_get_shots",
+      "ca_set_shots",
+      "ca_add_experiment",
+      "ca_tts_generate",
+      "ca_transcribe_audio",
+      "ca_media_probe",
+      "ca_extract_frames",
+      "ca_generate_cover",
+      "ca_render_hyperframes",
+      "ca_scaffold_remotion",
+      "ca_browser_open",
+      "ca_browser_snapshot",
+      "ca_browser_act",
+      "ca_browser_tabs",
+      "ca_media_search",
+      "ca_download_asset",
+      "ca_list_project_files",
+      "ca_read_project_file",
+      "ca_write_project_file",
+      "ca_read_pdf",
+      "ca_video_edit",
+      "ca_render_diagram",
+      "ca_github_activity"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "bridgeUrl": {
+        "type": "string",
+        "description": "Loopback URL for the Creator Agent single-writer bridge."
+      },
+      "portFile": {
+        "type": "string",
+        "description": "Non-secret file containing the active loopback bridge port."
+      }
+    }
+  }
+}

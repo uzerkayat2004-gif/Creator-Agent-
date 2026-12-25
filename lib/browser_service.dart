@@ -1,0 +1,236 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'creator_toolkit.dart';
+import 'windows_job.dart';
+
+/// Lazy loopback client and lifecycle manager for Creator Agent's per-project,
+/// per-agent persistent native Chromium browser daemon (`browser_service.py`).
+///
+/// Key guarantees:
+/// - Lazy launch: ZERO Python/Chromium processes spawn until a user or agent
+///   actually interacts with a browser.
+/// - Loopback-only HTTP with an ephemeral in-memory bearer token (never on disk).
+/// - Attached to a Windows Job Object so closing Creator Agent kills the daemon
+///   and any child Chromium processes automatically.
+class BrowserServiceClient {
+  BrowserServiceClient({
+    required this.dataDir,
+    CreatorToolkit? toolkit,
+    this.scriptOverride,
+  }) : toolkit = toolkit ?? CreatorToolkit(dataDir: dataDir);
+
+  final String dataDir;
+  final CreatorToolkit toolkit;
+  final String? scriptOverride;
+
+  Process? _process;
+  final WindowsJob _job = WindowsJob();
+  int? _port;
+  String? _token;
+  Future<bool>? _starting;
+  bool _disposed = false;
+
+  bool get isRunning => _process != null && _port != null && _token != null;
+
+  String? locateScript() {
+    if (scriptOverride != null && File(scriptOverride!).existsSync()) {
+      return scriptOverride;
+    }
+    final exeDir = File(Platform.resolvedExecutable).parent.path;
+    for (final candidate in [
+      '$exeDir\\data\\openclaw-plugin\\browser_service.py',
+      '${Directory.current.path}\\openclaw-plugin\\browser_service.py',
+    ]) {
+      if (File(candidate).existsSync()) return candidate;
+    }
+    return null;
+  }
+
+  String _newToken() {
+    final rng = Random.secure();
+    return List.generate(32, (_) => rng.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  Future<bool> ensureStarted() async {
+    if (_disposed || !Platform.isWindows) return false;
+    if (isRunning) return true;
+    final inflight = _starting;
+    if (inflight != null) return inflight;
+    final future = _startInternal();
+    _starting = future;
+    try {
+      return await future;
+    } finally {
+      _starting = null;
+    }
+  }
+
+  Future<bool> _startInternal() async {
+    final script = locateScript();
+    if (script == null) return false;
+    final python = toolkit.locatePython();
+    if (python == null) return false;
+
+    final token = _newToken();
+    final ready = Completer<int?>();
+    try {
+      final proc = await Process.start(
+        python,
+        ['-X', 'utf8', script],
+        environment: {
+          ...Platform.environment,
+          'PYTHONIOENCODING': 'utf-8',
+          'CREATOR_BROWSER_TOKEN': token,
+          'CREATOR_BROWSER_DATA_DIR': dataDir,
+          'CREATOR_BROWSER_MAX_ACTIVE': '2',
+        },
+        runInShell: false,
+      );
+      _job.attach(proc);
+      _process = proc;
+      _token = token;
+
+      proc.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen((line) {
+        if (!ready.isCompleted) {
+          try {
+            final j = jsonDecode(line);
+            if (j is Map && j['ready'] == true && j['port'] is int) {
+              ready.complete(j['port'] as int);
+            }
+          } catch (_) {}
+        }
+      }, onError: (_) {});
+
+      proc.exitCode.then((_) {
+        if (!ready.isCompleted) ready.complete(null);
+        if (identical(_process, proc)) {
+          _process = null;
+          _port = null;
+          _token = null;
+        }
+      });
+
+      final port = await ready.future.timeout(
+        const Duration(seconds: 12),
+        onTimeout: () => null,
+      );
+      if (port == null) {
+        await stop();
+        return false;
+      }
+      _port = port;
+      return true;
+    } catch (_) {
+      await stop();
+      return false;
+    }
+  }
+
+  /// Sends an authenticated loopback command to `browser_service.py`.
+  /// When [allowLazyStart] is false and the daemon isn't running yet, returns
+  /// a lightweight `sleeping` status payload without spawning Python.
+  Future<Map<String, dynamic>> call(
+    Map<String, dynamic> payload, {
+    bool allowLazyStart = true,
+    Duration timeout = const Duration(seconds: 60),
+  }) async {
+    if (!Platform.isWindows) {
+      return {
+        'ok': false,
+        'error': 'Local persistent Chromium browsers are available on Windows desktop.',
+      };
+    }
+    if (!allowLazyStart && !isRunning) {
+      final projectId = payload['projectId']?.toString() ?? 'home';
+      final role = payload['role']?.toString() ?? 'creator-manager';
+      return {
+        'ok': true,
+        'projectId': projectId,
+        'role': role,
+        'awake': false,
+        'visible': false,
+        'pausedByUser': false,
+        'awakeCount': 0,
+        'maxActive': 2,
+        'url': '',
+        'title': '',
+        'tabs': const <Map<String, dynamic>>[],
+        'lastAction': 'Sleeping (lazy launch)',
+        'needsUser': false,
+        'blockerReason': '',
+        'consoleErrors': const <String>[],
+      };
+    }
+    final started = await ensureStarted();
+    if (!started || _port == null || _token == null) {
+      return {
+        'ok': false,
+        'error': 'Could not start local browser service. Verify Python and Playwright in Tools & MCP.',
+      };
+    }
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+    try {
+      final req = await client
+          .post('127.0.0.1', _port!, '/v1/browser')
+          .timeout(const Duration(seconds: 8));
+      req.headers.contentType = ContentType.json;
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_token');
+      final body = utf8.encode(jsonEncode(payload));
+      req.contentLength = body.length;
+      req.add(body);
+      final res = await req.close().timeout(timeout);
+      final text = await res.transform(utf8.decoder).join().timeout(timeout);
+      final decoded = jsonDecode(text);
+      if (decoded is Map) {
+        return Map<String, dynamic>.from(decoded);
+      }
+      return {'ok': false, 'error': 'Unexpected browser service response.'};
+    } on TimeoutException {
+      return {'ok': false, 'error': 'Browser action timed out.'};
+    } catch (e) {
+      return {'ok': false, 'error': 'Browser service error: $e'};
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<void> stop() async {
+    final port = _port;
+    final token = _token;
+    final proc = _process;
+    _port = null;
+    _token = null;
+    _process = null;
+    if (port != null && token != null) {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+      try {
+        final req = await client
+            .post('127.0.0.1', port, '/shutdown')
+            .timeout(const Duration(seconds: 2));
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+        final res = await req.close().timeout(const Duration(seconds: 2));
+        await res.drain<void>();
+      } catch (_) {
+      } finally {
+        client.close(force: true);
+      }
+    }
+    if (proc != null) {
+      try {
+        proc.kill();
+      } catch (_) {}
+    }
+    _job.close();
+  }
+
+  void dispose() {
+    _disposed = true;
+    unawaited(stop());
+  }
+}

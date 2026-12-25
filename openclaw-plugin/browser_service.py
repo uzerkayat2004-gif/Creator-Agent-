@@ -1,0 +1,1112 @@
+#!/usr/bin/env python3
+"""Creator Agent 0.13.0 per-project, per-agent persistent local browser daemon.
+
+Runs strictly on loopback (127.0.0.1:<ephemeral-port>) with a bearer token passed
+ONLY via environment variable CREATOR_BROWSER_TOKEN (never written to disk).
+
+Design invariants:
+- True per-(projectId, role) persistent Chromium profiles stored under
+  <dataDir>/browser-profiles/<projectId>/<role>/ (separate cookies/storage/tabs).
+- Never attaches to or modifies the user's personal Chrome/Edge profile.
+- Single dedicated Playwright worker thread (sync_api greenlet affinity safe).
+- Lazy launch + LRU cap (default max 2 active Chromium processes) + idle sleep
+  (10 min for background headless profiles) to keep RAM usage lean on 16 GB PCs.
+- Pop-out visible window mode uses a full Chromium/Chrome/Edge executable
+  (never chrome-headless-shell) on the EXACT same persistent profile.
+- SSRF guard validates both initial navigations and top-level redirects against
+  loopback, RFC1918, link-local/metadata, reserved IPs, and non-http(s) schemes.
+- Never solves or bypasses CAPTCHAs, 2FA, or login gates; surfaces blocker hints
+  so the creator can click "Pop out window" and take control manually.
+- All extracted page content is tagged untrusted=True (prompt-injection boundary).
+"""
+
+from __future__ import annotations
+
+import base64
+import concurrent.futures
+import hmac
+import ipaddress
+import json
+import os
+import queue
+import re
+import shutil
+import signal
+import socket
+import sys
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+VIEWPORT_W = 1280
+VIEWPORT_H = 800
+MAX_ELEMENTS = 140
+MAX_CONSOLE_ERRORS = 20
+DEFAULT_MAX_ACTIVE = 2
+DEFAULT_IDLE_SEC = 600
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+
+def _safe_segment(raw: str, fallback: str = "default") -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", (raw or "").strip()).strip("_")
+    return (cleaned[:64] or fallback)
+
+
+def _profile_key(project_id: str, role: str) -> str:
+    return f"{_safe_segment(project_id, 'home')}__{_safe_segment(role, 'manager')}"
+
+
+def is_safe_public_url(raw_url: str, *, allow_blank: bool = False) -> tuple[bool, str]:
+    text = (raw_url or "").strip()
+    if allow_blank and text in ("", "about:blank"):
+        return True, "about:blank"
+    if not text:
+        return False, "URL is empty."
+    if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", text):
+        text = "https://" + text
+    try:
+        parsed = urllib.parse.urlparse(text)
+    except Exception:
+        return False, "Invalid URL."
+    if parsed.scheme not in ("http", "https"):
+        return False, "Only http:// and https:// URLs are allowed."
+    if parsed.username or parsed.password:
+        return False, "URLs with embedded credentials are blocked."
+    host = (parsed.hostname or "").strip().lower()
+    if not host or host in ("localhost", "ip6-localhost") or host.endswith((".local", ".internal")):
+        return False, "Local/internal hostnames are blocked."
+    # Check raw IP literals first, then DNS resolution.
+    try:
+        literal_ip = ipaddress.ip_address(host)
+        if _is_blocked_ip(literal_ip):
+            return False, f"Blocked non-public IP address: {host}."
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        except Exception:
+            return False, f"Could not resolve hostname: {host}"
+        for info in infos:
+            try:
+                ip = ipaddress.ip_address(info[4][0])
+                if _is_blocked_ip(ip):
+                    return False, f"Blocked non-public IP address for {host}."
+            except ValueError:
+                return False, "Invalid resolved IP address."
+    return True, parsed.geturl()
+
+
+def _is_blocked_ip(ip: Any) -> bool:
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+    )
+
+
+def find_chromium_exe(*, require_gui: bool = False) -> str | None:
+    pw = Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright"
+    if pw.is_dir():
+        patterns = (
+            ("chromium-*/chrome-win64/chrome.exe",)
+            if require_gui
+            else (
+                "chromium-*/chrome-win64/chrome.exe",
+                "chromium_headless_shell-*/chrome-headless-shell-win64/chrome-headless-shell.exe",
+            )
+        )
+        for pattern in patterns:
+            hits = sorted(pw.glob(pattern), reverse=True)
+            if hits:
+                return str(hits[0])
+    for candidate in (
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    ):
+        if Path(candidate).is_file():
+            return candidate
+    return None
+
+
+JS_SNAPSHOT_SCRIPT = r"""(maxEls) => {
+  for (const old of document.querySelectorAll('[data-ca-ref]')) {
+    old.removeAttribute('data-ca-ref');
+  }
+  const selector = [
+    'a[href]',
+    'button',
+    'input:not([type="hidden"])',
+    'textarea',
+    'select',
+    '[role="button"]',
+    '[role="link"]',
+    '[role="textbox"]',
+    '[role="searchbox"]',
+    '[role="tab"]',
+    '[role="checkbox"]',
+    '[role="radio"]',
+    '[role="combobox"]',
+    '[role="menuitem"]',
+    '[contenteditable="true"]'
+  ].join(',');
+
+  const nodes = Array.from(document.querySelectorAll(selector));
+  const elements = [];
+  let idx = 1;
+
+  for (const el of nodes) {
+    if (elements.length >= maxEls) break;
+    const rect = el.getBoundingClientRect();
+    if (!rect || rect.width < 2 || rect.height < 2) continue;
+    if (rect.bottom < 0 || rect.top > window.innerHeight + 600) continue;
+    const style = window.getComputedStyle(el);
+    if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) {
+      continue;
+    }
+    const ref = 'e' + idx++;
+    el.setAttribute('data-ca-ref', ref);
+    const tag = (el.tagName || '').toLowerCase();
+    const role = (el.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'input' ? (el.type || 'textbox') : tag)).toLowerCase();
+    const rawName = (
+      el.getAttribute('aria-label') ||
+      el.innerText ||
+      el.getAttribute('title') ||
+      el.getAttribute('alt') ||
+      el.getAttribute('placeholder') ||
+      ''
+    ).replace(/\s+/g, ' ').trim();
+    const entry = {
+      ref,
+      role,
+      tag,
+      name: rawName.slice(0, 120),
+    };
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+      if (el.type === 'password') {
+        entry.value = el.value ? '••••' : '';
+      } else if (typeof el.value === 'string' && el.value) {
+        entry.value = el.value.slice(0, 80);
+      }
+      if (el.placeholder) entry.placeholder = String(el.placeholder).slice(0, 80);
+      if (el.type === 'checkbox' || el.type === 'radio') entry.checked = !!el.checked;
+    }
+    if (tag === 'a' && el.href) {
+      entry.href = String(el.href).slice(0, 220);
+    }
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') {
+      entry.disabled = true;
+    }
+    elements.push(entry);
+  }
+
+  const bodyText = (document.body ? (document.body.innerText || '') : '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 6000);
+
+  const lower = (document.title + ' ' + bodyText.slice(0, 2200)).toLowerCase();
+  const hasPassword = !!document.querySelector('input[type="password"]');
+  const hasCaptcha =
+    !!document.querySelector('iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], .g-recaptcha, .h-captcha, .cf-turnstile') ||
+    /verify you are human|are you a robot|security check|captcha|checking your browser|two-factor|2-step verification/.test(lower);
+
+  let blockerReason = '';
+  if (hasCaptcha) {
+    blockerReason = 'Human verification or CAPTCHA detected — click Pop out window to complete it yourself.';
+  } else if (hasPassword && /sign in|log in|login|password|authenticate/.test(lower)) {
+    blockerReason = 'Sign-in page detected — click Pop out window to log in manually.';
+  }
+
+  return {
+    title: String(document.title || '').slice(0, 200),
+    url: String(location.href || ''),
+    elements,
+    text: bodyText,
+    needsUser: blockerReason.length > 0,
+    blockerReason,
+    scrollY: Math.round(window.scrollY || 0),
+    scrollHeight: Math.round(document.documentElement ? document.documentElement.scrollHeight : 0),
+    innerHeight: Math.round(window.innerHeight || 0),
+  };
+}"""
+
+
+def _format_elements_text(elements: list[dict[str, Any]]) -> str:
+    lines: list[str] = []
+    for el in elements:
+        parts = [f"[{el['ref']}]", el.get("role", el.get("tag", "el"))]
+        name = (el.get("name") or "").strip()
+        if name:
+            parts.append(f'"{name}"')
+        if el.get("value"):
+            parts.append(f'value="{el["value"]}"')
+        if el.get("checked") is True:
+            parts.append("[checked]")
+        if el.get("disabled") is True:
+            parts.append("[disabled]")
+        if el.get("href"):
+            parts.append(f'-> {el["href"][:90]}')
+        lines.append(" ".join(parts))
+    return "\n".join(lines)
+
+
+class _ProfileSession:
+    def __init__(
+        self,
+        key: str,
+        project_id: str,
+        role: str,
+        profile_dir: Path,
+        context: Any,
+        *,
+        visible: bool,
+    ) -> None:
+        self.key = key
+        self.project_id = project_id
+        self.role = role
+        self.profile_dir = profile_dir
+        self.context = context
+        self.visible = visible
+        self.active_index = 0
+        self.last_used = time.monotonic()
+        self.last_action = "Browser started"
+        self.last_action_at = time.time()
+        self.console_errors: list[str] = []
+        self.needs_user = False
+        self.blocker_reason = ""
+        self.last_png_path: str | None = None
+        self.last_png_at: float | None = None
+
+    def pages(self) -> list[Any]:
+        return [p for p in self.context.pages if not p.is_closed()]
+
+    def active_page(self) -> Any:
+        pgs = self.pages()
+        if not pgs:
+            pg = self.context.new_page()
+            self._attach_listeners(pg)
+            self.active_index = 0
+            return pg
+        if self.active_index >= len(pgs) or self.active_index < 0:
+            self.active_index = len(pgs) - 1
+        return pgs[self.active_index]
+
+    def _attach_listeners(self, pg: Any) -> None:
+        def on_console(msg: Any) -> None:
+            try:
+                if msg.type == "error":
+                    self.console_errors.append(str(msg.text)[:240])
+                    if len(self.console_errors) > MAX_CONSOLE_ERRORS:
+                        del self.console_errors[:-MAX_CONSOLE_ERRORS]
+            except Exception:
+                pass
+
+        def on_pageerror(err: Any) -> None:
+            try:
+                self.console_errors.append(str(err)[:240])
+                if len(self.console_errors) > MAX_CONSOLE_ERRORS:
+                    del self.console_errors[:-MAX_CONSOLE_ERRORS]
+            except Exception:
+                pass
+
+        pg.on("console", on_console)
+        pg.on("pageerror", on_pageerror)
+
+    def attach_all(self) -> None:
+        for pg in self.pages():
+            self._attach_listeners(pg)
+
+    def save_tabs_meta(self) -> None:
+        try:
+            urls = []
+            for pg in self.pages():
+                u = (pg.url or "").strip()
+                if u.startswith(("http://", "https://")):
+                    urls.append(u)
+            meta = {
+                "tabs": urls[-8:],
+                "activeIndex": min(self.active_index, max(0, len(urls[-8:]) - 1)),
+                "savedAt": time.time(),
+            }
+            (self.profile_dir / "ca_tabs.json").write_text(
+                json.dumps(meta, indent=2), encoding="utf-8"
+            )
+        except Exception:
+            pass
+
+    def close(self) -> None:
+        self.save_tabs_meta()
+        try:
+            self.context.close()
+        except Exception:
+            pass
+
+
+class BrowserManager:
+    def __init__(
+        self,
+        data_dir: Path,
+        *,
+        max_active: int = DEFAULT_MAX_ACTIVE,
+        idle_sec: int = DEFAULT_IDLE_SEC,
+    ) -> None:
+        self.data_dir = data_dir.resolve()
+        self.profiles_root = (self.data_dir / "browser-profiles").resolve()
+        self.profiles_root.mkdir(parents=True, exist_ok=True)
+        self.max_active = max(1, max_active)
+        self.idle_sec = max(60, idle_sec)
+        self._cmd_q: queue.Queue[tuple[dict[str, Any], concurrent.futures.Future[dict[str, Any]]]] = queue.Queue()
+        self._playwright: Any = None
+        self._sessions: dict[str, _ProfileSession] = {}
+        self._paused_keys: set[str] = set()
+        self._last_actions: dict[str, tuple[str, float]] = {}
+        self._worker = threading.Thread(target=self._run_loop, name="ca-playwright-worker", daemon=True)
+        self._started = threading.Event()
+        self._stopped = False
+
+    def start(self) -> None:
+        self._worker.start()
+        self._started.wait(timeout=10)
+
+    def dispatch(self, req: dict[str, Any], timeout: float = 55.0) -> dict[str, Any]:
+        fut: concurrent.futures.Future[dict[str, Any]] = concurrent.futures.Future()
+        self._cmd_q.put((req, fut))
+        try:
+            return fut.result(timeout=timeout)
+        except concurrent.futures.TimeoutError:
+            return {"ok": False, "error": "Browser action timed out."}
+
+    def shutdown(self) -> None:
+        if self._stopped:
+            return
+        self._stopped = True
+        try:
+            self.dispatch({"action": "__shutdown__"}, timeout=10.0)
+        except Exception:
+            pass
+
+    def _profile_dir(self, project_id: str, role: str) -> Path:
+        p_seg = _safe_segment(project_id, "home")
+        r_seg = _safe_segment(role, "manager")
+        target = (self.profiles_root / p_seg / r_seg).resolve()
+        if not str(target).startswith(str(self.profiles_root) + os.sep):
+            raise ValueError("Invalid profile path.")
+        return target
+
+    def _run_loop(self) -> None:
+        self._started.set()
+        while True:
+            try:
+                req, fut = self._cmd_q.get(timeout=5.0)
+            except queue.Empty:
+                self._sweep_idle()
+                continue
+            action = str(req.get("action") or "")
+            if action == "__shutdown__":
+                self._close_all()
+                fut.set_result({"ok": True, "shutdown": True})
+                return
+            try:
+                res = self._handle(req)
+            except Exception as exc:
+                res = {"ok": False, "error": f"Browser error: {str(exc)[:300]}"}
+            if not fut.done():
+                fut.set_result(res)
+
+    def _ensure_pw(self) -> Any:
+        if self._playwright is None:
+            from playwright.sync_api import sync_playwright
+
+            self._playwright = sync_playwright().start()
+        return self._playwright
+
+    def _close_all(self) -> None:
+        for sess in list(self._sessions.values()):
+            sess.close()
+        self._sessions.clear()
+        if self._playwright is not None:
+            try:
+                self._playwright.stop()
+            except Exception:
+                pass
+            self._playwright = None
+
+    def _sweep_idle(self) -> None:
+        now = time.monotonic()
+        for key, sess in list(self._sessions.items()):
+            if sess.visible:
+                continue
+            if now - sess.last_used >= self.idle_sec:
+                sess.close()
+                del self._sessions[key]
+
+    def _evict_if_needed(self, keep_key: str) -> None:
+        while len(self._sessions) >= self.max_active:
+            candidates = [
+                (sess.last_used, key, sess)
+                for key, sess in self._sessions.items()
+                if key != keep_key and not sess.visible
+            ]
+            if not candidates:
+                # All awake sessions are user-visible windows; allow temporary over-cap
+                # rather than unexpectedly closing a window the user is typing into.
+                return
+            candidates.sort(key=lambda item: item[0])
+            _, evict_key, evict_sess = candidates[0]
+            evict_sess.close()
+            del self._sessions[evict_key]
+
+    def _install_route_guard(self, context: Any) -> None:
+        def guard(route: Any) -> None:
+            try:
+                req = route.request
+                if req.is_navigation_request():
+                    u = req.url or ""
+                    if u != "about:blank":
+                        ok, _ = is_safe_public_url(u, allow_blank=True)
+                        if not ok:
+                            route.abort("blockedbyclient")
+                            return
+                route.continue_()
+            except Exception:
+                try:
+                    route.continue_()
+                except Exception:
+                    pass
+
+        context.route("**/*", guard)
+
+    def _ensure_session(self, project_id: str, role: str, *, visible: bool | None = None) -> _ProfileSession:
+        key = _profile_key(project_id, role)
+        existing = self._sessions.get(key)
+        if existing is not None:
+            if visible is not None and existing.visible != visible:
+                # Relaunch the EXACT same persistent profile in the requested mode.
+                existing.close()
+                del self._sessions[key]
+            else:
+                existing.last_used = time.monotonic()
+                return existing
+
+        want_visible = bool(visible) if visible is not None else False
+        exe = find_chromium_exe(require_gui=want_visible)
+        if not exe:
+            raise RuntimeError(
+                "No local Chromium/Chrome/Edge executable found. Install Playwright Chromium or Microsoft Edge."
+            )
+        self._evict_if_needed(key)
+        profile_dir = self._profile_dir(project_id, role)
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        pw = self._ensure_pw()
+        args = [
+            "--disable-blink-features=AutomationControlled",
+            f"--window-size={VIEWPORT_W},{VIEWPORT_H + 80}",
+        ]
+        if not want_visible:
+            args.append("--disable-dev-shm-usage")
+        context = pw.chromium.launch_persistent_context(
+            user_data_dir=str(profile_dir),
+            executable_path=exe,
+            headless=not want_visible,
+            viewport={"width": VIEWPORT_W, "height": VIEWPORT_H},
+            user_agent=USER_AGENT,
+            args=args,
+            ignore_https_errors=False,
+        )
+        self._install_route_guard(context)
+        sess = _ProfileSession(key, project_id, role, profile_dir, context, visible=want_visible)
+        sess.attach_all()
+        context.on("page", lambda pg: sess._attach_listeners(pg))
+
+        # Restore previously saved tab URLs lazily when reopening a sleeping profile.
+        tabs_file = profile_dir / "ca_tabs.json"
+        if tabs_file.is_file():
+            try:
+                saved = json.loads(tabs_file.read_text(encoding="utf-8"))
+                urls = [u for u in (saved.get("tabs") or []) if isinstance(u, str) and is_safe_public_url(u)[0]]
+                if urls:
+                    pg = sess.active_page()
+                    try:
+                        pg.goto(urls[0], wait_until="domcontentloaded", timeout=15000)
+                    except Exception:
+                        pass
+                    for extra_u in urls[1:4]:
+                        try:
+                            npg = context.new_page()
+                            sess._attach_listeners(npg)
+                            npg.goto(extra_u, wait_until="domcontentloaded", timeout=15000)
+                        except Exception:
+                            pass
+                    ai = int(saved.get("activeIndex") or 0)
+                    sess.active_index = max(0, min(ai, len(sess.pages()) - 1))
+            except Exception:
+                pass
+
+        self._sessions[key] = sess
+        self._set_action(key, sess, "Visible window open" if want_visible else "Browser ready")
+        return sess
+
+    def _set_action(self, key: str, sess: _ProfileSession | None, msg: str) -> None:
+        ts = time.time()
+        self._last_actions[key] = (msg, ts)
+        if sess is not None:
+            sess.last_action = msg
+            sess.last_action_at = ts
+
+    def _tabs_payload(self, sess: _ProfileSession) -> list[dict[str, Any]]:
+        out = []
+        for idx, pg in enumerate(sess.pages()):
+            try:
+                title = (pg.title() or "").strip()
+            except Exception:
+                title = ""
+            try:
+                url = (pg.url or "").strip()
+            except Exception:
+                url = ""
+            out.append({
+                "index": idx,
+                "active": idx == sess.active_index,
+                "title": (title or url or "New tab")[:100],
+                "url": url,
+            })
+        return out
+
+    def _capture_png(self, sess: _ProfileSession, output_dir: str | None = None, *, include_base64: bool = True) -> dict[str, Any]:
+        pg = sess.active_page()
+        out_root = Path(output_dir).resolve() if output_dir else (self.data_dir / "Outputs" / _safe_segment(sess.project_id, "general"))
+        browser_out = out_root / "browser"
+        browser_out.mkdir(parents=True, exist_ok=True)
+        fname = f"{_safe_segment(sess.role, 'agent')}-latest.png"
+        png_path = browser_out / fname
+        raw = pg.screenshot(type="png", full_page=False, timeout=20000)
+        png_path.write_bytes(raw)
+        sess.last_png_path = str(png_path)
+        sess.last_png_at = time.time()
+        res: dict[str, Any] = {
+            "path": str(png_path),
+            "bytes": len(raw),
+        }
+        if include_base64 and len(raw) <= 2_200_000:
+            res["imageBase64"] = base64.b64encode(raw).decode("ascii")
+        return res
+
+    def _snapshot_data(self, sess: _ProfileSession) -> dict[str, Any]:
+        pg = sess.active_page()
+        snap = pg.evaluate(JS_SNAPSHOT_SCRIPT, MAX_ELEMENTS)
+        sess.needs_user = bool(snap.get("needsUser"))
+        sess.blocker_reason = str(snap.get("blockerReason") or "")
+        return {
+            "title": snap.get("title") or "",
+            "url": snap.get("url") or pg.url or "",
+            "elements": snap.get("elements") or [],
+            "elementsText": _format_elements_text(snap.get("elements") or []),
+            "text": snap.get("text") or "",
+            "needsUser": sess.needs_user,
+            "blockerReason": sess.blocker_reason,
+            "consoleErrors": list(sess.console_errors[-8:]),
+            "scrollY": snap.get("scrollY") or 0,
+            "scrollHeight": snap.get("scrollHeight") or 0,
+            "innerHeight": snap.get("innerHeight") or VIEWPORT_H,
+        }
+
+    def _status_payload(self, key: str, project_id: str, role: str) -> dict[str, Any]:
+        sess = self._sessions.get(key)
+        last_msg, last_ts = self._last_actions.get(key, ("Sleeping (lazy launch)", 0.0))
+        profile_dir = self._profile_dir(project_id, role)
+        has_saved = profile_dir.exists() and any(profile_dir.iterdir())
+        if sess is None:
+            saved_tabs = []
+            tabs_file = profile_dir / "ca_tabs.json"
+            if tabs_file.is_file():
+                try:
+                    raw = json.loads(tabs_file.read_text(encoding="utf-8"))
+                    saved_tabs = [
+                        {"index": i, "active": i == 0, "title": u, "url": u}
+                        for i, u in enumerate((raw.get("tabs") or [])[:6])
+                    ]
+                except Exception:
+                    pass
+            return {
+                "ok": True,
+                "profileKey": key,
+                "projectId": project_id,
+                "role": role,
+                "awake": False,
+                "visible": False,
+                "pausedByUser": key in self._paused_keys,
+                "hasSavedProfile": has_saved,
+                "awakeCount": len(self._sessions),
+                "maxActive": self.max_active,
+                "url": saved_tabs[0]["url"] if saved_tabs else "",
+                "title": "",
+                "tabs": saved_tabs,
+                "lastAction": last_msg,
+                "lastActionAt": last_ts,
+                "needsUser": False,
+                "blockerReason": "",
+                "consoleErrors": [],
+            }
+        tabs = self._tabs_payload(sess)
+        active = next((t for t in tabs if t["active"]), tabs[0] if tabs else {"url": "", "title": ""})
+        return {
+            "ok": True,
+            "profileKey": key,
+            "projectId": project_id,
+            "role": role,
+            "awake": True,
+            "visible": sess.visible,
+            "pausedByUser": key in self._paused_keys,
+            "hasSavedProfile": has_saved,
+            "awakeCount": len(self._sessions),
+            "maxActive": self.max_active,
+            "url": active["url"],
+            "title": active["title"],
+            "tabs": tabs,
+            "lastAction": sess.last_action,
+            "lastActionAt": sess.last_action_at,
+            "needsUser": sess.needs_user,
+            "blockerReason": sess.blocker_reason,
+            "consoleErrors": list(sess.console_errors[-8:]),
+            "lastPngPath": sess.last_png_path,
+            "lastPngAt": sess.last_png_at,
+        }
+
+    def _locate_ref(self, pg: Any, ref: str) -> Any:
+        cleaned = (ref or "").strip().lstrip("[]")
+        if not re.match(r"^e\d+$", cleaned):
+            raise ValueError(f"Invalid element ref '{ref}'. Call snapshot first and pass refs like e1, e2.")
+        loc = pg.locator(f'[data-ca-ref="{cleaned}"]').first
+        if loc.count() == 0:
+            raise LookupError(f"Ref [{cleaned}] is stale or missing. Call snapshot to refresh refs.")
+        return loc
+
+    def _handle(self, req: dict[str, Any]) -> dict[str, Any]:
+        action = str(req.get("action") or "").strip().lower()
+        if action == "health":
+            return {
+                "ok": True,
+                "awakeCount": len(self._sessions),
+                "maxActive": self.max_active,
+                "chromiumExe": find_chromium_exe(require_gui=True) or find_chromium_exe(require_gui=False),
+            }
+        if action == "sleep_all":
+            count = len(self._sessions)
+            for sess in list(self._sessions.values()):
+                sess.close()
+            self._sessions.clear()
+            return {"ok": True, "closed": count, "awakeCount": 0, "maxActive": self.max_active}
+
+        project_id = str(req.get("projectId") or "home").strip()
+        role = str(req.get("role") or "creator-manager").strip()
+        from_agent = bool(req.get("fromAgent", False))
+        output_dir = req.get("outputDir")
+        key = _profile_key(project_id, role)
+
+        if action == "status":
+            return self._status_payload(key, project_id, role)
+        if from_agent and action in ("set_paused", "reset_profile", "sleep", "sleep_all", "pop_out", "dock"):
+            return {
+                "ok": False,
+                "error": f"Action '{action}' requires direct user control in the Browser tab.",
+            }
+        if action == "set_paused":
+            paused = bool(req.get("paused", False))
+            if paused:
+                self._paused_keys.add(key)
+            else:
+                self._paused_keys.discard(key)
+            sess = self._sessions.get(key)
+            self._set_action(key, sess, "Paused — creator in control" if paused else "Agent control resumed")
+            return self._status_payload(key, project_id, role)
+        if action == "reset_profile":
+            sess = self._sessions.pop(key, None)
+            if sess is not None:
+                sess.close()
+            self._paused_keys.discard(key)
+            pdir = self._profile_dir(project_id, role)
+            if pdir.exists():
+                shutil.rmtree(pdir, ignore_errors=True)
+            self._set_action(key, None, "Profile reset — cookies & tabs cleared")
+            return self._status_payload(key, project_id, role)
+        if action == "sleep":
+            sess = self._sessions.pop(key, None)
+            if sess is not None:
+                sess.close()
+                self._set_action(key, None, "Sleeping (tabs & cookies saved)")
+            return self._status_payload(key, project_id, role)
+
+        # Enforce pause / take-control gate for agent calls!
+        if from_agent and key in self._paused_keys:
+            return {
+                "ok": False,
+                "pausedByUser": True,
+                "error": "Paused — the creator currently has control of this browser. Ask them to resume agent control.",
+            }
+
+        if action == "pop_out":
+            sess = self._ensure_session(project_id, role, visible=True)
+            pg = sess.active_page()
+            try:
+                pg.bring_to_front()
+            except Exception:
+                pass
+            self._set_action(key, sess, "Visible window open — you have control")
+            return self._status_payload(key, project_id, role)
+
+        if action == "dock":
+            sess = self._ensure_session(project_id, role, visible=False)
+            self._set_action(key, sess, "Returned to background mode")
+            payload = self._status_payload(key, project_id, role)
+            if sess.active_page().url.startswith(("http://", "https://")):
+                try:
+                    payload.update(self._capture_png(sess, output_dir, include_base64=True))
+                except Exception:
+                    pass
+            return payload
+
+        if action == "tabs":
+            sess = self._sessions.get(key)
+            if sess is None:
+                return self._status_payload(key, project_id, role)
+            return self._status_payload(key, project_id, role)
+
+        if action == "open":
+            raw_url = str(req.get("url") or "").strip()
+            ok, safe_url = is_safe_public_url(raw_url)
+            if not ok:
+                return {"ok": False, "error": safe_url}
+            sess = self._ensure_session(project_id, role)
+            if req.get("newTab"):
+                pg = sess.context.new_page()
+                sess._attach_listeners(pg)
+                sess.active_index = len(sess.pages()) - 1
+            else:
+                pg = sess.active_page()
+            self._set_action(key, sess, f"Opening {urllib.parse.urlparse(safe_url).hostname or safe_url}")
+            pg.goto(safe_url, wait_until="domcontentloaded", timeout=25000)
+            try:
+                pg.wait_for_load_state("networkidle", timeout=4000)
+            except Exception:
+                pass
+            snap = self._snapshot_data(sess)
+            shot = {}
+            try:
+                shot = self._capture_png(sess, output_dir, include_base64=not from_agent)
+            except Exception:
+                pass
+            sess.save_tabs_meta()
+            self._set_action(key, sess, f"Opened {snap['title'][:45] or safe_url[:45]}")
+            return {
+                "ok": True,
+                "untrusted": True,
+                "profileKey": key,
+                "visible": sess.visible,
+                "tabs": self._tabs_payload(sess),
+                **snap,
+                **shot,
+            }
+
+        if action == "snapshot":
+            raw_url = str(req.get("url") or "").strip()
+            sess = self._ensure_session(project_id, role)
+            pg = sess.active_page()
+            if raw_url:
+                ok, safe_url = is_safe_public_url(raw_url)
+                if not ok:
+                    return {"ok": False, "error": safe_url}
+                pg.goto(safe_url, wait_until="domcontentloaded", timeout=25000)
+                try:
+                    pg.wait_for_load_state("networkidle", timeout=4000)
+                except Exception:
+                    pass
+                sess.save_tabs_meta()
+            snap = self._snapshot_data(sess)
+            shot = {}
+            if req.get("screenshot", True):
+                try:
+                    shot = self._capture_png(sess, output_dir, include_base64=bool(req.get("includeBase64", not from_agent)))
+                except Exception:
+                    pass
+            self._set_action(key, sess, f"Snapshot ({len(snap['elements'])} controls)")
+            return {
+                "ok": True,
+                "untrusted": True,
+                "profileKey": key,
+                "visible": sess.visible,
+                "tabs": self._tabs_payload(sess),
+                **snap,
+                **shot,
+            }
+
+        if action == "screenshot":
+            sess = self._ensure_session(project_id, role)
+            shot = self._capture_png(sess, output_dir, include_base64=bool(req.get("includeBase64", True)))
+            status = self._status_payload(key, project_id, role)
+            return {**status, **shot}
+
+        if action == "new_tab":
+            sess = self._ensure_session(project_id, role)
+            pg = sess.context.new_page()
+            sess._attach_listeners(pg)
+            sess.active_index = len(sess.pages()) - 1
+            raw_url = str(req.get("url") or "").strip()
+            if raw_url:
+                ok, safe_url = is_safe_public_url(raw_url)
+                if not ok:
+                    return {"ok": False, "error": safe_url}
+                pg.goto(safe_url, wait_until="domcontentloaded", timeout=25000)
+            sess.save_tabs_meta()
+            self._set_action(key, sess, "Opened new tab")
+            return self._status_payload(key, project_id, role)
+
+        if action == "switch_tab":
+            sess = self._ensure_session(project_id, role)
+            pgs = sess.pages()
+            idx = int(req.get("tabIndex", 0))
+            if idx < 0 or idx >= len(pgs):
+                return {"ok": False, "error": f"Tab index {idx} out of range (0..{len(pgs)-1})."}
+            sess.active_index = idx
+            try:
+                pgs[idx].bring_to_front()
+            except Exception:
+                pass
+            self._set_action(key, sess, f"Switched to tab {idx + 1}")
+            payload = self._status_payload(key, project_id, role)
+            if not from_agent:
+                try:
+                    payload.update(self._capture_png(sess, output_dir, include_base64=True))
+                except Exception:
+                    pass
+            return payload
+
+        if action == "close_tab":
+            sess = self._ensure_session(project_id, role)
+            pgs = sess.pages()
+            idx = int(req.get("tabIndex", sess.active_index))
+            if idx < 0 or idx >= len(pgs):
+                return {"ok": False, "error": f"Tab index {idx} out of range."}
+            if len(pgs) <= 1:
+                pgs[0].goto("about:blank", timeout=10000)
+                sess.active_index = 0
+            else:
+                pgs[idx].close()
+                sess.active_index = min(sess.active_index, max(0, len(sess.pages()) - 1))
+            sess.save_tabs_meta()
+            self._set_action(key, sess, "Closed tab")
+            payload = self._status_payload(key, project_id, role)
+            if not from_agent:
+                try:
+                    payload.update(self._capture_png(sess, output_dir, include_base64=True))
+                except Exception:
+                    pass
+            return payload
+
+        # Interactive page actions
+        sess = self._ensure_session(project_id, role)
+        pg = sess.active_page()
+
+        if action == "click":
+            ref = str(req.get("ref") or "").strip()
+            if ref:
+                loc = self._locate_ref(pg, ref)
+                loc.click(timeout=10000)
+                self._set_action(key, sess, f"Clicked [{ref.lstrip('[]')}]")
+            elif req.get("xNorm") is not None and req.get("yNorm") is not None:
+                xn = max(0.0, min(1.0, float(req["xNorm"])))
+                yn = max(0.0, min(1.0, float(req["yNorm"])))
+                px = xn * VIEWPORT_W
+                py = yn * VIEWPORT_H
+                pg.mouse.click(px, py)
+                self._set_action(key, sess, f"Clicked ({round(px)}, {round(py)})")
+            else:
+                text = str(req.get("text") or "").strip()
+                if not text:
+                    return {"ok": False, "error": "click requires ref (e.g. e2), text, or normalized coordinates."}
+                pg.get_by_text(text, exact=False).first.click(timeout=10000)
+                self._set_action(key, sess, f'Clicked "{text[:32]}"')
+            pg.wait_for_timeout(450)
+        elif action == "type":
+            ref = str(req.get("ref") or "").strip()
+            text = str(req.get("text") or "")
+            loc = self._locate_ref(pg, ref)
+            loc.fill(text, timeout=10000)
+            if req.get("submit"):
+                loc.press("Enter")
+                pg.wait_for_timeout(650)
+            self._set_action(key, sess, f"Typed into [{ref.lstrip('[]')}]")
+        elif action == "press":
+            k = str(req.get("key") or "Enter").strip()
+            if k not in ("Enter", "Tab", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "PageDown", "PageUp", "Backspace", "Space"):
+                return {"ok": False, "error": f"Unsupported key '{k}'."}
+            pg.keyboard.press(k)
+            pg.wait_for_timeout(350)
+            self._set_action(key, sess, f"Pressed {k}")
+        elif action == "select":
+            ref = str(req.get("ref") or "").strip()
+            val = str(req.get("value") or "")
+            loc = self._locate_ref(pg, ref)
+            try:
+                loc.select_option(label=val, timeout=8000)
+            except Exception:
+                loc.select_option(value=val, timeout=8000)
+            self._set_action(key, sess, f"Selected '{val[:24]}' in [{ref.lstrip('[]')}]")
+        elif action == "hover":
+            ref = str(req.get("ref") or "").strip()
+            loc = self._locate_ref(pg, ref)
+            loc.hover(timeout=8000)
+            pg.wait_for_timeout(250)
+            self._set_action(key, sess, f"Hovered [{ref.lstrip('[]')}]")
+        elif action == "scroll":
+            direction = str(req.get("direction") or "down").lower()
+            amount = max(100, min(2400, int(req.get("amount") or 560)))
+            if direction == "top":
+                pg.evaluate("window.scrollTo(0, 0)")
+            elif direction == "bottom":
+                pg.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+            elif direction == "up":
+                pg.evaluate(f"window.scrollBy(0, -{amount})")
+            else:
+                pg.evaluate(f"window.scrollBy(0, {amount})")
+            pg.wait_for_timeout(250)
+            self._set_action(key, sess, f"Scrolled {direction}")
+        elif action == "back":
+            pg.go_back(wait_until="domcontentloaded", timeout=15000)
+            self._set_action(key, sess, "Went back")
+        elif action == "forward":
+            pg.go_forward(wait_until="domcontentloaded", timeout=15000)
+            self._set_action(key, sess, "Went forward")
+        elif action == "reload":
+            pg.reload(wait_until="domcontentloaded", timeout=20000)
+            self._set_action(key, sess, "Reloaded page")
+        elif action == "wait":
+            wait_ms = max(100, min(10000, int(req.get("waitMs") or 1000)))
+            wait_text = str(req.get("text") or "").strip()
+            if wait_text:
+                pg.get_by_text(wait_text, exact=False).first.wait_for(state="visible", timeout=wait_ms)
+            else:
+                pg.wait_for_timeout(wait_ms)
+            self._set_action(key, sess, "Waited for page update")
+        else:
+            return {"ok": False, "error": f"Unknown browser action: {action}"}
+
+        sess.save_tabs_meta()
+        snap = self._snapshot_data(sess)
+        shot = {}
+        try:
+            shot = self._capture_png(sess, output_dir, include_base64=not from_agent)
+        except Exception:
+            pass
+        return {
+            "ok": True,
+            "untrusted": True,
+            "profileKey": key,
+            "visible": sess.visible,
+            "tabs": self._tabs_payload(sess),
+            "lastAction": sess.last_action,
+            **snap,
+            **shot,
+        }
+
+
+def main() -> None:
+    token = (os.environ.get("CREATOR_BROWSER_TOKEN") or "").strip()
+    data_dir = Path(os.environ.get("CREATOR_BROWSER_DATA_DIR") or "").resolve()
+    if not token:
+        sys.stderr.write("CREATOR_BROWSER_TOKEN is required.\n")
+        sys.exit(2)
+    if not str(data_dir):
+        sys.stderr.write("CREATOR_BROWSER_DATA_DIR is required.\n")
+        sys.exit(2)
+    max_active = int(os.environ.get("CREATOR_BROWSER_MAX_ACTIVE") or DEFAULT_MAX_ACTIVE)
+    manager = BrowserManager(data_dir, max_active=max_active)
+    manager.start()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send(self, code: int, body: dict[str, Any]) -> None:
+            raw = json.dumps(body).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _authorized(self) -> bool:
+            if self.headers.get("Origin"):
+                return False
+            auth = self.headers.get("Authorization") or ""
+            if not auth.startswith("Bearer "):
+                return False
+            return hmac.compare_digest(auth[7:].strip(), token)
+
+        def do_GET(self) -> None:
+            if self.path == "/health":
+                if not self._authorized():
+                    self._send(401, {"ok": False, "error": "Unauthorized"})
+                    return
+                self._send(200, manager.dispatch({"action": "health"}, timeout=10.0))
+                return
+            self._send(404, {"ok": False, "error": "Not found"})
+
+        def do_POST(self) -> None:
+            if not self._authorized():
+                self._send(401, {"ok": False, "error": "Unauthorized"})
+                return
+            if self.path == "/shutdown":
+                self._send(200, {"ok": True})
+                threading.Thread(target=lambda: (manager.shutdown(), os._exit(0)), daemon=True).start()
+                return
+            if self.path != "/v1/browser":
+                self._send(404, {"ok": False, "error": "Not found"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+                if length <= 0 or length > 262144:
+                    self._send(400, {"ok": False, "error": "Invalid payload size"})
+                    return
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(payload, dict):
+                    self._send(400, {"ok": False, "error": "Expected JSON object"})
+                    return
+            except Exception:
+                self._send(400, {"ok": False, "error": "Malformed JSON"})
+                return
+            res = manager.dispatch(payload)
+            self._send(200 if res.get("ok") else 400, res)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_address[1]
+    print(json.dumps({"ready": True, "port": port}), flush=True)
+
+    def _stop(_sig: int, _frame: Any) -> None:
+        manager.shutdown()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    try:
+        signal.signal(signal.SIGTERM, _stop)
+        signal.signal(signal.SIGINT, _stop)
+    except Exception:
+        pass
+
+    try:
+        server.serve_forever()
+    finally:
+        manager.shutdown()
+
+
+if __name__ == "__main__":
+    main()

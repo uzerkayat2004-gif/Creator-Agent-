@@ -1,0 +1,986 @@
+part of 'main.dart';
+
+extension _AppDialogs on _DeskState {
+  Future<T?> panel<T>(
+    String title,
+    List<Widget> Function(BuildContext, StateSetter) body,
+  ) {
+    return showDialog<T>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => Dialog(
+          backgroundColor: shade,
+          insetPadding: const EdgeInsets.all(14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+            side: const BorderSide(color: line),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 540, maxHeight: 740),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 20,
+                            letterSpacing: -0.4,
+                          ),
+                        ),
+                      ),
+                      action(Icons.close, 'Close', () => Navigator.pop(ctx)),
+                    ],
+                  ),
+                  gap,
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: body(ctx, update),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget field(
+    String title,
+    ValueChanged<String> on, {
+    String initial = '',
+    int lines = 1,
+    Key? key,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: TextFormField(
+      key: key,
+      initialValue: initial,
+      onChanged: on,
+      minLines: lines,
+      maxLines: lines == 1 ? 1 : 12,
+      decoration: InputDecoration(labelText: title, alignLabelWithHint: true),
+    ),
+  );
+
+  Future<bool> confirm(String title, String body, String actionLabel) async =>
+      await panel<bool>(
+        title,
+        (c, u) => [
+          Text(body),
+          gap,
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: Text(actionLabel),
+          ),
+        ],
+      ) ??
+      false;
+
+  Widget choose(
+    BuildContext c,
+    String title,
+    String sub,
+    IconData icon,
+    VoidCallback tap,
+  ) => tile(title, sub, icon, () {
+    Navigator.pop(c);
+    tap();
+  });
+
+  void quickMenu() {
+    panel<void>(
+      'Create & quick actions',
+      (c, u) => [
+        choose(c, 'New project', 'Create a brief and workspace', Icons.create_new_folder_outlined, newProject),
+        choose(c, 'New task', 'Add a deadline', Icons.add_task, () => addTask(project)),
+        choose(c, 'Draft a post', 'One story for X and LinkedIn', Icons.edit_note, studio),
+        choose(c, 'Daily brief', 'Show today’s factual summary', Icons.wb_twilight, () {
+          unawaited(send('/brief'));
+        }),
+        choose(c, 'Memory & routines', 'Preferences, decisions, and schedules', Icons.auto_awesome_motion_outlined, memoryAndRoutines),
+        choose(c, 'Approvals', '${ws.pendingApprovals.length} pending human decisions', Icons.shield_outlined, approvalsDialog),
+        choose(c, 'Commands & help', 'See local shortcuts and commands', Icons.help_outline, () => unawaited(send('/help'))),
+      ],
+    );
+  }
+
+  void todayDialog() {
+    panel<void>(
+      'Today',
+      (c, u) => [
+        if (ws.pendingApprovals.isNotEmpty)
+          choose(
+            c,
+            'Approvals (${ws.pendingApprovals.length} waiting)',
+            'Review actions stopped for your decision',
+            Icons.shield_outlined,
+            approvalsDialog,
+          ),
+        choose(c, 'Daily brief', 'Show today’s summary', Icons.wb_twilight, () {
+          go(Scene.chat);
+          unawaited(send('/brief'));
+        }),
+        choose(c, 'Tasks', 'Review deadlines', Icons.checklist, tasksDialog),
+        choose(c, 'Channel review', 'Comparable windows & manual entries', Icons.insights, metrics),
+        choose(c, 'Private drafts', 'Review saved versions', Icons.edit_note, draftLibrary),
+        choose(c, 'Memory & routines', 'Inspect preferences & schedules', Icons.schedule, memoryAndRoutines),
+        for (final p in ws.active)
+          choose(c, p['name'], Workspace.status(p), Icons.folder_outlined, () => enter(p)),
+      ],
+    );
+  }
+
+  Future<void> newProject() async {
+    String name = '', goal = '';
+    int? selected;
+    final yes = await panel<bool>('New project', (c, u) {
+      final kind = selected ?? Workspace.infer('$name $goal');
+      return [
+        field('Project name', (s) => u(() => name = s)),
+        field('What are we making?', (s) => u(() => goal = s), lines: 2),
+        const Text('Project type', style: label),
+        gap,
+        Wrap(
+          spacing: 7,
+          runSpacing: 4,
+          children: [
+            for (int i = 0; i < kinds.length; i++)
+              ChoiceChip(
+                label: Text(kinds[i]),
+                selected: i == kind,
+                onSelected: (_) => u(() => selected = i),
+              ),
+          ],
+        ),
+        gap,
+        Text(teams[kind].map((i) => roles[i]).join(' · '), style: small),
+        gap,
+        FilledButton(
+          onPressed: name.trim().isEmpty ? null : () => Navigator.pop(c, true),
+          child: const Text('Create project'),
+        ),
+      ];
+    });
+    if (yes != true || !mounted) return;
+    final p = ws.create(name, goal, selected ?? Workspace.infer('$name $goal'));
+    if (p['closed'] == true) {
+      reopen(p);
+      return;
+    }
+    enter(p);
+  }
+
+  void reopen(Data p) {
+    ws.archiveProject(p, closed: false);
+    archive = false;
+    enter(p);
+  }
+
+  void projectSettings() {
+    final p = project!;
+    String goal = p['goal']?.toString() ?? '';
+    panel<void>(
+      'Project settings',
+      (c, u) => [
+        Text(p['name'], style: label),
+        gap,
+        field('Brief', (s) => goal = s, initial: goal, lines: 3),
+        FilledButton(
+          onPressed: () {
+            p['goal'] = goal.trim();
+            ws.add('${p["id"]}/0', 'Brief updated · $goal', source: 'Project log', origin: 'system');
+            refresh();
+            Navigator.pop(c);
+          },
+          child: const Text('Save brief'),
+        ),
+        gap,
+        const Text('Project roles', style: label),
+        const Text('Add a built-in specialist to give it a persistent OpenClaw thread.', style: small),
+        for (int i = 1; i < roles.length; i++)
+          tile(
+            roles[i],
+            duties[i],
+            (p['team'] as List).contains(i)
+                ? Icons.check_circle_outline
+                : Icons.add_circle_outline,
+            (p['team'] as List).contains(i)
+                ? null
+                : () {
+                    (p['team'] as List).add(i);
+                    ws.sessionKeyFor('${p["id"]}/$i');
+                    u(() {});
+                    refresh();
+                  },
+          ),
+        choose(
+          c,
+          'Archive project',
+          'Pause project routines and keep history',
+          Icons.archive_outlined,
+          () async {
+            if (await confirm(
+                  'Archive project?',
+                  'Project routines will be paused. You can reopen this project from the archive later without auto-restarting schedules.',
+                  'Archive',
+                ) &&
+                mounted) {
+              await ctrl.pauseProjectRoutines(p['id'].toString());
+              ws.archiveProject(p, closed: true);
+              go(Scene.list);
+            }
+          },
+        ),
+      ],
+    );
+  }
+
+  Future<void> addStep() async {
+    final p = project;
+    if (p == null) return;
+    String value = '';
+    final ok = await panel<bool>(
+      'Add milestone',
+      (c, u) => [
+        field('What counts as done?', (s) => u(() => value = s)),
+        FilledButton(
+          onPressed: value.trim().isEmpty ? null : () => Navigator.pop(c, true),
+          child: const Text('Add milestone'),
+        ),
+      ],
+    );
+    if (ok == true) {
+      ws.step(p, value);
+      details = true;
+      refresh();
+    }
+  }
+
+  Future<void> addTask([Data? p]) async {
+    String value = '';
+    DateTime? due;
+    final ok = await panel<bool>(
+      'New task',
+      (c, u) => [
+        field('What needs doing?', (s) => u(() => value = s)),
+        tile(
+          due == null ? 'Choose deadline' : day(due!),
+          'Optional · on this device',
+          Icons.calendar_month,
+          () async {
+            final v = await showDatePicker(
+              context: c,
+              firstDate: DateTime(2020),
+              lastDate: DateTime(2100),
+              initialDate: due ?? DateTime.now(),
+            );
+            if (v != null && c.mounted) u(() => due = v);
+          },
+        ),
+        gap,
+        FilledButton(
+          onPressed: value.trim().isEmpty ? null : () => Navigator.pop(c, true),
+          child: const Text('Add task'),
+        ),
+      ],
+    );
+    if (ok == true) {
+      ws.task(value, due: due, project: p?['id']);
+      refresh();
+    }
+  }
+
+  void tasksDialog() {
+    panel<void>(
+      'Tasks',
+      (c, u) => [
+        choose(c, 'New task', '', Icons.add_task, () => addTask()),
+        for (final t in ws.tasks) checkTask(t, update: () => u(() {})),
+      ],
+    );
+  }
+
+  void approvalsDialog() {
+    panel<void>(
+      'Approvals & decisions',
+      (c, u) => [
+        const Text(
+          'Publishing, outreach, replies, deletions, sensitive edits, and spending stop here until you decide. Approvals are tied to the exact version.',
+          style: small,
+        ),
+        gap,
+        if (ws.approvals.isEmpty)
+          const Text('No approval requests recorded yet.', style: small),
+        for (final a in ws.approvals)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: pane(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${a["action"]} · ${a["destination"]}',
+                          style: label.copyWith(fontSize: 14.5),
+                        ),
+                      ),
+                      statusBadge(
+                        a['status'].toString(),
+                        color: a['status'] == 'pending'
+                            ? amber
+                            : a['status'] == 'approved'
+                            ? mint
+                            : coral,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text('Version ${a["contentVersion"]} · Hash ${clip(a["contentHash"].toString(), 10)}', style: caption),
+                  const SizedBox(height: 6),
+                  SelectableText(a['preview'].toString(), style: small),
+                  if (a['status'] == 'pending') ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        FilledButton(
+                          onPressed: () {
+                            ws.resolveApproval(a['id'].toString(), approve: true);
+                            refresh();
+                            u(() {});
+                          },
+                          child: const Text('Approve'),
+                        ),
+                        OutlinedButton(
+                          onPressed: () {
+                            ws.resolveApproval(a['id'].toString(), approve: false);
+                            refresh();
+                            u(() {});
+                          },
+                          child: const Text('Deny'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+              color: const Color(0xFFF5F5F6),
+            ),
+          ),
+      ],
+    );
+  }
+
+  void memoryAndRoutines() {
+    var showHistorical = false;
+    var query = '';
+    panel<void>(
+      'Memory & routines',
+      (c, u) {
+        final items = ws.searchMemory(
+          query: query,
+          includeHistorical: showHistorical,
+          includePrivate: true,
+        );
+        return [
+          Wrap(spacing:8,runSpacing:6,children:[
+            OutlinedButton.icon(onPressed:(){Navigator.pop(c);recallPanel();},icon:const Icon(Icons.history,size:18),label:const Text('Search chats')),
+            OutlinedButton.icon(onPressed:(){Navigator.pop(c);managerSettings();},icon:const Icon(Icons.schedule,size:18),label:const Text('Check-ins')),
+          ]),
+          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Conversation recall'),
+             subtitle:const Text('Send relevant excerpts from prior shared chats with new requests. Private /note entries stay local.',style:small),
+             value:ws.recallEnabled,onChanged:(v){ws.data['chatRecall']=v;refresh();u((){});}),
+          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Learn from my messages'),
+             subtitle:const Text('Save clear preferences and decisions from sent messages. Correct or forget them below. Saved memories remain available separately.',style:small),
+             value:ws.learnEnabled&&ws.recallEnabled,onChanged:!ws.recallEnabled?null:(v){ws.data['learnPreferences']=v;refresh();u((){});}),
+          const Text('Use /remember for a lasting instruction or /recall to look up past conversations. Forgetting a saved note does not erase provider sessions.',style:caption),
+          gap,
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              FilledButton.icon(
+                onPressed: () async {
+                  Navigator.pop(c);
+                  await _addMemoryDialog();
+                },
+                icon: const Icon(Icons.add, size: 17),
+                label: const Text('Add memory'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  Navigator.pop(c);
+                  await _addRoutineDialog();
+                },
+                icon: const Icon(Icons.schedule, size: 17),
+                label: const Text('Advanced cron'),
+              ),
+            ],
+          ),
+          gap,
+          field('Filter memory', (s) => u(() => query = s)),
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Include historical decisions'),
+            value: showHistorical,
+            onChanged: (v) => u(() => showHistorical = v),
+          ),
+          if (items.isEmpty)
+            const Text('No saved memory entries match.', style: small),
+          for (final m in items.take(20))
+            pane(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      statusBadge(
+                        '${m["category"]}${m["private"] == true ? " · private" : ""}',
+                        color: m['status'] == 'active' ? iris : muted,
+                      ),
+                      if (m['status'] != 'active')
+                        statusBadge(m['status'].toString(), color: muted),
+                      if (m['status'] == 'active') ...[
+                        IconButton(
+                          tooltip: 'Replace / correct',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.edit_outlined, size: 17),
+                          onPressed: () async {
+                            Navigator.pop(c);
+                            await _addMemoryDialog(supersedes: m);
+                          },
+                        ),
+                        IconButton(
+                          tooltip: 'Forget',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.delete_outline, size: 17, color: coral),
+                          onPressed: () {
+                            ws.forgetMemory(m['id'].toString());
+                            refresh();
+                            u(() {});
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  Text(m['text'].toString()),
+                  Text(
+                    'Source: ${m["source"]} · ${m["scope"]}${m["reason"] != null ? " · Why: ${m["reason"]}" : ""}',
+                    style: caption,
+                  ),
+                ],
+              ),
+              color: const Color(0xFFF5F5F6),
+              padding: const EdgeInsets.all(12),
+            ),
+          gap,
+          const Divider(),
+          const Text('Advanced OpenClaw routines', style: label),
+          const Text(
+            'Scheduled jobs run locally only while Creator Agent / OpenClaw Gateway is running.',
+            style: caption,
+          ),
+          gap,
+          if (ws.routines.isEmpty)
+            const Text('No routines configured.', style: small),
+          for (final r in ws.routines)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(r['name'].toString()),
+              subtitle: Text(
+                '${r["schedule"]} · ${r["timeZone"]}${r["pausedReason"] != null ? " · ${r["pausedReason"]}" : ""}',
+                style: caption,
+              ),
+              value: r['enabled'] == true,
+              onChanged: (v) async {
+                await ctrl.toggleRoutine(r, v);
+                u(() {});
+              },
+            ),
+          gap,
+          choose(
+            c,
+            'Copy workspace as JSON',
+            'Excludes DPAPI tokens. May include private notes.',
+            Icons.copy,
+            () async {
+              if (await confirm(
+                'Copy all local data?',
+                'Your clipboard may sync to other devices. Only continue if safe.',
+                'Copy data',
+              )) {
+                await Clipboard.setData(ClipboardData(text: ws.export()));
+                tell('Workspace JSON copied.');
+              }
+            },
+          ),
+        ];
+      },
+    );
+  }
+
+  Future<void> _addMemoryDialog({Data? supersedes}) async {
+    String text = supersedes?['text']?.toString() ?? '';
+    String category = supersedes?['category']?.toString() ?? 'preference';
+    bool isPrivate = supersedes?['private'] == true;
+    final ok = await panel<bool>(
+      supersedes == null ? 'Add memory' : 'Correct memory (keeps old as historical)',
+      (c, u) => [
+        Wrap(
+          spacing: 7,
+          children: [
+            for (final cat in ['preference', 'decision', 'lesson', 'fact'])
+              ChoiceChip(
+                label: Text(cat),
+                selected: category == cat,
+                onSelected: (_) => u(() => category = cat),
+              ),
+          ],
+        ),
+        gap,
+        field('Memory text', (s) => u(() => text = s), initial: text, lines: 3),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Keep private (exclude from AI model calls)'),
+          value: isPrivate,
+          onChanged: (v) => u(() => isPrivate = v),
+        ),
+        FilledButton(
+          onPressed: text.trim().isEmpty ? null : () => Navigator.pop(c, true),
+          child: const Text('Save'),
+        ),
+      ],
+    );
+    if (ok == true) {
+      ws.saveMemory(
+        category: category,
+        text: text,
+        isPrivate: isPrivate,
+        supersedesId: supersedes?['id']?.toString(),
+        projectId: supersedes!=null?supersedes['projectId']?.toString():project?['id']?.toString(),
+      );
+      refresh();
+    }
+  }
+
+  Future<void> _addRoutineDialog() async {
+    String name = 'Daily morning brief';
+    String cronExpr = '0 9 * * *';
+    String tz = DateTime.now().timeZoneName;
+    String prompt = 'Prepare a concise creator morning brief using real local data.';
+    final ok = await panel<bool>(
+      'Schedule routine',
+      (c, u) => [
+        const Text(
+          'Advanced OpenClaw schedule. Runs as an isolated agent with the Gateway default model while this PC is on. Saving authorizes automatic sends and model quota use. For project context use Check-ins.',
+          style: caption,
+        ),
+        gap,
+        field('Name', (s) => u(() => name = s), initial: name),
+        field('Cron expression (5-field)', (s) => u(() => cronExpr = s), initial: cronExpr),
+        field('Time zone (IANA, e.g. Asia/Kolkata or UTC)', (s) => u(() => tz = s), initial: tz),
+        field('Prompt', (s) => u(() => prompt = s), initial: prompt, lines: 3),
+        FilledButton(
+          onPressed: name.trim().isEmpty || cronExpr.trim().isEmpty
+              ? null
+              : () => Navigator.pop(c, true),
+          child: const Text('Save routine'),
+        ),
+      ],
+    );
+    if (ok == true) {
+      final err = await ctrl.addRoutine(
+        name: name,
+        cronExpr: cronExpr,
+        timeZone: tz == 'IST' ? 'Asia/Kolkata' : tz,
+        prompt: prompt,
+        projectId: project?['id']?.toString(),
+      );
+      tell(err ?? 'Routine saved.');
+    }
+  }
+
+  void search() {
+    String q = '';
+    panel<void>(
+      'Find work',
+      (c, u) => [
+        field('Search projects and messages', (v) => u(() => q = v.toLowerCase())),
+        for (final p in ws.active.where(
+          (p) => p['name'].toString().toLowerCase().contains(q),
+        ))
+          choose(c, p['name'], Workspace.status(p), Icons.folder_open, () => enter(p)),
+        if (q.isNotEmpty)
+          for (final k in (ws.data['threads'] as Map).keys.toList()) ...[
+            for (final m in ws
+                .messages(k.toString())
+                .reversed
+                .where((m) => m['body'].toString().toLowerCase().contains(q))
+                .take(3))
+              choose(
+                c,
+                k == 'home'
+                    ? 'Main chat'
+                    : '${ws.find(k.toString().split("/").first)?["name"]} · ${roles[int.parse(k.toString().split("/").last)]}',
+                clip(m['body'].toString(), 85),
+                Icons.chat_outlined,
+                () {
+                  if (k == 'home') {
+                    go(Scene.chat);
+                  } else {
+                    final p = ws.find(k.toString().split('/').first);
+                    if (p != null) enter(p, role: int.parse(k.toString().split('/').last));
+                  }
+                },
+              ),
+          ],
+      ],
+    );
+  }
+
+  void settings() {
+    Widget groupLabel(String text) => Padding(
+      padding: const EdgeInsets.only(left: 4, top: 14, bottom: 6),
+      child: Text(
+        text.toUpperCase(),
+        style: caption.copyWith(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.7,
+          color: dim,
+        ),
+      ),
+    );
+
+    Widget groupCard(List<Widget> children) => Material(
+      color: studioCard,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: studioLine),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (int i = 0; i < children.length; i++) ...[
+            if (i > 0) const Divider(height: 1, indent: 46, color: studioLine),
+            children[i],
+          ],
+        ],
+      ),
+    );
+
+    panel<void>(
+      'Settings',
+      (c, u) => [
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 4),
+          child: Text(
+            'Account & engine'.toUpperCase(),
+            style: caption.copyWith(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.7,
+              color: dim,
+            ),
+          ),
+        ),
+        groupCard([
+          choose(c, 'Creator profile', 'Name, channels, voice and privacy words', Icons.person_outline, profile),
+          choose(
+            c,
+            'Models & OpenClaw',
+            ctrl.isConnected
+                ? 'Connected · ${ctrl.activeModel.isEmpty ? "Gateway default" : ctrl.activeModel.split("/").last}'
+                : 'Gateway ${_gatewayShortLabel().toLowerCase()} · manage providers',
+            Icons.hub_outlined,
+            modelSettings,
+          ),
+          choose(c, 'Tools & MCP', 'Local engines, MCP servers & role scopes', Icons.extension_outlined, tools),
+        ]),
+        groupLabel('Preferences'),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: studioCard,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: studioLine),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Thinking speed', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ink)),
+              const SizedBox(height: 3),
+              const Text('Auto picks Fast for quick chat, Deep for research.', style: caption),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final m in const [
+                    ('auto', 'Auto'),
+                    ('low', 'Fast'),
+                    ('medium', 'Balanced'),
+                    ('high', 'Deep'),
+                  ])
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      selected: ws.thinkingMode == m.$1,
+                      label: Text(m.$2),
+                      onSelected: (_) {
+                        ws.thinkingMode = m.$1;
+                        refresh();
+                        u(() {});
+                      },
+                    ),
+                ],
+              ),
+              const Divider(height: 22, color: studioLine),
+              const Text('Chat send', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ink)),
+              const SizedBox(height: 3),
+              const Text('Publishing, deletes, and spend always ask separately.', style: caption),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final mode in const [
+                    (chatModeDirect, 'Direct send'),
+                    (chatModeReview, 'Review first'),
+                  ])
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      selected: ws.chatMode == mode.$1,
+                      label: Text(mode.$2),
+                      onSelected: (_) {
+                        ws.chatMode = mode.$1;
+                        refresh();
+                        u(() {});
+                      },
+                    ),
+                ],
+              ),
+              const Divider(height: 22, color: studioLine),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text('Sky appearance', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ink)),
+                  ),
+                  Text(
+                    ws.skyMode == 'auto' ? 'Now: ${ws.resolveSkyPhase()}' : 'Pinned',
+                    style: caption,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final phase in const [
+                    ('auto', 'Auto'),
+                    ('dawn', 'Dawn'),
+                    ('morning', 'Morning'),
+                    ('afternoon', 'Afternoon'),
+                    ('dusk', 'Dusk'),
+                    ('night', 'Night'),
+                  ])
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      selected: ws.skyMode == phase.$1,
+                      label: Text(phase.$2),
+                      onSelected: (_) {
+                        ws.skyMode = phase.$1;
+                        _lastSkyPhase = ws.resolveSkyPhase();
+                        refresh();
+                        u(() {});
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        groupLabel('Safety & system'),
+        groupCard([
+          choose(c, 'Permissions & safety', 'Publishing off · approvals & audit log', Icons.lock_outline, permissions),
+        ]),
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            const Text('Creator Agent 0.13.4', style: caption),
+            TextButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(
+                  ClipboardData(text: const JsonEncoder.withIndent('  ').convert(ctrl.diagnostics())),
+                );
+                tell('Sanitized diagnostics copied.');
+              },
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+              icon: const Icon(Icons.copy_rounded, size: 14),
+              label: const Text('Copy diagnostics'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  void permissions() {
+    panel<void>(
+      'Permissions & audit log',
+      (c, u) => [
+        const Text(
+          'Publishing, replies, outreach, deletions, and spending require explicit approval. Gateway and bridge tokens are stored via Windows DPAPI outside SQLite and exports.',
+          style: small,
+        ),
+        gap,
+        for (final s in [
+          'Publishing & replies',
+          'Spending & purchases',
+          'Browser control',
+          'Unrestricted shell / files',
+          'Live voice',
+          'Cloud sync',
+        ])
+          tile(s, 'Off / approval required', Icons.lock_outline, null),
+        const Divider(),
+        const Text('Recent audit events', style: label),
+        gap,
+        for (final a in ws.auditLog.take(15))
+          tile(
+            '${a["action"]} (${a["outcome"]})',
+            '${a["actor"]} · ${clock(a["at"].toString())}${a["detail"] != null ? " · ${a["detail"]}" : ""}',
+            Icons.history,
+            null,
+          ),
+      ],
+    );
+  }
+
+  void tools() {
+    showDialog<void>(
+      context: context,
+      builder: (_) => ToolsHealthDialog(
+        controller: ctrl,
+        activeAgentId: project == null
+            ? 'creator-manager'
+            : agentIdForRoleIndex(agent),
+        onOpenModels: modelSettings,
+      ),
+    );
+  }
+
+  Future<void> profile() async {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => OnboardingDialog(
+        workspace: ws,
+        onSaved: refresh,
+      ),
+    );
+  }
+
+  Future<void> shortsPanel(Data p, {int initialTab = 0}) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => ShortsProductionPanel(
+        workspace: ws,
+        project: p,
+        initialTab: initialTab,
+        onChanged: refresh,
+        onAssembleVideo: video,
+        onRenderHyperframes: () => unawaited(_triggerQuickRoleAction(p, 5)),
+        onGenerateVoiceover: () => unawaited(_triggerQuickRoleAction(p, 4)),
+        onGenerateCover: () => unawaited(_triggerQuickRoleAction(p, 6)),
+        onAskProducer: () {
+          enter(p, role: 4);
+          unawaited(
+            send(
+              'Create a crisp 5-shot plan for "${p["name"]}" with visual framing, narration, captions, and durations, and save it using ca_set_shots.',
+              true,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> roleSettings() async {
+    final roleIdx = agent;
+    String guidance = ws.roleNoteFor(roleIdx);
+    String overrideModel = ws.roleModelFor(roleIdx);
+    final ok = await panel<bool>(
+      '${roles[roleIdx]} settings',
+      (c, u) => [
+        Text(duties[roleIdx], style: small),
+        gap,
+        field(
+          'Role guidance notes (injected into this role’s scope)',
+          (s) => guidance = s,
+          initial: guidance,
+          lines: 3,
+        ),
+        field(
+          'Preferred model label (optional note)',
+          (s) => overrideModel = s,
+          initial: overrideModel,
+        ),
+        const Text(
+          'Scope: strictly confined to this project’s data, milestones, tasks, and sources. No shell, file deletion, or publishing access.',
+          style: caption,
+        ),
+        gap,
+        FilledButton(
+          onPressed: () => Navigator.pop(c, true),
+          child: const Text('Save role settings'),
+        ),
+      ],
+    );
+    if (ok == true) {
+      ws.setRoleNote(roleIdx, guidance);
+      ws.setRoleModel(roleIdx, overrideModel);
+      refresh();
+    }
+  }
+
+  Future<void> metrics() async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => ChannelReviewPanel(
+        workspace: ws,
+        onChanged: refresh,
+        onPostSummary: (summary) {
+          go(Scene.chat);
+          ws.add('home', summary, source: 'Channel review', origin: 'local');
+          refresh();
+        },
+      ),
+    );
+  }
+}
