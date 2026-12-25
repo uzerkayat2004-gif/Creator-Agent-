@@ -7,11 +7,11 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly:AssemblyTitle("Creator Agent Setup")]
-[assembly:AssemblyVersion("0.13.4.0")]
-[assembly:AssemblyFileVersion("0.13.4.18")]
-[assembly:AssemblyInformationalVersion("0.13.4")]
+[assembly:AssemblyVersion("0.13.5.0")]
+[assembly:AssemblyFileVersion("0.13.5.19")]
+[assembly:AssemblyInformationalVersion("0.13.5")]
 internal static class Setup {
-    const string Version = "0.13.4";
+    const string Version = "0.13.5";
     const string App = "Creator Agent";
     const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\CreatorAgent";
     static readonly string InstallBase = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", App);

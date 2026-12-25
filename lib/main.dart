@@ -436,9 +436,8 @@ class _DeskState extends State<Desk> {
           ],
         ),
         if (files.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(
+          pane(
+            Text(
               waiting
                   ? 'Reading project files...'
                   : failed
@@ -446,6 +445,10 @@ class _DeskState extends State<Desk> {
                   : 'No output files yet in this project folder. Render a Short, generate a cover PNG, take a browser snapshot, or ask an agent to write a script.',
               style: small,
             ),
+            color: studioRaised,
+            borderColor: studioLine,
+            radius: 16,
+            padding: const EdgeInsets.all(14),
           ),
         for (final f in files)
           Builder(builder: (_) {
@@ -512,12 +515,15 @@ class _DeskState extends State<Desk> {
       );
     }
     if (entries.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 16),
-        child: Text(
+      return pane(
+        const Text(
           'No tool steps logged in this project yet. Ask Researcher to search trends, Producer for voiceover, Editor for HyperFrames MP4, or Designer for a cover.',
           style: small,
         ),
+        color: studioRaised,
+        borderColor: studioLine,
+        radius: 16,
+        padding: const EdgeInsets.all(14),
       );
     }
     return Column(
@@ -1668,7 +1674,7 @@ class _DeskState extends State<Desk> {
     );
   }
 
-  /// Inside-project three-pane workspace (Grok Bot inspired neutral light studio).
+  /// Inside-project three-pane workspace for a project's specialist bots.
   Widget workspace() {
     final p = project!;
     final pid = p['id'].toString();
@@ -1678,7 +1684,7 @@ class _DeskState extends State<Desk> {
         decoration: const BoxDecoration(
           border: Border(right: BorderSide(color: studioLine)),
         ),
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
         child: Column(
           children: [
             Row(
@@ -1687,23 +1693,38 @@ class _DeskState extends State<Desk> {
                 Expanded(
                   child: Text(
                     p['name'],
-                    style: label,
-                    maxLines: 2,
+                    style: label.copyWith(fontSize: 15, letterSpacing: -0.3),
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
                 action(Icons.tune_rounded, 'Project settings', projectSettings),
               ],
             ),
-            gap,
+            const SizedBox(height: 12),
             TextField(
               onChanged: (v) => setState(() => filter = v),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 hintText: 'Search agents',
-                prefixIcon: Icon(Icons.search, size: 18),
+                prefixIcon: const Icon(Icons.search, size: 18),
+                filled: true,
+                fillColor: studioRaised,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: studioLine),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: studioLine),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: ink),
+                ),
               ),
             ),
-            gap,
+            const SizedBox(height: 12),
             Expanded(
               child: ListView(
                 children: [
@@ -1715,7 +1736,7 @@ class _DeskState extends State<Desk> {
                         for (final int i in (p['team'] as List).take(3))
                           InkWell(
                             onTap: () => enter(p, role: i),
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(16),
                             child: Padding(
                               padding: const EdgeInsets.all(8),
                               child: Column(
@@ -1740,7 +1761,7 @@ class _DeskState extends State<Desk> {
                 ],
               ),
             ),
-            const Divider(color: studioLine),
+            const Divider(color: studioLine, height: 18),
             if (Platform.isWindows && (p['team'] as List).contains(5))
               tile(
                 'Local video',
@@ -1761,29 +1782,37 @@ class _DeskState extends State<Desk> {
       child: Column(
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
             decoration: const BoxDecoration(
+              color: studioRaised,
               border: Border(bottom: BorderSide(color: studioLine)),
             ),
             child: Row(
               children: [
                 if (compact) action(Icons.chevron_left, 'Agents', back),
                 symbol(agent, size: 34),
-                const SizedBox(width: 10),
+                const SizedBox(width: 11),
                 Expanded(
                   child: InkWell(
                     onTap: projectSettings,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(recipient, style: label),
-                        Text(
-                          '${p["name"]} · ${ctrl.isBusy(thread) ? "Working" : _gatewayShortLabel()}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: caption,
-                        ),
-                      ],
+                    borderRadius: BorderRadius.circular(12),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            recipient,
+                            style: label.copyWith(letterSpacing: -0.3),
+                          ),
+                          Text(
+                            '${p["name"]} · ${ctrl.isBusy(thread) ? "Working" : _gatewayShortLabel()}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: caption,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -1794,7 +1823,7 @@ class _DeskState extends State<Desk> {
                       onTap: modelSettings,
                       borderRadius: BorderRadius.circular(99),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                         decoration: BoxDecoration(
                           color: studioCard,
                           borderRadius: BorderRadius.circular(99),
@@ -1840,7 +1869,7 @@ class _DeskState extends State<Desk> {
           ),
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
+              padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
               child: conversation(),
             ),
           ),
@@ -1883,7 +1912,7 @@ class _DeskState extends State<Desk> {
       index: i,
       preview: last?['body']?.toString().isNotEmpty == true
           ? stripMarkdown(last!['body'].toString())
-          : duties[i],
+          : '',
       time: last != null ? clock(last['at'].toString()) : null,
       stateLabel: stateLabel,
       stateColor: stateColor,
@@ -1893,7 +1922,7 @@ class _DeskState extends State<Desk> {
   }
 
   Widget expandedOrSized(bool flex, Widget w) =>
-      flex ? Expanded(child: w) : SizedBox(width: 280, child: w);
+      flex ? Expanded(child: w) : SizedBox(width: 288, child: w);
 
   void openOutputPath(String rawPath) {
     if (!Platform.isWindows || rawPath.trim().isEmpty) return;
@@ -2028,11 +2057,20 @@ class _DeskState extends State<Desk> {
           border: Border(left: BorderSide(color: studioLine)),
         ),
         child: ListView(
-          padding: const EdgeInsets.all(15),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
           children: [
             Row(
               children: [
-                Expanded(child: Text(recipient, style: label)),
+                symbol(agent, size: 28),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    recipient,
+                    style: label.copyWith(letterSpacing: -0.3),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
                 action(
                   Icons.tune_rounded,
                   'Role settings',
@@ -2047,33 +2085,29 @@ class _DeskState extends State<Desk> {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            // Tabbed Grok Bot studio right pane: Preview | Browser | Steps | Files | Plan
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final t in const [
-                    (0, 'Preview'),
-                    (4, 'Browser'),
-                    (1, 'Steps'),
-                    (2, 'Files'),
-                    (3, 'Plan'),
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        visualDensity: VisualDensity.compact,
-                        selected: _inspectorTab == t.$1,
-                        onSelected: (_) => setState(() {
-                          if (t.$1 == 2 && _inspectorTab != 2) _projectFiles = null;
-                          _inspectorTab = t.$1;
-                        }),
-                        label: Text(t.$2, style: const TextStyle(fontSize: 12)),
-                      ),
-                    ),
-                ],
-              ),
+            const SizedBox(height: 10),
+            // Tabbed studio right pane: Preview | Browser | Steps | Files | Plan
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final t in const [
+                  (0, 'Preview'),
+                  (4, 'Browser'),
+                  (1, 'Steps'),
+                  (2, 'Files'),
+                  (3, 'Plan'),
+                ])
+                  ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    selected: _inspectorTab == t.$1,
+                    onSelected: (_) => setState(() {
+                      if (t.$1 == 2 && _inspectorTab != 2) _projectFiles = null;
+                      _inspectorTab = t.$1;
+                    }),
+                    label: Text(t.$2, style: const TextStyle(fontSize: 12)),
+                  ),
+              ],
             ),
             gap,
             if (_inspectorTab == 4)
@@ -2154,7 +2188,7 @@ class _DeskState extends State<Desk> {
                     Container(
                       clipBehavior: Clip.antiAlias,
                       decoration: BoxDecoration(
-                        color: studioCard,
+                        color: studioRaised,
                         borderRadius: BorderRadius.circular(18),
                         border: Border.all(
                           color: ctrl.isBusy(thread) ? mint.withValues(alpha: 0.45) : studioLine,
@@ -2230,7 +2264,7 @@ class _DeskState extends State<Desk> {
                             )
                           else
                             Padding(
-                              padding: const EdgeInsets.fromLTRB(14, 22, 14, 12),
+                              padding: const EdgeInsets.fromLTRB(14, 28, 14, 16),
                               child: Column(
                                 children: [
                                   Icon(
@@ -2239,10 +2273,10 @@ class _DeskState extends State<Desk> {
                                         : latestVideo != null
                                         ? Icons.play_circle_fill_rounded
                                         : Icons.desktop_windows_outlined,
-                                    size: 32,
+                                    size: 34,
                                     color: ctrl.isBusy(thread) ? mint : latestVideo != null ? iris : muted,
                                   ),
-                                  const SizedBox(height: 6),
+                                  const SizedBox(height: 8),
                                   Text(
                                     ctrl.isBusy(thread)
                                         ? 'OpenClaw tool run active'
@@ -2376,7 +2410,7 @@ class _DeskState extends State<Desk> {
                   ],
                 ],
               ),
-              color: studioCard,
+              color: studioRaised,
               borderColor: studioLine,
             ),
             gap,
@@ -2410,7 +2444,7 @@ class _DeskState extends State<Desk> {
                   ),
                 ],
               ),
-              color: studioCard,
+              color: studioRaised,
               borderColor: studioLine,
               padding: const EdgeInsets.all(12),
             ),
@@ -2781,9 +2815,10 @@ class _DeskState extends State<Desk> {
       ? MainChatComposer(focus: focus, child: child)
       : pane(
           child,
-          radius: 30,
-          color: studioCard,
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+          radius: 26,
+          color: studioRaised,
+          borderColor: studioLine,
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
         );
 
   Widget welcome() {

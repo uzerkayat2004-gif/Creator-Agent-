@@ -208,24 +208,6 @@ extension _AppDialogs on _DeskState {
           child: const Text('Save brief'),
         ),
         gap,
-        const Text('Project roles', style: label),
-        const Text('Add a built-in specialist to give it a persistent OpenClaw thread.', style: small),
-        for (int i = 1; i < roles.length; i++)
-          tile(
-            roles[i],
-            duties[i],
-            (p['team'] as List).contains(i)
-                ? Icons.check_circle_outline
-                : Icons.add_circle_outline,
-            (p['team'] as List).contains(i)
-                ? null
-                : () {
-                    (p['team'] as List).add(i);
-                    ws.sessionKeyFor('${p["id"]}/$i');
-                    u(() {});
-                    refresh();
-                  },
-          ),
         choose(
           c,
           'Archive project',
@@ -832,7 +814,7 @@ extension _AppDialogs on _DeskState {
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Text('Creator Agent 0.13.4', style: caption),
+            const Text('Creator Agent 0.13.5', style: caption),
             TextButton.icon(
               onPressed: () async {
                 await Clipboard.setData(

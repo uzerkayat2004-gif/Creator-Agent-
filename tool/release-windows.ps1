@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
-$version = '0.13.4'
+$version = '0.13.5'
 $out = Join-Path (Resolve-Path '..\output') "release-$version"
 $stage = Join-Path $PWD ("build\stage-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path "$stage\data", $out -Force | Out-Null

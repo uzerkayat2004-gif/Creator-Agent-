@@ -11,9 +11,9 @@ using System.Reflection;
 
 [assembly:AssemblyTitle("Creator Agent")]
 [assembly:AssemblyProduct("Creator Agent")]
-[assembly:AssemblyVersion("0.13.4.0")]
-[assembly:AssemblyFileVersion("0.13.4.18")]
-[assembly:AssemblyInformationalVersion("0.13.4")]
+[assembly:AssemblyVersion("0.13.5.0")]
+[assembly:AssemblyFileVersion("0.13.5.19")]
+[assembly:AssemblyInformationalVersion("0.13.5")]
 
 sealed class CreatorWindow : Form {
     [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]

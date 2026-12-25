@@ -1,3 +1,7 @@
+# Creator Agent 0.13.5
+
+Version 0.13.5 refreshes the opened-project studio: specialist list with role lines, conversation in the middle, and a wrapping work panel for Preview, Browser, Steps, Files and Plan. Chat and the Projects overview keep the existing Hark style. Project settings keep brief editing and Archive project; specialists stay pre-built.
+
 # Creator Agent 0.10.0
 
 Version 0.10 brings a softer sky and translucent controls to Chat and Projects. Open a project for the white studio, colorful specialist icons and a dedicated chat. Your existing local workspace and connection settings carry over.

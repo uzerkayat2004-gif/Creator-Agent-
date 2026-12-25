@@ -1541,7 +1541,7 @@ ${run.toolRound < 6 ? 'If you need another step (for example, clicking an `[eN]`
   }
   /// Strictly sanitized diagnostics bundle (zero secrets, tokens, emails, or private chat text).
   Map<String, dynamic> diagnostics() => {
-    'version': '0.13.4',
+    'version': '0.13.5',
     'platform': Platform.operatingSystem,
     'runtimeReady': runtimeReady,
     'runtimeDiagnostic': runtimeDiagnostic == null
