@@ -2,7 +2,7 @@
 
 Open the app, finish the short interview, and talk in Main Chat. A greeting opens today’s brief. Ideas appear from your goals, memory, and unfinished work. Attach notes or files from the composer. Production can stop at research, outline, shot list, or a full 1080×1920 cut. Publishing stays behind an exact approval.
 
-Windows install: run `tool\fetch-bundled-runtime.ps1` then `tool\release-windows.ps1` on the Windows build machine. The phone keeps a local notebook, can use the owner gateway for chat, and can play a Short produced on Windows.
+Windows install: run `Creator-Agent-Setup.exe`. The app opens from `%LOCALAPPDATA%\Programs\Creator Agent\Creator Agent.exe`. Desktop and Start Menu shortcuts stay on that path after updates. Docs live in the `docs` folder and open from **Settings → Help**. **Settings → Updates** checks GitHub Releases; nothing installs until you click **Download and install**. Optional **Start with Windows** is off by default and opens minimized to the tray so the 9 AM brief can still run. Close hides to the tray; tray **Quit** exits. The phone keeps a local notebook, can use the owner gateway for chat, and can play a Short produced on Windows.
 
 # Creator Agent 0.10.0
 
@@ -18,7 +18,7 @@ Version 0.10 brings a softer sky and translucent controls to Chat and Projects. 
 
 **Up next** opens check-ins. When enabled, a local daily brief arrives in Main Chat at your chosen time. It includes a weekly review on Sunday and the previous month’s review on the first. Missed briefs catch up on the same day. Deadline and post reminders run locally. No provider calls are needed for these checks.
 
-On Windows, open the chat you want and type **/schedule** to authorize a task for an explicit model. Pick Once, Every day, Weekdays or Sundays. Each task sends the prompt and regular chat context. It can consume quota and use enabled tools. Check the task status and result in that chat. Model changes pause the task. Creator Agent needs to be running. Minimize to the tray to keep checks active. Closing the window exits the app.
+On Windows, open the chat you want and type **/schedule** to authorize a task for an explicit model. Pick Once, Every day, Weekdays or Sundays. Each task sends the prompt and regular chat context. It can consume quota and use enabled tools. Check the task status and result in that chat. Model changes pause the task. Creator Agent needs to be running. Minimize or close to the tray to keep checks active. Tray **Quit** exits the app.
 
 ## Post reviews and production
 

@@ -11,12 +11,13 @@ This Linux environment cannot produce the Windows installer. On the Windows mach
 ```powershell
 . .\tool\environment.ps1
 .\tool\fetch-bundled-runtime.ps1
+.\tool\build-desktop.ps1
 .\tool\release-windows.ps1
 ```
 
-Tools live under `E:\CreatorAgentTools` via `tool\environment.ps1`. After the release script finishes, install with the generated setup executable, then launch Creator Agent. First launch opens the working interview. Direct send and the 9 AM brief are on by default.
+Install with `Creator-Agent-Setup.exe`. The app lives at `%LOCALAPPDATA%\Programs\Creator Agent\Creator Agent.exe`. Shortcuts stay on that launcher. Docs open from **Settings → Help**. Updates appear in **Settings → Updates** and install only after you click **Download and install**. First launch opens the working interview. Direct send and the 9 AM brief are on by default.
 
-The product contract is `docs/PRODUCT-SPEC.md`. `docs/FEATURE-CHECKLIST.md` records R1–R91 status. Gateway environment variables are in `gateway/README.md`. A greeting is a check-in. The daily brief arrives on its schedule or when you ask for it.
+The product contract is `docs/PRODUCT-SPEC.md`. `docs/FEATURE-CHECKLIST.md` records R1–R91 status. Owner OAuth setup is `docs/OWNER-SETUP.md`. Release tags are `docs/RELEASING.md`. Gateway environment variables are in `gateway/README.md`. A greeting is a check-in. The daily brief arrives on its schedule or when you ask for it.
 
 # Creator Agent 0.10.0
 
