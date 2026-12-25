@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.2+22
+
+- Windows releases split into an app component and a runtime component. The app zip holds the Flutter executable, DLLs, assets, OpenClaw plugin, and docs. The runtime zip holds Node, OpenClaw, Python, Playwright, Piper, and media engines, identified by a content hash in `MANIFEST.json`.
+- Installed engines live in a shared `runtime-<hash>` folder. An app update does not rewrite that folder unless the required runtime hash changed.
+- **Settings → Updates** downloads the app zip, shows size and progress, verifies SHA-256, and swaps on restart after one click. The runtime zip downloads only when its hash differs. Nothing installs without that click.
+- The release script always writes `Creator-Agent-App-<version>.zip`. It rebuilds the runtime zip only when the runtime hash changes, and reuses the cached zip otherwise. The full installer remains available for fresh installs and can fetch the runtime zip from the release.
+- GitHub Releases publish the app zip, runtime zip, installer, update manifest, APK, and `SHA256SUMS`. Android updates stay an APK.
+
 ## 0.14.1+21
 
 - Windows installer path-length failures are blocked at build time, and setup writes `%TEMP%\CreatorAgentSetup.log`.

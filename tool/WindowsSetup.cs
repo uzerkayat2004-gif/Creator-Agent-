@@ -6,6 +6,9 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -15,11 +18,11 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("Uzer Kayat")]
 [assembly: AssemblyDescription("Creator Agent Setup")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 Uzer Kayat")]
-[assembly: AssemblyVersion("0.14.1.0")]
-[assembly: AssemblyFileVersion("0.14.1.21")]
-[assembly: AssemblyInformationalVersion("0.14.1")]
+[assembly: AssemblyVersion("0.14.2.0")]
+[assembly: AssemblyFileVersion("0.14.2.22")]
+[assembly: AssemblyInformationalVersion("0.14.2")]
 internal static class Setup {
-    const string Version = "0.14.1";
+    const string Version = "0.14.2";
     const string App = "Creator Agent";
     const string Publisher = "Uzer Kayat";
     const string AppId = "UzerKayat.CreatorAgent";
@@ -29,9 +32,12 @@ internal static class Setup {
     static readonly string Launcher = Path.Combine(InstallBase, App + ".exe");
     static readonly string Uninstaller = Path.Combine(InstallBase, "Uninstall.exe");
     static readonly string CurrentFile = Path.Combine(InstallBase, "current.txt");
+    static readonly string RuntimeFile = Path.Combine(InstallBase, "runtime.txt");
     static string previousCurrent = "";
+    static string previousRuntime = "";
     static readonly string StagingDir = Path.Combine(InstallBase, "~new");
     static readonly string RollbackDir = Path.Combine(InstallBase, "~old");
+    static readonly string RuntimeStageDir = Path.Combine(InstallBase, "~rt");
     static readonly string[] Links = {
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), App + ".lnk"),
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), App + ".lnk")
@@ -74,7 +80,8 @@ internal static class Setup {
 
     static bool IsTransientName(string name) {
         return String.Equals(name, "~new", StringComparison.OrdinalIgnoreCase)
-            || String.Equals(name, "~old", StringComparison.OrdinalIgnoreCase);
+            || String.Equals(name, "~old", StringComparison.OrdinalIgnoreCase)
+            || String.Equals(name, "~rt", StringComparison.OrdinalIgnoreCase);
     }
 
     static void Log(string message) {
@@ -244,6 +251,7 @@ internal static class Setup {
             var name = Path.GetFileName(dir);
             if (IsTransientName(name)) continue;
             if (name.StartsWith("app-", StringComparison.OrdinalIgnoreCase)) continue;
+            if (name.StartsWith("runtime-", StringComparison.OrdinalIgnoreCase)) continue;
             if (System.Text.RegularExpressions.Regex.IsMatch(name, @"^\d+\.\d+\.\d+$")) {
                 try { DeleteTree(dir); } catch { }
             }
@@ -266,26 +274,128 @@ internal static class Setup {
         }
     }
 
-    static void Install() {
-        CheckClosed();
-        Directory.CreateDirectory(InstallBase);
-        var previous = FileExists(CurrentFile) ? File.ReadAllText(CurrentFile).Trim() : "";
-        previousCurrent = previous;
-        Log("Install " + Version + " starting. Previous=" + previous);
-        if (DirExists(RollbackDir) && !DirExists(PayloadRoot)) Directory.Move(RollbackDir, PayloadRoot);
-        if (DirExists(StagingDir)) DeleteTree(StagingDir);
-        Directory.CreateDirectory(LongPath(StagingDir));
-        using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))
+    static string ShortHash(string hash) {
+        hash = (hash ?? "").Trim().ToLowerInvariant();
+        return hash.Length <= 12 ? hash : hash.Substring(0, 12);
+    }
+
+    static string ReadManifestValue(string json, string key) {
+        if (String.IsNullOrEmpty(json)) return "";
+        var marker = "\"" + key + "\"";
+        var at = json.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        if (at < 0) return "";
+        var colon = json.IndexOf(':', at);
+        if (colon < 0) return "";
+        var i = colon + 1;
+        while (i < json.Length && Char.IsWhiteSpace(json[i])) i++;
+        if (i < json.Length && json[i] == '"') {
+            var end = json.IndexOf('"', i + 1);
+            return end < 0 ? "" : json.Substring(i + 1, end - i - 1);
+        }
+        var stop = i;
+        while (stop < json.Length && json[stop] != ',' && json[stop] != '}' && json[stop] != '\n') stop++;
+        return json.Substring(i, stop - i).Trim();
+    }
+
+    static string ReadResourceText(string name) {
+        using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name)) {
+            if (stream == null) return "";
+            using (var reader = new StreamReader(stream, Encoding.UTF8)) return reader.ReadToEnd();
+        }
+    }
+
+    static void ExtractArchive(Stream stream, string dest) {
         using (var archive = new ZipArchive(stream, ZipArchiveMode.Read)) {
             foreach (var item in archive.Entries) {
                 if (item.Name.Length == 0) continue;
-                var file = Destination(StagingDir, item.FullName);
+                var file = Destination(dest, item.FullName);
                 Directory.CreateDirectory(LongPath(Path.GetDirectoryName(file)));
                 using (var input = item.Open())
                 using (var output = File.Create(LongPath(file))) input.CopyTo(output);
             }
         }
+    }
+
+    static string Sha256File(string path) {
+        using (var sha = SHA256.Create())
+        using (var stream = File.OpenRead(LongPath(path))) {
+            return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+        }
+    }
+
+    static void DownloadFile(string url, string dest) {
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+        Log("Download " + url);
+        using (var client = new WebClient()) {
+            client.Headers.Add("User-Agent", "CreatorAgentSetup/" + Version);
+            client.DownloadFile(url, dest);
+        }
+    }
+
+    static string ReadRuntimeRef(string appDir) {
+        var path = Path.Combine(appDir, "data", "runtime-ref.json");
+        if (!FileExists(path)) return "";
+        return ReadManifestValue(File.ReadAllText(path), "hash");
+    }
+
+    static void EnsureRuntime(string hash, string runtimeUrl, string runtimeSha) {
+        var runtimeDir = Path.Combine(InstallBase, "runtime-" + ShortHash(hash));
+        if (DirExists(runtimeDir) && FileExists(Path.Combine(runtimeDir, "runtime", "node.exe"))) {
+            Log("Runtime " + ShortHash(hash) + " already installed.");
+            return;
+        }
+        if (DirExists(RuntimeStageDir)) DeleteTree(RuntimeStageDir);
+        Directory.CreateDirectory(LongPath(RuntimeStageDir));
+        var embedded = Assembly.GetExecutingAssembly().GetManifestResourceStream("runtime");
+        if (embedded != null) {
+            using (embedded) ExtractArchive(embedded, RuntimeStageDir);
+        } else {
+            var sibling = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "Creator-Agent-Runtime-" + ShortHash(hash) + ".zip");
+            var zip = Path.Combine(Path.GetTempPath(), "Creator-Agent-Runtime-" + ShortHash(hash) + ".zip");
+            var deleteZip = false;
+            if (FileExists(sibling)) {
+                zip = sibling;
+            } else {
+                if (String.IsNullOrEmpty(runtimeUrl)) throw new IOException("This installer needs the runtime component URL.");
+                DownloadFile(runtimeUrl, zip);
+                deleteZip = true;
+            }
+            if (!String.IsNullOrEmpty(runtimeSha) && Sha256File(zip) != runtimeSha.Trim().ToLowerInvariant()) {
+                throw new IOException("The runtime component did not match the published SHA-256.");
+            }
+            using (var stream = File.OpenRead(LongPath(zip))) ExtractArchive(stream, RuntimeStageDir);
+            if (deleteZip) { try { File.Delete(zip); } catch { } }
+        }
+        if (!FileExists(Path.Combine(RuntimeStageDir, "runtime", "node.exe"))) {
+            throw new IOException("Incomplete runtime package.");
+        }
+        if (DirExists(runtimeDir)) DeleteTree(runtimeDir);
+        Directory.Move(RuntimeStageDir, runtimeDir);
+        Hide(runtimeDir);
+    }
+
+    static void Install() {
+        CheckClosed();
+        Directory.CreateDirectory(InstallBase);
+        var previous = FileExists(CurrentFile) ? File.ReadAllText(CurrentFile).Trim() : "";
+        previousCurrent = previous;
+        previousRuntime = FileExists(RuntimeFile) ? File.ReadAllText(RuntimeFile).Trim() : "";
+        Log("Install " + Version + " starting. Previous=" + previous);
+        if (DirExists(RollbackDir) && !DirExists(PayloadRoot)) Directory.Move(RollbackDir, PayloadRoot);
+        if (DirExists(StagingDir)) DeleteTree(StagingDir);
+        Directory.CreateDirectory(LongPath(StagingDir));
+        using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload")) {
+            if (stream == null) throw new IOException("Installer payload is missing.");
+            ExtractArchive(stream, StagingDir);
+        }
         if (!FileExists(Path.Combine(StagingDir, App + ".exe"))) throw new IOException("Incomplete application package.");
+        var manifest = ReadResourceText("manifest");
+        var runtimeHash = ReadRuntimeRef(StagingDir);
+        if (String.IsNullOrEmpty(runtimeHash)) runtimeHash = ReadManifestValue(manifest, "hash");
+        if (String.IsNullOrEmpty(runtimeHash)) throw new IOException("Installer is missing the runtime hash.");
+        var runtimeUrl = ReadManifestValue(manifest, "url");
+        var runtimeSha = ReadManifestValue(manifest, "sha256");
+        EnsureRuntime(runtimeHash, runtimeUrl, runtimeSha);
         if (DirExists(PayloadRoot)) {
             if (DirExists(RollbackDir)) DeleteTree(RollbackDir);
             Directory.Move(PayloadRoot, RollbackDir);
@@ -293,12 +403,15 @@ internal static class Setup {
         Directory.Move(StagingDir, PayloadRoot);
         Hide(PayloadRoot);
         File.WriteAllText(CurrentFile, Version);
+        File.WriteAllText(RuntimeFile, runtimeHash.Trim().ToLowerInvariant());
         try { File.SetAttributes(CurrentFile, File.GetAttributes(CurrentFile) | FileAttributes.Hidden); } catch { }
+        try { File.SetAttributes(RuntimeFile, File.GetAttributes(RuntimeFile) | FileAttributes.Hidden); } catch { }
         var previousPayload = Path.Combine(InstallBase, "app-" + previous);
         if (!String.IsNullOrEmpty(previous) && previous != Version && DirExists(previousPayload)) Hide(previousPayload);
         foreach (var dir in Directory.GetDirectories(InstallBase)) {
             var name = Path.GetFileName(dir);
             if (IsTransientName(name)) continue;
+            if (name.StartsWith("runtime-", StringComparison.OrdinalIgnoreCase)) continue;
             if (!name.StartsWith("app-", StringComparison.OrdinalIgnoreCase)) continue;
             if (name == "app-" + Version) continue;
             if (!String.IsNullOrEmpty(previous) && name == "app-" + previous) continue;
@@ -407,7 +520,9 @@ internal static class Setup {
             try {
                 if (DirExists(RollbackDir) && !DirExists(PayloadRoot)) Directory.Move(RollbackDir, PayloadRoot);
                 if (DirExists(StagingDir)) DeleteTree(StagingDir);
+                if (DirExists(RuntimeStageDir)) DeleteTree(RuntimeStageDir);
                 if (!String.IsNullOrEmpty(previousCurrent)) File.WriteAllText(CurrentFile, previousCurrent);
+                if (!String.IsNullOrEmpty(previousRuntime)) File.WriteAllText(RuntimeFile, previousRuntime);
             } catch (Exception rollbackError) { Log("Rollback failed: " + rollbackError.Message); }
             if (!quiet) MessageBox.Show("Close Creator Agent and try again.\n\n" + e.Message, App, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;

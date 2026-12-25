@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'app_version.dart';
+import 'component_update.dart';
 
 /// GitHub Releases self-update. The app never installs without a user click.
 class UpdateService {
@@ -9,14 +10,19 @@ class UpdateService {
     this.owner = 'uzerkayat2004-gif',
     this.repo = 'Creator-Agent-',
     HttpClient? client,
+    this.installBase,
+    this.installedRuntimeHash,
   }) : _client = client;
 
   final String owner;
   final String repo;
   final HttpClient? _client;
+  final String? installBase;
+  final String? installedRuntimeHash;
 
-  static const setupAsset = 'Creator-Agent-Setup.exe';
-  static const sumsAsset = 'SHA256SUMS';
+  static const setupAsset = ComponentLayout.setupAsset;
+  static const sumsAsset = ComponentLayout.sumsAsset;
+  static const manifestAsset = ComponentLayout.manifestAsset;
 
   UpdatePhase phase = UpdatePhase.idle;
   String? availableVersion;
@@ -24,11 +30,20 @@ class UpdateService {
   String? setupUrl;
   String? expectedSha256;
   String? downloadedPath;
+  String? runtimeDownloadedPath;
   String? error;
   DateTime? lastCheckedAt;
+  UpdateManifest? manifest;
+  ComponentSelection? selection;
+  int downloadReceived = 0;
+  int downloadTotal = 0;
+  String downloadLabel = '';
+  void Function()? onProgress;
 
   bool get updateAvailable =>
       availableVersion != null && isNewer(availableVersion!, creatorAgentVersion);
+
+  bool get usesComponentUpdate => manifest != null;
 
   static bool isNewer(String candidate, String current) {
     List<int> parts(String v) => v
@@ -56,6 +71,35 @@ class UpdateService {
     return sha256Hex(bytes) == want;
   }
 
+  static Future<bool> verifySha256File(File file, String expected) async {
+    final want = expected.trim().toLowerCase().replaceAll(RegExp(r'[^0-9a-f]'), '');
+    if (want.length != 64) return false;
+    return (await sha256File(file)) == want;
+  }
+
+  static Future<String> sha256File(File file) async {
+    final length = file.existsSync() ? file.lengthSync() : 0;
+    if (length <= 64 * 1024 * 1024) {
+      return sha256Hex(file.readAsBytesSync());
+    }
+    if (Platform.isWindows) {
+      final result = await Process.run('powershell', [
+        '-NoProfile',
+        '-Command',
+        "(Get-FileHash -LiteralPath '${file.path}' -Algorithm SHA256).Hash",
+      ]);
+      if (result.exitCode == 0) {
+        return result.stdout.toString().trim().toLowerCase();
+      }
+    } else {
+      final result = await Process.run('sha256sum', [file.path]);
+      if (result.exitCode == 0) {
+        return result.stdout.toString().trim().split(RegExp(r'\s+')).first.toLowerCase();
+      }
+    }
+    return sha256Hex(file.readAsBytesSync());
+  }
+
   static String? checksumFor(String sums, String fileName) {
     for (final line in sums.split(RegExp(r'\r?\n'))) {
       final trimmed = line.trim();
@@ -70,9 +114,16 @@ class UpdateService {
     return null;
   }
 
+  String currentRuntimeHash() {
+    if (installedRuntimeHash != null) return installedRuntimeHash!;
+    return ComponentLayout.readInstalledRuntimeHash(installBase: installBase) ?? '';
+  }
+
   Future<UpdatePhase> check({bool manual = false}) async {
     phase = UpdatePhase.checking;
     error = null;
+    manifest = null;
+    selection = null;
     try {
       final release = await _getJson(
         'https://api.github.com/repos/$owner/$repo/releases/latest',
@@ -85,21 +136,54 @@ class UpdateService {
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
-      setupUrl = assets
-          .where((a) => a['name'] == setupAsset)
+      String? assetUrl(String name) => assets
+          .where((a) => a['name'] == name)
           .map((a) => a['browser_download_url']?.toString())
           .firstOrNull;
-      final sumsUrl = assets
-          .where((a) =>
-              a['name'] == sumsAsset ||
-              a['name'] == 'SHA256SUMS.txt')
-          .map((a) => a['browser_download_url']?.toString())
-          .firstOrNull;
+      setupUrl = assetUrl(setupAsset);
+      final sumsUrl = assetUrl(sumsAsset) ?? assetUrl('SHA256SUMS.txt');
+      String? sums;
       if (sumsUrl != null) {
-        expectedSha256 = checksumFor(await _getText(sumsUrl), setupAsset);
+        sums = await _getText(sumsUrl);
+        expectedSha256 = checksumFor(sums, setupAsset);
+      }
+      final manifestUrl = assetUrl(manifestAsset);
+      if (manifestUrl != null) {
+        manifest = UpdateManifest.parse(await _getText(manifestUrl));
+        if (sums != null) {
+          final appHash = checksumFor(sums, manifest!.app.file);
+          final runtimeHash = checksumFor(sums, manifest!.runtime.file);
+          if (appHash != null && appHash != manifest!.app.sha256) {
+            throw StateError('Update manifest app hash does not match SHA256SUMS.');
+          }
+          if (runtimeHash != null && runtimeHash != manifest!.runtime.sha256) {
+            throw StateError('Update manifest runtime hash does not match SHA256SUMS.');
+          }
+        }
+        selection = selectUpdateComponents(
+          manifest: manifest!,
+          installedRuntimeHash: currentRuntimeHash(),
+        );
+        downloadTotal = selection!.totalBytes;
       }
       if (!updateAvailable) {
         phase = UpdatePhase.idle;
+        return phase;
+      }
+      if (manifest != null) {
+        if (assetUrl(manifest!.app.file) == null || manifest!.app.sha256.length != 64) {
+          phase = UpdatePhase.failed;
+          error = 'The latest release is missing ${manifest!.app.file} or its SHA-256.';
+          return phase;
+        }
+        if (selection!.downloadRuntime &&
+            (assetUrl(manifest!.runtime.file) == null ||
+                manifest!.runtime.sha256.length != 64)) {
+          phase = UpdatePhase.failed;
+          error = 'The latest release is missing ${manifest!.runtime.file} or its SHA-256.';
+          return phase;
+        }
+        phase = UpdatePhase.available;
         return phase;
       }
       if (setupUrl == null || expectedSha256 == null) {
@@ -119,24 +203,84 @@ class UpdateService {
   }
 
   Future<UpdatePhase> download({Directory? directory}) async {
+    if (manifest != null && selection != null) {
+      return _downloadComponents(directory: directory);
+    }
     if (setupUrl == null || expectedSha256 == null) {
       phase = UpdatePhase.failed;
       error = 'Check for updates before downloading.';
       return phase;
     }
     phase = UpdatePhase.downloading;
+    downloadLabel = setupAsset;
     try {
       final dir = directory ?? Directory.systemTemp.createTempSync('creator-update-');
       final file = File('${dir.path}${Platform.pathSeparator}$setupAsset');
-      final bytes = await _getBytes(setupUrl!);
-      if (!verifySha256(bytes, expectedSha256!)) {
+      await _downloadToFile(setupUrl!, file);
+      if (!await verifySha256File(file, expectedSha256!)) {
         phase = UpdatePhase.failed;
         error = 'The downloaded installer did not match the published SHA-256.';
         if (file.existsSync()) file.deleteSync();
         return phase;
       }
-      file.writeAsBytesSync(bytes);
       downloadedPath = file.path;
+      phase = UpdatePhase.ready;
+      return phase;
+    } catch (e) {
+      phase = UpdatePhase.failed;
+      error = 'Download failed: $e';
+      return phase;
+    }
+  }
+
+  Future<UpdatePhase> _downloadComponents({Directory? directory}) async {
+    final plan = selection!;
+    final info = manifest!;
+    phase = UpdatePhase.downloading;
+    downloadReceived = 0;
+    downloadTotal = plan.totalBytes;
+    try {
+      final dir = directory ?? Directory.systemTemp.createTempSync('creator-update-');
+      final assets = await _releaseAssets();
+      String urlFor(String name) {
+        final match = assets
+            .where((a) => a['name'] == name)
+            .map((a) => a['browser_download_url']?.toString())
+            .firstOrNull;
+        if (match == null) throw StateError('Missing release asset $name');
+        return match;
+      }
+
+      downloadLabel = info.app.file;
+      onProgress?.call();
+      final appFile = File('${dir.path}${Platform.pathSeparator}${info.app.file}');
+      await _downloadToFile(urlFor(info.app.file), appFile, offset: 0);
+      if (!await verifySha256File(appFile, info.app.sha256)) {
+        phase = UpdatePhase.failed;
+        error = 'The downloaded app update did not match the published SHA-256.';
+        if (appFile.existsSync()) appFile.deleteSync();
+        return phase;
+      }
+      downloadedPath = appFile.path;
+      runtimeDownloadedPath = null;
+      if (plan.downloadRuntime) {
+        downloadLabel = info.runtime.file;
+        onProgress?.call();
+        final runtimeFile =
+            File('${dir.path}${Platform.pathSeparator}${info.runtime.file}');
+        await _downloadToFile(
+          urlFor(info.runtime.file),
+          runtimeFile,
+          offset: appFile.lengthSync(),
+        );
+        if (!await verifySha256File(runtimeFile, info.runtime.sha256)) {
+          phase = UpdatePhase.failed;
+          error = 'The downloaded runtime did not match the published SHA-256.';
+          if (runtimeFile.existsSync()) runtimeFile.deleteSync();
+          return phase;
+        }
+        runtimeDownloadedPath = runtimeFile.path;
+      }
       phase = UpdatePhase.ready;
       return phase;
     } catch (e) {
@@ -154,21 +298,71 @@ class UpdateService {
     }
     if (phase != UpdatePhase.ready || downloadedPath == null) {
       phase = UpdatePhase.failed;
-      error = 'Download and verify the installer first.';
+      error = 'Download and verify the update first.';
       return phase;
     }
     if (!Platform.isWindows) {
       phase = UpdatePhase.failed;
-      error = 'The Windows installer can run only on Windows.';
+      error = 'The Windows updater can run only on Windows.';
       return phase;
     }
     phase = UpdatePhase.installing;
+    if (usesComponentUpdate) {
+      final helper = _updateHelperPath();
+      if (helper == null) {
+        phase = UpdatePhase.failed;
+        error = 'Update.exe is missing. Reinstall from Creator-Agent-Setup.exe.';
+        return phase;
+      }
+      final args = <String>[
+        '/appzip',
+        downloadedPath!,
+        '/version',
+        availableVersion ?? manifest!.version,
+        '/hash',
+        manifest!.requiredRuntimeHash,
+        '/relaunch',
+      ];
+      final root = installBase ?? ComponentLayout.installBaseFromExe();
+      if (root != null) {
+        args.addAll(['/root', root]);
+      }
+      if (runtimeDownloadedPath != null) {
+        args.addAll(['/runtimezip', runtimeDownloadedPath!]);
+      }
+      await Process.start(helper, args, mode: ProcessStartMode.detached);
+      return phase;
+    }
     await Process.start(
       downloadedPath!,
       const ['/quiet', '/relaunch'],
       mode: ProcessStartMode.detached,
     );
     return phase;
+  }
+
+  String? _updateHelperPath() {
+    final exeDir = File(Platform.resolvedExecutable).parent.path;
+    final helper = '$exeDir${Platform.pathSeparator}Update.exe';
+    if (File(helper).existsSync()) return helper;
+    final base = installBase ?? ComponentLayout.installBaseFromExe();
+    if (base == null || availableVersion == null) return null;
+    final current = File('$base${Platform.pathSeparator}current.txt');
+    final version = current.existsSync() ? current.readAsStringSync().trim() : '';
+    if (version.isEmpty) return null;
+    final nested =
+        '$base${Platform.pathSeparator}app-$version${Platform.pathSeparator}Update.exe';
+    return File(nested).existsSync() ? nested : null;
+  }
+
+  Future<List<Map<String, dynamic>>> _releaseAssets() async {
+    final release = await _getJson(
+      'https://api.github.com/repos/$owner/$repo/releases/latest',
+    );
+    return (release['assets'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
   }
 
   Future<Map<String, dynamic>> _getJson(String url) async {
@@ -192,6 +386,36 @@ class UpdateService {
         throw StateError('HTTP ${res.statusCode}');
       }
       return bytes;
+    } finally {
+      if (_client == null) client.close(force: true);
+    }
+  }
+
+  Future<void> _downloadToFile(String url, File file, {int offset = 0}) async {
+    final client = _client ?? HttpClient();
+    try {
+      final req = await client.getUrl(Uri.parse(url));
+      req.headers.set(HttpHeaders.userAgentHeader, 'CreatorAgent/$creatorAgentVersion');
+      req.headers.set(HttpHeaders.acceptHeader, 'application/octet-stream');
+      final res = await req.close().timeout(const Duration(minutes: 30));
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        throw StateError('HTTP ${res.statusCode}');
+      }
+      if (res.contentLength > 0 && downloadTotal <= 0) {
+        downloadTotal = res.contentLength;
+      }
+      final sink = file.openWrite();
+      var received = 0;
+      try {
+        await for (final chunk in res) {
+          sink.add(chunk);
+          received += chunk.length;
+          downloadReceived = offset + received;
+          onProgress?.call();
+        }
+      } finally {
+        await sink.close();
+      }
     } finally {
       if (_client == null) client.close(force: true);
     }

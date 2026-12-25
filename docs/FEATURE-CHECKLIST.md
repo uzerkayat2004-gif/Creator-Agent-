@@ -1,7 +1,7 @@
 # Creator Agent feature checklist
 
 **Product contract:** `docs/PRODUCT-SPEC.md` (R1–R91). This file supersedes the older `_specs` map wherever they differ.  
-**Baseline:** `main` at 0.13.5+19. This branch targets 0.14.1+21.  
+**Baseline:** `main` at 0.13.5+19. This branch targets 0.14.2+22.  
 **Evidence:** source, automated tests, and a real installed build are separate. Linux CI can simulate time, approvals, privacy, and a local FFmpeg Short. It cannot install the Windows app or run a physical Android phone.
 
 Status labels: **done**, **partial**, **missing**, **planned-later**. Next items stay labeled Next even when the gateway path is implemented. Later local-first screens are working local versions, not multi-user products.
@@ -82,8 +82,8 @@ Device and live-account proof:
 | R66 | done | Sources, contested label, Short project | Contested claim label tested. Full manager-to-researcher-to-producer run needs a live model. |
 | R67 | done | Editor/designer pipeline, version selection | Short render test plays the updated 9:16 cut path. Windows engines: `tool\verify-windows.ps1`. |
 | R68 | done | Export package, private review | Export and private review do not publish. Independent MP4/cover/caption open: `tool\verify-windows.ps1`. |
-| R69 | done | 0.14.1 personal app | Day-one logic is implemented and tested. Windows and Android install proof is the verify scripts. |
-| R70 | done | Version 0.14.1+21, checklist | This checklist records source status. Installed upgrade from 0.13.x: `tool\verify-windows.ps1`. |
+| R69 | done | 0.14.2 personal app | Day-one logic is implemented and tested. Windows and Android install proof is the verify scripts. |
+| R70 | done | Version 0.14.2+22, checklist | This checklist records source status. Installed upgrade from 0.13.x: `tool\verify-windows.ps1`. |
 | R71 | partial | Gateway OAuth for YouTube, X, LinkedIn | Connect, preview, read, receipt, and revoke exist and fail closed without client IDs. Labeled Next. Live account pass: OWNER-SETUP §§1–3. |
 | R72 | partial | Pairing, sync, always-on worker | Phone pairing, sync conflict handling, and worker tick are implemented. Labeled Next. Phone proof: `tool\verify-android.ps1`. Always-on host: OWNER-SETUP §5. |
 | R73 | partial | Gateway image/TTS/render adapters | Adapters fail closed and ask consent before switching. Labeled Next. Live vendor keys: OWNER-SETUP §4. |

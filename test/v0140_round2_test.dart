@@ -236,10 +236,10 @@ void main() {
   });
 
   test('version compare, checksum, and update state machine never auto-install', () async {
-    expect(UpdateService.isNewer('0.14.2', '0.14.1'), isTrue);
-    expect(UpdateService.isNewer('v0.14.1', '0.14.1'), isFalse);
-    expect(UpdateService.isNewer('0.13.5', '0.14.1'), isFalse);
-    expect(UpdateService.isNewer('0.14.1', '0.14.1'), isFalse);
+    expect(UpdateService.isNewer('0.14.3', '0.14.2'), isTrue);
+    expect(UpdateService.isNewer('v0.14.2', '0.14.2'), isFalse);
+    expect(UpdateService.isNewer('0.13.5', '0.14.2'), isFalse);
+    expect(UpdateService.isNewer('0.14.2', '0.14.2'), isFalse);
     expect(
       UpdateService.sha256Hex(const []),
       'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
