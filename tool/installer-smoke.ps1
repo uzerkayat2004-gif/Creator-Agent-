@@ -9,6 +9,9 @@ if (-not $Payload) {
 }
 $required = @(
     'Creator Agent.exe',
+    'Launcher.exe',
+    'Uninstall.exe',
+    'docs\QUICKSTART.md',
     'data\runtime\node.exe',
     'data\openclaw\openclaw.mjs',
     'data\openclaw-plugin\openclaw.plugin.json',

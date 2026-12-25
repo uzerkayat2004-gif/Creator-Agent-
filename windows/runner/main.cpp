@@ -1,12 +1,26 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
+#include <shellapi.h>
 
 #include "flutter_window.h"
 #include "utils.h"
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  ::SetCurrentProcessExplicitAppUserModelID(L"UzerKayat.CreatorAgent");
+  HANDLE mutex = ::CreateMutexW(nullptr, TRUE, L"Local\\CreatorAgent_Desktop_v1");
+  if (mutex != nullptr && ::GetLastError() == ERROR_ALREADY_EXISTS) {
+    HANDLE show = ::OpenEventW(EVENT_MODIFY_STATE, FALSE, L"Local\\CreatorAgent_Show");
+    if (show != nullptr) {
+      ::SetEvent(show);
+      ::CloseHandle(show);
+    }
+    if (mutex != nullptr) {
+      ::CloseHandle(mutex);
+    }
+    return EXIT_SUCCESS;
+  }
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
@@ -30,6 +44,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   if (!window.Create(L"Creator Agent", origin, size)) {
     return EXIT_FAILURE;
   }
+  ::CreateEventW(nullptr, FALSE, FALSE, L"Local\\CreatorAgent_Show");
   window.SetQuitOnClose(true);
 
   ::MSG msg;
