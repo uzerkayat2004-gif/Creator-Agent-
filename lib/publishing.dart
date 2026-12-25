@@ -86,8 +86,106 @@ class PublishingService {
     if (start['ok'] != true) return start;
     row['status'] = 'pending';
     row['authUrl'] = start['url'];
+    row['oauthState'] = start['state'];
     workspace.save();
     return start;
+  }
+
+  Future<Data> finishConnect(String provider, String state) async {
+    final client = gateway;
+    if (client == null || !client.configured) {
+      return {'ok': false, 'error': 'Owner gateway is not configured.'};
+    }
+    for (var i = 0; i < 20; i++) {
+      final poll = await client.tool('oauth_poll', {'provider': provider, 'state': state});
+      if (poll['pending'] == true) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        continue;
+      }
+      if (poll['ok'] != true) return poll;
+      final token = poll['accessToken']?.toString() ?? '';
+      if (token.isEmpty) {
+        return {'ok': false, 'error': 'Gateway returned no access token.'};
+      }
+      vault.write('$provider-access-token', token);
+      if ((poll['refreshToken']?.toString() ?? '').isNotEmpty) {
+        vault.write('$provider-refresh-token', poll['refreshToken'].toString());
+      }
+      final row = accountFor(provider);
+      row['status'] = 'connected';
+      row['canRead'] = true;
+      row['canPublish'] = poll['canPublish'] == true;
+      row['identity'] = poll['identity'] ?? provider;
+      row['scopes'] = poll['scopes'] ?? <String>[];
+      row['lastUse'] = now();
+      workspace.save();
+      return {'ok': true, 'account': row};
+    }
+    return {'ok': false, 'error': 'Sign-in is still pending. Finish it in the browser, then try again.'};
+  }
+
+  Future<Data> previewPublish(String provider, String body) async {
+    final client = gateway;
+    if (simulate) {
+      return {'ok': true, 'preview': body, 'provider': provider};
+    }
+    if (client == null || !client.configured) {
+      return {'ok': false, 'error': 'Owner gateway is not configured.'};
+    }
+    final token = vault.read('$provider-access-token') ?? '';
+    return client.tool('publish_preview', {
+      'provider': provider,
+      'accessToken': token,
+      'body': body,
+    });
+  }
+
+  Future<Data> readAccount(String provider) async {
+    final client = gateway;
+    if (simulate) {
+      return {'ok': true, 'identity': 'simulated-$provider', 'missing': false};
+    }
+    if (client == null || !client.configured) {
+      return {'ok': false, 'error': 'Owner gateway is not configured.'};
+    }
+    return client.tool('account_read', {
+      'provider': provider,
+      'accessToken': vault.read('$provider-access-token') ?? '',
+    });
+  }
+
+  Future<Data> lookupReceipt(String provider, String receiptId) async {
+    final client = gateway;
+    if (simulate) {
+      return {'ok': true, 'receipt': {'id': receiptId, 'provider': provider, 'verified': true}};
+    }
+    if (client == null || !client.configured) {
+      return {'ok': false, 'error': 'Owner gateway is not configured.'};
+    }
+    return client.tool('publish_receipt', {
+      'provider': provider,
+      'accessToken': vault.read('$provider-access-token') ?? '',
+      'id': receiptId,
+    });
+  }
+
+  Future<void> revoke(String provider) async {
+    final client = gateway;
+    if (!simulate && client != null && client.configured) {
+      await client.tool('oauth_revoke', {
+        'provider': provider,
+        'accessToken': vault.read('$provider-access-token') ?? '',
+      });
+    }
+    vault.delete('$provider-access-token');
+    vault.delete('$provider-refresh-token');
+    final row = accountFor(provider);
+    row['status'] = 'revoked';
+    row['canRead'] = false;
+    row['canPublish'] = false;
+    row['identity'] = '';
+    workspace.pauseWorkForAccount(provider);
+    workspace.save();
   }
 
   Data enqueue({

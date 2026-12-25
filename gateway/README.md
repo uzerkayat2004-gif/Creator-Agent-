@@ -13,9 +13,11 @@ Deploy this folder to Vercel. The Flutter app never receives vendor keys.
 | `AZURE_SPEECH_KEY` | Optional | Licensed neural TTS. |
 | `AZURE_SPEECH_REGION` | With Azure | Example: `eastus`. |
 | `OPENAI_API_KEY` or `XAI_API_KEY` | For Android / gateway chat | Model route with a monthly cap. |
-| `GOOGLE_CLIENT_SECRET` | For YouTube OAuth exchange | Confidential secret stays here. |
-| `LINKEDIN_CLIENT_SECRET` | For LinkedIn OAuth | Confidential secret stays here. |
-| `X_CLIENT_SECRET` | For X OAuth | Confidential secret stays here. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | For YouTube OAuth | Client secret stays here. |
+| `LINKEDIN_CLIENT_ID` / `LINKEDIN_CLIENT_SECRET` | For LinkedIn OAuth | Confidential secret stays here. |
+| `X_CLIENT_ID` / `X_CLIENT_SECRET` | For X OAuth | Confidential secret stays here. |
+| `OAUTH_REDIRECT_URL` | Yes for connect | Exact redirect URI, usually `https://YOUR-HOST/oauth/callback`. |
+| `GATEWAY_DATA_DIR` | For pairing, sync, OAuth poll | Writable folder on the always-on host. |
 
 Optional quota overrides: `QUOTA_SEARCH`, `QUOTA_EXTRACT`, `QUOTA_YOUTUBE`, `QUOTA_IMAGE`, `QUOTA_TTS_CHARS`, `QUOTA_CHAT`.
 
@@ -24,6 +26,7 @@ Optional quota overrides: `QUOTA_SEARCH`, `QUOTA_EXTRACT`, `QUOTA_YOUTUBE`, `QUO
 ```bash
 cd gateway
 GATEWAY_INSTALL_SECRET=dev node src/server.mjs
+node src/worker.mjs
 node --test test/*.test.mjs
 ```
 

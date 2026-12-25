@@ -25,10 +25,10 @@ const capabilityStatus = {
   'liveVoice': 'planned-later',
   'voiceScreen': 'planned-later',
   'cloudComputers': 'planned-later',
-  'hostedWorker': 'planned-later',
-  'streaming': 'planned-later',
-  'sponsorships': 'planned-later',
-  'collaborators': 'planned-later',
+  'hostedWorker': 'next',
+  'streaming': 'local-first',
+  'sponsorships': 'local-first',
+  'collaborators': 'local-first',
 };
 
 const hardStopActions = {

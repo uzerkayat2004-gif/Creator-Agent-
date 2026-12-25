@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { handle } from './handler.mjs';
+import { workerTick } from './sync.mjs';
 
 const port = Number(process.env.PORT || 8787);
 const server = http.createServer(async (req, res) => {
@@ -15,3 +16,8 @@ const server = http.createServer(async (req, res) => {
 server.listen(port, '127.0.0.1', () => {
   console.log(`Creator Agent gateway listening on http://127.0.0.1:${port}`);
 });
+if (process.env.GATEWAY_WORKER !== '0') {
+  setInterval(() => {
+    try { workerTick(); } catch { /* keep the local gateway alive */ }
+  }, Number(process.env.WORKER_INTERVAL_MS || 60000));
+}

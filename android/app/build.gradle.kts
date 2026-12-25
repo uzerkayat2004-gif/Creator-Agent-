@@ -47,4 +47,7 @@ kotlin {
 flutter {
     source = "../.."
 }
-dependencies { implementation("eu.simonbinder:sqlite3-native-library:3.51.1") }
+dependencies {
+    implementation("eu.simonbinder:sqlite3-native-library:3.51.1")
+    implementation("androidx.core:core-ktx:1.15.0")
+}

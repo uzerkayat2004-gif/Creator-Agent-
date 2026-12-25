@@ -16,6 +16,9 @@ import 'chat_finish.dart';
 import 'connect.dart';
 import 'design.dart';
 import 'appearance.dart';
+import 'app_version.dart';
+import 'desktop_shell.dart';
+import 'device_bridge.dart';
 import 'intent.dart';
 import 'onboarding.dart';
 import 'operations.dart';
@@ -28,6 +31,7 @@ import 'rich_text.dart';
 import 'role_capabilities.dart';
 import 'shorts_panel.dart';
 import 'tools_panel.dart';
+import 'update_service.dart';
 import 'voice_input.dart';
 import 'workspace.dart';
 
@@ -35,6 +39,7 @@ part 'video.dart';
 part 'dialogs.dart';
 part 'studio.dart';
 part 'manager_panel.dart';
+part 'round2_ui.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -143,6 +148,7 @@ class _DeskState extends State<Desk> {
   bool _listening = false;
   Timer? pending;
   Timer? _skyTimer;
+  Timer? _updateTimer;
   LocalCut? cut;
   String _lastSkyPhase = '';
   bool _autocompleteActive = false;
@@ -214,6 +220,7 @@ class _DeskState extends State<Desk> {
         }
         ws.refreshIdeas();
         ws.save();
+        unawaited(_afterLaunch());
       });
     }
   }
@@ -222,6 +229,7 @@ class _DeskState extends State<Desk> {
   void dispose() {
     pending?.cancel();
     _skyTimer?.cancel();
+    _updateTimer?.cancel();
     _projectHover?.cancel();
     _mic.stop();
     cut?.cancel();
@@ -618,19 +626,83 @@ class _DeskState extends State<Desk> {
     unawaited(Process.run('cmd.exe', ['/c', 'start', '', parsed.toString()]));
   }
 
+  Future<void> _afterLaunch() async {
+    final link = await DeviceBridge.consumeLaunchLink();
+    if (link != null && link.isNotEmpty && mounted) {
+      await openDeepLink(link);
+    }
+    if (Platform.isWindows) {
+      unawaited(ctrl.updates.check());
+      _updateTimer?.cancel();
+      _updateTimer = Timer.periodic(const Duration(hours: 24), (_) {
+        unawaited(ctrl.updates.check());
+      });
+    }
+  }
+
+  Future<void> quickCapture() async {
+    final story = TextEditingController(text: input.text.trim());
+    final saved = await panel<bool>(
+      'Quick capture',
+      (c, u) => [
+        const Text(
+          'Save a private note from Windows or Android. Dictation fills this box. Nothing is published.',
+          style: small,
+        ),
+        gap,
+        TextField(
+          controller: story,
+          minLines: 3,
+          maxLines: 8,
+          decoration: const InputDecoration(hintText: 'What happened, or what should we remember?'),
+        ),
+        gap,
+        Wrap(
+          spacing: 8,
+          children: [
+            OutlinedButton(
+              onPressed: () async {
+                final heard = Platform.isAndroid
+                    ? await DeviceBridge.dictateOnce()
+                    : await _mic.listenOnce(maxSeconds: 15);
+                if (heard == null || heard.isEmpty) return;
+                story.text = story.text.trim().isEmpty ? heard : '${story.text.trim()} $heard';
+                u(() {});
+              },
+              child: const Text('Dictate'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Save privately'),
+            ),
+          ],
+        ),
+      ],
+    );
+    final text = story.text.trim();
+    if (saved != true || text.isEmpty) return;
+    ws.captureStory(story: text, projectId: project?['id']?.toString());
+    ws.save();
+    if (input.text.trim() == text) input.clear();
+    refresh();
+    tell('Saved privately.');
+  }
+
   Future<void> toggleMic() async {
     if (_listening) {
       _mic.stop();
       if (mounted) setState(() => _listening = false);
       return;
     }
-    if (!Platform.isWindows) {
-      tell('Local mic dictation is available on Windows desktop.');
+    if (!Platform.isWindows && !Platform.isAndroid) {
+      tell('Dictation is available on Windows and Android.');
       return;
     }
     setState(() => _listening = true);
     tell('Listening… speak naturally');
-    final heard = await _mic.listenOnce(maxSeconds: 15);
+    final heard = Platform.isAndroid
+        ? await DeviceBridge.dictateOnce()
+        : await _mic.listenOnce(maxSeconds: 15);
     if (!mounted) return;
     setState(() => _listening = false);
     if (heard == null || heard.isEmpty) {
@@ -837,6 +909,10 @@ class _DeskState extends State<Desk> {
     );
 
     if (!mounted) return;
+    final opened = ws.matchOpenProject(s);
+    if (opened != null && !forceAi) {
+      enter(opened);
+    }
     if (res.outcome == SendOutcome.blockedSecret ||
         res.outcome == SendOutcome.gatewayUnavailable ||
         res.outcome == SendOutcome.failed) {
@@ -2770,10 +2846,16 @@ class _DeskState extends State<Desk> {
                       ),
                     ),
                   ),
-                  if (Platform.isWindows)
+                  if ((Platform.isWindows || Platform.isAndroid) && !compact)
+                    action(
+                      Icons.edit_note_outlined,
+                      'Quick capture',
+                      () => unawaited(quickCapture()),
+                    ),
+                  if (Platform.isWindows || Platform.isAndroid)
                     action(
                       _listening ? Icons.mic_rounded : Icons.mic_none_rounded,
-                      _listening ? 'Stop listening' : 'Dictate message (offline)',
+                      _listening ? 'Stop listening' : 'Dictate message',
                       () => unawaited(toggleMic()),
                       color: _listening ? coral : muted,
                     ),

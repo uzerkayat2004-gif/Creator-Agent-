@@ -12,6 +12,7 @@ import 'intent.dart';
 part 'post_reviews.dart';
 part 'continuity.dart';
 part 'product_contract.dart';
+part 'round2.dart';
 
 typedef Data = Map<String, dynamic>;
 
@@ -193,6 +194,12 @@ class Workspace {
     'captures': <Data>[],
     'publicationSchedules': <Data>[],
     'performance': <Data>[],
+    'attachments': <Data>[],
+    'streams': <Data>[],
+    'sponsors': <Data>[],
+    'collaborators': <Data>[],
+    'connectors': <Data>[],
+    'acceptanceNotes': <Data>[],
     'offerDailyBrief': true,
     'dailyBriefShownDate': '',
     'lastBriefAt': null,
@@ -257,6 +264,12 @@ class Workspace {
     data['captures'] ??= <Data>[];
     data['publicationSchedules'] ??= <Data>[];
     data['performance'] ??= <Data>[];
+    data['attachments'] ??= <Data>[];
+    data['streams'] ??= <Data>[];
+    data['sponsors'] ??= <Data>[];
+    data['collaborators'] ??= <Data>[];
+    data['connectors'] ??= <Data>[];
+    data['acceptanceNotes'] ??= <Data>[];
     data['offerDailyBrief'] ??= true;
     data['dailyBriefShownDate'] ??= '';
     data['lastBriefAt'] ??= '';
@@ -1455,6 +1468,24 @@ class Workspace {
         return 'help';
       case MessageKind.privateNote:
         return 'note';
+      case MessageKind.openProject:
+        final match = active
+            .where(
+              (p) =>
+                  p['name'].toString().toLowerCase() ==
+                  (intent.name ?? '').toLowerCase(),
+            )
+            .firstOrNull;
+        add(
+          key,
+          match == null
+              ? 'No single project matched that name.'
+              : 'Opening ${match["name"]}.',
+          project: match?['id'],
+          source: 'Workspace',
+          origin: 'local',
+        );
+        return 'open';
       case MessageKind.greetingOnly:
         return 'greeting';
       case MessageKind.chat:

@@ -128,6 +128,65 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
     }
   }
 
+  Future<void> _replaceSource(Data source) async {
+    String title = source['title']?.toString() ?? '';
+    String url = source['url']?.toString() ?? '';
+    String claim = source['claim']?.toString() ?? '';
+    String status = source['status']?.toString() ?? 'unverified';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, u) => AlertDialog(
+          backgroundColor: shade,
+          title: const Text('Replace source'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  decoration: const InputDecoration(labelText: 'Source title'),
+                  controller: TextEditingController(text: title),
+                  onChanged: (v) => title = v,
+                ),
+                gap,
+                TextField(
+                  decoration: const InputDecoration(labelText: 'URL (optional)'),
+                  controller: TextEditingController(text: url),
+                  onChanged: (v) => url = v,
+                ),
+                gap,
+                TextField(
+                  decoration: const InputDecoration(labelText: 'Fact / claim checked'),
+                  controller: TextEditingController(text: claim),
+                  maxLines: 2,
+                  onChanged: (v) => claim = v,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Replace and flag script'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok == true && title.trim().isNotEmpty) {
+      ws.replaceProjectSource(
+        p,
+        source['id'].toString(),
+        title: title,
+        url: url,
+        claim: claim,
+        status: status,
+      );
+      _commit();
+    }
+  }
+
   Future<void> _addShot() async {
     String visual = '', narration = '', captionText = '', assetStatus = 'needed';
     int durationSec = 6;
@@ -479,6 +538,10 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
                                         sources[i]['checkedAt']=now();
                                         _commit();
                                       }),
+                                    TextButton(
+                                      onPressed: () => _replaceSource(sources[i]),
+                                      child: const Text('Replace'),
+                                    ),
                                     IconButton(
                                       tooltip: 'Remove source',
                                       visualDensity: VisualDensity.compact,
@@ -530,17 +593,14 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
                                         ),
                                       ),
                                     ),
-                                  Row(
+                                  Text(c['title'].toString(), style: label.copyWith(fontSize: 14)),
+                                  Text(c['hook'].toString(), style: small),
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
                                     children: [
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Text(c['title'].toString(), style: label.copyWith(fontSize: 14)),
-                                            Text(c['hook'].toString(), style: small),
-                                          ],
-                                        ),
-                                      ),
                                       c['selected'] == true
                                           ? statusBadge('Selected', color: mint)
                                           : OutlinedButton(
@@ -550,6 +610,31 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
                                               },
                                               child: const Text('Select'),
                                             ),
+                                      TextButton(
+                                        onPressed: () {
+                                          showDialog<void>(
+                                            context: context,
+                                            builder: (ctx) => AlertDialog(
+                                              backgroundColor: shade,
+                                              title: const Text('Phone cover preview'),
+                                              content: SizedBox(
+                                                width: 180,
+                                                height: 320,
+                                                child: c['path'] != null && File(c['path'].toString()).existsSync()
+                                                    ? Image.file(File(c['path'].toString()), fit: BoxFit.cover)
+                                                    : Center(child: Text(c['title'].toString())),
+                                              ),
+                                              actions: [
+                                                TextButton(
+                                                  onPressed: () => Navigator.pop(ctx),
+                                                  child: const Text('Close'),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                        },
+                                        child: const Text('Preview on phone'),
+                                      ),
                                     ],
                                   ),
                                 ],

@@ -209,4 +209,53 @@ extension ProactiveOps on Workspace {
     }
     return lines.join('\n');
   }
+
+  /// R32: refuse a launch angle that repeats a recent post or open idea.
+  Data evaluateIdeaAngle(String title, {String reason = ''}) {
+    final cleaned = clean(title);
+    String? hit = repeated(cleaned);
+    if (hit == null) {
+      for (final idea in ideas.where((i) => i['status'] != 'dismissed')) {
+        if (clean(idea['title'].toString()).toLowerCase() == cleaned.toLowerCase()) {
+          hit = idea['title'].toString();
+          break;
+        }
+      }
+    }
+    if (hit == null) {
+      for (final project in active) {
+        final name = project['name'].toString();
+        if (cleaned.toLowerCase().contains(name.toLowerCase()) &&
+            repeated('$name ${project["goal"]}') != null) {
+          hit = name;
+          break;
+        }
+      }
+    }
+    if (hit != null) {
+      final idea = addIdea(
+        title: cleaned,
+        reason: reason.isEmpty ? 'Repeated launch angle.' : reason,
+        kind: 'rejected',
+      );
+      setIdeaStatus(
+        idea['id'].toString(),
+        'dismissed',
+        note: 'Rejected as a repetitive angle of “$hit”.',
+      );
+      recordAudit(
+        actor: 'creator',
+        action: 'idea_rejected_repetitive',
+        outcome: 'rejected',
+        detail: cleaned,
+      );
+      return {
+        'ok': false,
+        'rejected': true,
+        'reason': 'This launch angle repeats “$hit”. Pick a distinct angle.',
+        'idea': idea,
+      };
+    }
+    return {'ok': true, 'rejected': false};
+  }
 }

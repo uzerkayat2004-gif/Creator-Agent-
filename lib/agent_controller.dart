@@ -20,6 +20,7 @@ import 'openclaw_secrets.dart';
 import 'proactive.dart';
 import 'publishing.dart';
 import 'quality_gate.dart';
+import 'update_service.dart';
 import 'role_capabilities.dart';
 import 'workspace.dart';
 
@@ -141,6 +142,7 @@ class AgentController extends ChangeNotifier {
   late final GatewayClient gateway;
   late final CreatorToolkit toolkit;
   late final PublishingService publishing;
+  final UpdateService updates = UpdateService();
   final bool autoStartRuntime;
 
   StreamSubscription<GatewayChatEvent>? _chatSub;

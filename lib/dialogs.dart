@@ -106,6 +106,7 @@ extension _AppDialogs on _DeskState {
       (c, u) => [
         choose(c, 'New project', 'Create a brief and workspace', Icons.create_new_folder_outlined, newProject),
         choose(c, 'New task', 'Add a deadline', Icons.add_task, () => addTask(project)),
+        choose(c, 'Quick capture', 'Save a private note from typing or dictation', Icons.edit_note_outlined, () => unawaited(quickCapture())),
         choose(c, 'Draft a post', 'One story for X and LinkedIn', Icons.edit_note, studio),
         choose(c, 'Daily brief', 'Show today’s factual summary', Icons.wb_twilight, () {
           unawaited(send('/brief'));
@@ -290,7 +291,26 @@ extension _AppDialogs on _DeskState {
       'Tasks',
       (c, u) => [
         choose(c, 'New task', '', Icons.add_task, () => addTask()),
-        for (final t in ws.tasks) checkTask(t, update: () => u(() {})),
+        for (final t in ws.tasks) ...[
+          checkTask(t, update: () => u(() {})),
+          if (t['done'] != true)
+            TextButton(
+              onPressed: () async {
+                final picked = await showDatePicker(
+                  context: c,
+                  firstDate: DateTime(2020),
+                  lastDate: DateTime(2100),
+                  initialDate: DateTime.tryParse(t['due']?.toString() ?? '') ?? DateTime.now(),
+                );
+                if (picked == null) return;
+                ws.rescheduleTask(t['id'].toString(), picked);
+                ws.save();
+                refresh();
+                u(() {});
+              },
+              child: Text(t['due'] == null ? 'Set deadline' : 'Reschedule ${t["due"]}'),
+            ),
+        ],
       ],
     );
   }
@@ -340,21 +360,29 @@ extension _AppDialogs on _DeskState {
                     Wrap(
                       spacing: 8,
                       children: [
-                        FilledButton(
-                          onPressed: () {
-                            ws.resolveApproval(a['id'].toString(), approve: true);
-                            refresh();
-                            u(() {});
-                          },
-                          child: const Text('Approve'),
+                        Semantics(
+                          button: true,
+                          label: 'Approve ${a["action"]} for ${a["destination"]}',
+                          child: FilledButton(
+                            onPressed: () {
+                              ws.resolveApproval(a['id'].toString(), approve: true);
+                              refresh();
+                              u(() {});
+                            },
+                            child: const Text('Approve'),
+                          ),
                         ),
-                        OutlinedButton(
-                          onPressed: () {
-                            ws.resolveApproval(a['id'].toString(), approve: false);
-                            refresh();
-                            u(() {});
-                          },
-                          child: const Text('Deny'),
+                        Semantics(
+                          button: true,
+                          label: 'Deny ${a["action"]} for ${a["destination"]}',
+                          child: OutlinedButton(
+                            onPressed: () {
+                              ws.resolveApproval(a['id'].toString(), approve: false);
+                              refresh();
+                              u(() {});
+                            },
+                            child: const Text('Deny'),
+                          ),
                         ),
                       ],
                     ),
@@ -423,6 +451,7 @@ extension _AppDialogs on _DeskState {
             value: showHistorical,
             onChanged: (v) => u(() => showHistorical = v),
           ),
+          const Text('What I remember uses the current draft. Correct a note here, then reopen that view.', style: caption),
           if (items.isEmpty)
             const Text('No saved memory entries match.', style: small),
           for (final m in items.take(20))
@@ -710,7 +739,8 @@ extension _AppDialogs on _DeskState {
           ),
         ),
         groupCard([
-          choose(c, 'Creator profile', 'Name, channels, voice and privacy words', Icons.person_outline, profile),
+          choose(c, 'Creator profile', 'Review or retake the working interview', Icons.person_outline, () => unawaited(profile())),
+          choose(c, 'Profile fields', 'Every field, channel, and provenance', Icons.badge_outlined, () => unawaited(profileEditor())),
           choose(
             c,
             'Models & usage',
@@ -786,6 +816,20 @@ extension _AppDialogs on _DeskState {
                 ],
               ),
               const Divider(height: 22, color: studioLine),
+              if (Platform.isWindows)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Start with Windows'),
+                  subtitle: const Text('Off by default. Opens minimized to the tray so the 9 AM brief can still run.', style: caption),
+                  value: ws.data['startWithWindows'] == true,
+                  onChanged: (v) async {
+                    ws.data['startWithWindows'] = v;
+                    ws.save();
+                    await DesktopShell.setStartsWithWindows(v);
+                    u(() {});
+                  },
+                ),
+              const Divider(height: 22, color: studioLine),
               Row(
                 children: [
                   const Expanded(
@@ -830,9 +874,16 @@ extension _AppDialogs on _DeskState {
         groupCard([
           choose(c, 'Memory & routines', 'Preferences, today-only notes, idea prompt', Icons.psychology_outlined, memoryDialog),
           choose(c, 'Export & erase', 'Export without secrets · erase a project or everything', Icons.folder_zip_outlined, dataDialog),
-          choose(c, 'Updates', 'Version 0.14.0 · Windows installer steps in README', Icons.system_update_alt, () {
-            tell('Creator Agent 0.14.0. Rebuild on Windows with tool\\release-windows.ps1.');
-          }),
+          choose(
+            c,
+            ctrl.updates.updateAvailable ? 'Update available' : 'Updates',
+            'Version $creatorAgentVersion · Check GitHub Releases',
+            Icons.system_update_alt,
+            () => unawaited(updatesDialog(manual: true)),
+          ),
+          choose(c, 'Help', 'Open the local docs folder', Icons.help_outline, () => unawaited(DesktopShell.openHelp())),
+          choose(c, 'Studio workflows', 'Streaming, sponsors, collaborators, connectors', Icons.workspaces_outlined, laterWorkflows),
+          choose(c, 'Pair a phone', 'Show a gateway pairing code', Icons.phonelink, () => unawaited(pairPhone())),
         ]),
         groupLabel('Safety & system'),
         groupCard([
@@ -883,8 +934,10 @@ extension _AppDialogs on _DeskState {
         ])
           tile(
             s,
-            s == 'Live voice' || s == 'Cloud computers' || s == 'Cloud sync'
+            s == 'Live voice' || s == 'Cloud computers'
                 ? 'Planned later · not in this upgrade'
+                : s == 'Cloud sync'
+                ? 'Gateway pairing · owner setup'
                 : 'Off / approval required',
             Icons.lock_outline,
             null,
@@ -1023,6 +1076,13 @@ extension _AppDialogs on _DeskState {
       tell(ingested['error']?.toString() ?? 'Could not attach that file.');
       return;
     }
+    ws.recordAttachment(
+      name: ingested['name'].toString(),
+      path: ingested['path'].toString(),
+      projectId: project?['id']?.toString(),
+      bytes: (ingested['bytes'] as num?)?.toInt() ?? 0,
+    );
+    ws.save();
     input.text = AttachmentService.composePrompt(input.text.trim(), ingested);
     tell('Attached ${ingested["name"]}. Review the text, then send.');
     refresh();
@@ -1050,6 +1110,13 @@ extension _AppDialogs on _DeskState {
                   children: [
                     TextButton(
                       onPressed: () {
+                        final verdict = ws.evaluateIdeaAngle(idea['title'].toString());
+                        if (verdict['rejected'] == true) {
+                          tell(verdict['reason'].toString());
+                          ws.save();
+                          u(() {});
+                          return;
+                        }
                         ws.setIdeaStatus(idea['id'].toString(), 'accepted');
                         final title = idea['title'].toString();
                         final kind = idea['channel'] == 'X' || idea['channel'] == 'LinkedIn' ? 1 : 0;
@@ -1112,11 +1179,35 @@ extension _AppDialogs on _DeskState {
             Icons.link,
             () async {
               final res = await ctrl.publishing.connect(provider);
-              tell(res['ok'] == true
-                  ? 'Connected $provider for this device.'
-                  : (res['error']?.toString() ?? 'Could not start $provider connect.'));
+              if (res['ok'] == true && res['url'] != null) {
+                tell('Finish $provider sign-in in the browser, then return here.');
+                final url = res['url'].toString();
+                if (Platform.isWindows) {
+                  unawaited(Process.run('cmd.exe', ['/c', 'start', '', url]));
+                }
+                final state = res['state']?.toString();
+                if (state != null) {
+                  final done = await ctrl.publishing.finishConnect(provider, state);
+                  tell(done['ok'] == true
+                      ? 'Connected $provider. Read is not publish.'
+                      : (done['error']?.toString() ?? 'Sign-in is still pending.'));
+                }
+              } else {
+                tell(res['ok'] == true
+                    ? 'Connected $provider for this device.'
+                    : (res['error']?.toString() ?? 'Could not start $provider connect.'));
+              }
               u(() {});
             },
+          ),
+        for (final provider in PublishingService.providers)
+          TextButton(
+            onPressed: () async {
+              await ctrl.publishing.revoke(provider);
+              tell('$provider access revoked. Dependent queued work is paused.');
+              u(() {});
+            },
+            child: Text('Revoke $provider'),
           ),
         TextButton(
           onPressed: () {

@@ -963,8 +963,34 @@ def tts_generate(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         except Exception:
             pass
 
-    # Fallback: built-in Windows offline SAPI System.Speech -> WAV -> FFmpeg MP3.
+    # Linux/dev fallback: espeak-ng when present. Windows still prefers SAPI.
     ffmpeg = find_bin("ffmpeg")
+    espeak = find_bin("espeak-ng") or find_bin("espeak")
+    if espeak and ffmpeg and os.name != "nt":
+        with tempfile.TemporaryDirectory(prefix="ca-tts-") as tmp:
+            wav_path = Path(tmp) / "speech.wav"
+            proc = subprocess.run(
+                [espeak, "-w", str(wav_path), text],
+                capture_output=True, text=True, timeout=45,
+            )
+            if proc.returncode == 0 and wav_path.is_file():
+                subprocess.run(
+                    [ffmpeg, "-y", "-v", "error", "-i", str(wav_path), "-codec:a", "libmp3lame", "-qscale:a", "3", str(out_path)],
+                    capture_output=True, text=True, timeout=30,
+                )
+                if out_path.is_file():
+                    probe = _ffmpeg_probe(out_path)
+                    dur = probe.get("format", {}).get("duration")
+                    return {
+                        "ok": True,
+                        "path": str(out_path),
+                        "voice": "espeak-ng",
+                        "engine": "espeak-ng",
+                        "durationSec": round(float(dur), 2) if dur else None,
+                        "bytes": out_path.stat().st_size,
+                    }
+
+    # Fallback: built-in Windows offline SAPI System.Speech -> WAV -> FFmpeg MP3.
     if os.name == "nt" and ffmpeg:
         with tempfile.TemporaryDirectory(prefix="ca-tts-") as tmp:
             wav_path = Path(tmp) / "speech.wav"
@@ -1849,6 +1875,7 @@ def assemble_timeline(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         if proc.returncode != 0 or not part.is_file():
             return {"ok": False, "error": f"Scene {idx} failed: {(proc.stderr or '')[:240]}"}
         parts.append(part)
+    total = sum(max(1.0, min(float(scene.get("durationSec") or 4.0), 20.0)) for scene in scenes[:12])
     concat_list = work / "concat.txt"
     concat_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in parts), encoding="utf-8")
     silent = work / "silent.mp4"
@@ -1861,7 +1888,8 @@ def assemble_timeline(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     mixed = out_dir / f"short-{stamp}.mp4"
     cmd = [ffmpeg, "-y", "-v", "error", "-i", str(silent)]
     if audio.is_file():
-        cmd += ["-i", str(audio), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-c:a", "aac", "-shortest"]
+        # Keep the scene timeline. Pad short narration instead of cutting the picture.
+        cmd += ["-i", str(audio), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-c:a", "aac", "-af", "apad", "-t", f"{total:.2f}"]
     else:
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-an"]
     if srt.is_file():

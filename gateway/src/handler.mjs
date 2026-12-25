@@ -1,6 +1,24 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { consume, remaining } from './quota.mjs';
 import { assertPublicHttpUrl } from './ssrf.mjs';
+import {
+  accountRead,
+  oauthCallback,
+  oauthPoll,
+  oauthRevoke,
+  oauthStart,
+  publishPreview,
+  publishReceipt,
+} from './oauth.mjs';
+import {
+  enqueueJob,
+  listJobs,
+  pairComplete,
+  pairStart,
+  syncPull,
+  syncPush,
+  workerTick,
+} from './sync.mjs';
 
 const installs = new Map();
 
@@ -49,6 +67,15 @@ function bearer(req) {
 
 export async function handle(req) {
   const url = new URL(req.url, 'http://gateway.local');
+  if (req.method === 'GET' && (url.pathname === '/oauth/callback' || url.pathname === '/v1/oauth/callback')) {
+    const out = await oauthCallback(url);
+    return {
+      status: out.status,
+      headers: { 'content-type': 'text/plain; charset=utf-8' },
+      body: out.body,
+    };
+  }
+
   if (req.method === 'GET' && url.pathname === '/health') {
     return json(200, {
       ok: true,
@@ -131,10 +158,36 @@ async function runTool(installId, body) {
       consume(installId, 'youtube', 1);
       return youtubeComments(args);
     case 'oauth_start':
-      return oauthStart(args);
+      return oauthStart(args, installId);
+    case 'oauth_poll':
+      return oauthPoll(args, installId);
+    case 'oauth_revoke':
+      return oauthRevoke(args);
+    case 'account_read':
+      return accountRead(args);
+    case 'publish_preview':
+      return publishPreview(args);
+    case 'publish_receipt':
+      return publishReceipt(args);
     case 'publish':
       consume(installId, 'youtube', 1);
       return publish(args);
+    case 'pair_start':
+      return pairStart(args, installId);
+    case 'pair_complete':
+      return pairComplete(args, installId);
+    case 'sync_push':
+      return syncPush(args, installId);
+    case 'sync_pull':
+      return syncPull(installId);
+    case 'job_enqueue':
+      return enqueueJob(args, installId);
+    case 'job_list':
+      return listJobs(installId);
+    case 'worker_tick':
+      return workerTick();
+    case 'adapter_render':
+      return adapterRender(args);
     default:
       throw Object.assign(new Error(`Unknown tool ${tool}`), { status: 400 });
   }
@@ -292,7 +345,7 @@ async function generateImage(args) {
   const prompt = String(args.prompt || args.title || '').trim();
   if (!prompt) throw new Error('prompt is required.');
   if (!process.env.IDEOGRAM_API_KEY) {
-    throw new Error('IDEOGRAM_API_KEY is not set on the gateway.');
+    return adapterFailure('ideogram', 'local-pillow', 'IDEOGRAM_API_KEY is not set on the gateway.', args);
   }
   const res = await fetch('https://api.ideogram.ai/v1/ideogram-v3/generate', {
     method: 'POST',
@@ -315,7 +368,7 @@ async function tts(args) {
   const text = String(args.text || '').trim();
   if (!text) throw new Error('text is required.');
   if (!process.env.AZURE_SPEECH_KEY || !process.env.AZURE_SPEECH_REGION) {
-    throw new Error('AZURE_SPEECH_KEY and AZURE_SPEECH_REGION must be set on the gateway.');
+    return adapterFailure('azure-tts', 'windows-sapi', 'AZURE_SPEECH_KEY and AZURE_SPEECH_REGION must be set on the gateway.', args);
   }
   const region = process.env.AZURE_SPEECH_REGION;
   const tokenRes = await fetch(
@@ -432,27 +485,46 @@ async function youtubeComments(args) {
   };
 }
 
-function oauthStart(args) {
-  const provider = String(args.provider || '');
-  const ids = {
-    youtube: process.env.GOOGLE_CLIENT_ID,
-    linkedin: process.env.LINKEDIN_CLIENT_ID,
-    x: process.env.X_CLIENT_ID,
-  };
-  const clientId = ids[provider];
-  if (!clientId) {
+function adapterFailure(from, to, reason, args) {
+  if (args.consentSwitch === true) {
     return {
       ok: false,
-      error: `Owner gateway is missing the ${provider} client id. Private drafting still works.`,
+      switched: true,
+      from,
+      to,
+      reason,
+      error: `${from} failed. Switched to ${to} after consent. The saved brief stays.`,
     };
   }
-  const redirect = process.env.OAUTH_REDIRECT_URL || 'https://localhost/oauth/callback';
-  const urls = {
-    youtube: `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: clientId, redirect_uri: redirect, response_type: 'code', access_type: 'offline', scope: 'https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/yt-analytics.readonly', prompt: 'consent' })}`,
-    linkedin: `https://www.linkedin.com/oauth/v2/authorization?${new URLSearchParams({ client_id: clientId, redirect_uri: redirect, response_type: 'code', scope: 'openid profile w_member_social' })}`,
-    x: `https://twitter.com/i/oauth2/authorize?${new URLSearchParams({ client_id: clientId, redirect_uri: redirect, response_type: 'code', scope: 'tweet.read tweet.write users.read offline.access', code_challenge: 'creator', code_challenge_method: 'plain' })}`,
+  return {
+    ok: false,
+    needsConsent: true,
+    from,
+    to,
+    reason,
+    error: `${from} failed: ${reason}. Switch to ${to} only after you consent.`,
   };
-  return { ok: true, provider, url: urls[provider] };
+}
+
+async function adapterRender(args) {
+  if (args.simulateFailure === true && args.consentSwitch !== true) {
+    return adapterFailure(args.from || 'managed-render', args.to || 'local-ffmpeg', args.reason || 'Render failed.', args);
+  }
+  if (args.simulateFailure === true && args.consentSwitch === true) {
+    return {
+      ok: true,
+      switched: true,
+      adapter: args.to || 'local-ffmpeg',
+      provenance: 'consented-fallback',
+      cost: args.cost || 'local',
+    };
+  }
+  return {
+    ok: true,
+    adapter: args.from || 'local-ffmpeg',
+    provenance: 'primary',
+    cost: args.cost || 'local',
+  };
 }
 
 async function publish(args) {

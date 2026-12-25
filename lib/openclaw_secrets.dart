@@ -113,10 +113,22 @@ class SecretVault {
     }
   }
 
+  void delete(String name) {
+    _memory.remove(name);
+    if (!Platform.isWindows) {
+      final file = _androidFile(name);
+      if (file.existsSync()) file.deleteSync();
+      return;
+    }
+    final target = _fileFor(name);
+    if (target.existsSync()) target.deleteSync();
+  }
+
   void write(String name, String secret) {
     final trimmed = secret.trim();
     if (trimmed.isEmpty) {
-      throw ArgumentError('Secret cannot be empty.');
+      delete(name);
+      return;
     }
     _memory[name] = trimmed;
     if (!Platform.isWindows) {

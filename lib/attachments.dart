@@ -48,8 +48,9 @@ if ($d.ShowDialog() -eq "OK") { $d.FileName }
     final name = file.uri.pathSegments.isEmpty
         ? file.path
         : file.uri.pathSegments.last;
+    final scope = (projectId == null || projectId.isEmpty) ? 'home' : projectId;
     final destDir = Directory(
-      '$dataDir${Platform.pathSeparator}Attachments',
+      '$dataDir${Platform.pathSeparator}Attachments${Platform.pathSeparator}$scope',
     )..createSync(recursive: true);
     final dest = File(
       '${destDir.path}${Platform.pathSeparator}${DateTime.now().millisecondsSinceEpoch}-$name',
@@ -76,9 +77,19 @@ if ($d.ShowDialog() -eq "OK") { $d.FileName }
       'ok': true,
       'name': name,
       'path': dest.path,
+      'projectId': projectId,
       'bytes': dest.lengthSync(),
       'text': extracted.length > 8000 ? extracted.substring(0, 8000) : extracted,
     };
+  }
+
+  List<File> browse({String? projectId}) {
+    final scope = (projectId == null || projectId.isEmpty) ? 'home' : projectId;
+    final dir = Directory(
+      '$dataDir${Platform.pathSeparator}Attachments${Platform.pathSeparator}$scope',
+    );
+    if (!dir.existsSync()) return [];
+    return dir.listSync().whereType<File>().toList();
   }
 
   static String composePrompt(String draft, Data attachment) {

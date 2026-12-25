@@ -15,6 +15,7 @@ enum MessageKind {
   task,
   milestone,
   status,
+  openProject,
 }
 
 class ParsedIntent {
@@ -135,6 +136,20 @@ ParsedIntent classifyMessage(
     );
     if (matchesProject || (inProject && (target == 'this' || target == 'this project'))) {
       return ParsedIntent(MessageKind.status, name: target, raw: text);
+    }
+  }
+
+  final openCmd = RegExp(
+    r'^(?:please\s+)?(?:open|show|go to|switch to)\s+(?:the\s+)?(.+?)(?:\s+project)?$',
+    caseSensitive: false,
+  ).firstMatch(normalized);
+  if (openCmd != null) {
+    final target = openCmd.group(1)!.trim();
+    final hits = activeProjectNames
+        .where((n) => n.toLowerCase().contains(target.toLowerCase()))
+        .toList();
+    if (hits.length == 1) {
+      return ParsedIntent(MessageKind.openProject, name: hits.single, raw: text);
     }
   }
 
