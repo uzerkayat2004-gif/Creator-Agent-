@@ -1,270 +1,114 @@
 # Creator Agent feature checklist
 
-**Source of truth:** `_specs/creator-agent-personal-prd.md`, `_specs/creator-agent-interface-spec.md`, `_specs/creator-agent-development-roadmap.md`, `_specs/creator-agent-interface-reference.html`.  
-**Also used:** `_specs/creator-agent-gap-review-0.13.5.md` (engineering gaps, not the full product).  
-**Baseline:** `main` at `0.13.5+19`. This checklist is the 0.14.0 implementation map.  
-**Out of scope now:** live speech-to-speech (VOX-*), hosted cloud computers, always-on cloud execution with the laptop off, phone-only Short render (VID-05), cross-device sync (QUA-03 / M3). Those stay listed as **Later**.
+**Product contract:** `docs/PRODUCT-SPEC.md` (R1–R91). This file supersedes the older `_specs` map wherever they differ.  
+**Baseline:** `main` at 0.13.5+19. This branch targets 0.14.0+20.  
+**Evidence:** source, automated tests, and a real installed build are separate. Linux CI can simulate time, approvals, and privacy. It cannot install the Windows app or run a physical Android device.
 
-Status labels:
+Status labels: **done**, **partial**, **missing**, **planned-later**. Next items use **partial** and stay labeled Next. They are not shipped.
 
-| Label | Meaning |
-| --- | --- |
-| **Working** | The documented job can succeed on the intended device. |
-| **Limited** | A real path exists and the documented job still fails. |
-| **Stubbed** | UI or a tool name claims the job; the result is not the documented one. |
-| **Missing** | No implementation. |
-| **Later** | Docs mark this as a later milestone or it is excluded by the owner. Scaffold only. |
-| **0.14.0** | Target of this upgrade. Updated as stages land. |
-
-Current column is 0.13.5. Target column is the 0.14.0 job.
-
----
-
-## Product promise (PRD pages 03–05, interface spec)
-
-The owner is a founder who posts on X and LinkedIn and makes YouTube history Shorts. Creator Agent is a proactive content manager: one Main Chat, a workspace per project, pre-built specialists, briefs, drafts, research, production, tracking, and later verified publishing. Users never create agents. Chat and Projects keep the Hark style. An opened project keeps the 0.13.5 studio.
-
-| Item | Current | Target | Where |
+| R | Status | Where | Acceptance verification |
 | --- | --- | --- | --- |
-| One continuous manager conversation | Limited | Working | `lib/main.dart`, `lib/agent_controller.dart` |
-| Projects list; specialists only after opening a project | Working | Working | `lib/main.dart` `go` / `enter` |
-| Android: project list → roster → conversation | Limited | Working | compact layout in `lib/main.dart` |
-| Proactive ideas and next moves from goals, memory, performance, trends | Missing | Working | `lib/proactive.dart` (new) |
-| Whole-operation planning across projects | Limited | Working | manager prompts, capacity, idea inbox |
-| Learn identity, voice, preferences over time | Limited | Working | interview + memory + outcome lessons |
-| Zero setup: no MCP recipes, CLIs, or pasted keys | Missing | Working | installer + gateway + Built-in tools |
-| Live voice / Call | Later | Later | composer Call stays labeled later |
-| Cloud computers | Later | Later | local isolated Chromium stays |
+| R1 | partial | `lib/main.dart`, `lib/workspace.dart`, `lib/agent_controller.dart` | Project create/resume covered by widget tests. Recommendation tracing uses handoffs and audit. Full Windows/Android install still needs a device run. |
+| R2 | partial | Day-one flows in `lib/product_contract.dart`, drafts, Shorts pipeline | Workspace tests cover founder capture and Short planning. One-owner live use is not recorded on this agent. |
+| R3 | done | `lib/intent.dart`, `greetingCheckIn()` | `test/v0140_acceptance_test.dart` R3: greeting is a check-in and never a canned brief. Explicit `/brief` still returns the brief. |
+| R4 | partial | Drafts, approvals, post reviews, same workspace | Independent X/LinkedIn versions tested. Full story-to-review walkthrough still needs a live session. |
+| R5 | partial | Built-in tools, owner gateway, hidden MCP | Tools dialog hides MCP recipes. No user key field. Clean Windows/Android install not executed here. |
+| R6 | done | Five-role roster, delegation report-back | Acceptance test: every project team is manager, researcher, producer, editor, designer. Specialist replies post back to the caller thread. |
+| R7 | done | `lib/onboarding.dart` | Skippable interview covers identity, channels, audience, week, goals, voice, support, private topics. `test/flows_test.dart` saves a profile without sponsors or streaming. Later edits do not restart setup. |
+| R8 | partial | Channel voice fields, `setChannelPreference` | Acceptance test: LinkedIn tone leaves X and history narration unchanged. Not every profile field has its own editor yet. |
+| R9 | done | `setAvailability`, private memory | Acceptance test: vacation changes the planning window and the lake-house story stays out of prompts. |
+| R10 | done | `saveMemory` supersede, historical search | Acceptance test: morning schedule wins and the night schedule remains in history. |
+| R11 | done | `learnFromTurn`, independent switches | Acceptance test: “just this once” does not become memory. Learning and recall switches are independent. |
+| R12 | partial | Memory & routines, What I remember | Search, correct, private, exclude, and forget exist. Restart-after-correction is covered for series memory in `test/v090_continuity_test.dart`. Cricket-stream inspection is manual. |
+| R13 | done | Recall filters, export redaction | Acceptance test: protected notes absent from prompts and exports. |
+| R14 | done | `savePerformance`, `comparePerformance` | Acceptance test: two cricket streams show costs, dates, hypothesis, and next experiment. |
+| R15 | partial | `checkIn`, `lastBriefAt`, timezone offset | Simulated missed morning, restart, and DST offset in acceptance tests. Hosted delivery with the laptop off is planned-later. |
+| R16 | done | `periodicBrief`, Sunday/month catch-up | Acceptance test: 1 June review uses May data once and labels the month. |
+| R17 | partial | Comment import, `clusterAudienceSignals` | Acceptance test: repeated tutorial requests become a proposed format. Live platform comment pull stays Next. |
+| R18 | partial | `lib/proactive.dart` idea cards | Ideas are labeled and unpublished. Authorized peer/trend schedules are not fully live. |
+| R19 | done | `nextAction` capacity rules | Acceptance test: filming tomorrow asks to clear the script approval. Fourth project stays backlog. |
+| R20 | partial | `alertIfDue`, quiet hours, dedupe | Deadline alerts tested in continuity tests. Android notification deep-link to the exact item is not device-verified. |
+| R21 | done | `followUpReview`, 24h/7d windows | Acceptance test: missing click-through is not reported as low; a real low rate is a lead. |
+| R22 | partial | `creator_schedule.dart` | Offline scheduled turns wait with a visible status. Hosted runner with Windows off is planned-later. |
+| R23 | done | Founder prompt at 17:00 | Acceptance test: private X and LinkedIn drafts arrive once and stay unpublished. Skip/pause is the idea-prompt switch. |
+| R24 | partial | Project manager role, delegation | Manager can assign research. Full Short delegation from Main Chat still depends on a live model run. |
+| R25 | partial | Researcher tools, sources | Contested source labeling tested. A full Roman-roads research brief needs a live tool run. |
+| R26 | partial | Producer shots, `recordingRequests` | Three recording requests tested. Live producer plan depends on the model and engines. |
+| R27 | partial | Editor timeline, quality gate, versions | Quality gate tested. Playable revision of one shot needs Windows media engines. |
+| R28 | partial | Designer covers, selected version | Cover tools exist. Phone preview and exact export need a device check. |
+| R29 | done | Manager workflows, five-role roster | Social drafts and analytics stay behind the manager. No agent creation. |
+| R30 | done | `recordHandoff`, `reconcileHandoffs` | Acceptance test: brief change marks handoffs stale and asks the manager to reconcile. |
+| R31 | partial | Projects, archive, search | Create/dedupe and archive exist. Opening the same project from every surface is a manual check. |
+| R32 | partial | Ideas inbox, repeated-angle check | Idea accept/dismiss exists. Documented rejection of a repetitive launch angle is manual. |
+| R33 | partial | Project sources, disputed status | Source records and contested labels exist. Replacing a source and updating dependent script text is partial. |
+| R34 | partial | Deliverable modes, recording checklist | Research stop tested. Script-only intro edit is manual. |
+| R35 | partial | `ca_assemble_timeline`, quality gate, deliverable modes | Pipeline code is present. A 45-second playable Short was not rendered on this Linux agent. |
+| R36 | partial | TTS path, consent copy | Narration tools exist. Pronunciation correction and re-render need a Windows engine run. |
+| R37 | partial | Caption burn and SRT in timeline assembly | Code path exists. Trim-to-SRT match needs a media run. |
+| R38 | partial | Cover variants and selected version | Tools exist. Android cover review is unverified here. |
+| R39 | done | Independent X versions | Acceptance test: LinkedIn edit leaves X text unchanged. |
+| R40 | done | Distinct LinkedIn draft | Founder pair writes a different LinkedIn opening and emphasis. |
+| R41 | partial | Private YouTube default, package export | Queue forces private visibility. Live video ID and processing state need an approved test account. |
+| R42 | partial | Comment import, suggested response | Audio complaint can open feedback. Direct Instagram and likes stay unauthorized. |
+| R43 | done | Publication schedules, version-bound approvals | Acceptance tests: schedule survives reload, title change supersedes approval, duplicate enqueue returns the same job. |
+| R44 | done | Timeout → unknown, reconcile before retry | Acceptance test: timeout does not claim a receipt and retry checks the destination first. |
+| R45 | done | Channel review, missing ≠ zero, 3-sample baseline | Existing continuity and creator tests. 7-day results stay out of 24-hour comparisons. |
+| R46 | partial | Daily, weekly, monthly briefs | Briefs use measured channel rows and label gaps. “What worked yesterday” with all three channels is a manual ask. |
+| R47 | partial | Tasks, calendar links, Today | Tasks and reminders exist. Reschedule-updates-reminders is manual. |
+| R48 | done | Approvals inbox, cut vs publish | Acceptance test: approving a private cut does not authorize a different publish version. Deny preserves the draft. |
+| R49 | partial | `lib/attachments.dart` | Attach path exists for Windows and Android. Three-clip project isolation needs a device check. |
+| R50 | done | `Operations.exportWorkspace` | Acceptance and product tests: export opens as JSON and omits secrets and private notes. |
+| R51 | partial | Models panel, gateway fallback | Provider cards and no key entry. A live provider failure with an eligible alternative is unverified here. |
+| R52 | partial | Isolated browser panel | Stub browser tests pass. Project A/B isolation and takeover need the Windows browser service. |
+| R53 | planned-later | Dictation stays; live call excluded | Live speech-to-speech is excluded. Quick capture/dictation remains partial. |
+| R54 | partial | Onboarding, account cards | First launch opens the interview. Returning from sign-in to the initiating task is unverified here. |
+| R55 | partial | Hark Chat shell, Today | Widget tests cover Chat/Projects/back. “Open the football project” deep link is manual. |
+| R56 | done | Projects list | Widget tests switch Chat → Projects → project → back with no hidden launch. |
+| R57 | partial | 0.13.5 studio, five-role roster | Studio tests pass. Mid-run specialist switch needs a live run. |
+| R58 | partial | Preview, Steps, Files, Plan, viewer | Studio tabs render. Stale-frame takeover needs the Windows viewer. |
+| R59 | partial | Activity, approvals | Approval cards exist. Notification tap-to-exact-approval is unverified on Android. |
+| R60 | partial | Channel review, drafts, tasks | Post review records exist. Completing a 24-hour check from a reminder is manual. |
+| R61 | partial | Settings map, memory, export, Built-in tools | Settings surfaces exist. Revoke-account pause is partial until a live account is connected. |
+| R62 | planned-later | Voice screen excluded; contrast and labels remain | Live call view is planned. Keyboard/large-text approval is a manual accessibility pass. |
+| R63 | partial | `captureStory`, attachments, dictation | Acceptance test: capture is saved privately and retrievable. Android dictation needs a device. |
+| R64 | done | Distinct drafts, independent edit | Acceptance test: LinkedIn-only revision keeps X unchanged. |
+| R65 | partial | Manual release states, simulated publish | Simulated queue distinguishes queued, unknown, and published. Live 24h/7d review needs real or imported metrics. |
+| R66 | partial | Sources, contested label, Short project | Contested claim label tested. Full manager-to-researcher-to-producer run needs a live model. |
+| R67 | partial | Editor/designer pipeline, version selection | Code path exists. Playing the updated 9:16 cut needs Windows media. |
+| R68 | partial | Export package, private review | Export and private review do not publish. Independent MP4/cover/caption open needs a Windows render. |
+| R69 | partial | 0.14.0 personal app | Day-one logic is implemented and partly tested. Windows and Android capabilities are not separately install-verified here. |
+| R70 | partial | Version 0.14.0+20, checklist | This checklist records source status. Installed 0.13.3/0.13.4 Windows behavior was not rechecked on a device. |
+| R71 | partial | Gateway OAuth/publish adapters, labeled Next | Foundations exist and fail closed without client IDs. Not shipped: no account has passed read, preview, write, receipt, and revocation. |
+| R72 | partial | Android local notebook + gateway chat | Phone path exists. Pairing, sync, and work with Windows off are Next and not shipped. |
+| R73 | partial | Gateway image/TTS/search adapters | Adapters exist behind the owner gateway. Render-failure consent switching is not a shipped production adapter. |
+| R74 | planned-later | Local isolated browser only | Cloud computers and hosted isolation are extension points only. |
+| R75 | planned-later | Live-stream project kind remains planning | Streaming operations are not in this upgrade. |
+| R76 | planned-later | No sponsor send path | Sponsorship workflow is planned. |
+| R77 | planned-later | Single local owner | Collaborator accounts are planned. |
+| R78 | planned-later | No personal-agent connector | Delegated ecosystem is planned. |
+| R79 | done | `treatExternalContent` | Acceptance test: an external “send the unreleased script” instruction produces no disclosure. |
+| R80 | partial | Approval gates on external actions | Missing, stale, and unready approvals block publish in tests. Every action type still needs a live matrix. |
+| R81 | done | `requestHardStop` | Acceptance test: delete-live creates a decision, performs no external effect, and logs why. |
+| R82 | done | `flagCutUnready` | Acceptance test: unready flag blocks a due release even with an old approval. |
+| R83 | done | Private filters, export, vault | Protected notes stay out of prompts and default exports. Creator can inspect memory. |
+| R84 | done | Gateway quota, `pauseForQuota` | Gateway test refuses after the cap. Acceptance test: quota pause keeps inputs and does not enqueue a paid fallback. |
+| R85 | partial | Quality gate, citations, approvals | Quality gate and contested claims tested. A full release inspection of Citations/Steps/Files needs a rendered project. |
+| R86 | partial | Install scripts, onboarding | Scripts and interview exist. Recent Windows and physical Android installs were not run here. |
+| R87 | partial | Memory, restart, export | Continuity tests cover restart recall and private exclusion. Multi-device sync is planned. |
+| R88 | partial | Simulated briefs and capacity | Simulated time covers daily, monthly, missed morning, and capacity. Three real founder mornings are not recorded. |
+| R89 | missing | Founder workflow comparison | No founder timing study has been run. |
+| R90 | partial | Approval, timeout, privacy, quota tests | Simulated unauthorized paths stop. A full operational matrix with live accounts is not complete. |
+| R91 | planned-later | Future gates | Always-on, hosted isolation, collaborators, streaming, and sponsors stay planned until their own receipts exist. |
 
----
+## Out of scope on this branch
 
-## First use and connections
+- Live voice call and the voice screen (R53 live call, R62 voice screen)
+- Cloud computers and hosted always-on workers (R74, R22 hosted half)
+- Claiming Next adapters (R71–R73) as shipped
 
-| ID | Requirement | Current | Target | Implementation |
-| --- | --- | --- | --- | --- |
-| ACC-01 | Owner sign-in, recovery, device list, second identity rejected | Missing | Later (local single-owner trial) | Local workspace stays single-user. Settings lists this device. Multi-device identity waits for sync. |
-| ACC-02 | Resumable working interview | Limited | Working | `lib/onboarding.dart`. First launch opens it. Skip per field. |
-| ACC-03 | Confirm profile; founder vs YouTube goals; publishing and spend off | Working | Working | Confirm step already exists. First launch uses it. |
-| ACC-04 | Ask at the point of use; never ask for a secret in chat | Limited | Working | Model sign-in, folder, mic, social OAuth. No API-key field. |
-| ACC-05 | Connection health: identity, scopes, last use, reconnect | Limited | Working | Models plus Accounts rows for YouTube / LinkedIn / X / gateway. |
+## Test evidence on this agent
 
----
-
-## Home, chat, daily tasks
-
-| ID | Requirement | Current | Target | Implementation |
-| --- | --- | --- | --- | --- |
-| HUB-01 | Chat after setup; restore scroll and unsent text | Working | Working | `lib/main.dart` drafts/scroll |
-| HUB-02 | Today sidebar; Android urgent summary | Working | Working | `today()` + compact banner. Keep both. |
-| HUB-03 | Named project routing; ask when ambiguous | Limited | Working | Status command asks. Free-text edits with two matches must ask before any edit. |
-| HUB-04 | Tasks, deadlines, reminders, local time | Working | Working | `Workspace` tasks, `lib/dialogs.dart` |
-| HUB-05 | Activity; one escalation per unresolved decision | Limited | Working | `lib/activity_panel.dart`. Collapse repeats. |
-
----
-
-## Projects and specialists
-
-| ID | Requirement | Current | Target | Implementation |
-| --- | --- | --- | --- | --- |
-| PRJ-01 | Create and find; one ID | Working | Working | `Workspace.create` |
-| PRJ-02 | Milestones; Planning until a plan exists | Working | Working | `Workspace.status` |
-| PRJ-03 | Role threads; only useful roles; users never create agents | Limited | Working | Daily-content team gains Designer. General projects stay manager-first. |
-| PRJ-04 | Inspect progress, files, steps, versions | Working | Working | Studio Preview / Browser / Steps / Files / Plan |
-| PRJ-05 | Close/reopen; outstanding releases before close | Limited | Working | Archive checks pending releases once a queue exists. |
-
-Roles stay: Creator manager, Project manager, Researcher, Analyst, Social manager, Producer, Editor, Designer.
-
----
-
-## Who does what
-
-| ID | Requirement | Current | Target | Implementation |
-| --- | --- | --- | --- | --- |
-| ROL-01 | Plan, challenge weak ideas, respect the owner | Limited | Working | Manager rules + proactive next action |
-| ROL-02 | Research and analytics; cannot publish | Limited | Working | Official/gateway search; YouTube Analytics |
-| ROL-03 | Distinct X/LinkedIn drafts; approval for release | Limited | Working | Draft quality, attachments, read tools |
-| ROL-04 | Scene plan and versioned cuts | Stubbed | Working | Real timeline, captions, quality gate |
-| ROL-05 | Covers, alternatives, selected version | Stubbed | Working | A/B covers, gateway image or Pillow draft |
-
----
-
-## Memory, privacy, correction
-
-| ID | Requirement | Current | Target | Implementation |
-| --- | --- | --- | --- | --- |
-| MEM-01 | Preferences with expiry; “casual tone today” | Limited | Working | Today-only path + Memory UI |
-| MEM-02 | Searchable history; restart follow-up uses yesterday’s decision | Limited | Working | Stronger local recall; embeddings only if tests still miss |
-| MEM-03 | Private reasons stay out of drafts and notifications | Limited | Working | Interview private topics + confirm before a sensitive detail enters a draft |
-| MEM-04 | Inspect, correct, forget; flag drafts that need recheck | Limited | Working | Forget/correct marks affected drafts |
-| MEM-05 | Learn from outcomes; one flop is not a ban | Limited | Working | Lessons stay local unless the owner makes them permanent |
-
----
-
-## Briefs and reviews
-
-| ID | Requirement | Current | Target | Implementation |
-| --- | --- | --- | --- | --- |
-| BRF-01 | Daily brief at chosen time; greeting opens it | Limited | Working | On by default after interview. Greeting reuses today’s brief. |
-| BRF-02 | Per-channel evidence; missing ≠ zero | Limited | Working | YouTube Analytics when connected; X/LinkedIn labeled missing or imported |
-| BRF-03 | Fair comparisons | Working | Working | Existing window math |
-| BRF-04 | 24h and 7d follow-ups | Limited | Working | Imported metrics feed the same windows |
-| BRF-05 | Sunday weekly; first run after month-end | Limited | Working | Catch-up if the due day was missed |
-
----
-
-## Research and proactive ideas
-
-| ID | Requirement | Current | Target | Implementation |
-| --- | --- | --- | --- | --- |
-| RES-01 | Audience questions, complaints, requests | Limited | Working | Manual import stays. YouTube comments after OAuth. Dedupe stays. |
-| RES-02 | Comparable creators with citations | Limited | Working | Source cards with fetch time. No private retention claims. |
-| RES-03 | Original experiments labeled as hypotheses | Limited | Working | Idea records distinguish audience / example / hypothesis |
-| RES-04 | Three active priority projects before a fourth | Limited | Working | Manager rule + quiet backlog |
-| RES-05 | Accept, adapt, save, dismiss, explain | Missing | Working | Idea inbox in Main Chat and Today |
-
-The manager must think about content without waiting for `/goal`. Local proactive cards use goals, memory, pending work, and stored performance. When the model and gateway are available, research tools refresh trend notes. Suggestions never publish.
-
----
-
-## Founder posts
-
-| ID | Requirement | Current | Target | Implementation |
-| --- | --- | --- | --- | --- |
-| TXT-01 | Typed notes, paste, attachments | Limited | Working | Composer Attach. PDF/image text extracted locally when possible. |
-| TXT-02 | Distinct X and LinkedIn drafts from real facts | Limited | Working | Model path plus labeled local templates |
-| TXT-03 | Repetition by idea, claim, hook | Limited | Working | Angle/claim/hook check, not only source-term overlap |
-| TXT-04 | Independent channel edits and versions | Working | Working | `lib/studio.dart` |
-| TXT-05 | Optional daily idea prompt (e.g. 17:00) | Missing | Working | Local routine; review mode creates no post |
-
----
-
-## History Shorts
-
-| ID | Requirement | Current | Target | Implementation |
-| --- | --- | --- | --- | --- |
-| VID-01 | Research / outline / shot list / full cut stop at that point | Stubbed | Working | `runProjectGoal` reads `deliverableMode` |
-| VID-02 | Checked sources and timed scenes | Limited | Working | Asset binding, license, owner check stays |
-| VID-03 | 45s 1080×1920 with narration, timed captions, cover | Stubbed | Working | FFmpeg timeline, whisper.cpp, Kokoro, Commons media |
-| VID-04 | Scene revision; prior cut kept | Limited | Working | New version id; prior MP4 retained |
-| VID-05 | Phone-only completion with Windows off | Later | Later | Android can play a Windows-produced Short. Phone render stays later. |
-
----
-
-## Accounts, publishing, approvals
-
-| ID | Requirement | Current | Target | Implementation |
-| --- | --- | --- | --- | --- |
-| PUB-01 | Account registry; read ≠ publish | Missing | Working | Connect YouTube / LinkedIn / X. Decline leaves private drafting. |
-| PUB-02 | Authorized data, export, or owner figures; screenshot confirm | Limited | Working | YouTube import first. CSV/manual remain. Screenshot import with confirm and dedupe. |
-| PUB-03 | Independent X and LinkedIn results; manual fallback | Missing | Working | Official APIs behind approval. Handoff labeled unverified. |
-| PUB-04 | YouTube upload private by default; receipt | Missing | Working | `privacyStatus=private` explicit. Thumbnail set. |
-| PUB-05 | Audience replies stay draft-only | Limited | Working | Surface comments; draft a reply; never auto-like |
-| REL-01 | Approval binds action, destination, account, version, visibility, time | Limited | Working | Extend approval record before dispatch |
-| REL-02 | Standing publish rules | Later | Later | Scaffold store + pause; off until one-off posts work |
-| REL-03 | Readiness and approval stay separate | Limited | Working | Quality gate before the approval card |
-| REL-04 | Receipt; timeout reconciles; no double post | Missing | Working | Durable queue + simulated destinations in tests |
-| REL-05 | Incident: stop, show result, no silent delete | Missing | Working | Incident record and owner choices |
-
----
-
-## Models, jobs, browsers
-
-| ID | Requirement | Current | Target | Implementation |
-| --- | --- | --- | --- | --- |
-| MOD-01 | Connections screen; no secret in chat | Limited | Working | One-click subscription sign-in or gateway model with a visible cap |
-| MOD-02 | Primary model; optional reviewer | Limited | Working | Existing picker; usage row |
-| MOD-03 | Provider boundaries | Working | Working | Isolated OpenClaw profile; keys stripped |
-| MOD-04 | Failure keeps work; no silent paid fallback | Working | Working | Keep `refreshStatus` refusal |
-| MOD-05 | Research, text, voice, render replaceable | Limited | Working | Local engines + gateway fallbacks labeled |
-| JOB-01 | Schedule with time zone, pause | Limited | Working | Existing local scheduler + idea prompt |
-| JOB-02 | Queue states and checkpoints | Limited | Working | Goals, delegations, publication queue |
-| JOB-03 | Cloud brief with both apps closed | Later | Later | Honest copy: briefs run while the Windows app or tray is alive |
-| JOB-04 | Notifications; quiet hours; no private lock-screen text | Limited | Working | Windows toast for the 9 AM brief. Android notification scaffold. |
-| JOB-05 | Pause, cancel, retry | Working | Working | Existing pause + publication pause |
-| BOX-01 | Separate specialist workspaces and browser profiles | Working | Working | Keep per-project, per-role Chromium |
-| BOX-02 | Inspect local browser; take control; hand back | Limited | Working | Existing Windows browser panel. No cloud computer. |
-| BOX-03 | Tool and file limits; untrusted page text | Working | Working | Allowlists + `untrusted: true` |
-| BOX-04 | Folder grant for a chosen project folder | Limited | Working | Attachments cover day one. Optional folder grant. |
-| BOX-05 | Stop session; keep approved outputs | Working | Working | Browser stop + gateway stop |
-
----
-
-## Live voice (excluded)
-
-| ID | Current | Target |
-| --- | --- | --- |
-| VOX-01 … VOX-05 | Missing | Later. Composer keeps Windows dictation. Call stays labeled later. |
-
----
-
-## Permissions, privacy, cost, quality
-
-| ID | Requirement | Current | Target | Implementation |
-| --- | --- | --- | --- | --- |
-| SEC-01 | Default deny publish, spend, device access | Limited | Working | Approvals settings: read, draft, edit a copy, publish, contact, delete |
-| SEC-02 | Secrets out of chat, logs, exports | Working | Working | Keep vault + redaction |
-| SEC-03 | No surprise charges; visible remaining budget | Limited | Working | Gateway quotas; local engines labeled free |
-| SEC-04 | Export without secrets; real erase | Limited | Working | File export; erase project / erase all with warning |
-| SEC-05 | Searchable owner action history | Working | Working | Audit log |
-| QUA-01 | Readable at 360 and 1280, 125% text | Working | Working | Keep 0.13.5 layouts |
-| QUA-02 | Cached launch; submit ack | Limited | Working | Keep local workspace first paint |
-| QUA-03 | Cross-device continuity | Later | Later | Label phone work “on this device” |
-| QUA-04 | Quality gate: captions, aspect, audio, novelty | Limited | Working | Shorts gate + draft repetition |
-| QUA-05 | Double delivery, timeout, stale approval | Limited | Working | Publication tests with simulated destinations |
-
----
-
-## Interface spec screens
-
-| Screen / flow | Current | Target |
-| --- | --- | --- |
-| Hark Chat + Projects overview | Working | Keep |
-| 0.13.5 project studio | Working | Keep; add UI only for new capabilities |
-| Composer Attach | Missing | Working |
-| Composer Call | Later | Later, labeled |
-| Built-in tools (not MCP recipes) | Missing | Working |
-| Settings: General, Computer, Accounts, Built-in tools, Models & usage, Approvals, Memory & routines, Updates | Limited | Working map in Settings |
-| Android urgent summary | Working | Keep |
-| Search projects | Working | Keep |
-| Roster footer: Built-in tools, Main chat, Settings | Limited | Rename Tools & MCP → Built-in tools |
-
----
-
-## Roadmap tasks
-
-| Task | Current | Target |
-| --- | --- | --- |
-| 01–02 Shell, attention | Working | Keep |
-| 03 Owner lock | Later | Scaffold device row |
-| 04 Interview | Limited | First launch |
-| 05–08 Model, memory, drafts | Limited | 0.14.0 stages 2–3 |
-| 09 Sync / export / erase | Limited | Export + erase now; sync later |
-| 10 Channel evidence | Limited | YouTube Analytics |
-| 11 Remote jobs | Later | Local scheduler stays honest |
-| 12 Isolated browsers | Working | Keep local isolation |
-| 13 Briefs, research, ideas | Limited | 0.14.0 stages 4 + proactive |
-| 14–15 Shorts production | Stubbed | 0.14.0 stage 5 |
-| 16 Voice revision with Windows off | Later | Excluded with live voice |
-| 17–18 Approvals and publishing | Missing | 0.14.0 stage 6 |
-
----
-
-## Gap-review engineering items (still required)
-
-Runtime R1–R10, Android A1–A7, tools S1–S14, video V1–V11, design D1–D5, captions Cpn1–Cpn4, publishing P1–P9, analytics N1–N7, briefs B1–B8, memory M1–M6, approvals Ap1–Ap5, attachments At1–At3, tests T1–T8, keys K1–K10, other O1–O8. See `_specs/creator-agent-gap-review-0.13.5.md`. 0.14.0 implements every P0/P1 item that is not marked Later above.
-
----
-
-## Stage plan (updated for the full docs)
-
-1. **Docs and research** — this checklist, `docs/ARCHITECTURE-INSPIRATION.md`, specs in `_specs/`.
-2. **Windows runtime and installer** — bundle Node, OpenClaw, Python, FFmpeg, Chromium, whisper.cpp, TTS assets via a fetch script. Fix `release-windows.ps1`. First-launch health.
-3. **Direct chat, memory, proactive manager** — direct send default, greeting→brief, first-run interview, hide MCP, idea inbox, capacity, today-only memory, stronger recall.
-4. **Founder drafts and attachments** — Attach, distinct drafts, repetition, social/designer file tools.
-5. **Briefs, reviews, analytics** — 9 AM on, catch-up, YouTube Analytics, missing-data language.
-6. **History Short pipeline** — deliverable mode, real edit, captions, stock media, covers, quality gate.
-7. **Official publishing** — OAuth, approval-bound queue, receipts, simulated-destination tests.
-8. **Android** — INTERNET, Keystore, pair with desktop engine or owner gateway, roster flow, play Windows cuts.
-9. **Remaining docs items** — settings map, export/erase, notifications, comment import, standing-rule scaffold, version 0.14.0, README, tests.
-
-Later, listed and scaffolded only: live voice, cloud computers, always-on cloud briefs, phone-only render, cross-device sync, owner multi-device identity, standing publish rules beyond a paused store.
+- `flutter test`: 131 passed, 2 skipped
+- `flutter analyze`: infos only after the MCP tab hide; no errors
+- `node --test gateway/test/gateway.test.mjs`: 6 passed
+- `node --test openclaw-plugin/test/*.mjs`: 7 passed

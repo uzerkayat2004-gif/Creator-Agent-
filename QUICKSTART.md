@@ -1,6 +1,8 @@
-# Creator Agent 0.13.5
+# Creator Agent 0.14.0
 
-Version 0.13.5 refreshes the opened-project studio: specialist list with role lines, conversation in the middle, and a wrapping work panel for Preview, Browser, Steps, Files and Plan. Chat and the Projects overview keep the existing Hark style. Project settings keep brief editing and Archive project; specialists stay pre-built.
+Open the app, finish the short interview, and talk in Main Chat. A greeting opens today’s brief. Ideas appear from your goals, memory, and unfinished work. Attach notes or files from the composer. Production can stop at research, outline, shot list, or a full 1080×1920 cut. Publishing stays behind an exact approval.
+
+Windows install: run `tool\fetch-bundled-runtime.ps1` then `tool\release-windows.ps1` on the Windows build machine. The phone keeps a local notebook, can use the owner gateway for chat, and can play a Short produced on Windows.
 
 # Creator Agent 0.10.0
 
