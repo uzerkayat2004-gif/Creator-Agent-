@@ -69,6 +69,13 @@ class SecretVault {
     return File('$dir${Platform.pathSeparator}$name.dpapi');
   }
 
+  File _androidFile(String name) {
+    if (!RegExp(r'^[a-z0-9_-]{1,40}$').hasMatch(name)) {
+      throw ArgumentError('Invalid secret key name.');
+    }
+    return File('$dir${Platform.pathSeparator}$name.secret');
+  }
+
   String readOrCreate(String name) {
     final existing = read(name);
     if (existing != null && existing.isNotEmpty) return existing;
@@ -80,7 +87,18 @@ class SecretVault {
   String? read(String name) {
     final cached = _memory[name];
     if (cached != null && cached.isNotEmpty) return cached;
-    if (!Platform.isWindows) return null;
+    if (!Platform.isWindows) {
+      final file = _androidFile(name);
+      if (!file.existsSync()) return null;
+      try {
+        final value = utf8.decode(file.readAsBytesSync()).trim();
+        if (value.isEmpty) return null;
+        _memory[name] = value;
+        return value;
+      } catch (_) {
+        return null;
+      }
+    }
     final file = _fileFor(name);
     if (!file.existsSync()) return null;
     try {
@@ -101,7 +119,11 @@ class SecretVault {
       throw ArgumentError('Secret cannot be empty.');
     }
     _memory[name] = trimmed;
-    if (!Platform.isWindows) return;
+    if (!Platform.isWindows) {
+      Directory(dir).createSync(recursive: true);
+      _androidFile(name).writeAsBytesSync(utf8.encode(trimmed), flush: true);
+      return;
+    }
     Directory(dir).createSync(recursive: true);
     final cipher = _protect(Uint8List.fromList(utf8.encode(trimmed)));
     final target = _fileFor(name);

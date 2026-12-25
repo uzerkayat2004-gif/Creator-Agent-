@@ -5,6 +5,7 @@ import 'dart:io';
 import 'openclaw_secrets.dart';
 import 'accounts.dart';
 import 'role_capabilities.dart';
+import 'runtime_paths.dart';
 import 'windows_job.dart';
 import 'workspace.dart';
 
@@ -99,45 +100,40 @@ class OpenClawRuntime {
     if (!Platform.isWindows) return null;
 
     final env = Platform.environment;
-    final exeDir = File(Platform.resolvedExecutable).parent.path;
     final pathDirs = (env['PATH'] ?? '')
         .split(';')
         .where((s) => RegExp(r'^[A-Za-z]:[\\/]').hasMatch(s));
 
-    String? nodeExe;
-    for (final candidate in [
-      '$exeDir\\data\\runtime\\node.exe',
-      'C:\\Program Files\\nodejs\\node.exe',
-      for (final d in pathDirs) '$d\\node.exe',
-    ]) {
-      if (File(candidate).existsSync()) {
-        nodeExe = candidate;
-        break;
+    String? nodeExe = RuntimePaths.nodeExe();
+    if (nodeExe == null) {
+      for (final d in pathDirs) {
+        final candidate = '$d\\node.exe';
+        if (File(candidate).existsSync()) {
+          nodeExe = candidate;
+          break;
+        }
       }
     }
 
-    String? openclawMjs;
-    for (final candidate in [
-      '$exeDir\\data\\openclaw\\openclaw.mjs',
-      'D:\\npm-global\\node_modules\\openclaw\\openclaw.mjs',
-      '${env["APPDATA"] ?? ""}\\npm\\node_modules\\openclaw\\openclaw.mjs',
-      for (final d in pathDirs) '$d\\node_modules\\openclaw\\openclaw.mjs',
-    ]) {
-      if (candidate.isNotEmpty && File(candidate).existsSync()) {
-        openclawMjs = candidate;
-        break;
+    String? openclawMjs = RuntimePaths.openclawMjs();
+    if (openclawMjs == null) {
+      for (final candidate in [
+        'D:\\npm-global\\node_modules\\openclaw\\openclaw.mjs',
+        '${env["APPDATA"] ?? ""}\\npm\\node_modules\\openclaw\\openclaw.mjs',
+        for (final d in pathDirs) '$d\\node_modules\\openclaw\\openclaw.mjs',
+      ]) {
+        if (candidate.isNotEmpty && File(candidate).existsSync()) {
+          openclawMjs = candidate;
+          break;
+        }
       }
     }
 
-    String? pluginDir;
-    for (final candidate in [
-      '$exeDir\\data\\openclaw-plugin',
-      '${Directory.current.path}\\openclaw-plugin',
-    ]) {
-      if (File('$candidate\\openclaw.plugin.json').existsSync()) {
-        pluginDir = candidate;
-        break;
-      }
+    String? pluginDir = RuntimePaths.pluginDir();
+    if (pluginDir != null &&
+        !File('$pluginDir${Platform.pathSeparator}openclaw.plugin.json')
+            .existsSync()) {
+      pluginDir = null;
     }
 
     if (nodeExe == null || openclawMjs == null || pluginDir == null) {

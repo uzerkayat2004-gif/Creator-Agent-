@@ -149,6 +149,7 @@ const LONG_RUNNING_TOOLS = new Set([
   "ca_tts_generate",
   "ca_youtube_channel",
   "ca_download_asset",
+  "ca_assemble_timeline",
 ]);
 
 /**
@@ -737,6 +738,30 @@ export const TOOL_SPECS = [
       properties: {
         projectId: { type: "string" },
         title: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "ca_assemble_timeline",
+    label: "Assemble 1080x1920 Short timeline",
+    description: "Build a real 1080x1920 cut from scene assets, narration audio, and timed SRT captions using bundled FFmpeg. Prefer this for history Shorts.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        projectId: { type: "string" },
+        audioPath: { type: "string" },
+        srtPath: { type: "string" },
+        scenes: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              path: { type: "string" },
+              durationSec: { type: "number" },
+            },
+          },
+        },
       },
     },
   },
