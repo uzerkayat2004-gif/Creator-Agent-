@@ -23,6 +23,9 @@ const studioBg = Color(0xFFFFFFFF);
 const studioRail = Color(0xFFF9F9FA);
 const studioCard = Color(0xFFF2F2F4);
 const studioLine = Color(0x17191B1F);
+const studioRaised = Color(0xFFFFFFFF);
+const studioSelected = Color(0xFFFFFFFF);
+const studioHover = Color(0x0F191B1F);
 const accents = [
   0xFF8861EC,
   0xFF3099FB,
@@ -323,58 +326,105 @@ class AgentBadge extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    selected: active,
-    button: true,
-    label: '${roles[index]}${stateLabel != null ? ", $stateLabel" : ""}',
-    child: Material(
-      color: active ? const Color(0xFFEAEAEC) : Colors.transparent,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: tap,
-        borderRadius: BorderRadius.circular(14),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-          child: Row(
-            children: [
-              symbol(index, size: 42),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+  Widget build(BuildContext context) {
+    final role = duties[index.clamp(0, duties.length - 1)];
+    final update = preview.trim();
+    final showUpdate = update.isNotEmpty && update != role;
+    return Semantics(
+      selected: active,
+      button: true,
+      label: '${roles[index]}, $role${stateLabel != null ? ", $stateLabel" : ""}',
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Material(
+          color: active ? studioSelected : Colors.transparent,
+          elevation: 0,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            onTap: tap,
+            borderRadius: BorderRadius.circular(16),
+            hoverColor: studioHover,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              padding: const EdgeInsets.fromLTRB(10, 9, 11, 9),
+              decoration: BoxDecoration(
+                color: active ? studioSelected : Colors.transparent,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: active ? const Color(0x1F191B1F) : Colors.transparent,
+                ),
+                boxShadow: active
+                    ? const [
+                        BoxShadow(
+                          color: Color(0x0A000000),
+                          blurRadius: 14,
+                          offset: Offset(0, 4),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  symbol(index, size: 36),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: Text(
-                            roles[index],
-                            style: label.copyWith(fontSize: 14.5),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                roles[index],
+                                style: label.copyWith(
+                                  fontSize: 14.5,
+                                  letterSpacing: -0.3,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (time != null && time!.isNotEmpty)
+                              Text(
+                                time!,
+                                style: caption.copyWith(fontSize: 11),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          role,
+                          style: caption.copyWith(
+                            fontSize: 12,
+                            height: 1.3,
+                            color: muted,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        if (showUpdate) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            update,
+                            style: small.copyWith(fontSize: 12, color: dim),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                        ),
-                        if (time != null && time!.isNotEmpty)
-                          Text(time!, style: caption.copyWith(fontSize: 11)),
+                        ],
+                        if (stateLabel != null && stateLabel!.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          statusBadge(stateLabel!, color: stateColor),
+                        ],
                       ],
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      preview,
-                      style: small.copyWith(fontSize: 13.5, color: dim),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    if (stateLabel != null && stateLabel!.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      statusBadge(stateLabel!, color: stateColor),
-                    ],
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

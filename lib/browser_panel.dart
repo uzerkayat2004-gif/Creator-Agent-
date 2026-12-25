@@ -277,16 +277,41 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('${widget.roleName} browser', style: label.copyWith(fontSize: 13.5)),
-            const SizedBox(height: 6),
+            Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: widget.accentColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    Icons.language_rounded,
+                    size: 18,
+                    color: widget.accentColor,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '${widget.roleName} browser',
+                    style: label.copyWith(fontSize: 13.5),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
             const Text(
               'Isolated persistent Chromium browsers run on Windows desktop.',
               style: small,
             ),
           ],
         ),
-        color: studioCard,
+        color: studioRaised,
         borderColor: studioLine,
+        radius: 20,
+        padding: const EdgeInsets.all(16),
       );
     }
 
@@ -520,7 +545,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: studioCard,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(18),
             border: Border.all(
               color: _needsUser
                   ? amber.withValues(alpha: 0.6)
