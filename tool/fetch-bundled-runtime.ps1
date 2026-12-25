@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 
-$NodeVersion = '22.14.0'
+$NodeVersion = '22.19.0'
 $OpenClawVersion = '2026.6.6'
 $PythonVersion = '3.12.8'
 $WhisperModel = 'ggml-small.bin'
