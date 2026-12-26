@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'openclaw_secrets.dart';
+import 'secret_vault.dart';
 
 /// HTTPS client for the owner-run gateway. The app stores only an install token.
 class GatewayClient {

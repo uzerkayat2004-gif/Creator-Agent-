@@ -281,7 +281,6 @@ def probe_capabilities(_args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
     browser_use = find_bin("browser-use")
     gh = find_bin("gh")
     nano_pdf = find_bin("nano-pdf")
-    mcporter = find_bin("mcporter")
     chromium_exe = _find_chromium_exe()
     edge_tts_ok = has_py_mod("edge_tts") and has_py_mod("typing_extensions")
     pw_ok = has_py_mod("playwright") and chromium_exe is not None
@@ -308,7 +307,6 @@ def probe_capabilities(_args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
         {"id": "scaffold_remotion", "name": "Remotion React Video Scaffold", "roles": ["Editor"], "ready": node is not None, "detail": "Creates editable React/Remotion project from shots"},
         {"id": "assemble_timeline", "name": "FFmpeg 1080x1920 timeline", "roles": ["Editor", "Producer"], "ready": ffmpeg is not None, "detail": "Scene assets, narration, burned captions"},
         {"id": "generate_cover", "name": "Cover & Thumbnail Designer (Pillow)", "roles": ["Designer"], "ready": has_py_mod("PIL"), "detail": "1080x1920 Shorts covers & 1280x720 thumbnails"},
-        {"id": "mcp_cli", "name": "OpenClaw MCP Ecosystem (mcporter / npx / uvx)", "roles": ["Manager"], "ready": mcporter is not None or node is not None, "detail": f"mcporter={mcporter is not None}, browserUse={browser_use is not None}"},
     ]
     return {"ok": True, "python": sys.executable, "tools": tools, "readyCount": sum(1 for t in tools if t["ready"]), "totalCount": len(tools)}
 

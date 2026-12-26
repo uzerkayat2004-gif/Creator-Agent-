@@ -13,7 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import 'openclaw_test.dart' show FakeGatewaySocket, buildFakeClient;
+import 'fake_engine.dart';
 
 void main() {
   testWidgets(
@@ -169,13 +169,13 @@ void main() {
 
       final dir = Directory.systemTemp.createTempSync('ca-v0120-mcp-');
       final ws = Workspace(sqlite3.openInMemory());
-      final sock = FakeGatewaySocket();
-      final client = buildFakeClient(sock);
+      final sock = FakeLink();
+      final client = buildFakeEngine(sock);
       final ctrl = AgentController(
         workspace: ws,
         dataDir: dir.path,
-        client: client,
-        autoStartRuntime: false,
+        engine: client,
+        autoStart: false,
       );
       try {
         final previousDirectory = Directory.current;
@@ -230,13 +230,13 @@ void main() {
       'outcome': 'ok',
       'detail': '6 results',
     });
-    final sock = FakeGatewaySocket();
-    final client = buildFakeClient(sock);
+    final sock = FakeLink();
+    final client = buildFakeEngine(sock);
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      client: client,
-      autoStartRuntime: false,
+      engine: client,
+      autoStart: false,
     );
     try {
       await t.pumpWidget(
@@ -312,13 +312,13 @@ void main() {
         File('${outDir.path}${Platform.pathSeparator}notes.txt')
             .writeAsStringSync('Light background readable script text.');
 
-        final sock = FakeGatewaySocket();
-        final client = buildFakeClient(sock);
+        final sock = FakeLink();
+        final client = buildFakeEngine(sock);
         final ctrl = AgentController(
           workspace: ws,
           dataDir: dir.path,
-          client: client,
-          autoStartRuntime: false,
+          engine: client,
+          autoStart: false,
         );
         try {
           // Read real fixture IO outside Flutter's fake-clock widget phase.

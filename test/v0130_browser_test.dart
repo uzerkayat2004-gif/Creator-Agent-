@@ -15,7 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import 'openclaw_test.dart' show FakeGatewaySocket, buildFakeClient;
+import 'fake_engine.dart';
 
 class _StubBrowserClient extends BrowserServiceClient {
   _StubBrowserClient({required super.dataDir});
@@ -102,9 +102,8 @@ void main() {
     final ws = Workspace(sqlite3.openInMemory());
     final stub = _StubBrowserClient(dataDir: dir.path);
     final ctrl = AgentController(workspace: ws,dataDir: dir.path,
-      client: buildFakeClient(FakeGatewaySocket()),autoStartRuntime:false);
-    ctrl.bridge = CreatorBridgeServer(workspace:ws,token:'test-sidebar',
-      portFile: File('unused.port'),dataDir:dir.path,browser:stub);
+      engine: buildFakeEngine(FakeLink()),autoStart:false);
+    ctrl.bridge = CreatorBridgeServer(workspace:ws,dataDir:dir.path,browser:stub);
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(1280,800);
     addTearDown(t.view.resetPhysicalSize);
@@ -212,8 +211,6 @@ void main() {
     final stub = _StubBrowserClient(dataDir: dir.path);
     final bridge = CreatorBridgeServer(
       workspace: ws,
-      token: 'tok-test',
-      portFile: File('${dir.path}\\openclaw\\bridge.port'),
       dataDir: dir.path,
       browser: stub,
     );
@@ -271,8 +268,8 @@ void main() {
   });
 
   test('Autonomous browser rules activate on URLs/site tasks even on follow-up turns, and run 4+ rounds', () async {
-    final sock = FakeGatewaySocket();
-    final client = buildFakeClient(sock);
+    final sock = FakeLink();
+    final client = buildFakeEngine(sock);
     final dir = Directory.systemTemp.createTempSync('ca-v0131-auto-');
     final ws = Workspace(sqlite3.openInMemory());
     ws.chatMode = chatModeDirect;
@@ -283,13 +280,11 @@ void main() {
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      client: client,
-      autoStartRuntime: false,
+      engine: client,
+      autoStart: false,
     );
     ctrl.bridge = CreatorBridgeServer(
       workspace: ws,
-      token: 'tok-auto',
-      portFile: File('${dir.path}\\openclaw\\bridge.port'),
       dataDir: dir.path,
       browser: stub,
     );
@@ -321,11 +316,8 @@ void main() {
         'Done! Checked the page, clicked the link, returned, and listed open tabs.',
         'The page is open.',
       ];
-      final prev = sock.onFrame!;
       sock.onFrame = (frame) {
-        if (frame['method'] == 'sessions.patch') {
-          sock.push({'type': 'res', 'id': frame['id'], 'ok': true, 'payload': {'ok': true}});
-        } else if (frame['method'] == 'chat.send') {
+        if (frame['method'] == 'chat.send') {
           sent.add(frame['params']['message'].toString());
           final sKey = frame['params']['sessionKey'];
           final runId = 'auto-r-$turn';
@@ -342,8 +334,6 @@ void main() {
               'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': text}]},
             },
           }));
-        } else {
-          prev(frame);
         }
       };
 

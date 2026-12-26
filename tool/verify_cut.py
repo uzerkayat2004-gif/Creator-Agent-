@@ -5,7 +5,7 @@ import tempfile
 import sys
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "openclaw-plugin"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "toolkit"))
 import creator_toolkit as kit
 
 with tempfile.TemporaryDirectory() as folder:

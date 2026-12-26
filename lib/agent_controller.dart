@@ -13,12 +13,9 @@ import 'accounts.dart';
 import 'gateway_client.dart';
 import 'provider.dart';
 import 'intent.dart';
-import 'openclaw_client.dart';
 import 'phone_link.dart';
-import 'mcp_manager.dart';
-import 'engine_supervisor.dart';
-import 'openclaw_runtime.dart';
-import 'openclaw_secrets.dart';
+import 'engine.dart';
+import 'secret_vault.dart';
 import 'proactive.dart';
 import 'publishing.dart';
 import 'quality_gate.dart';
@@ -29,7 +26,7 @@ import 'workspace.dart';
 
 part 'creator_schedule.dart';
 
-/// Tracks an in-flight OpenClaw run for a single conversation thread.
+/// Tracks an in-flight reply for a single conversation thread.
 /// Kept per-thread so parallel conversations never overwrite each other's
 /// streaming buffer, busy state, or cancel handle.
 class ActiveThreadRun {
@@ -49,7 +46,7 @@ class ActiveThreadRun {
   final String userMessageId;
   final String assistantMessageId;
   final String idempotencyKey;
-  String route = 'OpenClaw default';
+  String route = 'ChatGPT default';
   String? story;
   String? projectId;
   String? runId;
@@ -72,15 +69,14 @@ class ActiveThreadRun {
   final List<Data> sourceCards = [];
   String? lastArtifactPath;
   bool cancelled = false;
-  bool interrupted = false;
   DateTime startedAt = DateTime.now();
 }
 
 enum SendOutcome {
   handledLocally,
-  sentToOpenClaw,
+  sentToAi,
   blockedSecret,
-  gatewayUnavailable,
+  engineUnavailable,
   noModelConfigured,
   failed,
 }
@@ -92,30 +88,17 @@ class SendResult {
   final String? delegationId;
 }
 
-/// Coordinates the isolated OpenClaw Gateway, Protocol v4 WebSocket client,
-/// single-writer tool bridge, per-thread streaming runs, delegation, and
-/// opt-in cron routines.
+/// Coordinates the built-in engine, the tool host, per-thread replies,
+/// delegation and routines.
 class AgentController extends ChangeNotifier {
   AgentController({
     required this.workspace,
     required this.dataDir,
-    OpenClawRuntime? runtime,
-    OpenClawClient? client,
-    this.autoStartRuntime = true,
-  }) : vault = SecretVault('$dataDir${Platform.pathSeparator}openclaw') {
-    this.runtime =
-        runtime ??
-        OpenClawRuntime(
-          dataDir: dataDir,
-          vault: vault,
-          port: (workspace.data['gatewayPort'] as num?)?.toInt() ?? 19489,
-        );
-    this.client =
-        client ??
-        OpenClawClient(
-          uri: this.runtime.wsUri,
-          tokenProvider: () => this.runtime.gatewayToken,
-        );
+    CreatorEngine? engine,
+    this.autoStart = true,
+  }) : // Saved keys were always kept in this folder, so it stays their home.
+       vault = SecretVault('$dataDir${Platform.pathSeparator}openclaw'),
+       engine = engine ?? CreatorEngine(dataDir: dataDir) {
     gateway = GatewayClient(vault: vault);
     phoneLink = PhoneLink(workspace: workspace, vault: vault, gateway: gateway);
     toolkit = CreatorToolkit(dataDir: dataDir);
@@ -126,8 +109,6 @@ class AgentController extends ChangeNotifier {
     );
     bridge = CreatorBridgeServer(
       workspace: workspace,
-      token: this.runtime.bridgeToken,
-      portFile: this.runtime.bridgePortFile,
       dataDir: dataDir,
       toolkit: toolkit,
       onSave: () => notifyListeners(),
@@ -136,40 +117,27 @@ class AgentController extends ChangeNotifier {
           _activeRuns[thread]?.cancelled == false,
       allowTools: (thread) => _activeRuns[thread]?.toolsDisabled != true,
     );
-    _cronSub = this.client.cronEvents.listen(reportCron);
-    _chatSub = this.client.chatEvents.listen(_onChatEvent);
-    _agentSub = this.client.agentEvents.listen(_onAgentEvent);
-    _approvalSub = this.client.approvalEvents.listen(_onApprovalEvent);
-    _connSub = this.client.onConnected.listen((_) => _onReconnected());
-    this.client.addListener(_onClientChanged);
-    _engineExitSub = this.runtime.ownedExits.listen((_) {
-      unawaited(_restartEngineAfterExit());
-    });
+    _chatSub = this.engine.chatEvents.listen(_onChatEvent);
+    this.engine.addListener(_onEngineChanged);
   }
 
   final Workspace workspace;
   final String dataDir;
   final SecretVault vault;
-  late final OpenClawRuntime runtime;
-  late final OpenClawClient client;
+  final CreatorEngine engine;
   CreatorBridgeServer? bridge;
   late final GatewayClient gateway;
   late final PhoneLink phoneLink;
   late final CreatorToolkit toolkit;
   late final PublishingService publishing;
   final UpdateService updates = UpdateService();
-  final bool autoStartRuntime;
+  final bool autoStart;
 
-  StreamSubscription<GatewayChatEvent>? _chatSub;
-  StreamSubscription<GatewayAgentEvent>? _agentSub;
-  StreamSubscription<GatewayApprovalEvent>? _approvalSub;
-  StreamSubscription<void>? _connSub;
+  StreamSubscription<EngineChatEvent>? _chatSub;
 
   final Map<String, ActiveThreadRun> _activeRuns = {};
   final Set<String> _activeDelegationTargets = {};
   final Set<String> _selecting = {};
-  final Map<String, String> _patchedSessions = {};
-  final Set<String> _primedSessions = {};
 
   /// Decide reasoning effort cleanly (mirrors Antigravity's smart effort routing):
   /// quick greetings/short follow-ups -> `low`, creative/planning -> `medium`,
@@ -198,21 +166,13 @@ class AgentController extends ChangeNotifier {
     caseSensitive: false,
   ).hasMatch(text);
 
-  List<GatewayModelEntry> availableModels = const [];
-  OpenClawAuthStatus? authStatus;
+  List<EngineModel> availableModels = const [];
+  AccountStatus? authStatus;
   bool bootstrapping = false;
-  bool runtimeReady = false;
-  String? runtimeDiagnostic;
-  bool engineDownAfterRetries = false;
-  final EngineRestartPolicy enginePolicy = EngineRestartPolicy();
-  bool _engineRestarting = false;
-  bool _engineStopRequested = false;
-  StreamSubscription<int>? _engineExitSub;
   bool _disposed = false;
   bool _checking = false;
   void _scheduleChanged(){if(!_disposed)notifyListeners();}
   Timer? _checkTimer;
-  StreamSubscription<Data>? _cronSub;
 
   bool isBusy(String threadKey) =>
       _activeRuns.containsKey(threadKey) || _selecting.contains(threadKey);
@@ -220,33 +180,24 @@ class AgentController extends ChangeNotifier {
   List<ActiveThreadRun> get activeRuns => _activeRuns.values.toList();
   int get activeRunCount => _activeRuns.length + _selecting.length;
 
-  GatewayPhase get phase => client.phase;
-  bool get isConnected => client.isConnected;
-  bool get canConverse => client.isConnected || gateway.configured;
+  EnginePhase get phase => engine.phase;
+  bool get isConnected => engine.isReady;
+  bool get canConverse => engine.isReady || gateway.configured;
   String get activeModel =>
       (workspace.data['activeOpenClawModel'] as String?) ?? '';
 
-  void _onClientChanged() {
-    if (client.phase == GatewayPhase.reconnecting ||
-        client.phase == GatewayPhase.offline ||
-        client.phase == GatewayPhase.stopped) {
-      _patchedSessions.clear();
-      for (final run in _activeRuns.values) {
-        run.interrupted = true;
-      }
-    }
+  void _onEngineChanged() {
     if (!_disposed) notifyListeners();
   }
 
-  /// Start the single-writer tool bridge + isolated OpenClaw Gateway (Windows)
-  /// and connect the Protocol v4 WebSocket client.
+  /// Bring the engine up. On a PC this takes no noticeable time; the main chat
+  /// is then prepared in the background so its first reply starts sooner.
   Future<void> start() async {
     if (_disposed || bootstrapping) return;
     bootstrapping = true;
     notifyListeners();
     try {
-      await _syncGatewayEnv();
-      // Reconcile any stale delegations left "running" from a previous app session.
+      // Delegations still marked running belong to a previous app session.
       var reconciled = false;
       for (final d in workspace.delegations) {
         if (d['status'] == 'running') {
@@ -257,49 +208,25 @@ class AgentController extends ChangeNotifier {
         }
       }
       if (reconciled) workspace.save();
-      await bridge?.start();
-      if (!Platform.isWindows) {
-        if (gateway.configured) {
-          final health = await gateway.health();
-          if (health['ok'] == true) {
-            runtimeReady = true;
-            client.setExternalPhase(
-              GatewayPhase.connected,
-              'Owner gateway is ready for this phone.',
-            );
-            return;
-          }
+      if (Platform.isWindows) {
+        if (autoStart) {
+          await engine.start();
+          unawaited(warmThread('home'));
         }
-        client.setExternalPhase(
-          GatewayPhase.offline,
-          'This phone can keep the local notebook. Pair the owner gateway or the Windows engine for live agent work.',
-        );
-        return;
-      }
-      if (autoStartRuntime) {
-        _engineStopRequested = false;
-        if (runtime.locate() == null) {
-          runtimeReady = false;
-          engineDownAfterRetries = true;
-          runtimeDiagnostic = 'OpenClaw runtime or Node.js was not found on this PC.';
-          client.setExternalPhase(
-            GatewayPhase.runtimeMissing,
-            runtimeDiagnostic,
-          );
-          return;
-        }
-        final ready = await startEngineWithBackoff(
-          policy: enginePolicy,
-          start: _startLocalEngineOnce,
-        );
-        if (!ready) {
-          engineDownAfterRetries = true;
-          runtimeReady = false;
-          return;
-        }
-        engineDownAfterRetries = false;
+        await _syncGatewayEnv();
       } else {
-        await client.connect().catchError((_) {});
+        await _syncGatewayEnv();
+        if (gateway.configured && (await gateway.health())['ok'] == true) {
+          engine.setPhase(EnginePhase.ready, 'Your gateway is ready for this phone.');
+          return;
+        }
+        if (autoStart) {
+          engine.setPhase(
+            EnginePhase.offline,
+            'This phone keeps your local notebook. Connect it to your gateway for live agent work.',
+          );
+        }
+        return;
       }
       await refreshStatus();
     } finally {
@@ -308,108 +235,36 @@ class AgentController extends ChangeNotifier {
     }
   }
 
-  Future<void> reconnect() async {
-    if (_disposed) return;
-    await client.disconnect();
-    await start();
-  }
-
-  Future<bool> _startLocalEngineOnce() async {
-    client.setExternalPhase(GatewayPhase.starting, null);
-    final res = await runtime.ensureRunning();
-    runtimeDiagnostic = runtime.lastDiagnostic;
-    workspace.data['gatewayPort'] = runtime.port;
-    workspace.save();
-    client.retarget(runtime.wsUri);
-    switch (res) {
-      case RuntimeStartResult.startedOwned:
-      case RuntimeStartResult.reusedOwned:
-        runtimeReady = true;
-        await client.connect().catchError((_) {});
-        if (!client.isConnected) {
-          runtimeDiagnostic = client.lastError ?? runtime.lastDiagnostic;
-          return false;
-        }
-        try {
-          await client.health();
-        } catch (e) {
-          runtimeDiagnostic = SecretVault.redact('Local engine health check failed: $e');
-          return false;
-        }
-        return true;
-      case RuntimeStartResult.runtimeMissing:
-        runtimeReady = false;
-        client.setExternalPhase(
-          GatewayPhase.runtimeMissing,
-          runtime.lastDiagnostic,
-        );
-        return false;
-      case RuntimeStartResult.portConflict:
-      case RuntimeStartResult.failed:
-        runtimeReady = false;
-        client.setExternalPhase(
-          res == RuntimeStartResult.portConflict
-              ? GatewayPhase.portConflict
-              : GatewayPhase.offline,
-          runtime.lastDiagnostic,
-        );
-        return false;
-    }
-  }
-
-  Future<void> _restartEngineAfterExit() async {
-    if (_disposed || _engineStopRequested || _engineRestarting || !autoStartRuntime) {
-      return;
-    }
-    if (!Platform.isWindows) return;
-    _engineRestarting = true;
-    runtimeReady = false;
-    engineDownAfterRetries = false;
-    notifyListeners();
-    try {
-      enginePolicy.noteFailure();
-      if (enginePolicy.exhausted) {
-        engineDownAfterRetries = true;
-        client.setExternalPhase(
-          GatewayPhase.offline,
-          runtimeDiagnostic ?? 'Local engine stopped.',
-        );
-        return;
-      }
-      await Future<void>.delayed(enginePolicy.delayFor(enginePolicy.failures - 1));
-      if (_disposed || _engineStopRequested) return;
-      final ready = await startEngineWithBackoff(
-        policy: enginePolicy,
-        start: _startLocalEngineOnce,
-      );
-      engineDownAfterRetries = !ready;
-      if (ready) await refreshStatus();
-    } finally {
-      _engineRestarting = false;
-      if (!_disposed) notifyListeners();
-    }
-  }
-
   Future<void> restartEngine() async {
     if (_disposed) return;
-    _engineStopRequested = false;
-    enginePolicy.noteSuccess();
-    engineDownAfterRetries = false;
-    await client.disconnect();
-    await runtime.stopOwned();
+    await engine.stop();
     await start();
   }
 
-  Future<void> stopOwnedGateway() async {
-    _engineStopRequested = true;
-    await client.disconnect();
-    await runtime.stopOwned();
-    runtimeReady = false;
-    runtimeDiagnostic = 'Local engine stopped.';
-    notifyListeners();
+  String engineLogs() => engine.readLogs();
+
+  /// Opens the provider for a chat the creator is looking at, ahead of typing.
+  Future<void> warmThread(String threadKey) async {
+    if (_disposed || !autoStart || !engine.isReady || isBusy(threadKey)) return;
+    final route = routeForThread(threadKey);
+    await engine.warm(
+      sessionKey: route.sessionKey,
+      agentId: route.agentId,
+      model: _routedModel(),
+    );
   }
 
-  String engineLogs() => runtime.readLogs();
+  /// Google names carry their own thinking level (`…-low`, `…-high`), and its
+  /// program rejects a separate effort setting. Auto keeps the chosen model; an
+  /// explicit speed picks the matching version of it.
+  String _routedModel() {
+    final model = activeModel.trim();
+    final speed = workspace.thinkingMode;
+    if (!model.startsWith(googlePrefix) || !const {'low', 'medium', 'high'}.contains(speed)) {
+      return model;
+    }
+    return model.replaceFirst(RegExp(r'-(?:low|medium|high|xhigh)$'), '-$speed');
+  }
 
   Future<void> _syncGatewayEnv() async {
     toolkit.gatewayUrl = gateway.url;
@@ -448,39 +303,17 @@ class AgentController extends ChangeNotifier {
     );
     workspace.save();
     notifyListeners();
-    return const SendResult(SendOutcome.sentToOpenClaw);
+    return const SendResult(SendOutcome.sentToAi);
   }
 
-  Future<OpenClawAuthStatus> _readAuth({required bool refresh}) async {
-    if (client.isConnected) {
-      try {
-        final providers = await client.signedInProviders(refresh: refresh);
-        return OpenClawAuthStatus.fromProviders(
-          providers,
-          defaultModel: runtime.configuredDefaultModel ?? authStatus?.defaultModel,
-        );
-      } catch (_) {
-        // Older engines lack this call; the CLI reports the same state slowly.
-      }
-    }
-    return runtime.inspectAuth();
-  }
-
-  Future<void> refreshStatus({bool afterSignIn = false}) async {
+  Future<void> refreshStatus() async {
+    if (_disposed || !Platform.isWindows || !autoStart) return;
+    final status = await engine.accounts();
+    final models = await engine.models(status);
     if (_disposed) return;
-    if (Platform.isWindows && autoStartRuntime) {
-      authStatus = await _readAuth(refresh: afterSignIn);
-      if (!_disposed) notifyListeners();
-    }
-    if (client.isConnected) {
-      try {
-        final configured = await client.modelsList(view: 'configured');
-        availableModels = configured;
-        // Never silently pick a paid model; if empty or unset, leave explicit selection to owner.
-      } catch (_) {}
-      await syncRoutinesFromGateway();
-    }
-    if (!_disposed) notifyListeners();
+    authStatus = status;
+    availableModels = models;
+    notifyListeners();
   }
 
   bool isBlockedContent(String text) => workspace.containsProtectedContent(text);
@@ -623,6 +456,21 @@ class AgentController extends ChangeNotifier {
     return '[Workspace context]\n${ctx.join("\n\n")}\n[/Workspace context]\n\n$text';
   }
 
+  /// The latest exchange, for a provider that has not seen this chat before.
+  String _recentMessages(String threadKey) {
+    final lines = <String>[
+      for (final m in workspace.messages(threadKey))
+        if ((m['body']?.toString().trim() ?? '').isNotEmpty &&
+            const {null, 'sent', 'complete', 'recovered'}.contains(m['state']) &&
+            m['origin'] != 'system' &&
+            !isBlockedContent(m['body'].toString()))
+          '${m['me'] == true ? 'Creator' : 'You'}: ${clip(m['body'].toString().trim(), 700)}',
+    ];
+    if (lines.isEmpty) return '';
+    final recent = lines.sublist(lines.length > 12 ? lines.length - 12 : 0);
+    return '[Earlier in this chat, for context only]\n${recent.join('\n')}\n[/Earlier in this chat]';
+  }
+
   /// Single unified conversation dispatch pipeline used by Enter, Send button,
   /// and Ask AI button.
   Future<SendResult> sendMessage({
@@ -690,7 +538,7 @@ class AgentController extends ChangeNotifier {
       }
     }
 
-    // All substantive questions, creative prompts, follow-ups, and AI drafts go through OpenClaw.
+    // Everything else goes to the creator's chosen AI.
     if (isBusy(threadKey)) {
       return const SendResult(
         SendOutcome.failed,
@@ -698,15 +546,11 @@ class AgentController extends ChangeNotifier {
       );
     }
 
-    final route = openClawRouteForThread(threadKey);
+    final route = routeForThread(threadKey);
     final sessionKey = workspace.sessionKeyFor(threadKey);
     final modelRef = activeModel.trim();
-    final hasPriorReply = _primedSessions.contains(sessionKey) ||
-        workspace.messages(threadKey).any((m) => m['origin'] == 'openclaw' && m['state'] == 'complete');
-    final pinned =
-        (workspace.data['sessionModels'] ??= <String, dynamic>{}) as Map;
-    final isSameModel = pinned[sessionKey]?.toString() == modelRef;
-    final isFollowUp = hasPriorReply && isSameModel;
+    final routedModel = _routedModel();
+    final isFollowUp = engine.remembers(sessionKey, routedModel);
     final effort = classifyTurnEffort(text, isPairDraft: isPairDraft);
 
     final scopedPrompt = buildScopedPrompt(
@@ -716,6 +560,7 @@ class AgentController extends ChangeNotifier {
       forcePair: isPairDraft,
       isFollowUp: isFollowUp,
     );
+    final earlier = isFollowUp || isPairDraft ? '' : _recentMessages(threadKey);
     if (isBlockedContent(text) || isBlockedContent(scopedPrompt)) {
       return const SendResult(
         SendOutcome.blockedSecret,
@@ -723,7 +568,7 @@ class AgentController extends ChangeNotifier {
       );
     }
 
-    if (!client.isConnected) {
+    if (!engine.isReady || !Platform.isWindows && gateway.configured) {
       if (gateway.configured) {
         return _sendViaOwnerGateway(
           text: text,
@@ -734,8 +579,8 @@ class AgentController extends ChangeNotifier {
         );
       }
       return const SendResult(
-        SendOutcome.gatewayUnavailable,
-        message: 'OpenClaw Gateway is offline. Your draft is preserved — open Models to reconnect.',
+        SendOutcome.engineUnavailable,
+        message: 'No AI is connected. Your draft is kept. Open Models to connect one.',
       );
     }
 
@@ -744,42 +589,7 @@ class AgentController extends ChangeNotifier {
         'ca-${contentHash('$threadKey|$clientMsgId|$text')}-${DateTime.now().millisecondsSinceEpoch}';
     final assistantMsgId = id();
 
-    // Only call blocking sessions.patch when the model actually changed or wasn't yet patched
-    // on this live Gateway connection (avoids an extra RPC + disk save on every turn!).
-    final needsPatch = (modelRef.isNotEmpty || pinned.containsKey(sessionKey)) &&
-        (_patchedSessions[sessionKey] != modelRef || pinned[sessionKey]?.toString() != modelRef);
-    if (needsPatch) {
-      _selecting.add(threadKey);
-      try {
-        await client.sessionsPatch(sessionKey: sessionKey, model: modelRef);
-        _patchedSessions[sessionKey] = modelRef;
-        _primedSessions.remove(sessionKey);
-        if (modelRef.isEmpty) {
-          pinned.remove(sessionKey);
-        } else {
-          pinned[sessionKey] = modelRef;
-        }
-        workspace.save();
-        if (_disposed || activeModel.trim() != modelRef) {
-          return const SendResult(
-            SendOutcome.failed,
-            message: 'The selected model changed. Review and resend.',
-          );
-        }
-      } catch (e) {
-        return SendResult(
-          SendOutcome.failed,
-          message:
-              'Model switch failed. Nothing was sent. ${e is GatewayException ? SecretVault.redact(e.message) : "Check Models and reconnect."}',
-        );
-      } finally {
-        _selecting.remove(threadKey);
-      }
-    }
-
-    var messageToSend = modelRef.startsWith(googlePrefix)
-        ? '<!--ca-effort:$effort-->\n$scopedPrompt'
-        : scopedPrompt;
+    var messageToSend = earlier.isEmpty ? scopedPrompt : '$earlier\n\n$scopedPrompt';
 
     if (retryUserMessageId == null) {
       workspace.add(
@@ -826,7 +636,7 @@ class AgentController extends ChangeNotifier {
     run.toolsDisabled = !plan.needsTools && plan.instruction.isNotEmpty;
     run.desktopRequested = !automated && !isPairDraft && plan.tools.contains('ca_computer_observe');
     bridge?.computer.end(threadKey);
-    run.route = modelRef.isEmpty ? 'OpenClaw default' : modelRef;
+    run.route = modelRef.isEmpty ? 'ChatGPT default' : modelRef;
     run.effort = effort;
     run.currentPhase = effort == 'low' ? 'Thinking' : (effort == 'high' ? 'Planning' : 'Thinking');
     _activeRuns[threadKey] = run;
@@ -859,18 +669,15 @@ class AgentController extends ChangeNotifier {
         }
         notifyListeners();
       }
-      final ack = await client.chatSend(
+      final ack = await engine.chatSend(
         sessionKey: sessionKey,
         agentId: route.agentId,
         message: messageToSend,
-        idempotencyKey: idemKey,
-        thinking: modelRef.startsWith(googlePrefix) ? null : effort,
+        model: routedModel,
+        effort: effort,
       );
-      if (ack.status == 'ok' || ack.status == 'started') {
-        _primedSessions.add(sessionKey);
-      }
       if (_activeRuns[threadKey] != run) {
-        return const SendResult(SendOutcome.sentToOpenClaw);
+        return const SendResult(SendOutcome.sentToAi);
       }
       run.runId = ack.runId;
       placeholder['runId'] = ack.runId;
@@ -882,12 +689,12 @@ class AgentController extends ChangeNotifier {
       }
       workspace.save();
       notifyListeners();
-      return const SendResult(SendOutcome.sentToOpenClaw);
+      return const SendResult(SendOutcome.sentToAi);
     } catch (e) {
       _activeRuns.remove(threadKey);
-      final errText = e is GatewayException
+      final errText = e is EngineException
           ? e.message
-          : 'Could not reach OpenClaw Gateway. Your message was saved — retry when connected.';
+          : 'Could not reach your AI. Your message was saved. Press retry.';
       placeholder['state'] = 'error';
       placeholder['body'] = '';
       placeholder['errorDetail'] = SecretVault.redact(errText);
@@ -912,21 +719,14 @@ class AgentController extends ChangeNotifier {
         msg['body'] = 'Stopped before a reply completed.';
       }
     }
-    try {
-      if (client.isConnected) {
-        await client.chatAbort(
-          sessionKey: run.sessionKey,
-          agentId: run.agentId,
-          runId: run.runId,
-        );
-      }
-    } catch (_) {}
+    await engine.chatAbort(run.sessionKey);
+    unawaited(warmThread(threadKey));
     _activeRuns.remove(threadKey);
     workspace.save();
     notifyListeners();
   }
 
-  void _onChatEvent(GatewayChatEvent event) {
+  void _onChatEvent(EngineChatEvent event) {
     // Match strictly by sessionKey AND runId so late or mismatched events never cross threads.
     ActiveThreadRun? run;
     for (final candidate in _activeRuns.values) {
@@ -966,7 +766,7 @@ class AgentController extends ChangeNotifier {
         unawaited(cancelRun(run.threadKey));
         return;
       }
-      msg['body'] = run.buffer;
+      msg['body'] = visibleWhileStreaming(run.buffer);
       msg['state'] = 'streaming';
       notifyListeners();
       return;
@@ -1016,7 +816,7 @@ class AgentController extends ChangeNotifier {
               c.tool.startsWith('ca_add_') || c.tool.startsWith('ca_write_') ||
               c.tool=='ca_request_approval' || c.tool=='ca_create_project');
           if ((hasBlock && (toolParse.calls.isEmpty || run.toolRound >= 10 ||
-              repeatedWrite || run.repeats >= 2 || !client.isConnected)) ||
+              repeatedWrite || run.repeats >= 2 || !engine.isReady)) ||
               (run.toolsDisabled && (hasBlock || finalBody.toLowerCase().contains('```creator-action')))) {
             msg['state'] = 'error';
             msg['body'] = run.toolsDisabled ? 'Tools are disabled for this request.' :
@@ -1072,7 +872,7 @@ class AgentController extends ChangeNotifier {
               isGlobalManager: isGlobal,
               scopedProjectId: scopedPid,
               isBlocked: isBlockedContent,
-              actor: run.route.startsWith(googlePrefix) ? 'Antigravity' : 'OpenClaw',
+              actor: run.route.startsWith(googlePrefix) ? 'Antigravity' : 'ChatGPT',
             );
             if (exec.linkedProjectId != null) msg['project'] = exec.linkedProjectId;
             if (exec.linkedPostId != null) msg['post'] = exec.linkedPostId;
@@ -1125,108 +925,8 @@ class AgentController extends ChangeNotifier {
     }
   }
 
-  void _onAgentEvent(GatewayAgentEvent evt) {
-    if (evt.stream != 'tool') return;
-    ActiveThreadRun? run;
-    for (final candidate in _activeRuns.values) {
-      if (candidate.sessionKey == evt.sessionKey) {
-        run = candidate;
-        break;
-      }
-    }
-    if (run == null) return;
-    final msg = workspace.findMessageById(run.threadKey, run.assistantMessageId);
-    if (msg == null) return;
-    final phase = evt.data['phase']?.toString() ?? '';
-    final toolName = (evt.data['name'] ?? evt.data['tool'] ?? 'tool').toString();
-    final callId = evt.data['toolCallId']?.toString() ?? '${evt.runId}:$toolName';
-    if (phase == 'start') {
-      run.currentPhase = 'Running $toolName';
-      run.liveSteps.add({
-        'id': callId,
-        'tool': toolName,
-        'label': humanizeToolName(toolName, status: 'running'),
-        'status': 'running',
-        'startedMs': evt.ts,
-        if (evt.data['args'] != null) 'raw': compactToolJson(evt.data['args'], maxLen: 450),
-      });
-      if (!run.toolsUsed.contains(toolName)) run.toolsUsed.add(toolName);
-    } else if (phase == 'result' || phase == 'end') {
-      final hit = run.liveSteps.where((s) => s['id'] == callId).lastOrNull;
-      final isErr = evt.data['isError'] == true || evt.data['error'] != null;
-      run.currentPhase = isErr
-          ? humanizeToolName(toolName, status: 'error')
-          : 'Analyzing results';
-      if (hit != null) {
-        hit['status'] = isErr ? 'error' : 'done';
-        hit['label'] = humanizeToolName(toolName, status: isErr ? 'error' : 'done');
-        final st = (hit['startedMs'] as num?)?.toInt();
-        if (st != null) hit['durationMs'] = (evt.ts - st).clamp(0, 300000);
-        if (evt.data['result'] != null) {
-          hit['raw'] = compactToolJson(evt.data['result']);
-        }
-      }
-    }
-    msg['steps'] = List<Data>.from(run.liveSteps);
-    notifyListeners();
-  }
-
-  void _onApprovalEvent(GatewayApprovalEvent evt) {
-    if (evt.event.endsWith('requested')) {
-      final p = evt.payload;
-      workspace.createApproval(
-        action: p['kind']?.toString() ?? 'tool_action',
-        destination: p['destination']?.toString() ?? 'OpenClaw tool',
-        contentVersion: p['id']?.toString() ?? id(),
-        preview: SecretVault.redact(
-          clip(
-            p['command']?.toString() ??
-                p['description']?.toString() ??
-                'Approval requested',
-            500,
-          ),
-        ),
-        actor: 'openclaw',
-      );
-      workspace.save();
-      notifyListeners();
-    }
-  }
-
-  /// Recover any interrupted threads from OpenClaw `chat.history` on reconnect
-  /// WITHOUT resending uncertain operations.
-  Future<void> _onReconnected() async {
-    // Only recover runs that were actually interrupted by a disconnect —
-    // never touch a brand-new run initiated after connecting.
-    final interrupted = _activeRuns.values.where((r) => r.interrupted).toList();
-    for (final run in interrupted) {
-      try {
-        final history = await client.chatHistory(
-          sessionKey: run.sessionKey,
-          agentId: run.agentId,
-          limit: 6,
-        );
-        final lastAssistant = history.reversed
-            .where((m) => m['role'] == 'assistant')
-            .firstOrNull;
-        final text = extractAssistantText(lastAssistant)?.trim();
-        final msg = workspace.findMessageById(
-          run.threadKey,
-          run.assistantMessageId,
-        );
-        if (msg != null && text != null && text.isNotEmpty) {
-          msg['body'] = text;
-          msg['state'] = 'recovered';
-          _activeRuns.remove(run.threadKey);
-        }
-      } catch (_) {}
-    }
-    workspace.save();
-    if (!bootstrapping) await refreshStatus();
-  }
-
   /// Delegate a scoped task from Creator manager or Project manager to a
-  /// persistent specialist session via OpenClaw.
+  /// persistent specialist session.
   Future<Map<String, dynamic>> _handleDelegation({
     required String fromThread,
     required String projectId,
@@ -1281,7 +981,7 @@ class AgentController extends ChangeNotifier {
         roleIdx: roleIndex,
         forceAi: true,
       );
-      if (result.outcome != SendOutcome.sentToOpenClaw) {
+      if (result.outcome != SendOutcome.sentToAi) {
         del['status'] = 'failed';
         del['summary'] = result.message ?? 'Could not dispatch delegation.';
         del['updatedAt'] = now();
@@ -1361,90 +1061,40 @@ class AgentController extends ChangeNotifier {
     }
   }
 
-  /// Sync project archive state and opt-in routines with OpenClaw cron.
-  Future<void> syncRoutinesFromGateway() async {
-    if (!client.isConnected) return;
-    try {
-      final jobs = await client.cronList();
-      for (final j in jobs) {
-        final jid = j['id']?.toString();
-        if (jid == null) continue;
-        final existing = workspace.routines
-            .where((r) => r['cronJobId'] == jid)
-            .firstOrNull;
-        if (existing != null) {
-          existing['enabled'] = j['enabled'] == true;
-          existing['lastRunAt'] = j['state']?['lastRunAtMs']??j['state']?['lastRunAt'];
-          existing['lastStatus'] = j['state']?['lastStatus'];
-        }
-      }
-    } catch (_) {}
-  }
-
-  Future<String?> addRoutine({
+  /// Saves a routine that runs while the app is open.
+  String? addRoutine({
     required String name,
     required String cronExpr,
     required String timeZone,
     required String prompt,
     String? projectId,
     int roleIdx = 0,
-  }) async {
-    if(prompt.trim().isEmpty||isBlockedContent(prompt)||isBlockedContent(name))return 'Check your prompt and privacy settings.';
-    final rec = <String, dynamic>{
+  }) {
+    if (prompt.trim().isEmpty || isBlockedContent(prompt) || isBlockedContent(name)) {
+      return 'Check your prompt and privacy settings.';
+    }
+    if (CronTime.parse(cronExpr) == null) {
+      return 'That schedule is not valid. Use five fields, for example 0 9 * * * for every day at 09:00.';
+    }
+    workspace.routines.insert(0, <String, dynamic>{
       'id': id(),
       'name': clean(name),
       'schedule': cronExpr.trim(),
-      'timeZone': timeZone.trim().isEmpty ? 'UTC' : timeZone.trim(),
+      'timeZone': timeZone.trim().toUpperCase() == 'UTC' ? 'UTC' : 'local',
       'prompt': prompt.trim(),
       'projectId': ?projectId,
       'role': roleIdx,
       'enabled': true,
       'createdAt': now(),
-    };
-    if (client.isConnected) {
-      try {
-        final created = await client.cronAdd({
-          'name': rec['name'],
-          'schedule': {
-            'kind': 'cron',
-            'expr': rec['schedule'],
-            'tz': rec['timeZone'],
-          },
-          'sessionTarget': 'isolated',
-          'payload': {'kind': 'agentTurn', 'message': rec['prompt']},
-          'delivery': {'mode': 'none'},
-          'enabled': true,
-        });
-        rec['cronJobId'] =
-            created['id']?.toString() ?? created['job']?['id']?.toString();
-      } catch (e) {
-        rec['enabled'] = false;
-        rec['pausedReason'] =
-            'Gateway scheduler error: ${SecretVault.redact(clip(e.toString(), 120))}';
-        return rec['pausedReason'] as String;
-      }
-    } else {
-      rec['enabled']=false;
-      rec['pausedReason']='Offline. Create the routine again when connected.';
-      return rec['pausedReason'].toString();
-    }
-    workspace.routines.insert(0, rec);
+    });
     workspace.save();
     notifyListeners();
     return null;
   }
 
   Future<void> toggleRoutine(Data routine, bool enabled) async {
-    final jid=routine['cronJobId']?.toString();
-    if(jid==null||!client.isConnected){
-      routine['pausedReason']=jid==null?'Unregistered. Create this routine again.':'Offline · change not confirmed';
-    }else{
-      try{
-        await client.cronUpdate(jid,{'enabled':enabled});
-        routine['enabled']=enabled;
-        routine['pausedReason']=enabled?null:'Paused by owner';
-      }catch(_){routine['pausedReason']='Gateway could not confirm the change';}
-    }
+    routine['enabled'] = enabled;
+    routine['pausedReason'] = enabled ? null : 'Paused by owner';
     workspace.save();
     notifyListeners();
   }
@@ -1461,7 +1111,7 @@ class AgentController extends ChangeNotifier {
   }
 
   /// Run one validated ```creator-tool``` round via CreatorBridgeServer and
-  /// send the verified JSON outputs straight back into the same OpenClaw thread.
+  /// send the verified JSON outputs straight back into the same chat.
   Future<void> _executeToolRoundAndContinue(
     ActiveThreadRun run,
     Data msg,
@@ -1474,8 +1124,6 @@ class AgentController extends ChangeNotifier {
     final activeBridge = bridge ??
         CreatorBridgeServer(
           workspace: workspace,
-          token: 'local',
-          portFile: runtime.bridgePortFile,
           dataDir: dataDir,
           onDelegate: _handleDelegation,
         );
@@ -1584,7 +1232,7 @@ class AgentController extends ChangeNotifier {
       results.addAll(await executeToolBatch(calls, parallelReadTools, runOne, stopped));
     }
     if (stopped()) return;
-    if (!client.isConnected) {
+    if (!engine.isReady) {
       _activeRuns.remove(run.threadKey);
       msg['state'] = 'error';
       msg['errorDetail'] = 'Connection lost while running tools.';
@@ -1605,13 +1253,13 @@ ${const JsonEncoder.withIndent('  ').convert(results)}
 
 ${run.toolsDisabled ? 'Stop using tools. Explain the blocker and what the owner can do next. Do not output tool or action blocks.' : run.toolRound < 10 ? 'If you need another step (for example, clicking an `[eN]` ref with `ca_browser_act`, reading the next page, saving sources with `ca_add_source`, generating voiceover, or rendering HyperFrames MP4), emit another ```creator-tool``` block. If pausedByUser is true, wait for the creator to choose Resume agent. If needsUser is true, stop and direct them to Browser → Pop out window → sign in personally → Resume agent. Never request passwords or codes, bypass challenges, or replay an action with outcomeUnknown. Otherwise write your clear, final, cited response for the creator.' : 'You have reached the tool round limit for this turn. Write your clear, final, cited response now using the verified tool results above.'}''';
 
-    final nextIdem = 'ca-tool-${contentHash("${run.threadKey}|${run.toolRound}")}-${DateTime.now().millisecondsSinceEpoch}';
     try {
-      final ack = await client.chatSend(
+      final ack = await engine.chatSend(
         sessionKey: run.sessionKey,
         agentId: run.agentId,
         message: followUp,
-        idempotencyKey: nextIdem,
+        model: _routedModel(),
+        effort: run.effort,
       );
       if (_activeRuns[run.threadKey] != run) return;
       run.runId = ack.runId;
@@ -1654,12 +1302,10 @@ ${run.toolsDisabled ? 'Stop using tools. Explain the blocker and what the owner 
     required String tool,
     required Map<String, dynamic> args,
   }) async {
-    final route = openClawRouteForThread(threadKey);
+    final route = routeForThread(threadKey);
     final activeBridge = bridge ??
         CreatorBridgeServer(
           workspace: workspace,
-          token: 'local',
-          portFile: runtime.bridgePortFile,
           dataDir: dataDir,
           onDelegate: _handleDelegation,
         );
@@ -1763,8 +1409,7 @@ ${run.toolsDisabled ? 'Stop using tools. Explain the blocker and what the owner 
       commit();
       return goal;
     }
-    final server=bridge??CreatorBridgeServer(workspace:workspace,token:'local',
-      portFile:runtime.bridgePortFile,dataDir:dataDir,toolkit:toolkit,onDelegate:_handleDelegation);
+    final server=bridge??CreatorBridgeServer(workspace:workspace,dataDir:dataDir,toolkit:toolkit,onDelegate:_handleDelegation);
     Future<Data> tool(int role,String name,Data args)=>server.dispatch(name,args,
       {'sessionKey':workspace.sessionKeyFor('$pid/$role'),'agentId':roleAgentIds[role]});
     bool valid(Data result,String ext){
@@ -1902,45 +1547,28 @@ ${run.toolsDisabled ? 'Stop using tools. Explain the blocker and what the owner 
   Map<String, dynamic> diagnostics() => {
     'version': creatorAgentVersion,
     'platform': Platform.operatingSystem,
-    'runtimeReady': runtimeReady,
-    'runtimeDiagnostic': runtimeDiagnostic == null
-        ? null
-        : SecretVault.redact(runtimeDiagnostic!),
-    'gateway': client.sanitizedDiagnostics(),
-    'auth': {
-      'checked': authStatus?.checked ?? false,
-      'configuredProviders': authStatus?.configuredProviders ?? const [],
-      'defaultModel': authStatus?.defaultModel,
-      'summary': authStatus?.rawSummary,
-    },
-    'activeModel': activeModel.isEmpty ? 'Gateway default' : activeModel,
+    'engine': engine.phase.name,
+    'engineNote': engine.lastError == null ? null : SecretVault.redact(engine.lastError!),
+    'accounts': authStatus?.providers ?? const [],
+    'activeModel': activeModel.isEmpty ? 'ChatGPT default' : activeModel,
     'lastSuccessfulModelAt': workspace.data['lastSuccessfulModelAt'],
     'lastSuccessfulRoute': workspace.data['lastSuccessfulRoute'],
     'chatMode': workspace.chatMode,
     'activeRuns': _activeRuns.length,
-    'mcpServers': McpManager(runtime: runtime).listServers().length,
     'projects': workspace.projects.length,
     'tasks': workspace.tasks.length,
     'pendingApprovals': workspace.pendingApprovals.length,
-    'bridgePort': bridge?.port,
   };
 
   @override
   void dispose() {
     _disposed = true;
     _checkTimer?.cancel();
-    unawaited(_cronSub?.cancel());
     unawaited(_chatSub?.cancel());
-    unawaited(_agentSub?.cancel());
-    unawaited(_approvalSub?.cancel());
-    unawaited(_connSub?.cancel());
-    unawaited(_engineExitSub?.cancel());
-    runtime.loginJob.close();
-    client.removeListener(_onClientChanged);
+    engine.removeListener(_onEngineChanged);
     bridge?.computer.stop();
     unawaited(bridge?.stop());
-    unawaited(runtime.stopOwned());
-    client.dispose();
+    engine.dispose();
     super.dispose();
   }
 }

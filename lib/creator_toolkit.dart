@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'runtime_paths.dart';
 
-/// Invokes the bundled `openclaw-plugin/creator_toolkit.py` helper for real
+/// Invokes the bundled `toolkit/creator_toolkit.py` helper for real
 /// key-free research, scraping, YouTube yt-dlp, X public search/oEmbed, Reddit,
 /// RSS, edge-tts narration, faster-whisper captions, Pillow cover design,
 /// HyperFrames HTML->MP4 rendering, and Remotion scaffolding.

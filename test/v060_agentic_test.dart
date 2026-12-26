@@ -10,7 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import 'openclaw_test.dart' show FakeGatewaySocket, buildFakeClient;
+import 'fake_engine.dart';
 
 void main() {
   test('Hark-style auto sky resolves dawn, morning, afternoon, dusk, and night phases', () {
@@ -58,105 +58,9 @@ void main() {
     expect(rdCards.single['meta'], 'r/NewTubers');
   });
 
-  test('AgentController tracks live OpenClaw agent tool events into bubble step timeline', () async {
-    final sock = FakeGatewaySocket();
-    final client = buildFakeClient(sock);
-    final dir = Directory.systemTemp.createTempSync('ca-v060-evt-');
-    final ws = Workspace(sqlite3.openInMemory());
-    ws.chatMode = chatModeDirect;
-    final ctrl = AgentController(
-      workspace: ws,
-      dataDir: dir.path,
-      client: client,
-      autoStartRuntime: false,
-    );
-    try {
-      await client.connect();
-      final prev = sock.onFrame!;
-      sock.onFrame = (frame) {
-        if (frame['method'] == 'chat.send') {
-          sock.push({
-            'type': 'res',
-            'id': frame['id'],
-            'ok': true,
-            'payload': {'runId': 'live-evt-1', 'status': 'started'},
-          });
-        } else {
-          prev(frame);
-        }
-      };
-
-      await ctrl.sendMessage(
-        rawText: 'Find trending YouTube Shorts hooks.',
-        threadKey: 'home',
-      );
-      // Emit OpenClaw native Protocol v4 `agent` tool start/result events.
-      sock.push({
-        'type': 'event',
-        'event': 'agent',
-        'payload': {
-          'runId': 'live-evt-1',
-          'sessionKey': 'agent:creator-manager:main',
-          'stream': 'tool',
-          'ts': 1000,
-          'data': {
-            'phase': 'start',
-            'toolCallId': 'tc-1',
-            'name': 'ca_youtube_search',
-            'args': {'query': 'shorts hooks'},
-          },
-        },
-      });
-      await Future<void>.delayed(Duration.zero);
-      var msg = ws.messages('home').last;
-      expect((msg['steps'] as List).single['status'], 'running');
-
-      sock.push({
-        'type': 'event',
-        'event': 'agent',
-        'payload': {
-          'runId': 'live-evt-1',
-          'sessionKey': 'agent:creator-manager:main',
-          'stream': 'tool',
-          'ts': 2600,
-          'data': {
-            'phase': 'result',
-            'toolCallId': 'tc-1',
-            'name': 'ca_youtube_search',
-            'result': {'ok': true, 'videos': []},
-          },
-        },
-      });
-      sock.push({
-        'type': 'event',
-        'event': 'chat',
-        'payload': {
-          'runId': 'live-evt-1',
-          'sessionKey': 'agent:creator-manager:main',
-          'seq': 1,
-          'state': 'final',
-          'message': {
-            'role': 'assistant',
-            'content': [{'type': 'text', 'text': 'Checked YouTube Shorts trends.'}],
-          },
-        },
-      });
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      msg = ws.messages('home').last;
-      final step = (msg['steps'] as List).single as Map;
-      expect(step['status'], 'done');
-      expect(step['durationMs'], 1600);
-      expect(msg['body'], 'Checked YouTube Shorts trends.');
-    } finally {
-      ctrl.dispose();
-      ws.dispose();
-      dir.deleteSync(recursive: true);
-    }
-  });
-
   test('Hermes-style parallel delegation runs concurrently and posts reports back', () async {
-    final sock = FakeGatewaySocket();
-    final client = buildFakeClient(sock);
+    final sock = FakeLink();
+    final client = buildFakeEngine(sock);
     final dir = Directory.systemTemp.createTempSync('ca-v060-par-');
     final ws = Workspace(sqlite3.openInMemory());
     ws.chatMode = chatModeDirect;
@@ -164,13 +68,12 @@ void main() {
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      client: client,
-      autoStartRuntime: false,
+      engine: client,
+      autoStart: false,
     );
     try {
       await client.connect();
       var seq = 0;
-      final prev = sock.onFrame!;
       sock.onFrame = (frame) {
         if (frame['method'] == 'chat.send') {
           seq++;
@@ -193,8 +96,6 @@ void main() {
               },
             });
           });
-        } else {
-          prev(frame);
         }
       };
 

@@ -239,14 +239,14 @@ internal static class ComponentUpdate {
             ExtractZip(appZip, staging);
             if (!FileExists(Path.Combine(staging, App + ".exe"))) throw new IOException("Incomplete application package.");
             var runtimeDir = Path.Combine(installBase, "runtime-" + ShortHash(hash));
-            var runtimeReady = DirExists(runtimeDir) && FileExists(Path.Combine(runtimeDir, "runtime", "node.exe"));
+            var runtimeReady = DirExists(runtimeDir) && FileExists(Path.Combine(runtimeDir, "python", "python.exe"));
             if (!runtimeReady) {
                 if (String.IsNullOrEmpty(runtimeZip) || !FileExists(runtimeZip)) {
                     throw new IOException("The required runtime component is missing.");
                 }
                 if (DirExists(runtimeStage)) DeleteTree(runtimeStage);
                 ExtractZip(runtimeZip, runtimeStage);
-                if (!FileExists(Path.Combine(runtimeStage, "runtime", "node.exe"))) {
+                if (!FileExists(Path.Combine(runtimeStage, "python", "python.exe"))) {
                     throw new IOException("Incomplete runtime package.");
                 }
                 if (DirExists(runtimeDir)) DeleteTree(runtimeDir);

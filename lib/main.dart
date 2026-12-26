@@ -29,7 +29,7 @@ import 'operations.dart';
 import 'proactive.dart';
 import 'publishing.dart';
 import 'project_outputs.dart';
-import 'openclaw_client.dart';
+import 'engine_events.dart';
 import 'render.dart';
 import 'reply_layout.dart';
 import 'rich_text.dart';
@@ -203,7 +203,7 @@ class _DeskState extends State<Desk> {
       ctrl = AgentController(
         workspace: ws,
         dataDir: Directory.systemTemp.path,
-        autoStartRuntime: false,
+        autoStart: false,
       );
       _ownsController = true;
     }
@@ -238,6 +238,8 @@ class _DeskState extends State<Desk> {
       (ws.data['drafts'] as Map)[thread] = input.text;
       ws.scheduleSave();
       final t = input.text;
+      // The provider is opened while the creator types, not after they send.
+      if (t.isNotEmpty) unawaited(ctrl.warmThread(thread));
       final wantsSuggest = (t.startsWith('/') || t.startsWith('@')) && !t.contains(' ');
       if ((wantsSuggest || _autocompleteActive) && mounted) {
         _autocompleteActive = wantsSuggest;
@@ -993,7 +995,7 @@ class _DeskState extends State<Desk> {
       final target = currentProject ?? ws.active.firstOrNull;
       if (mentioned.isNotEmpty && target != null && rest.isNotEmpty) {
         if (!ctrl.isConnected) {
-          tell('OpenClaw Gateway is offline. Open Models (Ctrl+M) to reconnect.');
+          tell('No AI is connected. Open Models (Ctrl+M) to connect one.');
           return;
         }
         if (given == null) input.clear();
@@ -1018,16 +1020,16 @@ class _DeskState extends State<Desk> {
       activeProjectNames: ws.active.map((p) => p['name'].toString()).toList(),
     );
 
-    final goesToOpenClaw = forceAi || intent.kind == MessageKind.chat;
+    final goesToAi = forceAi || intent.kind == MessageKind.chat;
 
-    if (goesToOpenClaw) {
+    if (goesToAi) {
       // Check secrets/private terms before showing review or sending.
       if (ctrl.isBlockedContent(s)) {
         tell('A private word or possible secret blocked this message. Nothing was sent.');
         return;
       }
       if (!ctrl.canConverse) {
-        tell('OpenClaw Gateway is offline. Your draft is saved — open Models (Ctrl+M) to reconnect.');
+        tell('No AI is connected. Your draft is saved. Open Models (Ctrl+M) to connect one.');
         return;
       }
       if (ctrl.isBusy(k)) {
@@ -1038,7 +1040,7 @@ class _DeskState extends State<Desk> {
       if (ws.chatMode == chatModeReview) {
         final preview=ctrl.buildScopedPrompt(s,currentProject,currentRole);
         if(ctrl.isBlockedContent(preview)){tell('A privacy rule blocked the current context.');return;}
-        final approved = await _confirmSendToOpenClaw(preview);
+        final approved = await _confirmSend(preview);
         if (!approved || !mounted) return;
       }
     }
@@ -1075,7 +1077,7 @@ class _DeskState extends State<Desk> {
       enter(opened);
     }
     if (res.outcome == SendOutcome.blockedSecret ||
-        res.outcome == SendOutcome.gatewayUnavailable ||
+        res.outcome == SendOutcome.engineUnavailable ||
         res.outcome == SendOutcome.failed) {
       // Preserve draft when nothing was sent so user never loses work.
       if (given == null && thread == k && input.text.trim().isEmpty) {
@@ -1098,13 +1100,13 @@ class _DeskState extends State<Desk> {
     }
   }
 
-  Future<bool> _confirmSendToOpenClaw(String text) async {
+  Future<bool> _confirmSend(String text) async {
     var switchToDirect = false;
     final routeLabel = ctrl.activeModel.isEmpty
-        ? 'OpenClaw Gateway default model'
+        ? 'the ChatGPT default model'
         : ctrl.activeModel;
     final yes = await panel<bool>(
-      'Send to OpenClaw?',
+      'Send to your AI?',
       (c, u) => [
         Text(
           'Send the following context and message to $recipient via $routeLabel. The selected provider processes this request.',
@@ -1147,21 +1149,17 @@ class _DeskState extends State<Desk> {
     return yes == true;
   }
 
-  String _gatewayShortLabel() => switch (ctrl.phase) {
-    GatewayPhase.connected =>
-      ctrl.activeModel.isEmpty ? 'OpenClaw' : clip(ctrl.activeModel.split('/').last, 16),
-    GatewayPhase.starting => 'Starting…',
-    GatewayPhase.connecting || GatewayPhase.reconnecting => 'Reconnecting…',
-    GatewayPhase.portConflict => 'Port conflict',
-    GatewayPhase.runtimeMissing => 'Setup needed',
-    GatewayPhase.authFailed => 'Auth issue',
+  String _engineLabel() => switch (ctrl.phase) {
+    EnginePhase.ready =>
+      ctrl.activeModel.isEmpty ? 'ChatGPT' : clip(ctrl.activeModel.split('/').last, 16),
+    EnginePhase.starting => 'Starting…',
+    EnginePhase.missing => 'Setup needed',
     _ => 'Offline',
   };
 
-  Color _gatewayColor() => switch (ctrl.phase) {
-    GatewayPhase.connected => mint,
-    GatewayPhase.starting || GatewayPhase.connecting || GatewayPhase.reconnecting => amber,
-    GatewayPhase.portConflict || GatewayPhase.authFailed => coral,
+  Color _engineColor() => switch (ctrl.phase) {
+    EnginePhase.ready => mint,
+    EnginePhase.starting || EnginePhase.missing => amber,
     _ => muted,
   };
 
@@ -1330,7 +1328,7 @@ class _DeskState extends State<Desk> {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (w >= 1090 && w < 1280 && isHome && !ctrl.isConnected) ...[
-          roundButton(Icons.sync_problem_rounded, _gatewayShortLabel(), modelSettings),
+          roundButton(Icons.sync_problem_rounded, _engineLabel(), modelSettings),
           const SizedBox(width: 8),
         ] else if (w >= 1090 && !ctrl.isConnected) ...[
           ConstrainedBox(
@@ -1343,7 +1341,7 @@ class _DeskState extends State<Desk> {
                   color: glassStrong,
                   borderRadius: BorderRadius.circular(99),
                 ),
-                child: statusBadge(_gatewayShortLabel(), color: _gatewayColor()),
+                child: statusBadge(_engineLabel(), color: _engineColor()),
               ),
             ),
           ),
@@ -2007,7 +2005,7 @@ class _DeskState extends State<Desk> {
                             style: label.copyWith(letterSpacing: -0.3),
                           ),
                           Text(
-                            '${p["name"]} · ${ctrl.isBusy(thread) ? "Working" : _gatewayShortLabel()}',
+                            '${p["name"]} · ${ctrl.isBusy(thread) ? "Working" : _engineLabel()}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: caption,
@@ -2033,11 +2031,11 @@ class _DeskState extends State<Desk> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.bolt_rounded, size: 14, color: _gatewayColor()),
+                            Icon(Icons.bolt_rounded, size: 14, color: _engineColor()),
                             const SizedBox(width: 4),
                             Flexible(
                               child: Text(
-                                '${_gatewayShortLabel()} · ${switch (ws.thinkingMode) { "low" => "Fast", "high" => "Deep", _ => "Auto" }}',
+                                '${_engineLabel()} · ${switch (ws.thinkingMode) { "low" => "Fast", "high" => "Deep", _ => "Auto" }}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: caption.copyWith(color: ink, fontWeight: FontWeight.w500),
@@ -2505,7 +2503,7 @@ class _DeskState extends State<Desk> {
                                   const SizedBox(height: 8),
                                   Text(
                                     ctrl.isBusy(thread)
-                                        ? 'OpenClaw tool run active'
+                                        ? 'Working in this chat'
                                         : latestVideo != null
                                         ? latestVideo['title'].toString()
                                         : 'Local workspace active',
@@ -3030,7 +3028,6 @@ class _DeskState extends State<Desk> {
         : t.hour < 17
         ? 'Good afternoon'
         : 'Good evening';
-    final lightHero = isHome;
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
@@ -3064,7 +3061,7 @@ class _DeskState extends State<Desk> {
               ),
               textAlign: TextAlign.center,
             ),
-            if (isHome && ctrl.engineDownAfterRetries) ...[
+            if (isHome && ctrl.phase == EnginePhase.missing) ...[
               gap,
               Wrap(
                 alignment: WrapAlignment.center,
@@ -3072,12 +3069,12 @@ class _DeskState extends State<Desk> {
                 spacing: 8,
                 children: [
                   statusBadge(
-                    'Local engine is offline',
-                    color: lightHero ? coral : coral,
+                    'No AI connected yet',
+                    color: coral,
                   ),
                   TextButton(
-                    onPressed: () => unawaited(ctrl.restartEngine()),
-                    child: const Text('Fix it'),
+                    onPressed: modelSettings,
+                    child: const Text('Connect one'),
                   ),
                 ],
               ),

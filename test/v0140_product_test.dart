@@ -62,7 +62,7 @@ void main() {
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      autoStartRuntime: false,
+      autoStart: false,
     );
     addTearDown(ctrl.dispose);
     final res = await ctrl.sendMessage(rawText: 'hey', threadKey: 'home');
@@ -97,7 +97,7 @@ void main() {
       vault: AgentController(
         workspace: ws,
         dataDir: vaultDir,
-        autoStartRuntime: false,
+        autoStart: false,
       ).vault,
       simulate: true,
     );
@@ -146,7 +146,7 @@ void main() {
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      autoStartRuntime: false,
+      autoStart: false,
     );
     addTearDown(ctrl.dispose);
     final p = ws.create('History', 'Tell a story', 0);

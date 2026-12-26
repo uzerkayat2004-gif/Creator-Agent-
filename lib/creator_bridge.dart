@@ -1,11 +1,9 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'browser_service.dart';
 import 'computer_use.dart';
 import 'creator_toolkit.dart';
-import 'openclaw_secrets.dart';
 import 'role_capabilities.dart';
 import 'workspace.dart';
 
@@ -17,40 +15,34 @@ typedef DelegateHandler = Future<Map<String, dynamic>> Function({
   required bool waitForReply,
 });
 
-/// Single-writer authenticated loopback bridge server used by the OpenClaw
-/// `creator-agent` tool plugin AND by AgentController's validated `creator-tool`
-/// loop (so Google Antigravity and native OpenClaw models share the EXACT same
-/// permissions, tools, and safety invariants).
+/// The app's permission-checked tool host. Every AI provider uses the same
+/// tools, role limits and project boundaries through [dispatch].
 class CreatorBridgeServer {
   CreatorBridgeServer({
     required this.workspace,
-    required this.token,
-    required this.portFile,
     CreatorToolkit? toolkit,
     BrowserServiceClient? browser,
     ComputerUse? computer,
     this.allowDesktop,
     this.allowTools,
-    String? dataDir,
+    required String dataDir,
     this.onSave,
     this.onDelegate,
   }) : computer = computer ?? ComputerUse(),
        toolkit = toolkit ??
             CreatorToolkit(
-              dataDir: dataDir ?? portFile.parent.parent.path,
+              dataDir: dataDir,
             ),
        browser = browser ??
            BrowserServiceClient(
-             dataDir: dataDir ?? portFile.parent.parent.path,
+             dataDir: dataDir,
              toolkit: toolkit ??
                  CreatorToolkit(
-                   dataDir: dataDir ?? portFile.parent.parent.path,
+                   dataDir: dataDir,
                  ),
            );
 
   final Workspace workspace;
-  final String token;
-  final File portFile;
   final CreatorToolkit toolkit;
   final BrowserServiceClient browser;
   final ComputerUse computer;
@@ -59,77 +51,9 @@ class CreatorBridgeServer {
   final void Function()? onSave;
   final DelegateHandler? onDelegate;
 
-  HttpServer? _server;
-  int? get port => _server?.port;
-
-  Future<void> start() async {
-    if (_server != null) return;
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    _server = server;
-    portFile.parent.createSync(recursive: true);
-    portFile.writeAsStringSync('${server.port}', flush: true);
-    server.listen(_handleRequest, onError: (_) {}, cancelOnError: false);
-  }
-
   Future<void> stop() async {
     computer.stop();
-    final s = _server;
-    _server = null;
-    try {
-      if (portFile.existsSync()) portFile.deleteSync();
-    } catch (_) {}
-    if (s != null) await s.close(force: true);
     await browser.stop();
-  }
-
-  Future<void> _handleRequest(HttpRequest req) async {
-    try {
-      if (req.headers.value('origin') != null) {
-        await _json(req, 403, {'ok': false, 'error': 'Browser requests rejected.'});
-        return;
-      }
-      if (req.method != 'POST' || req.uri.path != '/v1/tool') {
-        await _json(req, 404, {'ok': false, 'error': 'Not found.'});
-        return;
-      }
-      final auth = req.headers.value(HttpHeaders.authorizationHeader) ?? '';
-      if (!auth.startsWith('Bearer ')) {
-        await _json(req, 401, {'ok': false, 'error': 'Unauthorized.'});
-        return;
-      }
-      final provided = auth.substring(7).trim();
-      if (!SecretVault.constantTimeEquals(provided, token)) {
-        await _json(req, 401, {'ok': false, 'error': 'Unauthorized.'});
-        return;
-      }
-      final bytes = await req.fold<List<int>>([], (acc, chunk) {
-        if (acc.length + chunk.length > 262144) {
-          throw const FormatException('Payload too large');
-        }
-        acc.addAll(chunk);
-        return acc;
-      });
-      final decoded = jsonDecode(utf8.decode(bytes));
-      if (decoded is! Map) {
-        await _json(req, 400, {'ok': false, 'error': 'Invalid JSON payload.'});
-        return;
-      }
-      final tool = decoded['tool']?.toString() ?? '';
-      final args = decoded['args'] is Map
-          ? Map<String, dynamic>.from(decoded['args'] as Map)
-          : <String, dynamic>{};
-      final caller = decoded['caller'] is Map
-          ? Map<String, dynamic>.from(decoded['caller'] as Map)
-          : <String, dynamic>{};
-
-      final result = await dispatch(tool, args, caller);
-      onSave?.call();
-      await _json(req, result['ok'] == false ? 400 : 200, result);
-    } on FormatException catch (e) {
-      await _json(req, 400, {'ok': false, 'error': e.message});
-    } catch (_) {
-      await _json(req, 500, {'ok': false, 'error': 'Internal tool error.'});
-    }
   }
 
   /// Validate local media paths before passing to FFmpeg/Whisper.
@@ -1147,12 +1071,4 @@ class CreatorBridgeServer {
         'status': Workspace.status(p),
       };
 
-  Future<void> _json(HttpRequest req, int status, Map<String, dynamic> body) async {
-    req.response
-      ..statusCode = status
-      ..headers.contentType = ContentType.json
-      ..headers.set('Cache-Control', 'no-store')
-      ..write(jsonEncode(body));
-    await req.response.close();
-  }
 }

@@ -226,7 +226,7 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
                         ),
                       const SizedBox(height: 6),
                       Text(
-                        'Local engines ship with the app. Paid search, voice, and image routes use the owner gateway. You do not install tools, add MCP servers, or paste API keys.',
+                        'Local engines ship with the app. Paid search, voice, and image routes use the owner gateway. You do not install tools or paste API keys.',
                         style: caption,
                       ),
                     ],
@@ -244,7 +244,7 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Strict per-role tool isolation enforced by both OpenClaw config and CreatorBridgeServer. Raw OS shell, file mutation outside Outputs/, and publishing remain locked down.',
+            'Strict per-role tool isolation enforced by the app. Raw OS shell, file mutation outside Outputs/, and publishing remain locked down.',
             style: small,
           ),
           gap,

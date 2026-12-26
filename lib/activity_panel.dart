@@ -7,7 +7,7 @@ import 'agent_timeline.dart';
 import 'design.dart';
 import 'workspace.dart';
 
-/// Top-level Live Working View (`Activity` tab): shows every active OpenClaw run
+/// Top-level Live Working View (`Activity` tab): shows every active reply
 /// with a ticking elapsed timer, current phase/tool round, active Goal pipelines,
 /// specialist delegations, pending approvals, and the recent tool audit log.
 class ActivityPanel extends StatefulWidget {

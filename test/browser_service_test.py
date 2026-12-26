@@ -14,7 +14,7 @@ import unittest
 import uuid
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "openclaw-plugin"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "toolkit"))
 import browser_service as b
 
 

@@ -47,46 +47,6 @@ class RuntimePaths {
     return null;
   }
 
-  static String? nodeExe() {
-    final names = Platform.isWindows ? ['node.exe'] : ['node'];
-    return firstExisting([
-      for (final root in searchRoots)
-        for (final name in names) ...[
-          join(join(join(root, 'data'), 'runtime'), name),
-          join(join(root, 'runtime'), name),
-        ],
-      if (Platform.isWindows) r'C:\Program Files\nodejs\node.exe',
-    ]);
-  }
-
-  static String? openclawMjs() {
-    // Prefer the package entry so ./dist resolves next to node_modules/openclaw.
-    // Keep the historical top-level openclaw.mjs path for older installs and the shim.
-    return firstExisting([
-      for (final root in searchRoots) ...[
-        join(
-          join(join(join(join(root, 'data'), 'openclaw'), 'node_modules'), 'openclaw'),
-          'openclaw.mjs',
-        ),
-        join(join(join(root, 'data'), 'openclaw'), 'openclaw.mjs'),
-        join(
-          join(join(join(root, 'openclaw'), 'node_modules'), 'openclaw'),
-          'openclaw.mjs',
-        ),
-        join(join(root, 'openclaw'), 'openclaw.mjs'),
-      ],
-    ]);
-  }
-
-  static String? pluginDir() {
-    return firstExistingDir([
-      for (final root in [exeDir, Directory.current.path, ...searchRoots]) ...[
-        join(join(root, 'data'), 'openclaw-plugin'),
-        join(root, 'openclaw-plugin'),
-      ],
-    ]);
-  }
-
   static String? pythonExe() {
     final names = Platform.isWindows
         ? ['python.exe', 'pythonw.exe']
@@ -128,8 +88,8 @@ class RuntimePaths {
   static String? toolkitScript() {
     return firstExisting([
       for (final root in [exeDir, Directory.current.path, ...searchRoots]) ...[
-        join(join(join(root, 'data'), 'openclaw-plugin'), 'creator_toolkit.py'),
-        join(join(root, 'openclaw-plugin'), 'creator_toolkit.py'),
+        join(join(join(root, 'data'), 'toolkit'), 'creator_toolkit.py'),
+        join(join(root, 'toolkit'), 'creator_toolkit.py'),
       ],
     ]);
   }

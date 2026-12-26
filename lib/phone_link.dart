@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'gateway_client.dart';
-import 'openclaw_secrets.dart';
+import 'secret_vault.dart';
 import 'workspace.dart';
 
 /// Links this device to the creator's own gateway, keeps a small brief snapshot

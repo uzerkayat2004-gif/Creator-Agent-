@@ -3,18 +3,10 @@ import 'dart:io';
 import 'package:creator_agent/accounts.dart';
 import 'package:creator_agent/agent_controller.dart';
 import 'package:creator_agent/connect.dart';
-import 'package:creator_agent/openclaw_runtime.dart';
-import 'package:creator_agent/openclaw_secrets.dart';
 import 'package:creator_agent/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
-
-class _OfflineRuntime extends OpenClawRuntime {
-  _OfflineRuntime({required super.dataDir, required super.vault});
-  @override
-  OpenClawPaths? locate() => null;
-}
 
 const googleLink =
     'https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=local_fixture&code_challenge=fixture&code_challenge_method=S256&response_type=code';
@@ -81,11 +73,7 @@ void main() {
       final ctrl = AgentController(
         workspace: ws,
         dataDir: dir.path,
-        runtime: _OfflineRuntime(
-          dataDir: dir.path,
-          vault: SecretVault('${dir.path}\\openclaw'),
-        ),
-        autoStartRuntime: false,
+        autoStart: false,
       );
 
       try {

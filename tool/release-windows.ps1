@@ -12,19 +12,19 @@ $stage = Join-Path $PWD ("build\stage-app-" + [guid]::NewGuid().ToString('N'))
 $runtimeStage = Join-Path $PWD ("build\stage-runtime-" + [guid]::NewGuid().ToString('N'))
 $cacheRoot = Join-Path $PWD 'build\component-cache'
 New-Item -ItemType Directory -Path "$stage\data", "$stage\docs", $runtimeStage, $out, $cacheRoot -Force | Out-Null
-foreach ($file in 'Creator Agent.exe', 'flutter_windows.dll', 'license.windows_flutter.md', 'THIRD_PARTY_NOTICES.md', 'data\app.so', 'data\DeviceLogin.exe', 'data\ComputerUse.exe', 'data\icudtl.dat') {
+foreach ($file in 'Creator Agent.exe', 'flutter_windows.dll', 'license.windows_flutter.md', 'THIRD_PARTY_NOTICES.md', 'data\app.so', 'data\ComputerUse.exe', 'data\icudtl.dat') {
     Copy-Item -LiteralPath "build\desktop\$file" -Destination "$stage\$file"
 }
 Copy-Item -LiteralPath 'build\desktop\data\flutter_assets' -Destination "$stage\data" -Recurse
-Copy-Item -LiteralPath 'build\desktop\data\openclaw-plugin' -Destination "$stage\data" -Recurse
-foreach ($name in 'runtime', 'openclaw', 'python', 'engines', 'ms-playwright', 'piper') {
+Copy-Item -LiteralPath 'build\desktop\data\toolkit' -Destination "$stage\data" -Recurse
+foreach ($name in 'python', 'engines', 'ms-playwright', 'piper') {
     $src = Join-Path 'build\desktop\data' $name
     if (Test-Path -LiteralPath $src) {
         Copy-Item -LiteralPath $src -Destination $runtimeStage -Recurse
     }
 }
-if (-not (Test-Path -LiteralPath "$runtimeStage\runtime\node.exe") -or -not (Test-Path -LiteralPath "$runtimeStage\openclaw\openclaw.mjs")) {
-    throw 'Bundled Node and OpenClaw are missing. Run tool\fetch-bundled-runtime.ps1 and tool\build-desktop.ps1 first.'
+if (-not (Test-Path -LiteralPath "$runtimeStage\python\python.exe")) {
+    throw 'The bundled runtime is missing. Run tool\fetch-bundled-runtime.ps1 and tool\build-desktop.ps1 first.'
 }
 
 function Get-LongFsPath([string]$Path) {
@@ -32,69 +32,6 @@ function Get-LongFsPath([string]$Path) {
     if ($full.StartsWith('\\?\')) { return $full }
     if ($full.StartsWith('\\')) { return '\\?\UNC\' + $full.Substring(2) }
     return '\\?\' + $full
-}
-
-function Remove-StagedDevFiles([string]$Root) {
-    $openclaw = Join-Path $Root 'openclaw'
-    if (-not (Test-Path -LiteralPath $openclaw)) { $openclaw = Join-Path $Root 'data\openclaw' }
-    if (-not (Test-Path -LiteralPath $openclaw)) { return }
-    $longRoot = Get-LongFsPath $openclaw
-    foreach ($file in [System.IO.Directory]::EnumerateFiles($longRoot, '*', [System.IO.SearchOption]::AllDirectories)) {
-        if ($file -notmatch '[\\/]node_modules[\\/]') { continue }
-        $name = [System.IO.Path]::GetFileName($file).ToLowerInvariant()
-        $drop = $name.EndsWith('.map') -or $name.EndsWith('.d.ts') -or $name.EndsWith('.d.mts') -or $name.EndsWith('.d.cts') -or $name.EndsWith('.tsbuildinfo')
-        if (-not $drop -and ($name.EndsWith('.ts') -or $name.EndsWith('.tsx') -or $name.EndsWith('.mts') -or $name.EndsWith('.cts'))) {
-            $stem = $file.Substring(0, $file.Length - [System.IO.Path]::GetExtension($file).Length)
-            foreach ($ext in '.js', '.mjs', '.cjs') {
-                if ([System.IO.File]::Exists($stem + $ext)) { $drop = $true; break }
-            }
-        }
-        if ($drop) { try { [System.IO.File]::Delete($file) } catch { } }
-    }
-    $devDirs = @('test', 'tests', '__tests__', 'docs', 'doc', 'example', 'examples', '.github')
-    $dirs = @([System.IO.Directory]::EnumerateDirectories($longRoot, '*', [System.IO.SearchOption]::AllDirectories))
-    foreach ($dir in ($dirs | Sort-Object { $_.Length } -Descending)) {
-        if ($dir -notmatch '[\\/]node_modules[\\/]') { continue }
-        $leaf = [System.IO.Path]::GetFileName($dir.TrimEnd('\')).ToLowerInvariant()
-        if ($devDirs -notcontains $leaf) { continue }
-        if (-not (Test-TopLevelPackageDevDir $dir)) { continue }
-        if (Test-InsideRuntimeCodeDir $dir) { continue }
-        if (Test-ContainsRuntimeJs $dir) { continue }
-        try { [System.IO.Directory]::Delete($dir, $true) } catch { }
-    }
-}
-
-function Test-TopLevelPackageDevDir([string]$Dir) {
-    $trimmed = $Dir.TrimEnd('\')
-    $parent = [System.IO.Path]::GetDirectoryName($trimmed)
-    if (-not $parent) { return $false }
-    $grand = [System.IO.Path]::GetDirectoryName($parent)
-    if (-not $grand) { return $false }
-    $grandLeaf = [System.IO.Path]::GetFileName($grand)
-    if ($grandLeaf -eq 'node_modules') { return $true }
-    $great = [System.IO.Path]::GetDirectoryName($grand)
-    if (-not $great) { return $false }
-    return $grandLeaf.StartsWith('@') -and ([System.IO.Path]::GetFileName($great) -eq 'node_modules')
-}
-
-function Test-InsideRuntimeCodeDir([string]$Dir) {
-    $norm = $Dir -replace '/', '\'
-    $marker = '\node_modules\'
-    $idx = $norm.ToLowerInvariant().LastIndexOf($marker)
-    $tail = if ($idx -ge 0) { $norm.Substring($idx + $marker.Length) } else { $norm }
-    foreach ($part in ($tail -split '\\')) {
-        $name = $part.ToLowerInvariant()
-        if ($name -eq 'dist' -or $name -eq 'lib' -or $name -eq 'src' -or $name -eq 'build') { return $true }
-    }
-    return $false
-}
-
-function Test-ContainsRuntimeJs([string]$Dir) {
-    foreach ($file in [System.IO.Directory]::EnumerateFiles($Dir, '*', [System.IO.SearchOption]::AllDirectories)) {
-        $name = [System.IO.Path]::GetFileName($file).ToLowerInvariant()
-        if ($name.EndsWith('.js') -or $name.EndsWith('.mjs') -or $name.EndsWith('.cjs')) { return $true }
-    }
-    return $false
 }
 
 function Get-RuntimeContentHash([string]$Root) {
@@ -143,45 +80,12 @@ function Test-InstallPaths([string]$StageRoot, [string]$InstallPrefix, [int]$Max
     }
 }
 
-Remove-StagedDevFiles $runtimeStage
-
-$stageOpenclaw = Join-Path $runtimeStage 'openclaw'
-$stageNode = Join-Path $runtimeStage 'runtime\node.exe'
-$stageMjs = Join-Path $stageOpenclaw 'openclaw.mjs'
-$stageDistJs = Join-Path $stageOpenclaw 'node_modules\openclaw\dist\entry.js'
-$stageDistMjs = Join-Path $stageOpenclaw 'node_modules\openclaw\dist\entry.mjs'
-if (-not (Test-Path -LiteralPath $stageDistJs) -and -not (Test-Path -LiteralPath $stageDistMjs)) {
-    throw 'Staged OpenClaw is missing node_modules\openclaw\dist\entry.(m)js'
-}
-$yamlDirectives = @(Get-ChildItem -LiteralPath $stageOpenclaw -Recurse -Filter 'directives.js' -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -match '[\\/]yaml[\\/]dist[\\/]doc[\\/]directives\.js$' })
-if ($yamlDirectives.Count -eq 0) {
-    throw 'Staged OpenClaw is missing yaml\dist\doc\directives.js. Packaging cleanup must keep runtime doc folders.'
-}
-Push-Location $runtimeStage
-try {
-    $versionOut = & $stageNode $stageMjs --version 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0 -or $versionOut -notmatch 'OpenClaw') {
-        throw "Staged OpenClaw failed --version from the runtime folder: $versionOut"
-    }
-    $entry = if (Test-Path -LiteralPath $stageDistMjs) { $stageDistMjs } else { $stageDistJs }
-    $entryUrl = ([Uri]$entry).AbsoluteUri
-    $loadOut = & $stageNode --input-type=module -e "await import(process.argv[1]); console.log('openclaw-entry-loaded');" $entryUrl 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0 -or $loadOut -notmatch 'openclaw-entry-loaded') {
-        throw "Staged OpenClaw failed to load the gateway entry: $loadOut"
-    }
-} finally {
-    Pop-Location
-}
-
 $runtimeHash = Get-RuntimeContentHash $runtimeStage
 $shortHash = $runtimeHash.Substring(0, 12)
 $runtimeManifest = @{
     hash = $runtimeHash
     shortHash = $shortHash
     version = $version
-    node = '22.19.0'
-    openclaw = '2026.6.6'
 } | ConvertTo-Json
 Set-Content -LiteralPath (Join-Path $runtimeStage 'MANIFEST.json') -Value $runtimeManifest -Encoding utf8
 $runtimeRef = @{
@@ -310,7 +214,7 @@ $updateManifestPath = Join-Path $out 'Creator-Agent-Update.json'
 ($updateManifest | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $updateManifestPath -Encoding utf8
 
 $src = Join-Path $out 'Creator-Agent-Source.zip'
-tar.exe -a -cf $src --exclude 'GeneratedPluginRegistrant.java' lib assets openclaw-plugin gateway tool test docs _specs .metadata .gitignore README.md CREATOR-WORKFLOW-AUDIT.md QUICKSTART.md THIRD_PARTY_NOTICES.md pubspec.yaml pubspec.lock analysis_options.yaml android/app/src android/app/build.gradle.kts android/build.gradle.kts android/gradle android/gradlew android/gradlew.bat android/settings.gradle.kts android/gradle.properties android/.gitignore windows/runner windows/.gitignore windows/CMakeLists.txt windows/flutter/CMakeLists.txt windows/flutter/generated_plugin_registrant.cc windows/flutter/generated_plugin_registrant.h windows/flutter/generated_plugins.cmake
+tar.exe -a -cf $src --exclude 'GeneratedPluginRegistrant.java' lib assets toolkit gateway tool test docs _specs .metadata .gitignore README.md CREATOR-WORKFLOW-AUDIT.md QUICKSTART.md THIRD_PARTY_NOTICES.md pubspec.yaml pubspec.lock analysis_options.yaml android/app/src android/app/build.gradle.kts android/build.gradle.kts android/gradle android/gradlew android/gradlew.bat android/settings.gradle.kts android/gradle.properties android/.gitignore windows/runner windows/.gitignore windows/CMakeLists.txt windows/flutter/CMakeLists.txt windows/flutter/generated_plugin_registrant.cc windows/flutter/generated_plugin_registrant.h windows/flutter/generated_plugins.cmake
 if ($LASTEXITCODE) { throw 'Source archive failed' }
 Get-FileHash -LiteralPath $setup, $appZip, $runtimeZip, $updateManifestPath, $src -Algorithm SHA256 | ForEach-Object { $_.Hash.ToLower() + '  ' + (Split-Path $_.Path -Leaf) } | Set-Content "$out\SHA256SUMS"
 Copy-Item "$out\SHA256SUMS" "$out\SHA256SUMS.txt" -Force

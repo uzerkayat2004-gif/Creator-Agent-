@@ -9,20 +9,13 @@ import 'accounts.dart';
 import 'google_panel.dart';
 import 'agent_controller.dart';
 import 'design.dart';
-import 'openclaw_client.dart';
-import 'openclaw_secrets.dart';
+import 'engine.dart';
 import 'workspace.dart';
 
 /// Models control panel.
 ///
-/// Clearly separates:
-/// 1. Provider auth inside Creator Agent's isolated OpenClaw profile
-/// 2. Model selection & availability (never conflated with sign-in)
-/// 3. Last successful inference timestamp & route
-/// Local engine status lives in a collapsed Advanced / Diagnostics section.
-///
-/// Google Antigravity CLI is preserved cleanly as an unmodified local tool and
-/// is never proxied or fed into OpenClaw OAuth.
+/// Keeps provider sign-in, model choice and the last successful reply separate,
+/// so being signed in is never mistaken for a working model.
 class ModelPanel extends StatefulWidget {
   const ModelPanel({
     super.key,
@@ -44,11 +37,7 @@ class _ModelPanelState extends State<ModelPanel> {
   Workspace get ws => ctrl.workspace;
 
   bool loadingRefresh = false;
-  bool openAiLoginActive = false;
-  int _loginEpoch = 0;
-  Process? _openAiProc;
-  Uri? _loginUrl;
-  String? _deviceCode;
+  SignInSession? _login;
   String? _loginNotice;
   late TextEditingController _modelField;
 
@@ -65,9 +54,7 @@ class _ModelPanelState extends State<ModelPanel> {
   @override
   void dispose() {
     ctrl.removeListener(_onCtrlUpdate);
-    ++_loginEpoch;
-    _openAiProc?.kill();
-    ctrl.runtime.loginJob.close();
+    _login?.dispose();
     _modelField.dispose();
     super.dispose();
   }
@@ -76,118 +63,54 @@ class _ModelPanelState extends State<ModelPanel> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _refreshAll({bool afterSignIn = false}) async {
+  Future<void> _refreshAll() async {
     setState(() => loadingRefresh = true);
     try {
-      await ctrl.refreshStatus(afterSignIn: afterSignIn);
+      await ctrl.refreshStatus();
     } finally {
       if (mounted) setState(() => loadingRefresh = false);
     }
   }
 
-  String _phaseLabel(GatewayPhase p) => switch (p) {
-    GatewayPhase.connected => 'Connected',
-    GatewayPhase.starting => 'Starting…',
-    GatewayPhase.connecting => 'Connecting…',
-    GatewayPhase.reconnecting => 'Reconnecting…',
-    GatewayPhase.portConflict => 'Port conflict',
-    GatewayPhase.runtimeMissing => 'Runtime missing',
-    GatewayPhase.authFailed => 'Auth mismatch',
-    GatewayPhase.offline => 'Offline',
-    GatewayPhase.stopped => 'Stopped',
+  String _phaseLabel(EnginePhase p) => switch (p) {
+    EnginePhase.ready => 'Ready',
+    EnginePhase.starting => 'Starting…',
+    EnginePhase.missing => 'Setup needed',
+    EnginePhase.offline => 'Offline',
+    EnginePhase.stopped => 'Stopped',
   };
 
-  Color _phaseColor(GatewayPhase p) => switch (p) {
-    GatewayPhase.connected => mint,
-    GatewayPhase.starting ||
-    GatewayPhase.connecting ||
-    GatewayPhase.reconnecting => amber,
-    GatewayPhase.portConflict || GatewayPhase.authFailed => coral,
+  Color _phaseColor(EnginePhase p) => switch (p) {
+    EnginePhase.ready => mint,
+    EnginePhase.starting || EnginePhase.missing => amber,
     _ => muted,
   };
 
-  Future<void> _startOpenAiDeviceLogin() async {
-    ++_loginEpoch;
-    _openAiProc?.kill();
-    ctrl.runtime.loginJob.close();
-    final epoch = _loginEpoch;
-    setState(() {
-      openAiLoginActive = true;
-      _loginUrl = null;
-      _deviceCode = null;
-      _loginNotice = 'Getting your sign-in code. This can take a minute or two.';
-    });
-    try {
-      final p = await ctrl.runtime.startIsolatedOpenAiDeviceLogin();
-      if (!mounted || epoch != _loginEpoch) {
-        p.kill();
-        return;
-      }
-      _openAiProc = p;
-      var buf = '';
-      void parseChunk(String chunk) {
-        if (!mounted || epoch != _loginEpoch) return;
-        buf += chunk;
-        if (buf.length > 16384) buf = buf.substring(buf.length - 16384);
-        final cleanText = buf.replaceAll(
-          RegExp(r'\x1B\[[0-?]*[ -/]*[@-~]'),
-          '',
-        );
-        for (final hit in RegExp(
-          r'https://auth\.openai\.com[^\s]+',
-        ).allMatches(cleanText)) {
-          final u = Uri.tryParse(hit.group(0)!.trim());
-          if (u != null && u.scheme == 'https' && u.host == 'auth.openai.com') {
-            _loginUrl = u;
-            break;
-          }
+  void _startOpenAiLogin() {
+    _login?.dispose();
+    final session = SignInSession(Account.codex, widget.backend);
+    session.addListener(() {
+      if (!mounted || _login != session) return;
+      setState(() {
+        if (session.finished) {
+          _loginNotice = session.phase == SignPhase.connected
+              ? 'Signed in. Choose Use ChatGPT to answer with it.'
+              : session.issue ?? 'Sign-in did not complete.';
         }
-        final codeHit = RegExp(r'\b([A-Z0-9]{4}-[A-Z0-9]{4,6})\b')
-            .firstMatch(cleanText);
-        if (codeHit != null) _deviceCode = codeHit.group(1);
-        setState(() {});
-      }
-
-      final outs = Future.wait([
-        p.stdout
-            .transform(const Utf8Decoder(allowMalformed: true))
-            .forEach(parseChunk),
-        p.stderr
-            .transform(const Utf8Decoder(allowMalformed: true))
-            .forEach(parseChunk),
-      ]);
-      final exit = await p.exitCode;
-      await outs;
-      if (!mounted || epoch != _loginEpoch) return;
-      _openAiProc = null;
-      ctrl.runtime.loginJob.close();
-      _loginUrl = null;
-      _deviceCode = null;
-      setState(() {
-        openAiLoginActive = false;
-        _loginNotice = exit == 0
-            ? 'Signed in. Choose Use ChatGPT to answer with it.'
-            : 'Device sign-in did not complete (exit $exit). Your regular Codex CLI was not modified.';
       });
-      await _refreshAll(afterSignIn: true);
-    } catch (e) {
-      if (!mounted || epoch != _loginEpoch) return;
-      setState(() {
-        openAiLoginActive = false;
-        _loginNotice = SecretVault.redact('Could not start device login: $e');
-      });
-    }
+      if (session.phase == SignPhase.connected) unawaited(_refreshAll());
+    });
+    setState(() {
+      _login = session;
+      _loginNotice = 'Getting your sign-in code…';
+    });
+    unawaited(session.start());
   }
 
   void _cancelOpenAiLogin() {
-    ++_loginEpoch;
-    _openAiProc?.kill();
-    ctrl.runtime.loginJob.close();
-    _openAiProc = null;
+    _login?.dispose();
     setState(() {
-      openAiLoginActive = false;
-      _loginUrl = null;
-      _deviceCode = null;
+      _login = null;
       _loginNotice = 'Sign-in cancelled.';
     });
   }
@@ -203,18 +126,10 @@ class _ModelPanelState extends State<ModelPanel> {
   Widget build(BuildContext context) {
     final p = ctrl.phase;
     final auth = ctrl.authStatus;
+    final login = _login;
+    final openAiLoginActive = login != null && !login.finished;
     final models = ctrl.availableModels;
-    final openAiDefault = auth?.defaultModel ?? '';
-    final openAiRef =
-        openAiDefault.startsWith('openai/') ||
-            openAiDefault.startsWith('openai-codex/')
-        ? openAiDefault
-        : models
-              .where(
-                (m) => m.provider == 'openai' || m.provider == 'openai-codex',
-              )
-              .firstOrNull
-              ?.ref;
+    const openAiRef = openAiDefaultModel;
     final lastOk = ws.data['lastSuccessfulModelAt'] as String?;
     final lastRoute = ws.data['lastSuccessfulRoute'] as String?;
     final hasAnyAuth = auth?.hasOpenAi == true;
@@ -222,7 +137,7 @@ class _ModelPanelState extends State<ModelPanel> {
     final verified =
         lastOk != null &&
         lastRoute ==
-            (ctrl.activeModel.isEmpty ? 'OpenClaw default' : ctrl.activeModel);
+            (ctrl.activeModel.isEmpty ? 'ChatGPT default' : ctrl.activeModel);
 
     return Dialog(
       backgroundColor: shade,
@@ -301,9 +216,7 @@ class _ModelPanelState extends State<ModelPanel> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              hasAnyAuth
-                                  ? 'OpenAI account connected to this workspace.'
-                                  : auth?.rawSummary ?? 'Checking your sign-in…',
+                              auth?.openAiSummary ?? 'Checking your sign-in…',
                               style: small,
                             ),
                             const SizedBox(height: 6),
@@ -322,13 +235,13 @@ class _ModelPanelState extends State<ModelPanel> {
                               const SizedBox(height: 10),
                               const LinearProgressIndicator(),
                               const SizedBox(height: 8),
-                              if (_deviceCode != null)
+                              if (login.code != null)
                                 Wrap(
                                   spacing: 8,
                                   crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     SelectableText(
-                                      _deviceCode!,
+                                      login.code!,
                                       style: const TextStyle(
                                         fontSize: 20,
                                         fontWeight: FontWeight.w700,
@@ -337,7 +250,7 @@ class _ModelPanelState extends State<ModelPanel> {
                                     ),
                                     TextButton.icon(
                                       onPressed: () => _copyText(
-                                        _deviceCode!,
+                                        login.code!,
                                         'Device code',
                                       ),
                                       icon: const Icon(Icons.copy, size: 15),
@@ -345,16 +258,16 @@ class _ModelPanelState extends State<ModelPanel> {
                                     ),
                                   ],
                                 ),
-                              if (_loginUrl != null)
+                              if (login.url != null)
                                 TextButton.icon(
                                   onPressed: () {
                                     if (!openProviderPage(
                                       Account.codex,
-                                      _loginUrl!,
+                                      login.url!,
                                     )) {
                                       unawaited(
                                         _copyText(
-                                          _loginUrl.toString(),
+                                          login.url.toString(),
                                           'Sign-in URL',
                                         ),
                                       );
@@ -373,7 +286,7 @@ class _ModelPanelState extends State<ModelPanel> {
                                 spacing: 8,
                                 runSpacing: 6,
                                 children: [
-                                  if (hasAnyAuth && openAiRef != null)
+                                  if (hasAnyAuth)
                                     FilledButton(
                                       onPressed: ctrl.activeRunCount > 0
                                           ? null
@@ -390,7 +303,7 @@ class _ModelPanelState extends State<ModelPanel> {
                                   OutlinedButton.icon(
                                     onPressed: ctrl.activeRunCount > 0
                                         ? null
-                                        : _startOpenAiDeviceLogin,
+                                        : _startOpenAiLogin,
                                     icon: const Icon(
                                       Icons.login_rounded,
                                       size: 17,
@@ -433,7 +346,7 @@ class _ModelPanelState extends State<ModelPanel> {
                             Text('Thinking speed', style: label),
                             const SizedBox(height: 4),
                             Text(
-                              'Auto matches reasoning effort to your message: Fast for quick replies and greetings, Balanced for scripts/drafts, Deep for research and strategy.',
+                              'Auto uses the Google model exactly as you chose it, and matches ChatGPT to your message. Fast, Balanced and Deep pick that level of your Google model.',
                               style: caption,
                             ),
                             const SizedBox(height: 8),
@@ -478,11 +391,11 @@ class _ModelPanelState extends State<ModelPanel> {
                                 ),
                                 statusBadge(
                                   !ctrl.isConnected
-                                      ? 'Engine offline'
+                                      ? 'Not connected'
                                       : models.isEmpty
                                       ? (googleActive
                                             ? 'Antigravity'
-                                            : 'No Gateway models listed')
+                                            : 'No models listed')
                                       : '${models.length} available',
                                   color: !ctrl.isConnected
                                       ? muted
@@ -502,7 +415,7 @@ class _ModelPanelState extends State<ModelPanel> {
                                 ctrl.isConnected &&
                                 models.isEmpty)
                               Text(
-                                'Signed in, but no models are currently advertised by the Gateway. Check plan quota or model access.',
+                                'Signed in, but no models are listed. Check your plan or model access.',
                                 style: small.copyWith(color: amber),
                               )
                             else
@@ -530,7 +443,7 @@ class _ModelPanelState extends State<ModelPanel> {
                               decoration: InputDecoration(
                                 labelText: 'Model name (optional)',
                                 hintText:
-                                    auth?.defaultModel ?? 'Gateway default',
+                                    'ChatGPT default',
                                 suffixIcon: models.isNotEmpty
                                     ? PopupMenuButton<String>(
                                         tooltip: 'Available models',
@@ -544,7 +457,7 @@ class _ModelPanelState extends State<ModelPanel> {
                                         itemBuilder: (_) => [
                                           const PopupMenuItem(
                                             value: '',
-                                            child: Text('Gateway default'),
+                                            child: Text('ChatGPT default'),
                                           ),
                                           for (final m in models)
                                             PopupMenuItem(
@@ -590,7 +503,7 @@ class _ModelPanelState extends State<ModelPanel> {
                             const SizedBox(height: 5),
                             Text(
                               lastOk != null
-                                  ? '${lastRoute ?? 'OpenClaw'} · ${lastOk.substring(0, lastOk.length > 19 ? 19 : lastOk.length).replaceFirst('T', ' ')}'
+                                  ? '${lastRoute ?? 'AI'} · ${lastOk.substring(0, lastOk.length > 19 ? 19 : lastOk.length).replaceFirst('T', ' ')}'
                                   : 'Send a message in Chat to check that replies work.',
                               style: small,
                             ),
@@ -654,7 +567,7 @@ class _ModelPanelState extends State<ModelPanel> {
                             Row(
                               children: [
                                 Expanded(
-                                  child: Text('Local engine', style: label),
+                                  child: Text('Built-in engine', style: label),
                                 ),
                                 statusBadge(
                                   _phaseLabel(p),
@@ -664,23 +577,10 @@ class _ModelPanelState extends State<ModelPanel> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              'Loopback 127.0.0.1:${ctrl.runtime.port}'
-                              '${ctrl.client.serverVersion != null ? ' · OpenClaw ${ctrl.client.serverVersion}' : ''}'
-                              '${ctrl.client.negotiatedProtocol != null ? ' · Protocol v${ctrl.client.negotiatedProtocol}' : ''}',
+                              ctrl.engine.lastError ??
+                                  'Runs inside Creator Agent and talks directly to Google and ChatGPT. No separate server.',
                               style: small,
                             ),
-                            if (ctrl.client.lastError != null &&
-                                p != GatewayPhase.connected) ...[
-                              const SizedBox(height: 6),
-                              Text(
-                                ctrl.client.lastError!,
-                                style: small.copyWith(color: amber),
-                              ),
-                            ],
-                            if (ctrl.runtimeDiagnostic != null) ...[
-                              const SizedBox(height: 4),
-                              Text(ctrl.runtimeDiagnostic!, style: caption),
-                            ],
                             const SizedBox(height: 10),
                             Wrap(
                               spacing: 8,

@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'openclaw_secrets.dart';
+import 'secret_vault.dart';
 import 'workspace.dart';
 
 /// Export without secrets, erase with a warning, and local comment import.

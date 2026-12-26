@@ -60,8 +60,8 @@ class BrowserServiceClient {
     }
     final exeDir = File(Platform.resolvedExecutable).parent.path;
     for (final candidate in [
-      '$exeDir\\data\\openclaw-plugin\\browser_service.py',
-      '${Directory.current.path}\\openclaw-plugin\\browser_service.py',
+      '$exeDir\\data\\toolkit\\browser_service.py',
+      '${Directory.current.path}\\toolkit\\browser_service.py',
     ]) {
       if (File(candidate).existsSync()) return candidate;
     }

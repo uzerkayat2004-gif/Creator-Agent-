@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'workspace.dart';
 
 /// Strict, app-validated action envelope emitted inside an optional
-/// ```creator-action ... ``` fenced block by an OpenClaw or Antigravity turn.
+/// ```creator-action ... ``` fenced block by an AI reply.
 ///
 /// Safety invariants:
 /// - Never executes shell commands, arbitrary file writes, payments, or posts.
@@ -42,7 +42,7 @@ class ActionExecutionSummary {
 
 /// Parsed ```creator-tool ... ``` request emitted by a CLI-only model route
 /// (such as Google Antigravity) so Creator Agent executes real local/web tools
-/// and feeds verified JSON results back into OpenClaw on the next turn.
+/// and feeds verified JSON results back to the AI on the next turn.
 class ToolParseResult {
   const ToolParseResult({
     required this.visibleText,
@@ -447,7 +447,7 @@ ActionExecutionSummary executeCreatorActions({
 }
 
 /// Concise instructions injected only when the active route lacks native MCP tools
-/// (e.g. Google Antigravity CLI). Still safe when OpenClaw native tools are present.
+/// (e.g. Google Antigravity CLI). 
 const String creatorActionGuide = '''
 When (and ONLY when) the creator clearly asks you to create/update records, save drafts, remember a rule, log a source/shot list, queue an approval, or delegate to a project specialist, append a fenced block at the end of your reply:
 ```creator-action

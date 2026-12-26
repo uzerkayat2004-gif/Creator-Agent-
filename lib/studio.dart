@@ -92,13 +92,13 @@ extension _Studio on _DeskState {
             icon: const Icon(Icons.auto_awesome),
             label: Text(
               ctrl.isConnected
-                  ? 'Draft with OpenClaw'
-                  : 'Connect OpenClaw to draft',
+                  ? 'Draft with AI'
+                  : 'Connect an AI to draft',
             ),
           ),
         gap,
         Text(
-          'Local drafts combine only your exact words into two starting templates. OpenClaw drafting uses your active Gateway model with zero hidden fallback.',
+          'Local drafts combine only your exact words into two starting templates. AI drafting uses the model you chose in Models.',
           style: caption,
         ),
       ];

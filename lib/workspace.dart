@@ -111,8 +111,8 @@ String contentHash(String input) {
   return hash.toRadixString(16).padLeft(16, '0');
 }
 
-/// Map a local thread key to a stable OpenClaw agent ID and session key.
-({String agentId, String sessionKey}) openClawRouteForThread(String threadKey) {
+/// Map a local thread key to a stable agent ID and session key.
+({String agentId, String sessionKey}) routeForThread(String threadKey) {
   if (threadKey == 'home') {
     return (agentId: 'creator-manager', sessionKey: 'agent:creator-manager:main');
   }
@@ -187,7 +187,6 @@ class Workspace {
     'scroll': <String, dynamic>{},
     'chatMode': chatModeDirect,
     'activeOpenClawModel': '',
-    'gatewayPort': 19489,
     'themeMode': 'auto',
     'keepWarmInTray': true,
     'goals': <Data>[],
@@ -241,7 +240,7 @@ class Workspace {
     data['audit'] ??= <Data>[];
     data['sessionMap'] ??= <String, dynamic>{};
     data['scroll'] ??= <String, dynamic>{};
-    data['gatewayPort'] ??= 19489;
+    data.remove('gatewayPort');
     data['activeOpenClawModel'] ??= '';
     data['themeMode'] ??= 'auto';
     data['keepWarmInTray'] ??= true;
@@ -472,12 +471,12 @@ class Workspace {
     final map = data['sessionMap'] as Map;
     final existing = map[threadKey];
     if (existing is String && existing.isNotEmpty) return existing;
-    final route = openClawRouteForThread(threadKey);
+    final route = routeForThread(threadKey);
     map[threadKey] = route.sessionKey;
     return route.sessionKey;
   }
 
-  String agentIdFor(String threadKey) => openClawRouteForThread(threadKey).agentId;
+  String agentIdFor(String threadKey) => routeForThread(threadKey).agentId;
 
   String? threadKeyForSession(String sessionKey) {
     if (sessionKey == 'agent:creator-manager:main') return 'home';
@@ -488,7 +487,7 @@ class Workspace {
     for (final p in projects) {
       for (final int roleIdx in (p['team'] as List)) {
         final key = '${p['id']}/$roleIdx';
-        if (openClawRouteForThread(key).sessionKey == sessionKey) return key;
+        if (routeForThread(key).sessionKey == sessionKey) return key;
       }
     }
     return null;
@@ -613,7 +612,7 @@ class Workspace {
       'backlog': backlog,
     };
     projects.insert(0, p);
-    // Register stable OpenClaw session mappings for all team roles.
+    // Register stable session mappings for all team roles.
     for (final int roleIdx in p['team']) {
       sessionKeyFor('${p['id']}/$roleIdx');
     }
@@ -1399,7 +1398,7 @@ class Workspace {
   }
 
   /// Deterministic command handler backed by [classifyMessage].
-  /// Returns `'chat'` or `'greeting'` when the message MUST go to OpenClaw
+  /// Returns `'chat'` or `'greeting'` when the message MUST go to the AI
   /// (never hijacks substantive prompts with a brief!).
   String respond(String text, String key, Data? project, int role) {
     final intent = classifyMessage(
@@ -1481,7 +1480,7 @@ class Workspace {
       case MessageKind.help:
         add(
           key,
-          'Ask anything naturally — your active OpenClaw model handles conversations and follow-ups.\n\n'
+          'Ask anything naturally — your chosen AI handles conversations and follow-ups.\n\n'
           'Deterministic commands:\n'
           '• /brief (or “show my daily brief”)\n'
           '• /note <private text> — saves privately without sending to AI\n'

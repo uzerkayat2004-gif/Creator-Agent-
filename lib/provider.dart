@@ -2,7 +2,7 @@ import 'dart:convert';
 
 /// Pure draft formatting helpers.
 /// Note: The legacy one-shot CLI writer (`WritingProvider`) was removed in 0.3.0.
-/// All chat and project drafting requests route exclusively through OpenClaw.
+/// All chat and project drafting requests go through the built-in engine.
 Map<String, dynamic> readPair(String s) {
   final start = s.indexOf('{');
   final end = s.lastIndexOf('}');

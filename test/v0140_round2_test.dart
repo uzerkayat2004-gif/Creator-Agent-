@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:creator_agent/attachments.dart';
 import 'package:creator_agent/intent.dart';
-import 'package:creator_agent/openclaw_secrets.dart';
+import 'package:creator_agent/secret_vault.dart';
 import 'package:creator_agent/proactive.dart';
 import 'package:creator_agent/publishing.dart';
 import 'package:creator_agent/update_service.dart';

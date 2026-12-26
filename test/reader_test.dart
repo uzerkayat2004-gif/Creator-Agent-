@@ -15,7 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import 'openclaw_test.dart' show FakeGatewaySocket, buildFakeClient;
+import 'fake_engine.dart';
 
 /// Reports activity like the real client, without starting Chromium.
 class _Browser extends BrowserServiceClient {
@@ -86,26 +86,24 @@ void main() {
     final dir = Directory.systemTemp.createTempSync('ca-live-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final browser = _Browser(dir.path);
-    final sock = FakeGatewaySocket();
+    final sock = FakeLink();
     late AgentController ctrl;
     await chat(t, (_) {}, control: (ws) {
       ws.chatMode = chatModeDirect;
-      ctrl = AgentController(workspace: ws, dataDir: dir.path, client: buildFakeClient(sock), autoStartRuntime: false);
+      ctrl = AgentController(workspace: ws, dataDir: dir.path, engine: buildFakeEngine(sock), autoStart: false);
       ctrl.bridge = CreatorBridgeServer(
         workspace: ws,
-        token: 'test-live',
-        portFile: File('unused.port'),
         dataDir: dir.path,
         browser: browser,
       );
       return ctrl;
     });
     await t.runAsync(() async {
-      await ctrl.client.connect();
-      final before = sock.onFrame!;
-      sock.onFrame = (frame) => frame['method'] == 'chat.send'
-          ? sock.push({'type': 'res', 'id': frame['id'], 'ok': true, 'payload': {'runId': 'r1', 'status': 'started'}})
-          : before(frame);
+      await (ctrl.engine as FakeEngine).connect();
+      sock.onFrame = (frame) {
+        if (frame['method'] != 'chat.send') return;
+        sock.push({'type': 'res', 'id': frame['id'], 'ok': true, 'payload': {'runId': 'r1', 'status': 'started'}});
+      };
       await ctrl.sendMessage(rawText: 'Look at example.com', threadKey: 'home');
       expect(ctrl.activeRunFor('home'), isNotNull);
       await browser.call({'action': 'open', 'projectId': 'home', 'role': 'creator-manager', 'fromAgent': true});

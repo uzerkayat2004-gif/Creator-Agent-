@@ -2,7 +2,7 @@
 ///
 /// Rule: substantive questions, creative requests, and greeting-prefixed
 /// questions (e.g. "Hey, give me three hooks about Roman bridges" or
-/// "Briefly explain Roman roads") MUST always reach the active OpenClaw agent
+/// "Briefly explain Roman roads") MUST always reach the chosen AI
 /// pipeline. Only explicit commands or unambiguous brief requests execute
 /// deterministically.
 enum MessageKind {

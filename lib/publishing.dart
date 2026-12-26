@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'gateway_client.dart';
-import 'openclaw_secrets.dart';
+import 'secret_vault.dart';
 import 'workspace.dart';
 
 /// Account registry, approval-bound publication queue, receipts, and incidents.

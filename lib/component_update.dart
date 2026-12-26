@@ -300,13 +300,13 @@ SwapResult applyComponentSwap({
     _copyDir(stagedApp, staging);
 
     final runtimeReady = runtimeDir.existsSync() &&
-        File(ComponentLayout.join(runtimeDir.path, 'runtime${Platform.pathSeparator}node.exe'))
+        File(ComponentLayout.join(runtimeDir.path, 'python${Platform.pathSeparator}python.exe'))
             .existsSync();
     if (!runtimeReady) {
       if (stagedRuntime == null ||
           !File(ComponentLayout.join(
             stagedRuntime.path,
-            'runtime${Platform.pathSeparator}node.exe',
+            'python${Platform.pathSeparator}python.exe',
           )).existsSync()) {
         restore();
         return SwapResult(

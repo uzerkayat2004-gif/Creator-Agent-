@@ -13,8 +13,6 @@ class _Media extends CreatorBridgeServer {
   _Media(Workspace ws, this.dir)
     : super(
         workspace: ws,
-        token: 'test',
-        portFile: File('${dir.path}/bridge.port'),
         dataDir: dir.path,
       );
   bool fail = false;
@@ -117,7 +115,7 @@ void main() {
     final agent = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      autoStartRuntime: false,
+      autoStart: false,
     );
     final media = _Media(ws, dir);
     agent.bridge = media;
@@ -174,8 +172,6 @@ void main() {
       try {
         final server = CreatorBridgeServer(
           workspace: ws,
-          token: 'test',
-          portFile: File('${dir.path}/p'),
           dataDir: dir.path,
         );
         final result = await server.dispatch(

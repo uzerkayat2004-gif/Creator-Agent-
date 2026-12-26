@@ -19,7 +19,7 @@ void main() {
     ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      autoStartRuntime: false,
+      autoStart: false,
     );
   });
   tearDown(() {

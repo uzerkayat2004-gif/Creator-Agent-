@@ -1,136 +1,15 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:creator_agent/agent_controller.dart';
 import 'package:creator_agent/main.dart';
-import 'package:creator_agent/openclaw_client.dart';
-import 'package:creator_agent/openclaw_runtime.dart';
-import 'package:creator_agent/openclaw_secrets.dart';
+import 'package:creator_agent/engine.dart';
 import 'package:creator_agent/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-class _OfflineRuntime extends OpenClawRuntime {
-  _OfflineRuntime({required super.dataDir, required super.vault});
-  @override
-  OpenClawPaths? locate() => null;
-}
-
-class FakeGatewaySocket implements GatewaySocket {
-  final StreamController<dynamic> incoming = StreamController<dynamic>();
-  final List<Map<String, dynamic>> sent = [];
-  bool closed = false;
-  void Function(Map<String, dynamic> frame)? onFrame;
-
-  @override
-  Stream<dynamic> get stream => incoming.stream;
-
-  @override
-  void add(String data) {
-    final frame = jsonDecode(data) as Map<String, dynamic>;
-    sent.add(frame);
-    onFrame?.call(frame);
-  }
-
-  void push(Map<String, dynamic> frame) {
-    if (!incoming.isClosed) incoming.add(jsonEncode(frame));
-  }
-
-  @override
-  Future<void> close() async {
-    closed = true;
-    await incoming.close();
-  }
-}
-
-OpenClawClient buildFakeClient(FakeGatewaySocket sock, {List<Map<String, dynamic>> models = const []}) {
-  var startupSidecarsLeft = 0;
-  sock.onFrame = (frame) {
-    final id = frame['id'];
-    final method = frame['method'];
-    if (method == 'connect') {
-      if (startupSidecarsLeft > 0) {
-        startupSidecarsLeft--;
-        sock.push({
-          'type': 'res',
-          'id': id,
-          'ok': false,
-          'error': {
-            'code': 'UNAVAILABLE',
-            'message': 'Starting sidecars',
-            'details': {'reason': 'startup-sidecars'},
-          },
-        });
-      } else {
-        sock.push({
-          'type': 'res',
-          'id': id,
-          'ok': true,
-          'payload': {
-            'type': 'hello-ok',
-            'protocol': 4,
-            'server': {'version': '2026.6.6'},
-            'features': {'methods': ['chat.send', 'chat.history', 'chat.abort', 'models.list']},
-            'auth': {'role': 'operator', 'scopes': ['operator.read', 'operator.write']},
-            'policy': {'tickIntervalMs': 15000, 'maxPayload': 1024 * 1024},
-          },
-        });
-      }
-    } else if (method == 'models.authStatus') {
-      sock.push({
-        'type': 'res',
-        'id': id,
-        'ok': true,
-        'payload': {
-          'providers': [
-            {'provider': 'openai', 'status': 'ok', 'profiles': [{'profileId': 'openai:me'}]},
-            {'provider': 'google', 'status': 'missing', 'profiles': []},
-          ],
-        },
-      });
-    } else if (method == 'models.list') {
-      sock.push({
-        'type': 'res',
-        'id': id,
-        'ok': true,
-        'payload': {'models': models},
-      });
-    } else if (method == 'sessions.patch') {
-      sock.push({'type': 'res', 'id': id, 'ok': true, 'payload': {}});
-    } else if (method == 'chat.abort') {
-      sock.push({'type': 'res', 'id': id, 'ok': true, 'payload': {'aborted': true}});
-    } else if (method == 'chat.history') {
-      sock.push({
-        'type': 'res',
-        'id': id,
-        'ok': true,
-        'payload': {
-          'messages': [
-            {
-              'role': 'assistant',
-              'content': [{'type': 'text', 'text': 'Recovered answer from history.'}],
-            }
-          ],
-        },
-      });
-    }
-  };
-
-  return OpenClawClient(
-    uri: Uri.parse('ws://127.0.0.1:19489'),
-    tokenProvider: () => 'test-token',
-    connector: (_) async {
-      sock.push({
-        'type': 'event',
-        'event': 'connect.challenge',
-        'payload': {'nonce': 'nonce-123', 'ts': 1737264000000},
-      });
-      return sock;
-    },
-  );
-}
+import 'fake_engine.dart';
 
 void main() {
   test('sanitizeAssistantText removes reasoning tags, tool XML, directives, and silent tokens', () {
@@ -150,7 +29,7 @@ void main() {
     var buf = '';
     buf = applyChatEventBuffer(
       buf,
-      const GatewayChatEvent(
+      const EngineChatEvent(
         runId: 'r1',
         sessionKey: 's1',
         seq: 1,
@@ -162,7 +41,7 @@ void main() {
 
     buf = applyChatEventBuffer(
       buf,
-      const GatewayChatEvent(
+      const EngineChatEvent(
         runId: 'r1',
         sessionKey: 's1',
         seq: 2,
@@ -175,7 +54,7 @@ void main() {
 
     buf = applyChatEventBuffer(
       buf,
-      const GatewayChatEvent(
+      const EngineChatEvent(
         runId: 'r1',
         sessionKey: 's1',
         seq: 3,
@@ -187,27 +66,22 @@ void main() {
     expect(buf, 'Replacement text');
   });
 
-  test('Protocol v4 streaming, duplicate seq filtering, mismatched runId rejection, and abort', () async {
-    final sock = FakeGatewaySocket();
-    final client = buildFakeClient(sock);
+  test('Streaming, duplicate seq filtering, mismatched runId rejection, and abort', () async {
+    final sock = FakeLink();
+    final client = buildFakeEngine(sock);
     final dir = Directory.systemTemp.createTempSync('ca-ctrl-test-');
     final ws = Workspace(sqlite3.openInMemory());
     ws.chatMode = chatModeDirect;
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      runtime: _OfflineRuntime(dataDir: dir.path, vault: SecretVault('${dir.path}\\openclaw')),
-      client: client,
-      autoStartRuntime: false,
+      engine: client,
+      autoStart: false,
     );
 
     try {
       await client.connect();
-      expect(client.isConnected, true);
-      expect(sock.sent.first['params']['client']['id'], 'gateway-client');
-      expect(sock.sent.first['params']['client']['mode'], 'backend');
-
-      final prevHandler = sock.onFrame!;
+      expect(client.isReady, true);
       sock.onFrame = (frame) {
         if (frame['method'] == 'chat.send') {
           sock.push({
@@ -216,8 +90,6 @@ void main() {
             'ok': true,
             'payload': {'runId': 'run-1', 'status': 'started'},
           });
-        } else {
-          prevHandler(frame);
         }
       };
 
@@ -225,7 +97,7 @@ void main() {
         rawText: 'Hey, give me three original hooks about Roman bridges.',
         threadKey: 'home',
       );
-      expect(res.outcome, SendOutcome.sentToOpenClaw);
+      expect(res.outcome, SendOutcome.sentToAi);
       expect(ctrl.isBusy('home'), true);
 
       // Ack alone MUST NOT look like a finished reply.
@@ -305,16 +177,9 @@ void main() {
     }
   });
 
-  test('sign-in status comes from the running gateway and skips providers without a profile', () async {
-    final client = buildFakeClient(FakeGatewaySocket());
-    await client.connect();
-    expect(await client.signedInProviders(), ['openai']);
-    await client.disconnect();
-  });
-
-  test('parallel threads keep separate busy/cancel states and recover after disconnect', () async {
-    final sock = FakeGatewaySocket();
-    final client = buildFakeClient(sock);
+  test('parallel threads keep separate busy/cancel states and stop alone', () async {
+    final sock = FakeLink();
+    final client = buildFakeEngine(sock);
     final dir = Directory.systemTemp.createTempSync('ca-par-test-');
     final ws = Workspace(sqlite3.openInMemory());
     ws.chatMode = chatModeDirect;
@@ -322,15 +187,13 @@ void main() {
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      runtime: _OfflineRuntime(dataDir: dir.path, vault: SecretVault('${dir.path}\\openclaw')),
-      client: client,
-      autoStartRuntime: false,
+      engine: client,
+      autoStart: false,
     );
 
     try {
       await client.connect();
       var runSeq = 0;
-      final prevHandler = sock.onFrame!;
       sock.onFrame = (frame) {
         if (frame['method'] == 'chat.send') {
           runSeq++;
@@ -340,8 +203,6 @@ void main() {
             'ok': true,
             'payload': {'runId': 'run-$runSeq', 'status': 'started'},
           });
-        } else {
-          prevHandler(frame);
         }
       };
 
@@ -364,31 +225,27 @@ void main() {
     }
   });
 
-  testWidgets('UI end-to-end: greeting+question reaches OpenClaw, follow-up works, briefly works, brief works', (t) async {
+  testWidgets('UI end-to-end: greeting+question reaches the AI, follow-up works, briefly works, brief works', (t) async {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(1280, 760);
     addTearDown(t.view.resetPhysicalSize);
     addTearDown(t.view.resetDevicePixelRatio);
 
-    final sock = FakeGatewaySocket();
-    final client = buildFakeClient(sock, models: const [
-      {'id': 'gpt-5.5', 'provider': 'openai', 'name': 'GPT-5.5'},
-    ]);
+    final sock = FakeLink();
+    final client = buildFakeEngine(sock);
     final dir = Directory.systemTemp.createTempSync('ca-ui-e2e-');
     final ws = Workspace(sqlite3.openInMemory());
     ws.chatMode = chatModeDirect;
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      runtime: _OfflineRuntime(dataDir: dir.path, vault: SecretVault('${dir.path}\\openclaw')),
-      client: client,
-      autoStartRuntime: false,
+      engine: client,
+      autoStart: false,
     );
 
     try {
       await client.connect();
       var count = 0;
-      final prevHandler = sock.onFrame!;
       sock.onFrame = (frame) {
         if (frame['method'] == 'chat.send') {
           count++;
@@ -413,8 +270,6 @@ void main() {
               },
             });
           });
-        } else {
-          prevHandler(frame);
         }
       };
 

@@ -351,7 +351,7 @@ internal static class Setup {
 
     static void EnsureRuntime(string hash, string runtimeUrl, string runtimeSha) {
         var runtimeDir = Path.Combine(InstallBase, "runtime-" + ShortHash(hash));
-        if (DirExists(runtimeDir) && FileExists(Path.Combine(runtimeDir, "runtime", "node.exe"))) {
+        if (DirExists(runtimeDir) && FileExists(Path.Combine(runtimeDir, "python", "python.exe"))) {
             Log("Runtime " + ShortHash(hash) + " already installed.");
             return;
         }
@@ -377,7 +377,7 @@ internal static class Setup {
             using (var stream = File.OpenRead(LongPath(zip))) ExtractArchive(stream, RuntimeStageDir);
             if (deleteZip) { try { File.Delete(zip); } catch { } }
         }
-        if (!FileExists(Path.Combine(RuntimeStageDir, "runtime", "node.exe"))) {
+        if (!FileExists(Path.Combine(RuntimeStageDir, "python", "python.exe"))) {
             throw new IOException("Incomplete runtime package.");
         }
         if (DirExists(runtimeDir)) DeleteTree(runtimeDir);

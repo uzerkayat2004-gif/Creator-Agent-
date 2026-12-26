@@ -254,10 +254,8 @@ void main() {
     final ws = Workspace(sqlite3.openInMemory());
     final page = _Page(dir.path);
     final browser = _Browser(dataDir: dir.path);
-    final bridge = CreatorBridgeServer(
+    final bridge = CreatorBridgeServer(dataDir: dir.path, 
       workspace: ws,
-      token: 'local',
-      portFile: File('${dir.path}/port'),
       toolkit: page,
       browser: browser,
     );

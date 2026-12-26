@@ -1,6 +1,6 @@
 part of 'agent_controller.dart';
 
-/// Locally scheduled, explicitly authorized OpenClaw turns. Reserve a slot
+/// Locally scheduled, explicitly authorized AI turns. Reserve a slot
 /// before sending and never automatically retry an ambiguous dispatch.
 extension CreatorSchedule on AgentController {
   List<Data> get schedules => workspace.rows('creatorSchedules');
@@ -87,6 +87,7 @@ extension CreatorSchedule on AgentController {
         final idea = _ideaPromptIfDue(time);
         if (brief || alert || idea) _scheduleChanged();
       }
+      await runRoutines(time);
       for (final job in schedules.toList()) {
         if (_disposed) return;
         if (!schedules.contains(job)) continue;
@@ -118,7 +119,7 @@ extension CreatorSchedule on AgentController {
         if (!isConnected || isBusy(key)) {
           setScheduledStatus(
             job,
-            isConnected ? 'Waiting for this chat' : 'Waiting for OpenClaw',
+            isConnected ? 'Waiting for this chat' : 'Waiting for your AI',
           );
           continue;
         }
@@ -143,7 +144,7 @@ extension CreatorSchedule on AgentController {
           final reply = slice
               .where((m) => m['origin'] == 'openclaw' && m['me'] != true)
               .firstOrNull;
-          if (result.outcome == SendOutcome.sentToOpenClaw && reply != null) {
+          if (result.outcome == SendOutcome.sentToAi && reply != null) {
             job['replyId'] = reply['id'];
             setScheduledStatus(job, 'Running · see chat');
           } else {
@@ -211,29 +212,88 @@ extension CreatorSchedule on AgentController {
     );
   }
 
-  void reportCron(Data evt) {
-    if (_disposed || evt['action'] != 'finished' || evt['jobId'] == null) {
-      return;
+  /// Runs routines due this minute. A routine missed while the app was closed
+  /// waits for its next time instead of running late.
+  Future<void> runRoutines(DateTime time) async {
+    final minute = DateTime(time.year, time.month, time.day, time.hour, time.minute);
+    for (final r in workspace.routines.toList()) {
+      if (_disposed) return;
+      if (r['enabled'] != true || r['lastMinute'] == minute.toIso8601String()) continue;
+      final at = r['timeZone'] == 'UTC' ? minute.toUtc() : minute;
+      if (CronTime.parse(r['schedule']?.toString() ?? '')?.matches(at) != true) continue;
+      final pid = r['projectId']?.toString();
+      final project = pid == null ? null : workspace.find(pid);
+      if (pid != null && (project == null || project['closed'] == true)) {
+        r['enabled'] = false;
+        r['pausedReason'] = 'Project archived';
+        continue;
+      }
+      r['lastMinute'] = minute.toIso8601String();
+      r['lastRunAt'] = now();
+      final role = (r['role'] as num?)?.toInt() ?? 0;
+      final result = await sendMessage(
+        rawText: r['prompt'].toString(),
+        threadKey: pid == null ? 'home' : '$pid/$role',
+        project: project,
+        roleIdx: role,
+        forceAi: true,
+        automated: true,
+      );
+      r['lastStatus'] = result.outcome == SendOutcome.sentToAi ? 'sent' : 'failed';
+      if (result.message != null) r['lastProblem'] = result.message;
+      workspace.save();
+      _scheduleChanged();
     }
-    final r = workspace.routines
-        .where((r) => r['cronJobId'] == evt['jobId'])
-        .firstOrNull;
-    if (r == null) return;
-    final stamp = evt['runAtMs'] ?? evt['ts'] ?? evt['sessionId'];
-    if (stamp != null && r['eventStamp'] == stamp) return;
-    r['eventStamp'] = stamp;
-    r['lastStatus'] = evt['status'];
-    r['lastRunAt'] = now();
-    final summary = evt['summary']?.toString().trim() ?? '';
-    final pid = r['projectId'];
-    final k = pid == null ? 'home' : '$pid/${r["role"] ?? 0}';
-    workspace.add(
-      k,
-      '${r["name"]} · ${evt["status"] ?? "finished"}${summary.isEmpty || isBlockedContent(summary) ? "" : "\n${clip(summary, 2400)}"}',
-      source: 'Scheduled routine',
-      origin: 'local',
-    );
-    workspace.save();
-    _scheduleChanged();
+  }
+}
+
+/// A five-field schedule: minute, hour, day of month, month, day of week.
+class CronTime {
+  CronTime._(this._fields, this._anyDay, this._anyWeekday);
+
+  final List<Set<int>> _fields;
+  final bool _anyDay, _anyWeekday;
+
+  static const _ranges = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)];
+
+  static CronTime? parse(String text) {
+    final parts = text.trim().split(RegExp(r'\s+'));
+    if (parts.length != 5) return null;
+    final fields = <Set<int>>[];
+    for (var i = 0; i < 5; i++) {
+      final field = _field(parts[i], _ranges[i].$1, _ranges[i].$2);
+      if (field == null) return null;
+      fields.add(field);
+    }
+    if (fields[4].contains(7)) fields[4].add(0);
+    return CronTime._(fields, parts[2] == '*', parts[4] == '*');
+  }
+
+  static Set<int>? _field(String text, int low, int high) {
+    final out = <int>{};
+    for (final part in text.split(',')) {
+      final m = RegExp(r'^(?:\*|(\d+)(?:-(\d+))?)(?:/(\d+))?$').firstMatch(part);
+      if (m == null) return null;
+      final start = m[1] == null ? low : int.parse(m[1]!);
+      final end = m[2] != null
+          ? int.parse(m[2]!)
+          : m[1] == null || m[3] != null ? high : start;
+      final step = m[3] == null ? 1 : int.parse(m[3]!);
+      if (step < 1 || start < low || end > high || start > end) return null;
+      for (var n = start; n <= end; n += step) {
+        out.add(n);
+      }
+    }
+    return out;
+  }
+
+  bool matches(DateTime t) {
+    if (!_fields[0].contains(t.minute) || !_fields[1].contains(t.hour) || !_fields[3].contains(t.month)) {
+      return false;
+    }
+    final day = _fields[2].contains(t.day);
+    final weekday = _fields[4].contains(t.weekday % 7);
+    // Cron runs on either match when both day fields are set.
+    return _anyDay || _anyWeekday ? day && weekday : day || weekday;
   }
 }

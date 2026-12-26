@@ -260,7 +260,7 @@ class _GooglePanelState extends State<GooglePanel> {
           ] else if (status != Connection.checking) ...[
             if (signed) ...[
               Text(
-                'Uses the official Google CLI through OpenClaw with Creator Agent tools. Choose a Low model (or keep Auto thinking speed) for fast everyday replies; Google plan limits apply.',
+                'Uses the official Google program with Creator Agent tools. Choose a Low model for the fastest everyday replies. Google plan limits apply.',
                 style: caption,
               ),
               gap,

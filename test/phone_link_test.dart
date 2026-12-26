@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:creator_agent/gateway_client.dart';
-import 'package:creator_agent/openclaw_secrets.dart';
+import 'package:creator_agent/secret_vault.dart';
 import 'package:creator_agent/phone_link.dart';
 import 'package:creator_agent/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';

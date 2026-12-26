@@ -186,7 +186,7 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
             time.sleep(6)
             capture(hwnd, root / 'build/models-smoke.png')
 
-        log = Path(data, 'CreatorAgent', 'openclaw', 'engine.log')
+        log = Path(data, 'CreatorAgent', 'engine', 'engine.log')
         if log.is_file():
             (root / 'build/engine-smoke.log').write_bytes(log.read_bytes())
 

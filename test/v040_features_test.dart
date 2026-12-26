@@ -11,7 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import 'openclaw_test.dart' show FakeGatewaySocket, buildFakeClient;
+import 'fake_engine.dart';
 
 void main() {
   test('parseCreatorActions extracts valid blocks, ignores malformed ones, and strips prose', () {
@@ -180,8 +180,8 @@ Done! I set up the project and added a task.
   });
 
   test('AgentController executes Google Antigravity creator-action blocks and strips them from visible chat', () async {
-    final sock = FakeGatewaySocket();
-    final client = buildFakeClient(sock);
+    final sock = FakeLink();
+    final client = buildFakeEngine(sock);
     final dir = Directory.systemTemp.createTempSync('ca-v040-ctrl-');
     final ws = Workspace(sqlite3.openInMemory());
     ws.chatMode = chatModeDirect;
@@ -189,12 +189,11 @@ Done! I set up the project and added a task.
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      client: client,
-      autoStartRuntime: false,
+      engine: client,
+      autoStart: false,
     );
     try {
       await client.connect();
-      final prev = sock.onFrame!;
       sock.onFrame = (frame) {
         if (frame['method'] == 'chat.send') {
           sock.push({
@@ -203,8 +202,6 @@ Done! I set up the project and added a task.
             'ok': true,
             'payload': {'runId': 'ag-act-1', 'status': 'started'},
           });
-        } else {
-          prev(frame);
         }
       };
 

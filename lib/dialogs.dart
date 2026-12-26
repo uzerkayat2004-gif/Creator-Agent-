@@ -534,9 +534,9 @@ extension _AppDialogs on _DeskState {
             ),
           gap,
           const Divider(),
-          Text('Advanced OpenClaw routines', style: label),
+          Text('Advanced routines', style: label),
           Text(
-            'Scheduled jobs run locally only while Creator Agent / OpenClaw Gateway is running.',
+            'Routines run only while Creator Agent is open.',
             style: caption,
           ),
           gap,
@@ -625,19 +625,19 @@ extension _AppDialogs on _DeskState {
   Future<void> _addRoutineDialog() async {
     String name = 'Daily morning brief';
     String cronExpr = '0 9 * * *';
-    String tz = DateTime.now().timeZoneName;
+    String tz = 'This PC';
     String prompt = 'Prepare a concise creator morning brief using real local data.';
     final ok = await panel<bool>(
       'Schedule routine',
       (c, u) => [
         Text(
-          'Advanced OpenClaw schedule. Runs as an isolated agent with the Gateway default model while this PC is on. Saving authorizes automatic sends and model quota use. For project context use Check-ins.',
+          'Sends this prompt to your chosen AI at the set time, in this chat, while Creator Agent is open. Saving allows automatic sends, which use your plan quota.',
           style: caption,
         ),
         gap,
         field('Name', (s) => u(() => name = s), initial: name),
         field('Cron expression (5-field)', (s) => u(() => cronExpr = s), initial: cronExpr),
-        field('Time zone (IANA, e.g. Asia/Kolkata or UTC)', (s) => u(() => tz = s), initial: tz),
+        field('Time zone (this PC, or UTC)', (s) => u(() => tz = s), initial: tz),
         field('Prompt', (s) => u(() => prompt = s), initial: prompt, lines: 3),
         FilledButton(
           onPressed: name.trim().isEmpty || cronExpr.trim().isEmpty
@@ -648,10 +648,10 @@ extension _AppDialogs on _DeskState {
       ],
     );
     if (ok == true) {
-      final err = await ctrl.addRoutine(
+      final err = ctrl.addRoutine(
         name: name,
         cronExpr: cronExpr,
-        timeZone: tz == 'IST' ? 'Asia/Kolkata' : tz,
+        timeZone: tz,
         prompt: prompt,
         projectId: project?['id']?.toString(),
       );
@@ -751,8 +751,8 @@ extension _AppDialogs on _DeskState {
             c,
             'Models & usage',
             ctrl.canConverse
-                ? 'Connected · ${ctrl.activeModel.isEmpty ? "Gateway default" : ctrl.activeModel.split("/").last}'
-                : 'Gateway ${_gatewayShortLabel().toLowerCase()} · manage providers',
+                ? 'Connected · ${ctrl.activeModel.isEmpty ? "ChatGPT default" : ctrl.activeModel.split("/").last}'
+                : '${_engineLabel()} · connect Google or ChatGPT',
             Icons.hub_outlined,
             modelSettings,
           ),
