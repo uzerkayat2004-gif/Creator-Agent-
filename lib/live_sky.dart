@@ -72,8 +72,20 @@ class _Tone {
   final double sun;
 }
 
-const _tones = [
-  _Tone(-18, 0xFF0A101C, 0xFF131D31, 0xFF26304A, 0xFF2F3B58, 0xFF0B1220, 0xFF39406A, .10),
+/// Falling sun: deep blue over violet over a red horizon.
+const _evening = [
+  _Tone(-18, 0xFF0C1630, 0xFF1A2A4E, 0xFF34406A, 0xFF4A5C8C, 0xFF0C1530, 0xFF4C5288, .16),
+  _Tone(-9, 0xFF1A2C4E, 0xFF3A4470, 0xFF6E5672, 0xFF6C6A94, 0xFF1C2A4A, 0xFFB06A78, .34),
+  _Tone(-3, 0xFF33587C, 0xFF666A9C, 0xFFA8636C, 0xFF8E86AC, 0xFF3C5078, 0xFFD27A70, .50),
+  _Tone(0, 0xFF44678F, 0xFF8583AC, 0xFFD48C80, 0xFFC9A3AC, 0xFF5A6A94, 0xFFF0A07C, .62),
+  _Tone(8, 0xFF5A80AE, 0xFFA8AEC6, 0xFFF0CFA8, 0xFFF6DEC4, 0xFF8490AC, 0xFFFFD49C, .66),
+  _Tone(24, 0xFF5B86B8, 0xFF92B2D4, 0xFFF3EBDA, 0xFFFBF6EA, 0xFF8799B0, 0xFFFFEFCC, .44),
+  _Tone(60, 0xFF4A7CB8, 0xFF86AEDA, 0xFFE6EFF4, 0xFFFFFFFF, 0xFF86A0BE, 0xFFFFFFFF, .34),
+];
+
+/// Rising sun: soft pink and gold, clearing to pale blue.
+const _morning = [
+  _Tone(-18, 0xFF0C1630, 0xFF1A2A4E, 0xFF34406A, 0xFF4A5C8C, 0xFF0C1530, 0xFF4C5288, .16),
   _Tone(-9, 0xFF14203A, 0xFF2B3A5E, 0xFF5D5878, 0xFF56587E, 0xFF17223A, 0xFFB57C8E, .32),
   _Tone(-4, 0xFF2B3E63, 0xFF66698F, 0xFFC38F94, 0xFFB08FA4, 0xFF38456A, 0xFFF0A184, .62),
   _Tone(0, 0xFF48638F, 0xFF9995B2, 0xFFF1BFA0, 0xFFF2CBBE, 0xFF68739C, 0xFFFFC996, .70),
@@ -182,10 +194,11 @@ class LiveSky extends ChangeNotifier {
 
   ui.Image _render(int w, int h) {
     var i = 1;
-    while (i < _tones.length - 1 && elevation > _tones[i].at) {
+    final tones = rising ? _morning : _evening;
+    while (i < tones.length - 1 && elevation > tones[i].at) {
       i++;
     }
-    final a = _tones[i - 1], b = _tones[i];
+    final a = tones[i - 1], b = tones[i];
     final k = ((elevation - a.at) / (b.at - a.at)).clamp(0.0, 1.0);
     // Overcast skies lose saturation before they lose light.
     final grey = _step(.7, 1, clouds) * .55 + haze * .12;

@@ -42,4 +42,17 @@ void main() {
     ws.setPlace(null);
     expect(ws.weatherDue, isFalse);
   });
+
+  test('Surfaces turn dark at sunset and light again at sunrise', () {
+    final ws = Workspace(sqlite3.openInMemory());
+    addTearDown(ws.dispose);
+    expect(ws.darkSky(DateTime(2026, 12, 26, 17)), isFalse);
+    expect(ws.darkSky(DateTime(2026, 12, 26, 19)), isTrue);
+    expect(ws.darkSky(DateTime(2026, 12, 26, 2)), isTrue);
+    expect(ws.darkSky(DateTime(2026, 12, 26, 7)), isFalse);
+    ws.skyMode = 'dusk';
+    expect(ws.darkSky(), isTrue);
+    ws.skyMode = 'dawn';
+    expect(ws.darkSky(), isFalse);
+  });
 }

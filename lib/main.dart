@@ -101,7 +101,7 @@ class CreatorApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    darkMode = store.resolveSkyPhase() == 'night';
+    darkMode = store.darkSky();
     return MaterialApp(
       title: 'Creator Agent',
       debugShowCheckedModeBanner: false,
@@ -218,7 +218,7 @@ class _DeskState extends State<Desk> {
     _lastSkyPhase = ws.resolveSkyPhase();
     _skyTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (!mounted) return;
-      if (ws.resolveSkyPhase() != _lastSkyPhase) {
+      if (ws.resolveSkyPhase() != _lastSkyPhase || ws.darkSky() != darkMode) {
         applySky();
       } else {
         ws.aimSky();
@@ -1214,8 +1214,8 @@ class _DeskState extends State<Desk> {
             style: TextButton.styleFrom(
               minimumSize: Size(compact ? 62 : 86, compact ? 42 : 46),
               padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 22),
-              foregroundColor: scene == s ? Colors.white : muted,
-              backgroundColor: scene == s ? tone(0xFF1A1A1C, 0xFF07080A) : Colors.transparent,
+              foregroundColor: scene == s ? tone(0xFFFFFFFF, 0xFF1A1A1C) : muted,
+              backgroundColor: scene == s ? tone(0xFF1A1A1C, 0xFFF6F6F8) : Colors.transparent,
               shape: const StadiumBorder(),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),

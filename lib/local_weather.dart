@@ -15,17 +15,14 @@ extension LocalWeather on Workspace {
   (DateTime, DateTime)? sunToday([DateTime? at]) =>
       _lat == null ? null : sunTimes(at ?? DateTime.now(), _lat!, _lon!);
 
-  /// Points the shared sky at this moment, place and weather.
-  void aimSky([DateTime? at]) {
+  /// Height of the sun now, or of the pinned sky, and whether it is rising.
+  (double, bool) sunNow([DateTime? at]) {
     final time = at ?? DateTime.now();
-    final w = weather;
-    final fresh = w != null &&
-        time.difference(DateTime.tryParse(w['at'].toString()) ?? DateTime(2000)).inHours.abs() < 4;
-    final (elevation, rising) = switch (skyMode) {
-      'dawn' => (3.0, true),
-      'day' || 'morning' => (24.0, true),
-      'afternoon' => (34.0, false),
-      'dusk' => (1.5, false),
+    return switch (skyMode) {
+      'dawn' => (2.0, true),
+      'day' || 'morning' => (15.0, true),
+      'afternoon' => (46.0, false),
+      'dusk' => (-3.0, false),
       'night' => (-30.0, false),
       _ => _lat == null
           ? (clockElevation(time), time.hour < 12)
@@ -35,6 +32,21 @@ extension LocalWeather on Workspace {
                   sunElevation(time, _lat!, _lon!),
             ),
     };
+  }
+
+  /// Dark surfaces start at sunset and end shortly before sunrise.
+  bool darkSky([DateTime? at]) {
+    final (elevation, rising) = sunNow(at);
+    return elevation < (rising ? -3 : -.8);
+  }
+
+  /// Points the shared sky at this moment, place and weather.
+  void aimSky([DateTime? at]) {
+    final time = at ?? DateTime.now();
+    final w = weather;
+    final fresh = w != null &&
+        time.difference(DateTime.tryParse(w['at'].toString()) ?? DateTime(2000)).inHours.abs() < 4;
+    final (elevation, rising) = sunNow(time);
     double read(String key, double fallback) =>
         fresh && w[key] is num ? (w[key] as num).toDouble() : fallback;
     final code = read('code', 1).toInt();
