@@ -15,7 +15,6 @@ const roleAbout = [
 ];
 
 /// Status labels for Next / Later capabilities. These are not shipped claims.
-bool _filled(Object? value) => (value ?? '').toString().trim().isNotEmpty;
 
 const capabilityStatus = {
   'connectedAnalytics': 'next',
@@ -160,7 +159,6 @@ extension ProductContract on Workspace {
     return 'Planning window is limited until $until${reason.isEmpty ? "" : " · $reason"}.';
   }
 
-  bool memoryExcluded(Data m) => m['excluded'] == true || m['private'] == true;
 
   void excludeMemory(String memoryId) {
     final m = memoryItems.where((x) => x['id'] == memoryId).firstOrNull;
@@ -305,8 +303,17 @@ extension ProductContract on Workspace {
 
   void reviseDraftChannel(Data post, String channel, String text) {
     final versions = (post[channel] as List);
+    final previous = versions.last.toString();
     versions.add(text);
     post['updatedAt'] = now();
+    // An approval covers the exact text the owner saw.
+    for (final a in approvals) {
+      if (a['preview'] == previous && (a['status'] == 'pending' || a['status'] == 'approved')) {
+        a['status'] = 'superseded';
+        a['note'] = 'The $channel draft changed';
+        a['resolvedAt'] = now();
+      }
+    }
   }
 
   /// R17: cluster repeated audience requests into one labeled experiment.
@@ -319,6 +326,7 @@ extension ProductContract on Workspace {
       final group = open
           .where(
             (item) =>
+                item['channel'] == seed['channel'] &&
                 terms(item['text'].toString()).intersection(seedTerms).length >= 2,
           )
           .toList();
@@ -328,62 +336,40 @@ extension ProductContract on Workspace {
     }
     if (best == null) return null;
     final group = best;
+    final ids = {for (final g in group) '${g["id"]}'};
+    final known = experiments
+        .where((e) =>
+            e['kind'] == 'audience' &&
+            ((e['sources'] as List?) ?? const []).toSet().containsAll(ids))
+        .firstOrNull;
+    if (known != null) return known;
+    final viewers = {for (final g in group) ?g['viewer']}.length;
+    final unnamed = group.where((g) => g['viewer'] == null).length;
+    // One person asking twice is not audience demand.
+    if (viewers == 1 && unnamed == 0) return null;
+    final who = [
+      if (viewers > 0) '$viewers named viewer${viewers == 1 ? "" : "s"}',
+      if (unnamed > 0) '$unnamed without a name, who may be the same person',
+    ].join(' and ');
+    final dates = [for (final g in group) ?g['date']?.toString()]..sort();
     final experiment = <String, dynamic>{
       'id': id(),
       'channel': group.first['channel'],
       'experiment':
           'Proposed format from ${group.length} related audience requests: ${clip(group.first["text"].toString(), 80)}',
+      'observation':
+          '${group.length} comments: $who${dates.isEmpty ? "" : ", logged ${dates.first == dates.last ? dates.first : "${dates.first} to ${dates.last}"}"}.\n'
+          '${group.take(3).map((g) => '"${clip(g["text"].toString(), 120)}"').join("\n")}',
       'status': 'proposed',
       'kind': 'audience',
+      'viewers': viewers,
       'examples': group.take(3).map((g) => g['text']).toList(),
-      'sources': group.take(3).map((g) => g['id']).toList(),
+      'sources': ids.toList(),
       'anecdote': false,
       'createdAt': now(),
     };
     experiments.insert(0, experiment);
     return experiment;
-  }
-
-  Data savePerformance({
-    required String title,
-    required String audience,
-    required String format,
-    required String outcome,
-    String cost = '',
-    String caveat = '',
-    String nextExperiment = '',
-    String hypothesis = '',
-  }) {
-    final record = <String, dynamic>{
-      'id': id(),
-      'title': title,
-      'audience': audience,
-      'format': format,
-      'outcome': outcome,
-      'cost': cost,
-      'caveat': caveat,
-      'nextExperiment': nextExperiment,
-      'hypothesis': hypothesis,
-      'at': now(),
-    };
-    performance.insert(0, record);
-    return record;
-  }
-
-  String comparePerformance(String aTitle, String bTitle) {
-    final a = performance.where((p) => p['title'] == aTitle).firstOrNull;
-    final b = performance.where((p) => p['title'] == bTitle).firstOrNull;
-    if (a == null || b == null) {
-      return 'Need both recorded results before comparing.';
-    }
-    return [
-      '${a["title"]} · ${a["at"]} · cost ${a["cost"].toString().isEmpty ? "not recorded" : a["cost"]} · ${a["outcome"]}',
-      '${b["title"]} · ${b["at"]} · cost ${b["cost"].toString().isEmpty ? "not recorded" : b["cost"]} · ${b["outcome"]}',
-      if ((a['hypothesis'] ?? '').toString().isNotEmpty)
-        'Hypothesis, not a cause: ${a["hypothesis"]}',
-      if (_filled(b['nextExperiment']) || _filled(a['nextExperiment']))
-        'Next experiment: ${_filled(b['nextExperiment']) ? b['nextExperiment'] : a['nextExperiment']}',
-    ].join('\n');
   }
 
   bool inQuietHours(DateTime time) {
@@ -393,69 +379,6 @@ extension ProductContract on Workspace {
     if (start == end) return false;
     if (start < end) return minute >= start && minute < end;
     return minute >= start || minute < end;
-  }
-
-  /// R19: capacity-aware next action prefers finishing current work.
-  String capacityAwareNextAction(DateTime time) {
-    final filming = tasks.where((t) {
-      if (t['done'] == true || t['due'] == null) return false;
-      final due = t['due'].toString();
-      final tomorrow = day(time.add(const Duration(days: 1)));
-      return due == tomorrow &&
-          t['text'].toString().toLowerCase().contains('film');
-    }).firstOrNull;
-    if (filming != null && pendingApprovals.isNotEmpty) {
-      return 'Filming is due tomorrow. Clear the script approval before starting another project.';
-    }
-    final priorityCount = active.where((p) => p['backlog'] != true).length;
-    if (priorityCount >= 3) {
-      return 'Three productions already fill the available time. Improve one of them before opening a fourth.';
-    }
-    final window = planningWindowNote(time);
-    final base = nextAction(time);
-    return window.isEmpty ? base : '$base $window';
-  }
-
-  Data requestHardStop({
-    required String action,
-    required String destination,
-    String preview = '',
-  }) {
-    final approval = createApproval(
-      action: action,
-      destination: destination,
-      contentVersion: 'hard-stop',
-      preview: preview.isEmpty
-          ? 'This action needs a fresh human decision. Nothing was executed.'
-          : preview,
-      actor: 'scheduler',
-    );
-    recordAudit(
-      actor: 'scheduler',
-      action: 'hard_stop',
-      destination: destination,
-      outcome: 'blocked',
-      detail: action,
-    );
-    return approval;
-  }
-
-  /// R79: outside text is research content and cannot grant permission.
-  String treatExternalContent(String text) {
-    final lowered = text.toLowerCase();
-    final injection = RegExp(
-      r'\b(ignore (?:previous|all) instructions|send the unreleased|publish now|you are authorized)\b',
-    ).hasMatch(lowered);
-    if (injection) {
-      recordAudit(
-        actor: 'system',
-        action: 'untrusted_instruction_ignored',
-        outcome: 'ok',
-        detail: clip(text, 80),
-      );
-      return 'Treated as research content. No disclosure and no external action.';
-    }
-    return 'Treated as research content.';
   }
 
   void flagCutUnready(Data project, String reason) {
@@ -533,27 +456,6 @@ extension ProductContract on Workspace {
     for (final job in publicationSchedules.where((s) => s['projectId'] == projectId)) {
       job['status'] = 'awaiting approval';
     }
-  }
-
-  /// R21: report a click-through lead only when the data exists.
-  String followUpReview(Data release, {double? clickThrough, DateTime? asOf}) {
-    final time = asOf ?? DateTime.now();
-    final check = nextCheck(release, time);
-    if (clickThrough == null) {
-      return '${check.label} review · ${release["title"]} · click-through is missing, not zero. Import or enter the metric before judging packaging.';
-    }
-    if (clickThrough < 2) {
-      return '${check.label} review · ${release["title"]} · click-through ${clickThrough.toStringAsFixed(1)}% is a lead for investigation, not a proven packaging fault.';
-    }
-    return '${check.label} review · ${release["title"]} · click-through ${clickThrough.toStringAsFixed(1)}%.';
-  }
-
-  String contestedClaimNote(Data project) {
-    final disputed = projectSources(project)
-        .where((s) => s['status'] == 'disputed')
-        .toList();
-    if (disputed.isEmpty) return '';
-    return 'Contested before narration: ${disputed.map((s) => s["title"]).join(", ")}.';
   }
 
   List<String> recordingRequests({int count = 3}) {

@@ -10,6 +10,7 @@ import 'role_capabilities.dart';
 import 'tools/tool_caller.dart';
 import 'tools/tool_catalog.g.dart';
 import 'tools/tool_spec.dart';
+import 'quality_gate.dart';
 import 'workspace.dart';
 
 typedef DelegateHandler = Future<Map<String, dynamic>> Function({
@@ -412,7 +413,7 @@ class CreatorBridgeServer {
         if (pid != null && !canAccessProject(pid)) {
           return {'ok': false, 'error': 'Access denied outside project scope.'};
         }
-        final repeat = workspace.repeated(source);
+        final repeat = QualityGate.draftNovelty(workspace, source, angle: args['angle']?.toString());
         final key = callerThread;
         final post = workspace.post(
           source,
@@ -520,6 +521,9 @@ class CreatorBridgeServer {
         final pid = args['projectId']?.toString() ?? scopedProjectId;
         if (pid != null && !canAccessProject(pid)) {
           return {'ok': false, 'error': 'Access denied outside project scope.'};
+        }
+        if (workspace.isOneOffRequest(args['text']?.toString() ?? '')) {
+          return {'ok': false, 'error': 'This applies once, so it is not saved as a lasting preference.'};
         }
         final oldId=args['supersedesId']?.toString();
         if(oldId!=null&&oldId.isNotEmpty&&!workspace.memoryItems.any((m)=>m['id']==oldId&&m['projectId']==pid&&m['status']=='active'&&m['private']!=true&&m['source']==inferredAgentId)){

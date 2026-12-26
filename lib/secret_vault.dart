@@ -111,17 +111,6 @@ class SecretVault {
     return base64UrlEncode(raw).replaceAll('=', '');
   }
 
-  static bool constantTimeEquals(String a, String b) {
-    final ab = utf8.encode(a);
-    final bb = utf8.encode(b);
-    if (ab.length != bb.length) return false;
-    var diff = 0;
-    for (var i = 0; i < ab.length; i++) {
-      diff |= ab[i] ^ bb[i];
-    }
-    return diff == 0;
-  }
-
   File _fileFor(String name) {
     if (!RegExp(r'^[a-z0-9_-]{1,40}$').hasMatch(name)) {
       throw ArgumentError('Invalid secret key name.');

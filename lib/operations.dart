@@ -122,10 +122,16 @@ class Operations {
   static int importComments(Workspace ws, String raw, {String channel = 'YouTube'}) {
     var added = 0;
     for (final line in raw.split(RegExp(r'\r?\n'))) {
-      final text = clean(line);
+      // An optional "@name:" keeps one viewer's repeats from looking like many.
+      final named = RegExp(r'^\s*(@[^\s:]{1,60})\s*:\s*(.+)$').firstMatch(line);
+      final viewer = named?.group(1)!.toLowerCase();
+      final text = clean(named?.group(2) ?? line);
       if (text.length < 8) continue;
       final dup = ws.feedbackItems.any(
-        (f) => clean(f['text'].toString()).toLowerCase() == text.toLowerCase(),
+        (f) =>
+            f['channel'] == channel &&
+            f['viewer'] == viewer &&
+            clean(f['text'].toString()).toLowerCase() == text.toLowerCase(),
       );
       if (dup) continue;
       ws.feedbackItems.insert(0, {
@@ -133,6 +139,8 @@ class Operations {
         'channel': channel,
         'kind': 'comment',
         'text': text,
+        'viewer': ?viewer,
+        'date': day(DateTime.now()),
         'status': 'open',
         'source': 'import',
         'at': now(),

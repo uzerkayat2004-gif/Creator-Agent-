@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
+import 'operations.dart';
 import 'workspace.dart';
 import 'post_panel.dart';
 
@@ -29,6 +30,7 @@ class _ChannelReviewPanelState extends State<ChannelReviewPanel> {
   final Map<String, TextEditingController> _controllers = {};
   final _csvController = TextEditingController();
   String _csvStatus = '';
+  String _feedbackStatus = '';
   bool _csvOk = true;
   String _manualStatus = '';
   bool _manualOk = true;
@@ -162,6 +164,65 @@ class _ChannelReviewPanelState extends State<ChannelReviewPanel> {
       widget.onChanged();
       setState(() {});
     }
+  }
+
+  Future<void> _importComments() async {
+    var ch = 'YouTube', raw = '';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, u) => AlertDialog(
+          backgroundColor: shade,
+          title: const Text('Paste comments'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (final c in channels)
+                    ChoiceChip(label: Text(c), selected: ch == c, onSelected: (_) => u(() => ch = c)),
+                ],
+              ),
+              gap,
+              TextField(
+                decoration: const InputDecoration(
+                  labelText: 'One comment per line',
+                  helperText: 'Start a line with @name: to tell viewers apart.',
+                ),
+                minLines: 4,
+                maxLines: 8,
+                onChanged: (v) => u(() => raw = v),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: raw.trim().isEmpty ? null : () => Navigator.pop(ctx, true),
+              child: const Text('Import'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final n = Operations.importComments(ws, raw, channel: ch);
+    widget.onChanged();
+    if (mounted) setState(() => _feedbackStatus = n == 0 ? 'No new comments found.' : 'Imported $n comment${n == 1 ? "" : "s"}.');
+  }
+
+  void _findRequests() {
+    final found = ws.clusterAudienceSignals();
+    if (found != null) {
+      ws.save();
+      widget.onChanged();
+    }
+    setState(() {
+      _feedbackStatus = found == null ? 'No request from more than one viewer yet.' : '';
+      if (found != null) tab = 3;
+    });
   }
 
   Future<void> _addExperiment() async {
@@ -422,11 +483,20 @@ class _ChannelReviewPanelState extends State<ChannelReviewPanel> {
                             ),
                           ),
                         gap,
-                        FilledButton.icon(
-                          onPressed: _addFeedback,
-                          icon: const Icon(Icons.add, size: 17),
-                          label: const Text('Add feedback'),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: _addFeedback,
+                              icon: const Icon(Icons.add, size: 17),
+                              label: const Text('Add feedback'),
+                            ),
+                            OutlinedButton(onPressed: _importComments, child: const Text('Paste comments')),
+                            OutlinedButton(onPressed: _findRequests, child: const Text('Find repeated requests')),
+                          ],
                         ),
+                        if (_feedbackStatus.isNotEmpty) Text(_feedbackStatus, style: small),
                       ] else if(tab==3) ...[
                         Text('Separate verified observation, hypothesis, and one testable experiment.', style: caption),
                         gap,

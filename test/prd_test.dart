@@ -1,3 +1,4 @@
+import 'package:creator_agent/operations.dart';
 import 'package:creator_agent/phone_link.dart';
 import 'package:creator_agent/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -53,5 +54,27 @@ void main() {
     expect(ws.matchOpenProject('open rom'), isNull);
     expect(ws.matchOpenProject('open Rome')!['name'], 'Rome');
     expect(ws.openProjectMatches('Tell me about Rome'), isEmpty);
+  });
+
+  test('RES-01 one viewer asking twice is not demand, two viewers are', () {
+    expect(Operations.importComments(ws, '@amy: Please make a Roman roads tutorial\n@amy: I want that Roman roads tutorial\n@amy: Please make a Roman roads tutorial'), 2);
+    expect(ws.clusterAudienceSignals(), isNull);
+    Operations.importComments(ws, '@ben: Please make a Roman roads tutorial');
+    final found = ws.clusterAudienceSignals()!;
+    expect(found['viewers'], 2);
+    expect(found['observation'], startsWith('3 comments: 2 named viewers, logged '));
+    expect(ws.clusterAudienceSignals()!['id'], found['id']);
+    expect(ws.experiments, hasLength(1));
+  });
+
+  test('REL-01 changing a draft ends the approval of its old text only', () {
+    final post = ws.draftFounderPair(story: 'I cut setup to three steps. It took a day.');
+    Data ask(String channel) => ws.createApproval(
+        action: 'publish', destination: channel, contentVersion: 'v1', preview: (post[channel] as List).last.toString());
+    final x = ask('X')..['status'] = 'approved';
+    final linkedIn = ask('LinkedIn')..['status'] = 'approved';
+    ws.reviseDraftChannel(post, 'X', 'Setup is three steps now.');
+    expect(x['status'], 'superseded');
+    expect(linkedIn['status'], 'approved');
   });
 }

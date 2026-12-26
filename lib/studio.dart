@@ -360,7 +360,7 @@ extension _Studio on _DeskState {
                                   onPressed: !changed || secret || value.trim().isEmpty
                                       ? null
                                       : () {
-                                          versions.add(value);
+                                          ws.reviseDraftChannel(post, platform, value);
                                           if (editReason.isNotEmpty) {
                                             final notes = ((post['editNotes'] ??= <Data>[]) as List).cast<Data>();
                                             notes.insert(0, {'at': now(), 'channel': platform, 'reason': editReason});
