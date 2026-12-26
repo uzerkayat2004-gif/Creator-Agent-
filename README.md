@@ -47,7 +47,7 @@ See CREATOR-WORKFLOW-AUDIT.md for scope, limitations and recommended next steps.
 
 [Quick start](QUICKSTART.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [PRD](../output/creator-agent-personal-prd.md) · [Interface spec](../output/creator-agent-interface-spec.md)
 
-**OpenClaw 2026.6.6 is the single agent engine.** Creator Agent `0.7.0` pairs an isolated **48-tool** OpenClaw Gateway (`127.0.0.1:19489`) and **21 local engines** with a **live `Activity` dashboard**, **tabbed Grok Bot Studio right pane (`Preview | Steps | Files | Plan`)**, **3-tab Tools & MCP Hub (`openclaw mcp`)**, **Hark AI auto-shifting ambient sky**, **Hermes-style parallel `@mention` delegation**, **autonomous `/goal` production pipeline**, **offline Windows mic dictation**, and a **Windows System Tray host**.
+**OpenClaw 2026.6.6 is the single agent engine.** Creator Agent `0.7.0` pairs an isolated **48-tool** OpenClaw Gateway (`127.0.0.1:19489`) and **21 local engines** with a **live `Activity` dashboard**, **tabbed Grok Bot Studio right pane (`Preview | Steps | Files | Plan`)**, **Hermes-style parallel `@mention` delegation**, **autonomous `/goal` production pipeline**, **offline Windows mic dictation**, and a **Windows System Tray host**.
 
 ## Rebuild & verify on Windows
 
@@ -58,7 +58,7 @@ dart analyze lib test
 flutter test --no-pub -r expanded
 node --test openclaw-plugin/test/*.test.mjs
 .\tool\build-desktop.ps1
-python tool\desktop_smoke.py --day --projects --activity --wait-connected --models
+python tool\desktop_smoke.py --projects --activity --wait-connected --models
 .\tool\release-windows.ps1
 ```
 
@@ -66,9 +66,11 @@ python tool\desktop_smoke.py --day --projects --activity --wait-connected --mode
 
 | Path | Responsibility |
 | --- | --- |
+| `lib/shell.dart` | Sidebar, bottom navigation, Projects page |
+| `lib/phone_link.dart` | Gateway address, phone pairing, PC-off brief snapshot |
 | `lib/activity_panel.dart` | Live `Activity` dashboard (active runs with ticking elapsed clocks, phase/round badges, goals, delegations, approvals, audit log) |
 | `lib/mcp_manager.dart` | Isolated OpenClaw `mcp.servers` registry manager, safe recipes, secret-literal guard, and `openclaw mcp probe --json` |
-| `lib/tools_panel.dart` | 3-tab Tools & MCP Hub (`Local Engines`, `OpenClaw MCP`, `Role Permissions`) |
+| `lib/tools_panel.dart` | Built-in tools (engine health and what each role may use) |
 | `lib/agent_timeline.dart` | Live collapsible `AgentStepTimeline` (ticking elapsed timer + round pill), `richSourceStrip`, `inlineMediaCard`, `goalProgressCard` |
 | `lib/creator_bridge.dart` | Authenticated loopback bridge enforcing per-role scopes across 48 `ca_*` tools |
 | `lib/role_capabilities.dart` | Canonical 8-role tool allowlist (`0.7.0`), PRD rules (`ROL-01..05`), and `SKILL.md` playbooks |

@@ -1,27 +1,32 @@
 """Launch our packaged Windows app in an isolated temp profile and capture sanitized screenshots."""
 import ctypes
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 from pathlib import Path
 
 from PIL import Image
 import win32con
+import win32event
 import win32gui
 import win32process
 import win32ui
 
 root = Path(__file__).resolve().parents[1]
 args = [a for a in sys.argv[1:] if not a.startswith('--')]
+options = dict(a[2:].split('=', 1) for a in sys.argv[1:] if a.startswith('--') and '=' in a)
+# --seed=<creator.sqlite> starts from sample data; --port=<n> avoids the installed app's engine.
+port = int(options.get('port', 19489))
 app = Path(args[0]).resolve() if args else root / 'build/desktop/Creator Agent.exe'
 want_models = '--models' in sys.argv
 want_projects = '--projects' in sys.argv
 want_activity = '--activity' in sys.argv
 want_settings = '--settings' in sys.argv
-want_day = '--day' in sys.argv
 
 ctypes.windll.user32.SetProcessDPIAware()
 
@@ -49,11 +54,16 @@ def capture(hwnd: int, out_path: Path) -> None:
 
 
 with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=True) as data:
-    env = dict(os.environ, LOCALAPPDATA=data)
+    env = dict(os.environ, LOCALAPPDATA=data, CREATOR_AGENT_INSTANCE='_smoke')
+    home = Path(data, 'CreatorAgent')
+    home.mkdir()
+    if 'seed' in options:
+        shutil.copy(options['seed'], home / 'creator.sqlite')
     env['PATH']=str(Path(os.environ['LOCALAPPDATA'],'CreatorAgent','runtime'))+os.pathsep+env['PATH']
     si = subprocess.STARTUPINFO()
     si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     si.wShowWindow = win32con.SW_SHOWNORMAL
+    launched = time.time()
     proc = subprocess.Popen([str(app)], cwd=app.parent, env=env, startupinfo=si)
     windows = []
 
@@ -98,80 +108,58 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
 
         capture(hwnd, root / 'build/windows-smoke.png')
 
-        if want_day:
-            # Click Day/Night theme toggle icon (left of Search and Avatar).
-            pos = (int(42 * dpi) << 16) + int(cw - 115 * dpi)
-            for msg, btn in [(512, 0), (513, 1), (514, 0)]:
-                win32gui.PostMessage(child, msg, btn, pos)
-            time.sleep(1.0)
-            capture(hwnd, root / 'build/day-smoke.png')
-            # Toggle back to Night for remaining shots.
-            for msg, btn in [(512, 0), (513, 1), (514, 0)]:
-                win32gui.PostMessage(child, msg, btn, pos)
-            time.sleep(0.8)
-
-        if want_projects:
-            # Click exact center of right main pane -> "Projects" pill (middle of Chat | Projects | Activity).
-            logical_w = cw / dpi
-            sidebar_w = min(364.0, max(268.0, logical_w * 0.26))
-            main_left = 20.0 + sidebar_w + 22.0
-            main_w = logical_w - main_left - 20.0
-            cx = int((main_left + main_w / 2.0) * dpi)
-            pos = (int(42 * dpi) << 16) + cx
+        def click(x, y):
+            # Logical pixels; negative y counts from the bottom edge.
+            height = win32gui.GetClientRect(child)[3]
+            py = int(y * dpi) if y >= 0 else height + int(y * dpi)
+            pos = (py << 16) + int(x * dpi)
             for msg, btn in [(512, 0), (513, 1), (514, 0)]:
                 win32gui.PostMessage(child, msg, btn, pos)
             time.sleep(1.5)
-            capture(hwnd, root / 'build/projects-smoke.png')
 
-        if want_activity:
-            # Click right pill ("Activity") of Chat | Projects | Activity (~+92 logical px from center).
-            logical_w = cw / dpi
-            sidebar_w = min(364.0, max(268.0, logical_w * 0.26))
-            main_left = 20.0 + sidebar_w + 22.0
-            main_w = logical_w - main_left - 20.0
-            cx = int((main_left + main_w / 2.0 + 92.0) * dpi)
-            pos = (int(42 * dpi) << 16) + cx
-            for msg, btn in [(512, 0), (513, 1), (514, 0)]:
-                win32gui.PostMessage(child, msg, btn, pos)
-            time.sleep(1.5)
-            capture(hwnd, root / 'build/activity-smoke.png')
-
-        if '--wait-connected' in sys.argv:
-            # Wait for the real app-owned isolated OpenClaw Gateway to finish cold-starting.
-            print('Waiting 36s for live isolated OpenClaw Gateway startup...')
-            time.sleep(36)
-            capture(hwnd, root / 'build/connected-smoke.png')
-
-        if '--manager' in sys.argv:
-            def click_view(x, y):
-                pos = (int(y * dpi) << 16) + int(x * dpi)
-                for msg, btn in [(512, 0), (513, 1), (514, 0)]:
-                    win32gui.PostMessage(child, msg, btn, pos)
-                time.sleep(1.25)
-            click_view(124, 242)
-            capture(hwnd, root / 'build/checkins-smoke.png')
-            click_view(13, 14)
-            click_view((cw/dpi)*.64, win32gui.GetClientRect(child)[3]/dpi-35)
-            capture(hwnd, root / 'build/recall-smoke.png')
-
-        if want_models:
-            # Click Gateway/Models status pill near top-right (left of Sky toggle, Search, and Avatar).
-            pos = (int(42 * dpi) << 16) + int(cw - 215 * dpi)
-            for msg, btn in [(512, 0), (513, 1), (514, 0)]:
-                win32gui.PostMessage(child, msg, btn, pos)
-            time.sleep(14)
-            capture(hwnd, root / 'build/models-smoke.png')
-
-        if want_settings:
-            # Close Models if open (Esc), then click avatar top-right to open Settings.
+        def press_escape():
             win32gui.PostMessage(child, win32con.WM_KEYDOWN, 0x1B, 0)
             win32gui.PostMessage(child, win32con.WM_KEYUP, 0x1B, 0)
             time.sleep(0.8)
-            pos = (int(42 * dpi) << 16) + int(cw - 36 * dpi)
-            for msg, btn in [(512, 0), (513, 1), (514, 0)]:
-                win32gui.PostMessage(child, msg, btn, pos)
-            time.sleep(1.2)
+
+        if '--skip-onboarding' in sys.argv:
+            press_escape()
+            capture(hwnd, root / 'build/chat-smoke.png')
+
+        if want_projects:
+            click(100, 132)
+            capture(hwnd, root / 'build/projects-smoke.png')
+
+        if want_activity:
+            click(100, 171)
+            capture(hwnd, root / 'build/activity-smoke.png')
+
+        if '--wait-connected' in sys.argv:
+            ready = None
+            while ready is None and time.time() - launched < 330:
+                try:
+                    with urllib.request.urlopen(f'http://127.0.0.1:{port}/readyz', timeout=5) as res:
+                        ready = time.time() - launched if res.status == 200 else None
+                except OSError:
+                    time.sleep(1)
+            print('Engine ready after:', f'{ready:.0f}s' if ready else 'never')
+            click(100, 95)
+            time.sleep(25)
+            capture(hwnd, root / 'build/connected-smoke.png')
+
+        if want_models:
+            click(203, -36)
+            time.sleep(12)
+            capture(hwnd, root / 'build/models-smoke.png')
+            press_escape()
+
+        if want_settings:
+            click(36, -36)
             capture(hwnd, root / 'build/settings-smoke.png')
+
+        log = Path(data, 'CreatorAgent', 'openclaw', 'engine.log')
+        if log.is_file():
+            (root / 'build/engine-smoke.log').write_bytes(log.read_bytes())
 
         db_path = Path(data, 'CreatorAgent', 'creator.sqlite')
         print('SQLite initialized:', db_path.is_file())
@@ -184,7 +172,8 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
                 print('Schema version:', json.loads(row[0]).get('schema'))
     finally:
         if proc.poll() is None:
-            win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+            quit_event = win32event.OpenEvent(win32event.EVENT_MODIFY_STATE, False, 'Local\\CreatorAgent_Quit_smoke')
+            win32event.SetEvent(quit_event)
             try:
                 proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
