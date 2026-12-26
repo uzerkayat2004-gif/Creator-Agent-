@@ -21,6 +21,7 @@ String humanizeToolName(String raw, {String status = 'done'}) {
       failed ? '$base failed' : (running ? ing : ed);
 
   return switch (t) {
+    'ai_reply' => pick('Replying', 'Replied', 'Reply'),
     'ca_youtube_search' => pick('Searching YouTube', 'Searched YouTube', 'YouTube search'),
     'ca_youtube_channel' => pick('Checking YouTube channel', 'Checked YouTube channel', 'Channel check'),
     'ca_youtube_transcript' => pick('Reading YouTube transcript', 'Read YouTube transcript', 'Transcript'),

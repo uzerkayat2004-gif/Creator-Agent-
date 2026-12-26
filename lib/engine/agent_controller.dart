@@ -1020,7 +1020,7 @@ class AgentController extends ChangeNotifier {
     final record = run.record;
     if (record == null || _activeRuns[run.threadKey] == run) return;
     final msg = workspace.findMessageById(run.threadKey, run.assistantMessageId);
-    runs.move(
+    final ended = runs.move(
       record,
       switch (msg?['state']) {
         'complete' => RunState.completed,
@@ -1028,6 +1028,22 @@ class AgentController extends ChangeNotifier {
         _ => RunState.failed,
       },
       error: msg?['errorDetail']?.toString(),
+    );
+    if (!ended) return;
+    final parts = run.threadKey.split('/');
+    final plan = '${msg?['route'] ?? run.route}'.startsWith(googlePrefix) ? 'Google' : 'ChatGPT';
+    workspace.recordAudit(
+      actor: run.agentId,
+      projectId: parts.length > 1 ? parts.first : null,
+      action: 'ai_reply',
+      destination: plan,
+      outcome: switch (msg?['state']) {
+        'complete' => 'ok',
+        'aborted' => 'cancelled',
+        _ => 'error',
+      },
+      detail: msg?['errorDetail']?.toString(),
+      cost: 'Uses your $plan plan. No separate charge. The amount used is not reported.',
     );
   }
 

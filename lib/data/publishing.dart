@@ -9,7 +9,7 @@ import 'workspace.dart';
 
 /// Account registry, approval-bound publication queue, receipts, and incidents.
 /// Official APIs run only after an exact approval. Simulated destinations are
-/// used in tests. Standing publish rules stay paused.
+/// used in tests.
 class PublishingService {
   PublishingService({
     required this.workspace,
@@ -31,8 +31,6 @@ class PublishingService {
 
   List<Data> get accounts => workspace.rows('accounts');
   List<Data> get queue => workspace.rows('publications');
-  List<Data> get incidents => workspace.rows('incidents');
-  List<Data> get standingRules => workspace.rows('standingRules');
 
   Data accountFor(String provider) {
     final existing = accounts.where((a) => a['provider'] == provider).firstOrNull;
@@ -332,7 +330,21 @@ class PublishingService {
       workspace.save();
       return {'ok': false, 'error': 'The approval is missing, expired, revoked or for a different version.'};
     }
-    if (workspace.data['publishPaused'] == true) {
+    if (job['incidentId'] != null) {
+      return {'ok': false, 'error': 'This post is held because of a wrong post on the same channel.'};
+    }
+    final ruleId = job['ruleId'];
+    if (ruleId != null) {
+      final rule = workspace.postingRules.where((r) => r['id'] == ruleId).firstOrNull;
+      final problem = rule == null ? 'The rule was removed.' : _ruleProblem(rule, job);
+      if (problem != null) {
+        job['status'] = 'blocked';
+        job['blockReason'] = problem;
+        workspace.save();
+        return {'ok': false, 'error': problem};
+      }
+    }
+    if (workspace.data['publishPaused'] == true || workspace.data['allPaused'] == true) {
       job['status'] = 'paused';
       workspace.save();
       return {'ok': false, 'error': 'Publishing is paused.'};
@@ -366,13 +378,15 @@ class PublishingService {
       job['receipt'] = receipt;
       _destinationReceipts[job['id'].toString()] = receipt;
       job['publishedAt'] = now();
-      workspace.rows('releases').insert(0, {
-        'id': id(),
-        'publicationId': job['id'],
-        'provider': job['provider'],
-        'receipt': receipt,
-        'at': now(),
-      });
+      workspace.trackRelease(
+        title: clip(clean('${job['body']}'), 90),
+        channel: channels.firstWhere((c) => c.toLowerCase() == job['provider']),
+        account: clean('${job['destination']}'),
+        format: job['mediaPath'] == null ? 'Text' : 'Video',
+        published: DateTime.now(),
+      )
+        ..['publicationId'] = job['id']
+        ..['receipt'] = receipt;
       workspace.save();
       return {'ok': true, 'receipt': receipt};
     } catch (e) {
@@ -388,7 +402,7 @@ class PublishingService {
         'status': 'open',
         'at': now(),
       };
-      incidents.insert(0, incident);
+      workspace.incidents.insert(0, incident);
       workspace.save();
       return {'ok': false, 'error': e.toString(), if (sent) 'unknown': true, 'incidentId': incident['id']};
     } finally {
@@ -436,19 +450,61 @@ class PublishingService {
     return Map<String, dynamic>.from(res['receipt'] as Map? ?? res);
   }
 
-  Data scaffoldStandingRule({required String provider, required String rule}) {
-    final row = {
-      'id': id(),
-      'provider': provider,
-      'rule': rule,
-      'enabled': false,
-      'paused': true,
-      'note': 'Standing publish rules stay off until one-off posts work.',
-      'createdAt': now(),
-    };
-    standingRules.insert(0, row);
-    workspace.save();
-    return row;
+  String? _ruleProblem(Data rule, Data job) => workspace.ruleProblem(
+    rule,
+    channel: channels.firstWhere((c) => c.toLowerCase() == job['provider'], orElse: () => ''),
+    body: '${job['body']}',
+    projectId: job['projectId']?.toString(),
+    at: DateTime.now(),
+    exceptJob: '${job['id']}',
+  );
+
+  /// Queues a routine text post under one of the creator's own rules. Anything
+  /// a rule does not cover comes back with the reason and needs an approval.
+  Data enqueueByRule({
+    required Data rule,
+    required String destination,
+    required String contentVersion,
+    required String body,
+    required String projectId,
+    DateTime? at,
+  }) {
+    final time = at ?? DateTime.now();
+    final channel = '${rule['channel']}';
+    final problem = workspace.postingRules.contains(rule)
+        ? workspace.ruleProblem(rule, channel: channel, body: body, projectId: projectId, at: time)
+        : 'The rule was removed.';
+    if (problem != null) throw StateError(problem);
+    final approval = workspace.createApproval(
+      action: 'publish',
+      destination: destination,
+      contentVersion: contentVersion,
+      preview: body,
+      projectId: projectId,
+      actor: 'posting rule ${rule['id']}',
+      releaseDigest: releaseDigest(
+        provider: '${rule['provider']}',
+        destination: destination,
+        body: body,
+        visibility: 'public',
+      ),
+    );
+    approval['status'] = 'approved';
+    approval['resolvedAt'] = now();
+    approval['ruleId'] = rule['id'];
+    // The post may not go out late, after the rule's window has closed.
+    approval['expiresAt'] = DateTime(time.year, time.month, time.day)
+        .add(Duration(minutes: rule['to'] as int))
+        .toIso8601String();
+    return enqueue(
+      approvalId: '${approval['id']}',
+      provider: '${rule['provider']}',
+      destination: destination,
+      contentVersion: contentVersion,
+      body: body,
+      visibility: 'public',
+      projectId: projectId,
+    )..['ruleId'] = rule['id'];
   }
 }
 

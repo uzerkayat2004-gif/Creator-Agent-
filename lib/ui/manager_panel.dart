@@ -274,7 +274,7 @@ extension _ManagerPanel on _DeskState {
           contentPadding: EdgeInsets.zero,
           title: const Text('Daily brief in Main Chat'),
           subtitle: Text(
-            'Local data only. Includes a Sunday review and a monthly review on the first.',
+            'Local data only. Includes your weekly and monthly reviews.',
             style: small,
           ),
           value: ws.dailyEnabled,
@@ -297,6 +297,7 @@ extension _ManagerPanel on _DeskState {
           },
         ),
         gap,
+        ...reviewDayControls(u),
         Text(
           'Checks run while the app is open or in the Windows tray. If you miss the time, the app checks again later that day.',
           style: caption,

@@ -382,6 +382,10 @@ extension Continuity on Workspace {
   bool get dailyEnabled => data['offerDailyBrief'] == true;
   int get dailyMinute => (data['dailyMinute'] as int?) ?? 540;
   String get dailyTime => clockLabel(dailyMinute);
+
+  /// 1 is Monday and 7 is Sunday.
+  int get weeklyDay => (data['weeklyDay'] as int?) ?? 7;
+  int get monthlyDay => (data['monthlyDay'] as int?) ?? 1;
   String get pendingFocus {
     final latest = <String>{};
     final goal = goals
@@ -426,10 +430,10 @@ extension Continuity on Workspace {
     time = local;
     final lastWeekly = (data['weeklyBriefShownDate'] ?? '').toString();
     final lastMonthly = (data['monthlyBriefShownDate'] ?? '').toString();
-    final sunday = time.subtract(Duration(days: time.weekday % 7));
+    final weekly = DateTime(time.year, time.month, time.day - (time.weekday - weeklyDay) % 7);
     final monthStart = DateTime(time.year, time.month, 1);
-    final needWeekly = lastWeekly.compareTo(day(sunday)) < 0;
-    final needMonthly = lastMonthly.compareTo(day(monthStart)) < 0;
+    final needWeekly = lastWeekly.compareTo(day(weekly)) < 0;
+    final needMonthly = time.day >= monthlyDay && lastMonthly.compareTo(day(monthStart)) < 0;
     final summary = [
       brief(time),
       if (needWeekly) periodicBrief(monthly: false, asOf: time),

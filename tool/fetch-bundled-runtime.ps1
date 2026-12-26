@@ -13,7 +13,11 @@ New-Item -ItemType Directory -Force -Path $dest, $cache | Out-Null
 function Get-File($Url, $OutFile) {
     if (Test-Path -LiteralPath $OutFile) { return }
     Write-Host "Downloading $Url"
-    Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing
+    # A partial file must never look finished, and curl can resume it.
+    $part = "$OutFile.part"
+    & curl.exe -fL --retry 5 --retry-delay 3 -C - -sS -o $part $Url
+    if ($LASTEXITCODE) { throw "Download failed: $Url" }
+    Move-Item -LiteralPath $part -Destination $OutFile -Force
 }
 
 function Expand-Zip($Zip, $Target) {

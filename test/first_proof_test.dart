@@ -91,6 +91,9 @@ void main() {
     expect(post['X'], [firstX, 'Eight setup steps. Now three.']);
     expect(post['LinkedIn'], linkedIn);
     expect(ws.approvals, isEmpty, reason: 'nothing was queued to publish');
+    final replies = ws.auditLog.where((a) => a['action'] == 'ai_reply').toList();
+    expect(replies.map((a) => a['destination']).toSet(), {'Google', 'ChatGPT'});
+    expect(replies.every((a) => '${a['cost']}'.contains('plan')), isTrue);
     final tools = [
       for (final m in ws.messages('home'))
         for (final step in (m['steps'] as List? ?? const [])) step['tool'],

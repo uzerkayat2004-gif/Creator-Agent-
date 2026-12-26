@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'design.dart';
 import '../data/operations.dart';
 import '../data/workspace.dart';
+import '../data/screenshot_numbers.dart';
 import 'post_panel.dart';
 
 /// Complete Channel Review, CSV Import, Audience Feedback & Experiments panel
@@ -14,7 +15,16 @@ class ChannelReviewPanel extends StatefulWidget {
     required this.onChanged,
     required this.onPostSummary,
     this.onDraftReply,
+    this.onProblem,
+    this.initialTab = 0,
+    this.pickPicture,
+    this.readPicture = ScreenshotNumbers.readText,
   });
+
+  final int initialTab;
+  final ValueChanged<Data>? onProblem;
+  final Future<String?> Function()? pickPicture;
+  final Future<String> Function(String path) readPicture;
 
   final Workspace workspace;
   final VoidCallback onChanged;
@@ -27,7 +37,7 @@ class ChannelReviewPanel extends StatefulWidget {
 
 class _ChannelReviewPanelState extends State<ChannelReviewPanel> {
   Workspace get ws => widget.workspace;
-  int tab = 0; // 0=Overview/Entry, 1=CSV Import, 2=Feedback, 3=Experiments
+  late int tab = widget.initialTab; // 0=Overview/Entry, 1=CSV Import, 2=Feedback, 3=Experiments
   DateTime selectedDate = DateTime.now().subtract(const Duration(days: 1));
   final Map<String, TextEditingController> _controllers = {};
   final _csvController = TextEditingController();
@@ -113,6 +123,130 @@ class _ChannelReviewPanelState extends State<ChannelReviewPanel> {
     return '$total ${info["unit"]} ($recorded/7d)'
         '${info["comparable"] == true ? " · vs ${info["priorWindowTotal"]}" : " · incomplete window"}'
         '${stale ? " · Stale" : ""}';
+  }
+
+  bool _reading = false;
+  String _shotStatus = '';
+
+  Future<void> _fromScreenshot() async {
+    final path = await widget.pickPicture!();
+    if (path == null || !mounted) return;
+    setState(() {
+      _reading = true;
+      _shotStatus = '';
+    });
+    List<FoundNumber> found = const [];
+    String? problem;
+    try {
+      found = ScreenshotNumbers.find(await widget.readPicture(path));
+      if (found.isEmpty) problem = 'No clear number was found. Type it on the Overview tab.';
+    } catch (e) {
+      problem = e is StateError ? e.message : 'This picture could not be read.';
+    }
+    if (!mounted) return;
+    setState(() {
+      _reading = false;
+      _shotStatus = problem ?? '';
+    });
+    if (problem != null) return;
+
+    String? ch;
+    DateTime? on;
+    FoundNumber? pick;
+    final typed = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, u) => AlertDialog(
+          backgroundColor: shade,
+          title: const Text('Check the number'),
+          content: SizedBox(
+            width: 460,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('Which number is the total for one day?', style: small),
+                  const SizedBox(height: 6),
+                  Wrap(spacing: 6, runSpacing: 6, children: [
+                    for (final f in found.take(14))
+                      Tooltip(
+                        message: f.line,
+                        child: ChoiceChip(
+                          label: Text(f.rounded ? 'about ${f.value}' : '${f.value}'),
+                          selected: pick == f,
+                          onSelected: (_) => u(() {
+                            pick = f;
+                            typed.text = '${f.value}';
+                          }),
+                        ),
+                      ),
+                  ]),
+                  if (pick != null) Text('From: ${pick!.line}', style: caption),
+                  if (pick?.rounded == true)
+                    Text('The screenshot shows a rounded number. Correct it if you know the exact one.', style: caption),
+                  gap,
+                  TextField(
+                    controller: typed,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Number to save'),
+                    onChanged: (_) => u(() {}),
+                  ),
+                  gap,
+                  Wrap(spacing: 6, children: [
+                    for (final c in channels)
+                      ChoiceChip(
+                        label: Text('$c ${c == 'YouTube' ? 'views' : 'impressions'}'),
+                        selected: ch == c,
+                        onSelected: (_) => u(() => ch = c),
+                      ),
+                  ]),
+                  gap,
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                    label: Text(on == null ? 'Which day is it for?' : day(on!)),
+                    onPressed: () async {
+                      final d = await showDatePicker(
+                        context: ctx,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime.now(),
+                        initialDate: on ?? DateTime.now().subtract(const Duration(days: 1)),
+                      );
+                      if (d != null && ctx.mounted) u(() => on = d);
+                    },
+                  ),
+                  if (ch != null && on != null)
+                    for (final m in ws.rows('metrics').where((m) => m['day'] == day(on!) && m['channel'] == ch))
+                      Text('This replaces ${m['count']}, already saved for that day.', style: small.copyWith(color: amber)),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: ch == null || on == null || (int.tryParse(typed.text.trim()) ?? -1) < 0
+                  ? null
+                  : () => Navigator.pop(ctx, true),
+              child: const Text('Save number'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final count = int.tryParse(typed.text.trim());
+    if (ok != true || !mounted || count == null) return;
+    ws.recordMetric(
+      channel: ch!,
+      on: on!,
+      count: count,
+      source: 'screenshot',
+      rounded: pick?.rounded == true && pick!.value == count,
+    );
+    widget.onChanged();
+    setState(() => _shotStatus = 'Saved $count for $ch on ${day(on!)}.');
+    _loadDate();
   }
 
   Future<void> _addFeedback() async {
@@ -320,7 +454,7 @@ class _ChannelReviewPanelState extends State<ChannelReviewPanel> {
                 children: [
                   ChoiceChip(label: const Text('Overview'), selected: tab == 0, onSelected: (_) => setState(() => tab = 0)),
                   ChoiceChip(label:Text(ws.dueChecks(DateTime.now()).isEmpty?'Posts':'Posts · ${ws.dueChecks(DateTime.now()).length} due'),selected:tab==4,onSelected:(_)=>setState(()=>tab=4)),
-                  ChoiceChip(label: const Text('CSV Import'), selected: tab == 1, onSelected: (_) => setState(() => tab = 1)),
+                  ChoiceChip(label: const Text('Import'), selected: tab == 1, onSelected: (_) => setState(() => tab = 1)),
                   ChoiceChip(label: Text('Feedback (${ws.feedbackItems.length})'), selected: tab == 2, onSelected: (_) => setState(() => tab = 2)),
                   ChoiceChip(label: Text('Experiments (${ws.experiments.length})'), selected: tab == 3, onSelected: (_) => setState(() => tab = 3)),
                 ],
@@ -331,7 +465,7 @@ class _ChannelReviewPanelState extends State<ChannelReviewPanel> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if(tab==4)PostPanel(ws:ws,changed:(){widget.onChanged();setState((){});}),
+                      if(tab==4)PostPanel(ws:ws,onProblem:widget.onProblem,changed:(){widget.onChanged();setState((){});}),
                       if (tab == 0) ...[
                         for (final ch in channels)
                           Padding(
@@ -408,6 +542,22 @@ class _ChannelReviewPanelState extends State<ChannelReviewPanel> {
                         ],
                         FilledButton(onPressed: _saveManual, child: const Text('Save day results')),
                       ] else if (tab == 1) ...[
+                        if (widget.pickPicture != null) ...[
+                          Text('From a screenshot', style: label),
+                          const SizedBox(height: 4),
+                          Text('Read on this PC. No AI is used, and nothing is saved until you check the number.', style: small),
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: _reading ? null : _fromScreenshot,
+                            icon: const Icon(Icons.image_search_outlined, size: 17),
+                            label: Text(_reading ? 'Reading…' : 'Choose a screenshot'),
+                          ),
+                          if (_shotStatus.isNotEmpty) Text(_shotStatus, style: small),
+                          gap,
+                          const Divider(),
+                          Text('From a spreadsheet', style: label),
+                          const SizedBox(height: 4),
+                        ],
                         Text(
                           'Paste CSV lines (`YYYY-MM-DD,channel,count` or `YYYY-MM-DD,count`). Existing entries for the same date and channel are replaced cleanly.',
                           style: small,

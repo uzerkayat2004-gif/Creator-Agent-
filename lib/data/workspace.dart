@@ -16,6 +16,7 @@ part 'continuity.dart';
 part 'product_contract.dart';
 part 'round2.dart';
 part 'attention.dart';
+part 'posting_rules.dart';
 
 typedef Data = Map<String, dynamic>;
 
@@ -687,6 +688,7 @@ class Workspace {
 
   void flip(Data p, Data s, {bool? value}) {
     s['done'] = value ?? !(s['done'] == true);
+    s['doneAt'] = s['done'] == true ? now() : null;
     add(
       '${p['id']}/0',
       '${s['done'] ? 'Completed' : 'Reopened'} · ${s["text"]}\n${status(p)}',
@@ -1036,6 +1038,7 @@ class Workspace {
     String? version,
     required String outcome,
     String? detail,
+    String? cost,
   }) {
     final list = rows('audit');
     list.insert(0, {
@@ -1048,6 +1051,7 @@ class Workspace {
       'version': ?version,
       'outcome': outcome,
       if (detail != null) 'detail': clip(detail, 240),
+      'cost': ?cost,
     });
     if (list.length > 300) {
       list.removeRange(300, list.length);
@@ -1217,6 +1221,21 @@ class Workspace {
     return rec;
   }
 
+  /// One total per channel and day, so saving it again replaces it.
+  void recordMetric({
+    required String channel,
+    required DateTime on,
+    required int count,
+    required String source,
+    bool rounded = false,
+  }) {
+    final key = day(on);
+    rows('metrics')
+      ..removeWhere((m) => m['day'] == key && m['channel'] == channel)
+      ..add({'day': key, 'channel': channel, 'count': count, 'source': source, if (rounded) 'rounded': true});
+    save();
+  }
+
   /// Import channel metrics CSV (`date,channel,count` or `date,count` with defaultChannel).
   /// Deduplicates by `(day, channel)` and skips malformed rows safely.
   int importMetricsCsv(String csvText, {String? defaultChannel}) {
@@ -1279,11 +1298,13 @@ class Workspace {
     for (final ch in results.isEmpty ? const <String>[] : channels) {
       int sum = 0;
       int daysRecorded = 0;
+      var rounded = false;
       for (var d = start; !d.isAfter(end); d = DateTime(d.year, d.month, d.day + 1)) {
         final hit = results.where((r) => r['day'] == day(d) && r['channel'] == ch).firstOrNull;
         if (hit != null) {
           sum += (hit['count'] as num).toInt();
           daysRecorded++;
+          if (hit['rounded'] == true) rounded = true;
         }
       }
       final unit = ch == 'YouTube' ? 'views' : 'impressions';
@@ -1291,7 +1312,7 @@ class Workspace {
       if (daysRecorded == 0) {
         lines.add('- $ch · No data recorded ($totalDays days missing)');
       } else {
-        lines.add('- $ch · $sum $unit ($daysRecorded/$totalDays days recorded)');
+        lines.add('- $ch · ${rounded ? 'about ' : ''}$sum $unit ($daysRecorded/$totalDays days recorded)');
       }
     }
     final open = tasks.where((t) => t['done'] != true).toList();

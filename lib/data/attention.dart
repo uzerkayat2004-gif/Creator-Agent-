@@ -6,6 +6,23 @@ typedef Attention = ({String key, String title, String link, String seen});
 typedef Notice = ({String title, String body, String link});
 
 extension AttentionList on Workspace {
+  /// Days to wait after the last milestone before suggesting to archive.
+  /// Zero means never.
+  int get closeAfterDays => (data['closeAfterDays'] as int?) ?? 3;
+
+  bool looksFinished(Data p, DateTime time) {
+    final steps = (p['steps'] as List?) ?? const [];
+    if (closeAfterDays == 0 || p['closed'] == true || steps.isEmpty) return false;
+    if (steps.any((s) => s['done'] != true)) return false;
+    if (tasks.any((t) => t['project'] == p['id'] && t['done'] != true)) return false;
+    DateTime? last;
+    for (final s in steps) {
+      final at = DateTime.tryParse('${s['doneAt'] ?? s['at']}');
+      if (at != null && (last == null || at.isAfter(last))) last = at;
+    }
+    return last != null && !time.isBefore(last.add(Duration(days: closeAfterDays)));
+  }
+
   Map get _snoozed => (data['snoozed'] ??= <String, dynamic>{}) as Map;
 
   void snooze(String key, DateTime until) {
@@ -50,6 +67,22 @@ extension AttentionList on Workspace {
         title: '${due == today ? "Due today" : "Overdue"} · ${clip('${t["text"]}', 110)}',
         link: 'tasks',
         seen: today,
+      ));
+    }
+    for (final i in openIncidents) {
+      found.add((
+        key: 'incident-${i["id"]}',
+        title: 'Problem with a post · ${i["channel"] ?? i["provider"]} · ${clip('${i["title"] ?? i["detail"]}', 74)}',
+        link: 'incident:${i["id"]}',
+        seen: '',
+      ));
+    }
+    for (final p in active.where((p) => looksFinished(p, time))) {
+      found.add((
+        key: 'finished-${p["id"]}',
+        title: 'All milestones are done · Archive ${p["name"]}?',
+        link: 'finished:${p["id"]}',
+        seen: '',
       ));
     }
     for (final post in dueChecks(time)) {

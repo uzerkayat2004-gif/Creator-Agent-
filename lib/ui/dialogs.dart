@@ -120,6 +120,7 @@ extension _AppDialogs on _DeskState {
         if (input.text.trim().isNotEmpty)
           choose(c, 'Send straight to the AI', 'Skips local commands', Icons.bolt_outlined, () => unawaited(send(null, true))),
         choose(c, 'Approvals', '${ws.pendingApprovals.length} pending human decisions', Icons.shield_outlined, approvalsDialog),
+        choose(c, 'Posting rules', 'Which routine posts may go out without asking', Icons.rule_rounded, postingRulesDialog),
         choose(c, 'Commands & help', 'See local shortcuts and commands', Icons.help_outline, () => unawaited(send('/help'))),
       ],
     );
@@ -217,28 +218,31 @@ extension _AppDialogs on _DeskState {
           child: const Text('Save brief'),
         ),
         gap,
+        Row(
+          children: [
+            Expanded(child: Text('Suggest archiving finished projects', style: small)),
+            DropdownButton<int>(
+              key: const Key('close-after'),
+              value: ws.closeAfterDays,
+              items: [
+                for (final d in const [1, 3, 7, 14]) DropdownMenuItem(value: d, child: Text('After $d day${d == 1 ? '' : 's'}')),
+                const DropdownMenuItem(value: 0, child: Text('Never')),
+              ],
+              onChanged: (v) {
+                ws.data['closeAfterDays'] = v;
+                refresh();
+                u(() {});
+              },
+            ),
+          ],
+        ),
+        Text('Applies to all projects.', style: caption),        gap,
         choose(
           c,
           'Archive project',
           'Pause project routines and keep history',
           Icons.archive_outlined,
-          () async {
-            final waiting = ws.pendingApprovals.where((a) => a['projectId'] == p['id']).length;
-            if (waiting > 0) {
-              tell('Decide the $waiting waiting approval${waiting == 1 ? '' : 's'} for this project in Activity first.');
-              return;
-            }
-            if (await confirm(
-                  'Archive project?',
-                  'Project routines will be paused. You can reopen this project from the archive later without auto-restarting schedules.',
-                  'Archive',
-                ) &&
-                mounted) {
-              await ctrl.pauseProjectRoutines(p['id'].toString());
-              ws.archiveProject(p, closed: true);
-              go(Scene.list);
-            }
-          },
+          () => unawaited(archiveProjectDialog(p)),
         ),
       ],
     );
@@ -335,6 +339,13 @@ extension _AppDialogs on _DeskState {
         Text(
           'Publishing, outreach, replies, deletions, sensitive edits, and spending stop here until you decide. Approvals are tied to the exact version.',
           style: small,
+        ),
+        gap,
+        tile(
+          'Posting rules',
+          '${ws.postingRules.where((r) => r['paused'] == false).length} active · let routine posts go out without asking',
+          Icons.rule_rounded,
+          postingRulesDialog,
         ),
         gap,
         if (ws.approvals.isEmpty)
@@ -1071,12 +1082,15 @@ extension _AppDialogs on _DeskState {
     }
   }
 
-  Future<void> metrics() async {
+  Future<void> metrics([int tab = 0]) async {
     await showDialog<void>(
       context: context,
       builder: (_) => ChannelReviewPanel(
         workspace: ws,
+        initialTab: tab,
+        pickPicture: Platform.isWindows ? AttachmentService(dataDir: ctrl.dataDir).pickPath : null,
         onChanged: refresh,
+        onProblem: (r) => unawaited(reportWrongPostDialog(r)),
         onPostSummary: (summary) {
           go(Scene.chat);
           ws.add('home', summary, source: 'Channel review', origin: 'local');
@@ -1315,6 +1329,7 @@ extension _AppDialogs on _DeskState {
             u(() {});
           },
         ),
+        ...reviewDayControls(u),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Daily idea prompt'),

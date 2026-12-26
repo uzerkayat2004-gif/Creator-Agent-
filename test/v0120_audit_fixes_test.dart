@@ -126,7 +126,7 @@ void main() {
       expect(find.textContaining('Saved 1 channel entry'), findsOneWidget);
 
       // CSV import with zero valid lines reports warning.
-      await t.tap(find.widgetWithText(ChoiceChip, 'CSV Import'));
+      await t.tap(find.widgetWithText(ChoiceChip, 'Import'));
       await t.pumpAndSettle();
       await t.enterText(find.byType(TextField).first, 'not,a,valid,row');
       await t.ensureVisible(find.text('Import CSV rows'));

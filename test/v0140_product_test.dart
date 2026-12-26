@@ -131,8 +131,6 @@ void main() {
     expect(first['ok'], isTrue);
     final second = await publishing.dispatch(job['id'].toString());
     expect(second['duplicate'], isTrue);
-    publishing.scaffoldStandingRule(provider: 'youtube', rule: 'weekday shorts');
-    expect(publishing.standingRules.single['enabled'], isFalse);
   });
 
   test('comment import dedupes and export strips nothing secret from empty vault', () async {

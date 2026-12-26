@@ -4,7 +4,8 @@ import 'design.dart';
 import '../data/workspace.dart';
 
 class PostPanel extends StatefulWidget {
-  const PostPanel({super.key, required this.ws, required this.changed});
+  const PostPanel({super.key, required this.ws, required this.changed, this.onProblem});
+  final ValueChanged<Data>? onProblem;
   final Workspace ws;
   final VoidCallback changed;
   @override
@@ -370,6 +371,13 @@ class _PostPanelState extends State<PostPanel> {
                 onPressed: () => edit(r),
                 child: const Text('Record results'),
               ),
+              if (widget.onProblem != null)
+                TextButton(
+                  onPressed: () => widget.onProblem!(r),
+                  child: Text(
+                    ws.openIncidents.any((i) => i['releaseId'] == r['id']) ? 'See the problem' : 'Report a problem',
+                  ),
+                ),
               if (p != null && p['lesson'] != '')
                 TextButton(
                   onPressed:

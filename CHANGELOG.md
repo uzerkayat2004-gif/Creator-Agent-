@@ -12,6 +12,12 @@
 - The first screen appears faster. The sky's grain texture held it back by up to several seconds.
 - Smoother scrolling, and separate morning, day, evening and night skies.
 - Share one folder with a project. Agents work on copies and never change your originals.
+- Posting rules: choose which routine posts may go out without asking. They have no effect until posting is connected.
+- Report a wrong post: everything waiting for that channel is held. The live post is never changed.
+- Choose the days of the weekly and monthly reviews.
+- A project whose milestones are all done is suggested for archiving.
+- Read a channel number from a screenshot. It is saved only after you confirm it.
+- The activity history can be searched and shows who, result and cost.
 - Ideas opens from the quick actions menu, not only from an empty chat.
 - Draft a reply to a viewer comment. It is never sent for you.
 - The weekly and monthly reviews list logged posts and open work.

@@ -52,6 +52,7 @@ import 'ui/smooth_scroll.dart';
 
 part 'ui/video.dart';
 part 'ui/dialogs.dart';
+part 'ui/posting_ui.dart';
 part 'ui/studio.dart';
 part 'ui/manager_panel.dart';
 part 'ui/round2_ui.dart';

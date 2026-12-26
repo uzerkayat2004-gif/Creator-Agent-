@@ -502,8 +502,18 @@ extension _Round2Ui on _DeskState {
       if (match != null) enter(match);
       return;
     }
+    if (link.startsWith('incident:')) {
+      final incident = ws.incidents.where((i) => i['id'] == link.substring('incident:'.length)).firstOrNull;
+      if (incident != null) incidentDialog(incident);
+      return;
+    }
+    if (link.startsWith('finished:')) {
+      final done = ws.find(link.substring('finished:'.length));
+      if (done != null) await archiveProjectDialog(done);
+      return;
+    }
     if (link.startsWith('post:')) {
-      metrics();
+      metrics(4);
       return;
     }
     final project = ws.matchOpenProject(link);

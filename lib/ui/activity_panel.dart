@@ -38,6 +38,9 @@ class ActivityPanel extends StatefulWidget {
 }
 
 class _ActivityPanelState extends State<ActivityPanel> {
+  String _find = '';
+  int _shown = 20;
+
   String _threadLabel(String threadKey) {
     if (threadKey == 'home') return 'Main Chat · Creator manager';
     final parts = threadKey.split('/');
@@ -82,7 +85,13 @@ class _ActivityPanelState extends State<ActivityPanel> {
     final goals = widget.workspace.goals;
     final delegations = widget.workspace.delegations;
     final approvals = widget.workspace.pendingApprovals;
-    final audit = widget.workspace.auditLog;
+    final words = _find.toLowerCase().split(' ').where((w) => w.isNotEmpty);
+    final audit = _find.trim().isEmpty
+        ? widget.workspace.auditLog
+        : widget.workspace.auditLog.where((a) {
+            final text = '${_auditLines(a).join(' ')} ${a['action']}'.toLowerCase();
+            return words.every(text.contains);
+          }).toList();
     final headingColor = ink;
     final subColor = muted;
 
@@ -440,11 +449,23 @@ class _ActivityPanelState extends State<ActivityPanel> {
             children: [
               Text('Recent actions', style: label),
               const SizedBox(height: 6),
+              TextField(
+                key: const Key('find-action'),
+                decoration: const InputDecoration(
+                  hintText: 'Search by agent, project, action or result',
+                  prefixIcon: Icon(Icons.search_rounded, size: 18),
+                  isDense: true,
+                ),
+                onChanged: (v) => setState(() => _find = v),
+              ),
+              const SizedBox(height: 6),
               if (audit.isEmpty)
-                Text('No tool executions logged yet.', style: small)
+                Text(_find.trim().isEmpty ? 'Nothing has happened yet.' : 'No action matches.', style: small)
               else
-                for (final a in audit.take(20))
-                  Padding(
+                for (final a in audit.take(_shown))
+                  InkWell(
+                    onTap: () => _auditDetails(a),
+                    child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 4),
                     child: Row(
                       children: [
@@ -485,12 +506,62 @@ class _ActivityPanelState extends State<ActivityPanel> {
                         Text(clock(a['at'].toString()), style: caption),
                       ],
                     ),
-                  ),
+                  )),
+              if (audit.length > _shown)
+                TextButton(onPressed: () => setState(() => _shown += 40), child: const Text('Show more')),
             ],
           ),
         ),
       ],
     ));
+  }
+
+  /// Who did it, for what, under whose permission, how it ended and its cost.
+  List<String> _auditLines(Data a) {
+    final project = widget.workspace.find(a['projectId']?.toString())?['name'];
+    final actor = '${a['actor']}';
+    final decided = switch (a['outcome']) {
+      _ when actor == 'creator' => 'You did this.',
+      _ when actor.startsWith('posting rule') => 'One of your posting rules allowed this.',
+      'denied' => 'The app blocked this.',
+      'pending' => 'Waiting for your decision.',
+      'error' => 'This failed.',
+      _ => 'Done by an agent within its permissions.',
+    };
+    return [
+      humanizeToolName('${a['action']}', status: a['outcome'] == 'error' ? 'error' : 'done'),
+      'Who: $actor',
+      if (project != null) 'Project: $project',
+      if (a['destination'] != null) 'Where: ${a['destination']}',
+      if (a['version'] != null) 'Version: ${a['version']}',
+      'When: ${a['at'].toString().substring(0, 16).replaceFirst('T', ' ')}',
+      'Result: ${a['outcome']}. $decided',
+      'Cost: ${a['cost'] ?? (actor == 'creator' ? 'None.' : 'No separate charge. Any AI use is listed under its AI reply.')}',
+      if ('${a['detail'] ?? ''}'.isNotEmpty) '${a['detail']}',
+    ];
+  }
+
+  void _auditDetails(Data a) {
+    final lines = _auditLines(a);
+    showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        backgroundColor: shade,
+        title: Text(lines.first),
+        content: SelectableText(lines.skip(1).join('\n'), style: small.copyWith(color: ink, height: 1.6)),
+        actions: [
+          if (!widget.controller.allPaused)
+            TextButton(
+              onPressed: () {
+                unawaited(widget.controller.pauseAll());
+                Navigator.pop(c);
+              },
+              child: const Text('Pause all work'),
+            ),
+          FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Close')),
+        ],
+      ),
+    );
   }
 
   List<Widget> _needsYou() {
