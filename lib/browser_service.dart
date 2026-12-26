@@ -17,6 +17,23 @@ import 'windows_job.dart';
 /// - Attached to a Windows Job Object so closing Creator Agent kills the daemon
 ///   and any child Chromium processes automatically.
 class BrowserServiceClient {
+  // The creator chooses storage, never the tool caller. Old per-role profiles
+  // remain on disk and can be reopened in separate mode.
+  File get _privateMode => File('$dataDir\\browser-separate-profiles');
+  late bool _shared = !_privateMode.existsSync();
+  bool get shared => _shared;
+  final _events = StreamController<BrowserActivity>.broadcast();
+  Stream<BrowserActivity> get activity => _events.stream;
+  Future<void> useShared(bool enabled) async {
+    if (_shared == enabled) return;
+    if (enabled) {
+      if (await _privateMode.exists()) await _privateMode.delete();
+    } else {
+      await _privateMode.create(recursive: true);
+    }
+    _shared = enabled;
+  }
+
   BrowserServiceClient({
     required this.dataDir,
     CreatorToolkit? toolkit,
@@ -53,7 +70,10 @@ class BrowserServiceClient {
 
   String _newToken() {
     final rng = Random.secure();
-    return List.generate(32, (_) => rng.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+    return List.generate(
+      32,
+      (_) => rng.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
   }
 
   Future<bool> ensureStarted() async {
@@ -102,15 +122,15 @@ class BrowserServiceClient {
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .listen((line) {
-        if (!ready.isCompleted) {
-          try {
-            final j = jsonDecode(line);
-            if (j is Map && j['ready'] == true && j['port'] is int) {
-              ready.complete(j['port'] as int);
+            if (!ready.isCompleted) {
+              try {
+                final j = jsonDecode(line);
+                if (j is Map && j['ready'] == true && j['port'] is int) {
+                  ready.complete(j['port'] as int);
+                }
+              } catch (_) {}
             }
-          } catch (_) {}
-        }
-      }, onError: (_) {});
+          }, onError: (_) {});
 
       proc.exitCode.then((_) {
         if (!ready.isCompleted) ready.complete(null);
@@ -146,6 +166,39 @@ class BrowserServiceClient {
     bool allowLazyStart = true,
     Duration timeout = const Duration(seconds: 60),
   }) async {
+    final sharedMode = _shared;
+    final request = {...payload, 'shared': sharedMode};
+    final agent = payload['fromAgent'] == true;
+    void signal(bool busy) {
+      if (agent && !_events.isClosed) {
+        _events.add(
+          BrowserActivity(
+            payload['projectId']?.toString() ?? 'home',
+            payload['role']?.toString() ?? 'creator-manager',
+            payload['action']?.toString() ?? 'status',
+            busy,
+          ),
+        );
+      }
+    }
+
+    signal(true);
+    try {
+      return await _send(
+        request,
+        allowLazyStart: allowLazyStart,
+        timeout: timeout,
+      );
+    } finally {
+      signal(false);
+    }
+  }
+
+  Future<Map<String, dynamic>> _send(
+    Map<String, dynamic> payload, {
+    required bool allowLazyStart,
+    required Duration timeout,
+  }) async {
     if (!Platform.isWindows) {
       return {
         'ok': false,
@@ -156,8 +209,14 @@ class BrowserServiceClient {
       final projectId = payload['projectId']?.toString() ?? 'home';
       final role = payload['role']?.toString() ?? 'creator-manager';
       final valid = RegExp(r'^[a-zA-Z0-9_-]{1,64}$');
-      final profile = '$dataDir\\browser-profiles\\$projectId\\$role';
-      final saved = valid.hasMatch(projectId) && valid.hasMatch(role) &&
+      final sharedRoot = '$dataDir\\shared-browser';
+      final profile = payload['shared'] == true
+          ? '$sharedRoot\\tabs\\$projectId\\$role'
+          : '$dataDir\\browser-profiles\\$projectId\\$role';
+      final pauseRoot = payload['shared'] == true ? sharedRoot : profile;
+      final saved =
+          valid.hasMatch(projectId) &&
+          valid.hasMatch(role) &&
           Directory(profile).existsSync();
       return {
         'ok': true,
@@ -166,7 +225,10 @@ class BrowserServiceClient {
         'awake': false,
         'visible': false,
         'hasSavedProfile': saved,
-        'pausedByUser': saved && File('$profile\\ca_paused').existsSync(),
+        'pausedByUser':
+            valid.hasMatch(projectId) &&
+            valid.hasMatch(role) &&
+            File('$pauseRoot\\ca_paused').existsSync(),
         'awakeCount': 0,
         'maxActive': 0,
         'url': '',
@@ -231,7 +293,8 @@ class BrowserServiceClient {
     _token = null;
     _process = null;
     if (port != null && token != null) {
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 2);
       try {
         final req = await client
             .post('127.0.0.1', port, '/shutdown')
@@ -257,6 +320,13 @@ class BrowserServiceClient {
 
   void dispose() {
     _disposed = true;
+    unawaited(_events.close());
     unawaited(stop());
   }
+}
+
+class BrowserActivity {
+  const BrowserActivity(this.project, this.role, this.action, this.busy);
+  final String project, role, action;
+  final bool busy;
 }

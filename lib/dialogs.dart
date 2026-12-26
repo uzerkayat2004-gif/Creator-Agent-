@@ -989,7 +989,11 @@ extension _AppDialogs on _DeskState {
   Future<void> shortsPanel(Data p, {int initialTab = 0}) async {
     await showDialog<void>(
       context: context,
-      builder: (_) => ShortsProductionPanel(
+      builder: (dialog) => ShortsProductionPanel(
+        onOpenUrl: (url) {
+          Navigator.of(dialog).pop();
+          openUrl(url);
+        },
         workspace: ws,
         project: p,
         initialTab: initialTab,

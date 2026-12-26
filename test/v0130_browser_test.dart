@@ -6,6 +6,7 @@ import 'package:creator_agent/browser_panel.dart';
 import 'package:creator_agent/browser_service.dart';
 import 'package:creator_agent/creator_bridge.dart';
 import 'package:creator_agent/design.dart';
+import 'package:creator_agent/main.dart' show CreatorApp;
 import 'package:creator_agent/role_capabilities.dart';
 import 'package:creator_agent/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -48,6 +49,53 @@ class _StubBrowserClient extends BrowserServiceClient {
 class _LoopbackHttp extends HttpOverrides {}
 
 void main() {
+  testWidgets('Main Chat opens web links in the sidebar and keeps the browser when expanded', (t) async {
+    final dir = Directory.systemTemp.createTempSync('ca-sidebar-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final ws = Workspace(sqlite3.openInMemory());
+    final stub = _StubBrowserClient(dataDir: dir.path);
+    final ctrl = AgentController(workspace: ws,dataDir: dir.path,
+      client: buildFakeClient(FakeGatewaySocket()),autoStartRuntime:false);
+    ctrl.bridge = CreatorBridgeServer(workspace:ws,token:'test-sidebar',
+      portFile: File('unused.port'),dataDir:dir.path,browser:stub);
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1280,800);
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    ws.add('home','[Read the article](https://example.com/news)');
+    await t.pumpWidget(CreatorApp(ws,controller:ctrl));
+    await t.pumpAndSettle();
+    final link = find.textContaining('Read the article',findRichText:true);
+    expect(link, findsWidgets);
+    await t.tapAt(t.getTopLeft(link.first) + const Offset(15,10));
+    await t.pumpAndSettle();
+    expect(find.byType(AgentBrowserPanel),findsOneWidget);
+    final opened=stub.calls.singleWhere((c)=>c['action']=='open');
+    expect(opened['url'],'https://example.com/news');
+    expect(opened['projectId'],'home');
+    expect(opened['role'],'creator-manager');
+    await t.tap(find.byTooltip('Expand browser'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Restore sidebar'));
+    await t.pumpAndSettle();
+    expect(stub.calls.where((c)=>c['action']=='open'),hasLength(1));
+    final address=find.descendant(of:find.byType(AgentBrowserPanel),matching:find.byType(TextField));
+    await t.enterText(address,'example.org');
+    await t.testTextInput.receiveAction(TextInputAction.go);
+    await t.pumpAndSettle();
+    expect(stub.calls.where((c)=>c['action']=='open').last['url'],'https://example.org');
+    for (final width in [920.0,390.0]) {
+      t.view.physicalSize=Size(width,760);
+      await t.pumpAndSettle();
+      expect(t.takeException(),isNull);
+    }
+    await t.tap(find.byTooltip('Close browser'));
+    await t.pumpAndSettle();
+    expect(find.byType(AgentBrowserPanel),findsNothing);
+    await t.pumpWidget(const SizedBox());
+    ctrl.dispose();
+  },skip:!Platform.isWindows);
+
   test('Windows client restores pause across daemon restarts without starting Chrome',
       () => HttpOverrides.runWithHttpOverrides(() async {
     final dir = Directory.systemTemp.createTempSync('ca-browser-lifecycle-');
@@ -64,14 +112,26 @@ void main() {
       final blocked = await client.call({...target, 'action': 'snapshot', 'fromAgent': true});
       expect(blocked['pausedByUser'], true);
       expect(blocked['ok'], false);
-      final cleared = await client.call({...target, 'action': 'reset_profile'});
+      expect(client.shared, isTrue);
+      final other = await client.call({'projectId': 'other', 'role': 'producer', 'action': 'status'}, allowLazyStart:false);
+      expect(other['pausedByUser'], true);
+      final denied = await client.call({...target, 'action': 'reset_profile'});
+      expect(denied['ok'], false);
+      expect((await client.call({...target, 'action': 'status'}))['pausedByUser'], true);
+      await client.useShared(false);
+      expect(BrowserServiceClient(dataDir:dir.path).shared, isFalse);
+      expect((await client.call({...target, 'action': 'status'}))['pausedByUser'], false);
+      await client.useShared(true);
+      expect(BrowserServiceClient(dataDir:dir.path).shared, isTrue);
+      final cleared = await client.call({...target, 'action': 'reset_profile','confirmSharedReset':true});
       expect(cleared['hasSavedProfile'], false);
       expect(cleared['pausedByUser'], false);
     } finally {
       await client.stop();
       dir.deleteSync(recursive: true);
     }
-  }, _LoopbackHttp()), skip: !Platform.isWindows || Platform.environment['CA_BROWSER_INTEGRATION'] != '1');
+  }, _LoopbackHttp()), timeout: const Timeout(Duration(minutes: 2)),
+    skip: !Platform.isWindows || Platform.environment['CA_BROWSER_INTEGRATION'] != '1');
 
   test('All 8 roles have isolated per-project browser tools and humanized labels', () {
     const tools = [

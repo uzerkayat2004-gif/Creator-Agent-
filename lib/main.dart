@@ -11,6 +11,7 @@ import 'agent_controller.dart';
 import 'agent_timeline.dart';
 import 'attachments.dart';
 import 'browser_panel.dart';
+import 'browser_service.dart';
 import 'channel_panel.dart';
 import 'chat_finish.dart';
 import 'connect.dart';
@@ -126,6 +127,15 @@ class _DeskState extends State<Desk> {
   Data? project;
   int agent = 0;
   int _inspectorTab = 0;
+  bool _browserOpen = false;
+  bool _browserExpanded = false;
+  bool _dismissedBrowser = false;
+  String? _homeBrowserProject;
+  BrowserLink? _browserLink;
+  StreamSubscription<BrowserActivity>? _browserEvents;
+  String get _browserRole => project == null ? 'creator-manager' :
+    roleAgentIds[agent.clamp(0,roleAgentIds.length-1)];
+  String get _browserProject => project?['id']?.toString() ?? _homeBrowserProject ?? 'home';
   String get thread => project == null ? 'home' : '${project!["id"]}/$agent';
   bool roster = false;
   bool details = true;
@@ -188,6 +198,14 @@ class _DeskState extends State<Desk> {
       _ownsController = true;
     }
     ctrl.addListener(_onAgentUpdate);
+    _browserEvents = ctrl.bridge?.browser.activity.listen((event) {
+      if (!mounted || !event.busy || event.role != _browserRole ||
+          (!isHome && scene != Scene.project) ||
+          (!isHome && event.project != _browserProject) ||
+          event.action == 'tabs' || event.action == 'status' ||
+          _dismissedBrowser || !wide) return;
+      if (!_browserOpen) _showBrowser(projectId:event.project);
+    });
     _lastSkyPhase = ws.resolveSkyPhase();
     _skyTimer = Timer.periodic(const Duration(minutes: 2), (_) {
       final next = ws.resolveSkyPhase();
@@ -234,6 +252,7 @@ class _DeskState extends State<Desk> {
     _projectHover?.cancel();
     _mic.stop();
     cut?.cancel();
+    _browserEvents?.cancel();
     ctrl.removeListener(_onAgentUpdate);
     if (_ownsController) ctrl.dispose();
     for (final sc in _scrolls.values) {
@@ -247,6 +266,7 @@ class _DeskState extends State<Desk> {
 
   void _onAgentUpdate() {
     if (!mounted) return;
+    if (!ctrl.isBusy(thread)) _dismissedBrowser=false;
     final runCount = ctrl.activeRunCount;
     final lastArtifact = ws.artifacts.firstOrNull?['id'];
     if (lastArtifact != _lastArtifactId ||
@@ -282,6 +302,9 @@ class _DeskState extends State<Desk> {
     final sameProject = scene == Scene.project &&
         where == Scene.project && project?['id'] == item?['id'];
     setState(() {
+      _browserOpen = _browserExpanded = _dismissedBrowser = false;
+      _homeBrowserProject = null;
+      _browserLink = null;
       scene = where;
       project = item;
       agent = role;
@@ -302,6 +325,7 @@ class _DeskState extends State<Desk> {
   }
 
   void back() {
+    if (_browserOpen) { _hideBrowser(); return; }
     if (scene == Scene.project) {
       if (!wide && details) {
         setState(() => details = false);
@@ -620,11 +644,72 @@ class _DeskState extends State<Desk> {
     );
   }
 
+  void _showBrowser({String? url, String? projectId}) {
+    if (!Platform.isWindows) {
+      tell('The interactive browser runs on Windows desktop.');
+      return;
+    }
+    focus.unfocus();
+    setState(() {
+      if (isHome && !_browserOpen) _homeBrowserProject = projectId;
+      _browserOpen = true;
+      _dismissedBrowser = false;
+      _browserLink = url==null ? null : BrowserLink(url);
+    });
+  }
+
+  void _hideBrowser() {
+    setState(() {
+      _browserOpen = _browserExpanded = false;
+      _dismissedBrowser = ctrl.isBusy(thread);
+      _browserLink = null;
+    });
+  }
+
   void openUrl(String url) {
-    if (!Platform.isWindows) return;
-    final parsed = Uri.tryParse(url);
-    if (parsed == null || (parsed.scheme != 'http' && parsed.scheme != 'https')) return;
-    unawaited(Process.run('cmd.exe', ['/c', 'start', '', parsed.toString()]));
+    final parsed = Uri.tryParse(url.trim());
+    if (parsed == null || !parsed.hasAuthority || parsed.host.isEmpty ||
+        parsed.userInfo.isNotEmpty || !['http','https'].contains(parsed.scheme)) {
+      tell('Only public web links can open here.');
+      return;
+    }
+    _showBrowser(url:parsed.toString());
+  }
+
+  Widget _browserSide() {
+    final display = isHome && _browserProject != 'home'
+      ? '${ws.find(_browserProject)?["name"] ?? "Project"} · $recipient' : recipient;
+    return Material(color:studioRail,child:SafeArea(child:Container(
+      decoration:const BoxDecoration(border:Border(left:BorderSide(color:studioLine))),
+      child:SingleChildScrollView(primary:false,
+        padding:const EdgeInsets.fromLTRB(14,14,14,18),
+        child:AgentBrowserPanel(
+          key:ValueKey('browser/$_browserProject/$_browserRole'),
+          browser:ctrl.bridge?.browser,projectId:_browserProject,
+          roleAgentId:_browserRole,roleName:display,
+          accentColor:isHome?mint:Color(accents[agent.clamp(0,accents.length-1)]),
+          isAgentBusy:ctrl.isBusy(thread),link:_browserLink,
+          expanded:_browserExpanded,
+          onExpand:compact?null:()=>setState(()=>_browserExpanded=!_browserExpanded),
+          onClose:_hideBrowser,
+          onDetails:isHome?null:(){
+            _hideBrowser();
+            setState(()=>details=true);
+          },
+        )),
+    )));
+  }
+
+  Widget _deskBody() {
+    final width=MediaQuery.sizeOf(context).width;
+    final full=_browserOpen && (_browserExpanded || width<900);
+    return Row(children:[
+      if(!full)Expanded(child:scene==Scene.project?workspace():global()),
+      if(_browserOpen)SizedBox(
+        key:const ValueKey('browser-side'),
+        width:full?width:(width*0.45).clamp(388.0,760.0),
+        child:_browserSide()),
+    ]);
   }
 
   Future<void> _afterLaunch() async {
@@ -1008,7 +1093,7 @@ class _DeskState extends State<Desk> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: isHome,
+      canPop: isHome && !_browserOpen,
       onPopInvokedWithResult: (popped, result) {
         if (!popped) back();
       },
@@ -1018,6 +1103,9 @@ class _DeskState extends State<Desk> {
             const SingleActivator(LogicalKeyboardKey.keyM, control: true):
                 modelSettings,
             const SingleActivator(LogicalKeyboardKey.escape): back,
+            if (Platform.isWindows && (isHome || scene==Scene.project))
+              const SingleActivator(LogicalKeyboardKey.keyB,control:true,shift:true):
+                () => _browserOpen?_hideBrowser():_showBrowser(),
             const SingleActivator(LogicalKeyboardKey.comma, control: true):
                 settings,
             const SingleActivator(LogicalKeyboardKey.keyN, control: true):
@@ -1027,7 +1115,7 @@ class _DeskState extends State<Desk> {
           },
           child: Focus(
             autofocus: true,
-            child: scene == Scene.project ? workspace() : global(),
+            child: _deskBody(),
           ),
         ),
       ),
@@ -1142,7 +1230,7 @@ class _DeskState extends State<Desk> {
             ),
             child: Row(
               children: [
-                if (!compact) ...[
+                if (!compact && !_browserOpen) ...[
                   SizedBox(
                     width: (MediaQuery.sizeOf(context).width * 0.26).clamp(
                       268.0,
@@ -1194,11 +1282,13 @@ class _DeskState extends State<Desk> {
                   child: Column(
                     children: [
                       Builder(builder: (context) {
-                        final w = MediaQuery.sizeOf(context).width;
+                        final w = _browserOpen ? 820.0 : MediaQuery.sizeOf(context).width;
                         final rightControls = Row(
                           mainAxisSize: MainAxisSize.min,
                           mainAxisAlignment: MainAxisAlignment.end,
                           children: [
+                            if(isHome && Platform.isWindows && !_browserOpen)
+                              action(Icons.language_rounded,'Open browser',()=>_showBrowser(),fill:true,color:ink,size:36),
                             if (w >= 1090) ...[
                               ConstrainedBox(
                                 constraints: const BoxConstraints(maxWidth: 168),
@@ -1280,6 +1370,8 @@ class _DeskState extends State<Desk> {
                                 ),
                               ),
                               const SizedBox(width: 6),
+                              if(isHome && Platform.isWindows)
+                                action(Icons.language_rounded,'Open browser',()=>_showBrowser(),fill:true,color:ink,size:34),
                               avatar,
                             ],
                           );
@@ -1952,16 +2044,20 @@ class _DeskState extends State<Desk> {
                 action(
                   Icons.language_rounded,
                   '$recipient browser',
-                  () => setState(() {
-                    details = true;
-                    _inspectorTab = 4;
-                  }),
-                  color: details && _inspectorTab == 4 ? iris : dim,
+                  () => _browserOpen ? _hideBrowser() : _showBrowser(),
+                  color: _browserOpen ? iris : dim,
                 ),
                 action(
                   Icons.desktop_windows_outlined,
                   'Work details',
-                  () => setState(() => details = !details),
+                  () {
+                    if (_browserOpen) {
+                      _hideBrowser();
+                      setState(()=>details=true);
+                    } else {
+                      setState(()=>details = !details);
+                    }
+                  },
                   color: details ? ink : dim,
                 ),
               ],
@@ -1982,10 +2078,10 @@ class _DeskState extends State<Desk> {
       child: SafeArea(
         child: Row(
           children: [
-            if (!compact || roster) expandedOrSized(compact, rail),
+            if (!_browserOpen && (!compact || roster)) expandedOrSized(compact, rail),
             if (!compact || !roster)
-              Expanded(child: !wide && details ? inspection() : talk),
-            if (wide && details) SizedBox(width: 316, child: inspection()),
+              Expanded(child: !_browserOpen && !wide && details ? inspection() : talk),
+            if (!_browserOpen && wide && details) SizedBox(width: 316, child: inspection()),
           ],
         ),
       ),
@@ -2201,7 +2297,7 @@ class _DeskState extends State<Desk> {
                   ChoiceChip(
                     visualDensity: VisualDensity.compact,
                     selected: _inspectorTab == t.$1,
-                    onSelected: (_) => setState(() {
+                    onSelected: (_) => t.$1==4?_showBrowser():setState(() {
                       if (t.$1 == 2 && _inspectorTab != 2) _projectFiles = null;
                       _inspectorTab = t.$1;
                     }),
@@ -2210,16 +2306,7 @@ class _DeskState extends State<Desk> {
               ],
             ),
             gap,
-            if (_inspectorTab == 4)
-              AgentBrowserPanel(
-                browser: ctrl.bridge?.browser,
-                projectId: pid,
-                roleAgentId: currentAgentId,
-                roleName: recipient,
-                accentColor: Color(accents[agent.clamp(0, accents.length - 1)]),
-                isAgentBusy: ctrl.isBusy(thread),
-              )
-            else if (_inspectorTab == 1)
+            if (_inspectorTab == 1)
               _buildProjectStepsTrace(pid, p)
             else if (_inspectorTab == 2)
               _buildProjectFilesList(pid)
