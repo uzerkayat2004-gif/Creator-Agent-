@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show compute, visibleForTesting;
-import 'package:flutter/services.dart' show ByteData, Uint8List;
+import 'package:flutter/services.dart' show Uint8List;
 import 'package:material_ui/material_ui.dart';
 
 import 'browser_service.dart';
@@ -71,8 +72,8 @@ class BrowserLive extends ChangeNotifier {
       if (res['ok'] == true && raw.isNotEmpty && raw != _raw) {
         final bytes = raw.length > 64000 ? await compute(base64Decode, raw) : base64Decode(raw);
         _raw = raw;
+        if (frame == null) aspect = await _shape(bytes) ?? aspect;
         frame = bytes;
-        aspect = _shape(bytes) ?? aspect;
       }
       if (_gone) return;
       if (res['ok'] == true) {
@@ -95,12 +96,19 @@ class BrowserLive extends ChangeNotifier {
     }
   }
 
-  /// Reads width over height from a PNG header, so the view never jumps.
-  static double? _shape(Uint8List png) {
-    if (png.length < 24 || png[1] != 0x50 || png[2] != 0x4E) return null;
-    final head = ByteData.sublistView(png, 16, 24);
-    final w = head.getUint32(0), h = head.getUint32(4);
-    return w == 0 || h == 0 ? null : (w / h).clamp(.5, 3.0);
+  /// Width over height of the page picture, so the view never jumps.
+  static Future<double?> _shape(Uint8List bytes) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    try {
+      final image = await ui.ImageDescriptor.encoded(buffer);
+      final shape = (image.width / image.height).clamp(.5, 3.0).toDouble();
+      image.dispose();
+      return shape;
+    } catch (_) {
+      return null;
+    } finally {
+      buffer.dispose();
+    }
   }
 
   @override
