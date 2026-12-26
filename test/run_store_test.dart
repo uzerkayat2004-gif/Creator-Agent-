@@ -185,6 +185,15 @@ void main() {
     expect(sent.outcome, SendOutcome.sentToAi);
     expect(ws.messages('home').firstWhere((m) => m['me'] != true)['state'], 'streaming');
 
+    final session = ws.sessionKeyFor('home');
+    expect((await ctrl.runProviderTool('someone-else', 'ca_add_task', {'text': 'Forged'}))['ok'], isFalse);
+    expect((await ctrl.runProviderTool(session, 'ca_add_task', {'text': 'Film the intro'}))['ok'], isTrue);
+    expect(ws.tasks.map((t) => t['text']), ['Film the intro']);
+    expect(ctrl.activeRunFor('home')!.liveSteps.single['status'], 'done');
+    await ctrl.runProviderTool(session, 'ca_list_projects', {});
+    await ctrl.runProviderTool(session, 'ca_list_projects', {});
+    expect((await ctrl.runProviderTool(session, 'ca_list_projects', {}))['error'], contains('already returned'));
+
     final reopened = AgentController(workspace: ws, dataDir: dir.path, engine: FakeEngine(FakeLink()));
     addTearDown(reopened.dispose);
     addTearDown(ctrl.dispose);

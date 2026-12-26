@@ -24,6 +24,7 @@ import 'role_capabilities.dart';
 import 'tool_routing.dart';
 import 'workspace.dart';
 import 'engine/run_store.dart';
+import 'tools/tool_server.dart';
 
 part 'creator_schedule.dart';
 
@@ -60,6 +61,7 @@ class ActiveThreadRun {
   bool desktopRequested = false;
   bool toolsDisabled = false;
   String? lastBatch;
+  String? lastResult;
   int repeats = 0;
   String currentPhase = 'Preparing request';
   String effort = 'low';
@@ -138,6 +140,7 @@ class AgentController extends ChangeNotifier {
   late final CreatorToolkit toolkit;
   late final PublishingService publishing;
   late final RunStore runs;
+  late final _tools = ToolServer(runProviderTool);
   final UpdateService updates = UpdateService();
   final bool autoStart;
 
@@ -218,6 +221,8 @@ class AgentController extends ChangeNotifier {
       if (reconciled) workspace.save();
       if (Platform.isWindows) {
         if (autoStart) {
+          await _tools.start();
+          engine.tools = _tools;
           await engine.start();
           unawaited(warmThread('home'));
         }
@@ -1199,6 +1204,83 @@ class AgentController extends ChangeNotifier {
     notifyListeners();
   }
 
+  static const maxToolCalls = 24;
+
+  /// Runs one tool a provider's program asked for, for the reply in progress in
+  /// that chat, and shows the step under the reply.
+  Future<Map<String, dynamic>> runProviderTool(
+    String sessionKey,
+    String tool,
+    Map<String, dynamic> args,
+  ) async {
+    Map<String, dynamic> stop(String why) => {'ok': false, 'stop': true, 'error': why};
+    final run = _activeRuns.values.where((r) => r.sessionKey == sessionKey).firstOrNull;
+    final msg = run == null ? null : workspace.findMessageById(run.threadKey, run.assistantMessageId);
+    if (_disposed || run == null || msg == null || run.cancelled) {
+      return stop('No reply is in progress in this chat, so nothing was run.');
+    }
+    if (run.toolsDisabled) return stop('Tools are off for the rest of this reply. Explain what the creator needs to do.');
+    if (run.toolRound >= maxToolCalls) return stop('The tool limit for this reply was reached. Answer with what you have.');
+    if (run.repeats >= 2 && run.lastBatch == jsonEncode([tool, args])) {
+      return stop('This exact call already returned the same result. Use it or explain what is missing.');
+    }
+    if (isBlockedContent(jsonEncode(args))) return stop('A private word or possible secret blocked this tool call.');
+    run.toolRound++;
+
+    final sensitive = tool.startsWith('ca_computer_') || tool.startsWith('ca_browser_');
+    final step = <String, dynamic>{
+      'id': id(),
+      'tool': tool,
+      'label': humanizeToolName(tool, status: 'running'),
+      'status': 'running',
+      'preview': sensitive || args.isEmpty ? '' : clip(compactToolJson(args, maxLen: 120), 120),
+    };
+    run.toolsUsed.add(tool);
+    run.liveSteps.add(step);
+    run.currentPhase = humanizeToolName(tool, status: 'running');
+    void show() {
+      msg['steps'] = List<Data>.from(run.liveSteps);
+      msg['actionSummary'] = run.toolsUsed.map(humanizeToolName).toSet().join(' · ');
+      notifyListeners();
+    }
+
+    show();
+    final watch = Stopwatch()..start();
+    var result = await bridge!.dispatch(tool, args, {
+      'sessionKey': sessionKey,
+      'agentId': run.agentId,
+      'run': ?run.record,
+    });
+    if (_disposed || run.cancelled || _activeRuns[run.threadKey] != run) return stop('The creator stopped this reply.');
+    if (isBlockedContent(jsonEncode(result))) result = stop('Private tool output withheld.');
+
+    final call = jsonEncode([tool, args]), seen = contentHash(jsonEncode(result));
+    run.repeats = run.lastBatch == call && run.lastResult == seen ? run.repeats + 1 : 1;
+    run.lastBatch = call;
+    run.lastResult = seen;
+    if (['stop', 'outcomeUnknown', 'needsUser', 'pausedByUser'].any((k) => result[k] == true)) {
+      run.toolsDisabled = true;
+    }
+    final ok = result['ok'] == true;
+    step
+      ..['status'] = ok ? 'done' : 'error'
+      ..['durationMs'] = watch.elapsedMilliseconds
+      ..['label'] = humanizeToolName(tool, status: ok ? 'done' : 'error');
+    if (!sensitive) step['raw'] = compactToolJson(result);
+    if (!ok) step['preview'] = clip(result['error']?.toString() ?? 'Error', 120);
+    final cards = ok ? extractSourceCards(tool, result) : const <Data>[];
+    if (cards.isNotEmpty) {
+      step['preview'] = 'Found ${cards.length} result${cards.length == 1 ? '' : 's'}';
+      run.sourceCards.addAll(cards.where((c) => !run.sourceCards.any((x) => x['url'] == c['url'])));
+      msg['sourceCards'] = List<Data>.from(run.sourceCards);
+    }
+    final path = result['path'] ?? result['srtPath'] ?? result['projectDir'];
+    if (path is String && path.isNotEmpty) msg['artifactPath'] = run.lastArtifactPath = path;
+    run.currentPhase = 'Reviewing tool output';
+    show();
+    return _compactToolResultForLlm(tool, result);
+  }
+
   /// Run one validated ```creator-tool``` round via CreatorBridgeServer and
   /// send the verified JSON outputs straight back into the same chat.
   Future<void> _executeToolRoundAndContinue(
@@ -1662,6 +1744,7 @@ ${run.toolsDisabled ? 'Stop using tools. Explain the blocker and what the owner 
     engine.removeListener(_onEngineChanged);
     bridge?.computer.stop();
     unawaited(bridge?.stop());
+    unawaited(_tools.stop());
     engine.dispose();
     super.dispose();
   }
