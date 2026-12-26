@@ -138,10 +138,14 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
             capture(hwnd, root / 'build/chat-smoke.png')
 
         # --tap=<name>:<x>:<y> clicks a place and captures the result; repeatable.
+        # --tap=<name>:wait:<seconds> only waits before the capture.
         for step in [a[6:] for a in sys.argv if a.startswith('--tap=')]:
             name, x, y = step.split(':')
-            click(float(x) if float(x) >= 0 else logical_w + float(x), float(y))
-            time.sleep(2)
+            if x == 'wait':
+                time.sleep(float(y))
+            else:
+                click(float(x) if float(x) >= 0 else logical_w + float(x), float(y))
+                time.sleep(2)
             capture(hwnd, root / f'build/{name}-smoke.png')
 
         if want_projects:
