@@ -79,6 +79,11 @@ void main() {
     expect(sent, isNot(contains('secret brief body')));
     expect(sent, isNot(contains('Interview the source')));
 
+    final upload = link.sync(force: true);
+    expect(await link.setBrief(false), isNull);
+    await upload;
+    expect(jsonEncode(calls.last), contains('"enabled":false'));
+
     expect(await link.enterCode('abcd'), isNull);
     expect(await link.sync(force: true), isNull);
     final briefs = ws.messages('home').where((m) => m['source'] == 'Scheduled brief');

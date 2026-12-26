@@ -16,7 +16,7 @@ class PhoneLink {
 
   static const _minGap = Duration(minutes: 5);
   DateTime? _lastTry;
-  bool _running = false;
+  Future<String?>? _current;
 
   Data get _state =>
       (workspace.data['phoneLink'] ??= <String, dynamic>{}) as Data;
@@ -107,9 +107,15 @@ class PhoneLink {
   Future<Data> status() => _call('pair_status');
 
   Future<String?> setBrief(bool on) async {
+    final before = briefEnabled;
     _state['brief'] = on;
     workspace.save();
-    return sync(force: true);
+    final problem = await sync(force: true);
+    if (problem != null) {
+      _state['brief'] = before;
+      workspace.save();
+    }
+    return problem;
   }
 
   /// Titles, dates, progress and counts only. Private topics are left out.
@@ -145,16 +151,18 @@ class PhoneLink {
 
   /// Sends the PC snapshot, or collects briefs on a phone. Returns an error or null.
   Future<String?> sync({bool force = false}) async {
-    if (!gateway.configured || _running) return null;
+    while (force && _current != null) {
+      await _current;
+    }
+    if (!gateway.configured || _current != null) return null;
     if (!isReader && !briefEnabled && !force) return null;
     final time = DateTime.now();
     if (!force && _lastTry != null && time.difference(_lastTry!) < _minGap) return null;
     _lastTry = time;
-    _running = true;
     try {
-      return isReader ? await _collect() : await _send(time);
+      return await (_current = isReader ? _collect() : _send(time));
     } finally {
-      _running = false;
+      _current = null;
     }
   }
 
