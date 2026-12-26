@@ -88,7 +88,7 @@ void main() {
       }
 
       await snap('chat');
-      await tester.tap(find.byKey(const ValueKey('nav-list')));
+      await tester.tap(find.widgetWithText(TextButton, 'Projects'));
       await tester.pumpAndSettle();
       expect(find.text('New project'), findsOneWidget);
       await snap('projects');
@@ -133,10 +133,10 @@ void main() {
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
       }
-      await tester.tap(find.byKey(const ValueKey('nav-activity')));
+      await tester.tap(find.widgetWithText(TextButton, 'Activity'));
       await tester.pumpAndSettle();
       await snap('activity');
-      await tester.tap(find.byKey(const ValueKey('nav-chat')));
+      await tester.tap(find.widgetWithText(TextButton, 'Chat'));
       await tester.pumpAndSettle();
       if (width > 700) {
         for (final item in ['Channel review', 'Private drafts', 'Ideas', 'Memory & routines']) {
