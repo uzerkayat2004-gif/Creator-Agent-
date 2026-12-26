@@ -90,6 +90,10 @@ void main() {
     expect(briefs, hasLength(1));
     expect(briefs.single['body'], contains('1 open task'));
 
+    linked = false;
+    expect(await link.sync(force: true), contains('new code'));
+    expect(link.isReader, isFalse);
+
     refuse = true;
     expect(await link.disconnect(), contains('did not confirm'));
     expect(link.gateway.configured, isTrue);

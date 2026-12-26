@@ -185,6 +185,11 @@ class PhoneLink {
   }
 
   Future<String?> _collect() async {
+    if ((await status())['linkedToOther'] == false) {
+      _state.remove('reader');
+      workspace.save();
+      return 'Your PC removed this phone. Enter a new code to connect again.';
+    }
     final res = await _call('job_list');
     if (res['ok'] != true) return res['error']?.toString() ?? 'Sync failed.';
     final seen = ((_state['seen'] as List?) ?? const []).map((x) => x.toString()).toList();
