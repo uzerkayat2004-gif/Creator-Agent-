@@ -1475,6 +1475,19 @@ class _DeskState extends State<Desk> {
     );
   }
 
+  static final _cardLink = TextButton.styleFrom(
+    padding: const EdgeInsets.symmetric(horizontal: 2),
+    minimumSize: const Size(0, 38),
+  );
+
+  String get _routineSummary {
+    final saved = ws.memoryItems.where((m) => m['status'] == 'active').length;
+    final on = ws.routines.where((r) => r['enabled'] == true).length +
+        ctrl.schedules.where((r) => r['enabled'] == true).length +
+        (ws.dailyEnabled ? 1 : 0);
+    return '$saved saved · $on ${on == 1 ? "routine" : "routines"}';
+  }
+
   Widget today() {
     final open = ws.tasks.where((t) => t['done'] != true).toList()
       ..sort(
@@ -1494,7 +1507,7 @@ class _DeskState extends State<Desk> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        '${pendingAppr.length} Decision${pendingAppr.length == 1 ? "" : "s"} Waiting',
+                        '${pendingAppr.length} decision${pendingAppr.length == 1 ? "" : "s"} waiting',
                         style: label.copyWith(fontSize: 14.5),
                       ),
                     ),
@@ -1541,16 +1554,18 @@ class _DeskState extends State<Desk> {
                 ),
               for (final t in open.take(3)) checkTask(t),
               managerCard(),
+              const SizedBox(height: 4),
               Wrap(
-                spacing: 4,
+                spacing: 18,
                 runSpacing: 2,
-                alignment: WrapAlignment.spaceBetween,
                 children: [
                   TextButton(
+                    style: _cardLink,
                     onPressed: tasksDialog,
-                    child: Text('Tasks (${ws.tasks.length})'),
+                    child: Text('Tasks (${ws.tasks.where((t) => t['done'] != true).length})'),
                   ),
                   TextButton(
+                    style: _cardLink,
                     onPressed: () {
                       go(Scene.chat);
                       unawaited(send('/brief'));
@@ -1618,6 +1633,7 @@ class _DeskState extends State<Desk> {
                   ),
                 ),
               TextButton(
+                style: _cardLink,
                 onPressed: () => go(Scene.list),
                 child: const Text('View projects  →'),
               ),
@@ -1630,19 +1646,19 @@ class _DeskState extends State<Desk> {
             children: [
               tile(
                 'Channel review',
-                ws.dueChecks(DateTime.now()).isNotEmpty?'${ws.dueChecks(DateTime.now()).length} post reviews due':'${ws.releases.length} posts · ${ws.rows("metrics").length} daily entries',
+                ws.dueChecks(DateTime.now()).isNotEmpty?'${ws.dueChecks(DateTime.now()).length} post reviews due':'${ws.releases.length} ${ws.releases.length == 1 ? "post" : "posts"} · ${ws.rows("metrics").length} daily ${ws.rows("metrics").length == 1 ? "entry" : "entries"}',
                 Icons.insights_rounded,
                 metrics,
               ),
               tile(
                 'Private drafts',
-                '${ws.rows("posts").length} stories',
+                '${ws.rows("posts").length} ${ws.rows("posts").length == 1 ? "story" : "stories"}',
                 Icons.edit_note_rounded,
                 draftLibrary,
               ),
               tile(
                 'Memory & routines',
-                '${ws.memoryItems.where((m) => m["status"] == "active").length} saved · ${ws.routines.where((r) => r["enabled"] == true).length+ctrl.schedules.where((r)=>r["enabled"]==true).length+(ws.dailyEnabled?1:0)} routines',
+                _routineSummary,
                 Icons.auto_awesome_motion_outlined,
                 memoryAndRoutines,
               ),
@@ -1656,7 +1672,7 @@ class _DeskState extends State<Desk> {
               if (ctrl.activeRunCount > 0)
                 tile(
                   '${ctrl.activeRunCount} active reply${ctrl.activeRunCount == 1 ? "" : "s"}',
-                  'Running via OpenClaw',
+                  'Working now',
                   Icons.hourglass_top_rounded,
                   null,
                   iconColor: mint,
@@ -2287,9 +2303,7 @@ class _DeskState extends State<Desk> {
             ),
             const SizedBox(height: 10),
             // Tabbed studio right pane: Preview | Browser | Steps | Files | Plan
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
+            Row(
               children: [
                 for (final t in const [
                   (0, 'Preview'),
@@ -2298,14 +2312,40 @@ class _DeskState extends State<Desk> {
                   (2, 'Files'),
                   (3, 'Plan'),
                 ])
-                  ChoiceChip(
-                    visualDensity: VisualDensity.compact,
-                    selected: _inspectorTab == t.$1,
-                    onSelected: (_) => t.$1==4?_showBrowser():setState(() {
-                      if (t.$1 == 2 && _inspectorTab != 2) _projectFiles = null;
-                      _inspectorTab = t.$1;
-                    }),
-                    label: Text(t.$2, style: const TextStyle(fontSize: 12)),
+                  Expanded(
+                    child: Semantics(
+                      selected: _inspectorTab == t.$1,
+                      button: true,
+                      child: InkWell(
+                        onTap: () => t.$1 == 4 ? _showBrowser() : setState(() {
+                          if (t.$1 == 2 && _inspectorTab != 2) _projectFiles = null;
+                          _inspectorTab = t.$1;
+                        }),
+                        borderRadius: BorderRadius.circular(99),
+                        child: Container(
+                          height: 34,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: _inspectorTab == t.$1 ? studioCard : null,
+                            borderRadius: BorderRadius.circular(99),
+                            border: Border.all(
+                              color: _inspectorTab == t.$1 ? const Color(0x24191B1F) : Colors.transparent,
+                            ),
+                          ),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              t.$2,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: _inspectorTab == t.$1 ? iris : muted,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
               ],
             ),
@@ -3120,7 +3160,27 @@ class _DeskState extends State<Desk> {
     label: Text(text),
   );
 
+  Widget _logLine(Data m) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.only(top: 1),
+          child: Icon(Icons.history_rounded, size: 15, color: dim),
+        ),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Text(m['body']?.toString() ?? '', style: small.copyWith(fontSize: 13)),
+        ),
+        const SizedBox(width: 10),
+        Text(clock(m['at'].toString()), style: caption.copyWith(fontSize: 12)),
+      ],
+    ),
+  );
+
   Widget bubble(Data m) {
+    if (!isHome && m['source'] == 'Project log') return _logLine(m);
     final me = m['me'] == true;
     final p = ws.find(m['project']);
     final post = ws.rows('posts').where((x) => x['id'] == m['post']).firstOrNull;
@@ -3137,7 +3197,7 @@ class _DeskState extends State<Desk> {
     final errDetail = m['errorDetail']?.toString();
     final bodyText = m['body']?.toString() ?? '';
     final isStudioAssistant = !isHome && !me && state != 'error';
-    final isPlainHomeBubble = isHome &&
+    final isPlainBubble = (isHome || me) &&
         state != 'error' &&
         p == null && post == null && appr == null && specThread == null &&
         actionSummary == null && m['steps'] == null && m['sourceCards'] == null &&
@@ -3226,7 +3286,7 @@ class _DeskState extends State<Desk> {
                       bodyText,
                       color: textColor,
                       fontSize: compact ? 14.8 : (isHome ? 15.4 : 14.8),
-                      fitParagraphWidth: isPlainHomeBubble,
+                      fitParagraphWidth: isPlainBubble,
                       parseCache: state != 'streaming' && state != 'sending'
                           ? _messageMarkdownCache
                           : null,

@@ -66,7 +66,6 @@ python tool\desktop_smoke.py --projects --activity --wait-connected --models
 
 | Path | Responsibility |
 | --- | --- |
-| `lib/shell.dart` | Sidebar, bottom navigation, Projects page |
 | `lib/phone_link.dart` | Gateway address, phone pairing, PC-off brief snapshot |
 | `lib/activity_panel.dart` | Live `Activity` dashboard (active runs with ticking elapsed clocks, phase/round badges, goals, delegations, approvals, audit log) |
 | `lib/mcp_manager.dart` | Isolated OpenClaw `mcp.servers` registry manager, safe recipes, secret-literal guard, and `openclaw mcp probe --json` |

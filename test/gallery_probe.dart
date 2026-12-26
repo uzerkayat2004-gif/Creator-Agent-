@@ -139,7 +139,7 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, 'Chat'));
       await tester.pumpAndSettle();
       if (width > 700) {
-        for (final item in ['Channel review', 'Private drafts', 'Ideas', 'Memory & routines']) {
+        for (final item in ['Channel review', 'Private drafts', 'Memory & routines']) {
           await tapText(item);
           await snap(item.toLowerCase().replaceAll(' & ', '-').replaceAll(' ', '-'));
           await close();

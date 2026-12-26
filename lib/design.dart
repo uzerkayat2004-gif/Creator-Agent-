@@ -16,8 +16,8 @@ const amber = Color(0xFF965109);
 const coral = Color(0xFFB72C3D);
 const night = Color(0xFFF6F6F7);
 const shade = Color(0xFFFFFFFF);
-const glass = Color(0xBDFDFDFE);
-const glassStrong = Color(0xD8FFFFFF);
+const glass = Color(0xD4FCFDFE);
+const glassStrong = Color(0xE8FFFFFF);
 const line = Color(0x20171B22);
 const studioBg = Color(0xFFFFFFFF);
 const studioRail = Color(0xFFF9F9FA);
@@ -169,11 +169,11 @@ Widget pane(
     borderRadius: BorderRadius.circular(radius),
     border: Border.all(
       color: color == glass || color == glassStrong
-          ? const Color(0x5AFFFFFF)
+          ? const Color(0x8CFFFFFF)
           : borderColor,
     ),
     boxShadow: const [
-      BoxShadow(color: Color(0x06000000), blurRadius: 20, offset: Offset(0, 8)),
+      BoxShadow(color: Color(0x12142537), blurRadius: 24, offset: Offset(0, 8)),
     ],
   ),
   child: Material(type: MaterialType.transparency, child: child),

@@ -117,6 +117,11 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
                 win32gui.PostMessage(child, msg, btn, pos)
             time.sleep(1.5)
 
+        # Centre of the Chat | Projects | Activity switcher in the main pane.
+        logical_w = cw / dpi
+        main_left = 20 + min(364, max(268, logical_w * 0.26)) + 22
+        switcher = main_left + (logical_w - main_left - 20) / 2
+
         def press_escape():
             win32gui.PostMessage(child, win32con.WM_KEYDOWN, 0x1B, 0)
             win32gui.PostMessage(child, win32con.WM_KEYUP, 0x1B, 0)
@@ -127,11 +132,11 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
             capture(hwnd, root / 'build/chat-smoke.png')
 
         if want_projects:
-            click(100, 132)
+            click(switcher, 42)
             capture(hwnd, root / 'build/projects-smoke.png')
 
         if want_activity:
-            click(100, 171)
+            click(switcher + 92, 42)
             capture(hwnd, root / 'build/activity-smoke.png')
 
         if '--wait-connected' in sys.argv:
@@ -143,18 +148,18 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
                 except OSError:
                     time.sleep(1)
             print('Engine ready after:', f'{ready:.0f}s' if ready else 'never')
-            click(100, 95)
+            click(switcher - 92, 42)
             time.sleep(25)
             capture(hwnd, root / 'build/connected-smoke.png')
 
         if want_models:
-            click(203, -36)
+            click(logical_w - 215, 42)
             time.sleep(12)
             capture(hwnd, root / 'build/models-smoke.png')
             press_escape()
 
         if want_settings:
-            click(36, -36)
+            click(logical_w - 36, 42)
             capture(hwnd, root / 'build/settings-smoke.png')
 
         log = Path(data, 'CreatorAgent', 'openclaw', 'engine.log')
