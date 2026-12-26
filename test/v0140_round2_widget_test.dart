@@ -30,7 +30,11 @@ void main() {
     expect(find.textContaining('LinkedIn tone'), findsWidgets);
     expect(find.textContaining('X voice'), findsWidgets);
     expect(find.textContaining('History narration'), findsWidgets);
-    expect(find.text('Confirmed'), findsWidgets);
+    await t.tap(find.text('Inferred').first);
+    await t.pumpAndSettle();
+    expect(find.text('Confirmed'), findsOneWidget);
+    await t.tapAt(const Offset(4, 4));
+    await t.pumpAndSettle();
     await t.pumpWidget(const SizedBox());
     w.dispose();
   });

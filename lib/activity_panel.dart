@@ -76,7 +76,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
                   ),
                 ),
                 Text(
-                  'Watch active OpenClaw runs, tools, goals, delegations, and approvals in real time.',
+                  'See what your agents are doing, what they finished and what needs your approval.',
                   style: small.copyWith(color: subColor),
                 ),
               ],

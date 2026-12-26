@@ -81,7 +81,8 @@ extension CreatorSchedule on AgentController {
     try {
       final time = at ?? DateTime.now();
       if (!isBusy('home')) {
-        final brief = workspace.checkIn(time);
+        // A linked phone gets its brief from the PC's records instead.
+        final brief = !phoneLink.isReader && workspace.checkIn(time);
         final alert = workspace.alertIfDue(time);
         final idea = _ideaPromptIfDue(time);
         if (brief || alert || idea) _scheduleChanged();
@@ -200,9 +201,13 @@ extension CreatorSchedule on AgentController {
   void startChecks() {
     if (_disposed || _checkTimer != null) return;
     unawaited(runChecks());
+    unawaited(phoneLink.sync());
     _checkTimer = Timer.periodic(
       const Duration(seconds: 30),
-      (_) => unawaited(runChecks()),
+      (_) {
+        unawaited(runChecks());
+        unawaited(phoneLink.sync());
+      },
     );
   }
 

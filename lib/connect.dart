@@ -57,7 +57,9 @@ class _ModelPanelState extends State<ModelPanel> {
     super.initState();
     _modelField = TextEditingController(text: ctrl.activeModel);
     ctrl.addListener(_onCtrlUpdate);
-    unawaited(_refreshAll());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_refreshAll());
+    });
   }
 
   @override

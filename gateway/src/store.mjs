@@ -4,6 +4,7 @@ import { join } from 'node:path';
 const memory = {
   oauth: {},
   pairs: {},
+  links: {},
   sync: {},
   jobs: [],
 };
@@ -27,11 +28,12 @@ export function loadStore() {
     return {
       oauth: parsed.oauth || {},
       pairs: parsed.pairs || {},
+      links: parsed.links || {},
       sync: parsed.sync || {},
       jobs: parsed.jobs || [],
     };
   } catch {
-    return { oauth: {}, pairs: {}, sync: {}, jobs: [] };
+    return { oauth: {}, pairs: {}, links: {}, sync: {}, jobs: [] };
   }
 }
 
@@ -45,6 +47,7 @@ export function saveStore(store) {
 export function resetStoreForTests() {
   memory.oauth = {};
   memory.pairs = {};
+  memory.links = {};
   memory.sync = {};
   memory.jobs = [];
   saveStore(memory);

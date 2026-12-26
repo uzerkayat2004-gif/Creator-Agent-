@@ -6,6 +6,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'desktop_shell.dart';
+
 /// Strip markdown syntax for compact single-line previews (sidebar agent rows,
 /// notifications, tooltips, search snippets) so raw `**`, `` ` ``, `#`, `|`,
 /// or link brackets never leak into UI chrome.
@@ -91,7 +93,7 @@ class RichMessageBody extends StatelessWidget {
     final uri = Uri.tryParse(raw);
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return;
     if (Platform.isWindows) {
-      unawaited(Process.run('cmd.exe', ['/c', 'start', '', uri.toString()]));
+      unawaited(DesktopShell.openExternal(uri.toString()));
     }
   }
 

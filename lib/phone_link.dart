@@ -1,0 +1,204 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'gateway_client.dart';
+import 'openclaw_secrets.dart';
+import 'workspace.dart';
+
+/// Links this device to the creator's own gateway, keeps a small brief snapshot
+/// there, and brings back briefs the gateway wrote while the PC was off.
+class PhoneLink {
+  PhoneLink({required this.workspace, required this.vault, required this.gateway});
+
+  final Workspace workspace;
+  final SecretVault vault;
+  final GatewayClient gateway;
+
+  static const _minGap = Duration(minutes: 5);
+  DateTime? _lastTry;
+  bool _running = false;
+
+  Data get _state =>
+      (workspace.data['phoneLink'] ??= <String, dynamic>{}) as Data;
+
+  /// True on the device that entered a code: it reads the PC's records.
+  bool get isReader => _state['reader'] == true;
+  bool get briefEnabled => _state['brief'] == true;
+  String? get lastSync => _state['lastSync']?.toString();
+
+  /// Null when [raw] is a usable gateway address, otherwise what to fix.
+  static String? addressProblem(String raw) {
+    final uri = Uri.tryParse(raw.trim());
+    if (uri == null || uri.host.isEmpty || !{'http', 'https'}.contains(uri.scheme)) {
+      return 'Enter a full address, such as https://gateway.example.com';
+    }
+    if (uri.userInfo.isNotEmpty) return 'Remove the user name from the address.';
+    if (uri.scheme == 'http' && !_isPrivateHost(uri.host)) {
+      return 'Use https:// for an address on the internet.';
+    }
+    return null;
+  }
+
+  static bool _isPrivateHost(String host) {
+    if (host == 'localhost' || host.endsWith('.local')) return true;
+    final parts = host.split('.').map(int.tryParse).toList();
+    if (parts.length != 4 || parts.any((x) => x == null || x > 255)) return false;
+    final a = parts[0]!, b = parts[1]!;
+    return a == 127 ||
+        a == 10 ||
+        (a == 192 && b == 168) ||
+        (a == 172 && b >= 16 && b <= 31) ||
+        (a == 100 && b >= 64 && b <= 127);
+  }
+
+  /// Saves the address only after the gateway answers. Returns an error or null.
+  Future<String?> connect(String raw) async {
+    final problem = addressProblem(raw);
+    if (problem != null) return problem;
+    final address = raw.trim().replaceAll(RegExp(r'/+$'), '');
+    final health = await GatewayClient(vault: vault, baseUrl: address).health();
+    if (health['ok'] != true) {
+      return 'No gateway answered at that address. Check that it is running.';
+    }
+    if (address != gateway.url) {
+      vault.delete('gateway-install-token');
+      workspace.data.remove('phoneLink');
+    }
+    vault.write('gateway-url', address);
+    try {
+      await gateway.ensureToken();
+    } catch (e) {
+      vault.delete('gateway-url');
+      return SecretVault.redact('The gateway refused this device: $e');
+    }
+    workspace.save();
+    return null;
+  }
+
+  Future<void> disconnect() async {
+    if (gateway.configured) await _call('pair_remove');
+    vault.delete('gateway-url');
+    vault.delete('gateway-install-token');
+    workspace.data.remove('phoneLink');
+    workspace.save();
+  }
+
+  Future<Data> createCode() => _call('pair_start', {'device': 'windows'});
+
+  Future<String?> enterCode(String code) async {
+    final res = await _call('pair_complete', {'code': code.trim(), 'device': 'android'});
+    if (res['ok'] != true) {
+      return res['error']?.toString() ?? 'Could not connect with that code.';
+    }
+    _state['reader'] = true;
+    workspace.save();
+    await sync(force: true);
+    return null;
+  }
+
+  Future<Data> status() => _call('pair_status');
+
+  Future<String?> setBrief(bool on) async {
+    _state['brief'] = on;
+    workspace.save();
+    return sync(force: true);
+  }
+
+  /// Titles, dates, progress and counts only. Private topics are left out.
+  Data snapshot([DateTime? at]) {
+    final time = at ?? DateTime.now();
+    bool allowed(Object? text) => !workspace.containsProtectedContent(text.toString());
+    final open = workspace.tasks.where((t) => t['done'] != true).toList();
+    final dated = open.where((t) => allowed(t['text'])).toList()
+      ..sort((a, b) => '${a["due"] ?? "9"}'.compareTo('${b["due"] ?? "9"}'));
+    return {
+      'enabled': briefEnabled,
+      'dailyMinute': workspace.dailyMinute,
+      'utcOffsetMinutes': time.timeZoneOffset.inMinutes,
+      'counts': {
+        'projects': workspace.active.length,
+        'tasks': open.length,
+        'approvals': workspace.pendingApprovals.length,
+        'drafts': workspace.rows('posts').length,
+      },
+      'tasks': [
+        for (final t in dated.take(20))
+          {'text': clip(t['text'].toString(), 120), 'due': ?t['due']},
+      ],
+      'projects': [
+        for (final p in workspace.active.where((p) => allowed(p['name'])).take(8))
+          if (allowed(Workspace.status(p)))
+            {'name': clip(p['name'].toString(), 80), 'status': clip(Workspace.status(p), 120)},
+      ],
+    };
+  }
+
+  /// Sends the PC snapshot, or collects briefs on a phone. Returns an error or null.
+  Future<String?> sync({bool force = false}) async {
+    if (!gateway.configured || _running) return null;
+    if (!isReader && !briefEnabled && !force) return null;
+    final time = DateTime.now();
+    if (!force && _lastTry != null && time.difference(_lastTry!) < _minGap) return null;
+    _lastTry = time;
+    _running = true;
+    try {
+      return isReader ? await _collect() : await _send(time);
+    } finally {
+      _running = false;
+    }
+  }
+
+  Future<String?> _send(DateTime time) async {
+    final data = briefEnabled ? snapshot(time) : <String, dynamic>{'enabled': false};
+    data['syncedAt'] = time.toUtc().toIso8601String();
+    final res = await _call('sync_push', {
+      'records': {
+        'brief/snapshot': {
+          'version': time.millisecondsSinceEpoch,
+          'hash': jsonEncode(data).hashCode.toString(),
+          'data': data,
+        },
+      },
+    });
+    if (res['ok'] != true) return res['error']?.toString() ?? 'Sync failed.';
+    _state['lastSync'] = now();
+    workspace.save();
+    return null;
+  }
+
+  Future<String?> _collect() async {
+    final res = await _call('job_list');
+    if (res['ok'] != true) return res['error']?.toString() ?? 'Sync failed.';
+    final seen = ((_state['seen'] as List?) ?? const []).map((x) => x.toString()).toList();
+    final fresh = [
+      for (final job in (res['jobs'] as List? ?? const []).whereType<Map>())
+        if (job['kind'] == 'brief' &&
+            job['status'] == 'completed' &&
+            !seen.contains(job['id'].toString()))
+          job,
+    ];
+    if (fresh.isNotEmpty) {
+      final result = fresh.last['result'] as Map;
+      workspace.add(
+        'home',
+        '${result["title"]} · ${result["day"] ?? ""}\n${result["body"]}',
+        source: 'Scheduled brief',
+        origin: 'local',
+        state: 'local',
+      );
+      seen.addAll(fresh.map((job) => job['id'].toString()));
+      _state['seen'] = seen.length > 200 ? seen.sublist(seen.length - 200) : seen;
+    }
+    _state['lastSync'] = now();
+    workspace.save();
+    return null;
+  }
+
+  Future<Data> _call(String tool, [Data args = const {}]) async {
+    try {
+      return await gateway.tool(tool, args);
+    } catch (e) {
+      return {'ok': false, 'error': SecretVault.redact('Gateway request failed: $e')};
+    }
+  }
+}

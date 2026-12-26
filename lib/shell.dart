@@ -81,8 +81,8 @@ extension _Shell on _DeskState {
             child: sidebar || compact
                 ? Text(
                     switch (scene) {
-                      Scene.list => 'All projects',
-                      Scene.activity => 'Runs and approvals',
+                      Scene.list => 'Projects',
+                      Scene.activity => 'Activity',
                       _ => 'Creator manager',
                     },
                     style: label.copyWith(fontSize: 16),

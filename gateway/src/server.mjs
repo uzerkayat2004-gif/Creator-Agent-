@@ -3,6 +3,11 @@ import { handle } from './handler.mjs';
 import { workerTick } from './sync.mjs';
 
 const port = Number(process.env.PORT || 8787);
+const host = process.env.HOST || '127.0.0.1';
+if (host !== '127.0.0.1' && host !== 'localhost' && !process.env.GATEWAY_INSTALL_SECRET) {
+  console.error('Set GATEWAY_INSTALL_SECRET before opening the gateway to other devices.');
+  process.exit(1);
+}
 const server = http.createServer(async (req, res) => {
   try {
     const out = await handle(req);
@@ -13,8 +18,8 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify({ ok: false, error: String(err.message || err) }));
   }
 });
-server.listen(port, '127.0.0.1', () => {
-  console.log(`Creator Agent gateway listening on http://127.0.0.1:${port}`);
+server.listen(port, host, () => {
+  console.log(`Creator Agent gateway listening on http://${host}:${port}`);
 });
 if (process.env.GATEWAY_WORKER !== '0') {
   setInterval(() => {

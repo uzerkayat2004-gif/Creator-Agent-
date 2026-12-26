@@ -218,7 +218,7 @@ Yes — **3D animation explainers** are strong **evergreen** formats.
       expect(find.text('Models & usage'), findsOneWidget);
       expect(find.text('Built-in tools'), findsOneWidget);
       expect(find.text('Accounts'), findsOneWidget);
-      expect(find.descendant(of: find.byType(Dialog), matching: find.text('Memory & routines')), findsOneWidget);
+      expect(find.descendant(of: find.byType(Dialog), matching: find.text('Daily check-ins')), findsOneWidget);
       // Verify removed duplicate content entries are no longer cluttering Settings!
       expect(find.descendant(of: find.byType(Dialog), matching: find.text('Private drafts')), findsNothing);
       expect(find.descendant(of: find.byType(Dialog), matching: find.text('Channel review')), findsNothing);

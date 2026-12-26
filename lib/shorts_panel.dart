@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
+import 'desktop_shell.dart';
 import 'workspace.dart';
 
 /// Dedicated YouTube History Short production workspace (VID-01..04, ROL-04..05):
@@ -60,7 +61,7 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
     if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
       widget.onOpenUrl?.call(uri.toString());
     } else if (File(raw).existsSync()) {
-      unawaited(Process.run('cmd.exe', ['/c', 'start', '', raw]));
+      unawaited(DesktopShell.openExternal(raw));
     }
   }
 

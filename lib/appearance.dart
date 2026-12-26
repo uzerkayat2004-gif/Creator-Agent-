@@ -125,7 +125,7 @@ ThemeData creatorTheme() {
         fontSize: 14,
         color: Colors.white,
       ),
-      shape: shape,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radiusMd)),
     ),
   );
 }

@@ -7,6 +7,13 @@ class DesktopShell {
   static const runValue = 'CreatorAgent';
   static const appUserModelId = 'UzerKayat.CreatorAgent';
 
+  /// Opens a link or file with its default app. Never goes through cmd.exe,
+  /// which would run anything after an `&` in the address.
+  static Future<void> openExternal(String target) async {
+    if (!isWindows) return;
+    await Process.run('rundll32.exe', ['url.dll,FileProtocolHandler', target]);
+  }
+
   static bool get isWindows => Platform.isWindows;
 
   static Future<bool> startsWithWindows() async {
@@ -76,7 +83,7 @@ class DesktopShell {
     final path = dir ?? docsFile('QUICKSTART.md');
     if (path == null) return;
     if (Platform.isWindows) {
-      await Process.run('cmd.exe', ['/c', 'start', '', path]);
+      await openExternal(path);
     }
   }
 }

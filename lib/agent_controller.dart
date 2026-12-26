@@ -14,6 +14,7 @@ import 'gateway_client.dart';
 import 'provider.dart';
 import 'intent.dart';
 import 'openclaw_client.dart';
+import 'phone_link.dart';
 import 'mcp_manager.dart';
 import 'engine_supervisor.dart';
 import 'openclaw_runtime.dart';
@@ -116,6 +117,7 @@ class AgentController extends ChangeNotifier {
           tokenProvider: () => this.runtime.gatewayToken,
         );
     gateway = GatewayClient(vault: vault);
+    phoneLink = PhoneLink(workspace: workspace, vault: vault, gateway: gateway);
     toolkit = CreatorToolkit(dataDir: dataDir);
     publishing = PublishingService(
       workspace: workspace,
@@ -152,6 +154,7 @@ class AgentController extends ChangeNotifier {
   late final OpenClawClient client;
   CreatorBridgeServer? bridge;
   late final GatewayClient gateway;
+  late final PhoneLink phoneLink;
   late final CreatorToolkit toolkit;
   late final PublishingService publishing;
   final UpdateService updates = UpdateService();

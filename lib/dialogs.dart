@@ -840,7 +840,7 @@ extension _AppDialogs on _DeskState {
         ),
         groupLabel('Memory, data & updates'),
         groupCard([
-          choose(c, 'Memory & routines', 'Preferences, today-only notes, idea prompt', Icons.psychology_outlined, memoryDialog),
+          choose(c, 'Daily check-ins', 'Morning brief and idea prompt', Icons.psychology_outlined, memoryDialog),
           choose(c, 'Export & erase', 'Export without secrets · erase a project or everything', Icons.folder_zip_outlined, dataDialog),
           choose(
             c,
@@ -851,7 +851,7 @@ extension _AppDialogs on _DeskState {
           ),
           choose(c, 'Help', 'Open the local docs folder', Icons.help_outline, () => unawaited(DesktopShell.openHelp())),
           choose(c, 'Studio workflows', 'Streaming, sponsors, collaborators, connectors', Icons.workspaces_outlined, laterWorkflows),
-          choose(c, 'Pair a phone', 'Show a gateway pairing code', Icons.phonelink, () => unawaited(pairPhone())),
+          choose(c, 'Connect a phone', 'Your gateway, pairing code and PC-off brief', Icons.phonelink, () => unawaited(pairPhone())),
         ]),
         groupLabel('Safety & system'),
         groupCard([
@@ -864,7 +864,7 @@ extension _AppDialogs on _DeskState {
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Text('Creator Agent 0.14.2', style: caption),
+            const Text('Creator Agent $creatorAgentVersion', style: caption),
             TextButton.icon(
               onPressed: () async {
                 await Clipboard.setData(
@@ -887,7 +887,7 @@ extension _AppDialogs on _DeskState {
       'Permissions & audit log',
       (c, u) => [
         const Text(
-          'Publishing, replies, outreach, deletions, and spending require explicit approval. Gateway and bridge tokens are stored via Windows DPAPI outside SQLite and exports.',
+          'Publishing, replies, outreach, deletions, and spending require your approval every time. Sign-in keys are encrypted on this device and never included in exports.',
           style: small,
         ),
         gap,
@@ -1076,7 +1076,7 @@ extension _AppDialogs on _DeskState {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(idea['title'].toString(), style: label),
-                Text('${idea["kind"]} · ${idea["reason"]}', style: small),
+                Text(idea['reason'].toString(), style: small),
                 Wrap(
                   spacing: 6,
                   children: [
@@ -1135,69 +1135,117 @@ extension _AppDialogs on _DeskState {
   }
 
   void accountsDialog() {
+    const names = {'youtube': 'YouTube', 'linkedin': 'LinkedIn', 'x': 'X'};
+    final waiting = <String>{};
     panel<void>(
       'Accounts',
       (c, u) => [
         const Text(
-          'Connect a channel when you want official reads or publishing. Decline keeps private drafting. Read access never grants publish. Direct platform adapters stay labeled Next until a connected account passes read, preview, write, receipt, and revocation.',
+          'Connect a channel to read its results or publish approved posts. Every post still needs your approval. Drafting works without an account.',
           style: small,
         ),
-        gap,
+        gapLg,
+        if (!ctrl.gateway.configured && !ctrl.publishing.simulate) ...[
+          pane(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Set up your gateway first', style: label),
+                const SizedBox(height: 4),
+                const Text(
+                  'Sign-in runs through your own gateway, which keeps the developer app keys off this device.',
+                  style: small,
+                ),
+                gap,
+                OutlinedButton(
+                  onPressed: () {
+                    Navigator.pop(c);
+                    unawaited(pairPhone());
+                  },
+                  child: const Text('Add gateway address'),
+                ),
+              ],
+            ),
+            color: studioCard,
+          ),
+          gap,
+        ],
         for (final provider in PublishingService.providers)
-          choose(
-            c,
-            provider.toUpperCase(),
-            '${ctrl.publishing.accountFor(provider)["status"]} · ${ctrl.publishing.accountFor(provider)["identity"] ?? ""}',
-            Icons.link,
-            () async {
-              final res = await ctrl.publishing.connect(provider);
-              if (res['ok'] == true && res['url'] != null) {
-                tell('Finish $provider sign-in in the browser, then return here.');
-                final url = res['url'].toString();
-                if (Platform.isWindows) {
-                  unawaited(Process.run('cmd.exe', ['/c', 'start', '', url]));
-                }
-                final state = res['state']?.toString();
-                if (state != null) {
-                  final done = await ctrl.publishing.finishConnect(provider, state);
-                  tell(done['ok'] == true
-                      ? 'Connected $provider. Read is not publish.'
-                      : (done['error']?.toString() ?? 'Sign-in is still pending.'));
-                }
-              } else {
-                tell(res['ok'] == true
-                    ? 'Connected $provider for this device.'
-                    : (res['error']?.toString() ?? 'Could not start $provider connect.'));
-              }
-              u(() {});
+          Builder(
+            builder: (_) {
+              final account = ctrl.publishing.accountFor(provider);
+              final connected = account['status'] == 'connected';
+              final name = names[provider] ?? provider;
+              final identity = account['identity']?.toString() ?? '';
+              return tile(
+                name,
+                waiting.contains(provider)
+                    ? 'Finish signing in in your browser…'
+                    : connected
+                    ? '${identity.isEmpty ? "Connected" : identity} · ${account["canPublish"] == true ? "can publish with approval" : "read only"}'
+                    : 'Not connected',
+                Icons.link_rounded,
+                null,
+                trailing: OutlinedButton(
+                  onPressed: waiting.contains(provider)
+                      ? null
+                      : () async {
+                          if (connected) {
+                            final yes = await confirm(
+                              'Disconnect $name?',
+                              'Scheduled posts for $name will pause until you connect it again.',
+                              'Disconnect',
+                            );
+                            if (!yes) return;
+                            await ctrl.publishing.revoke(provider);
+                            tell('$name is disconnected.');
+                          } else {
+                            u(() => waiting.add(provider));
+                            await _connectAccount(provider, name);
+                            waiting.remove(provider);
+                          }
+                          if (c.mounted) u(() {});
+                        },
+                  child: Text(connected ? 'Disconnect' : 'Connect'),
+                ),
+              );
             },
           ),
-        for (final provider in PublishingService.providers)
-          TextButton(
-            onPressed: () async {
-              await ctrl.publishing.revoke(provider);
-              tell('$provider access revoked. Dependent queued work is paused.');
-              u(() {});
-            },
-            child: Text('Revoke $provider'),
-          ),
-        TextButton(
-          onPressed: () {
-            for (final provider in PublishingService.providers) {
-              ctrl.publishing.decline(provider);
-            }
-            tell('Accounts stay disconnected. Private drafting continues.');
-            u(() {});
-          },
-          child: const Text('Decline all for now'),
-        ),
       ],
+    );
+  }
+
+  Future<void> _connectAccount(String provider, String name) async {
+    final res = await ctrl.publishing.connect(provider);
+    if (res['ok'] != true) {
+      tell(res['error']?.toString() ?? 'Could not start the $name sign-in.');
+      return;
+    }
+    final url = res['url']?.toString();
+    if (url == null) {
+      tell('$name is connected.');
+      return;
+    }
+    // Google refuses sign-in inside controlled browsers, so use the normal one.
+    if (Platform.isWindows) {
+      unawaited(DesktopShell.openExternal(url));
+    } else {
+      await Clipboard.setData(ClipboardData(text: url));
+      tell('Sign-in link copied. Open it in your browser to connect $name.');
+    }
+    final state = res['state']?.toString();
+    if (state == null) return;
+    final done = await ctrl.publishing.finishConnect(provider, state);
+    tell(
+      done['ok'] == true
+          ? '$name is connected.'
+          : (done['error']?.toString() ?? '$name sign-in is not finished yet.'),
     );
   }
 
   void memoryDialog() {
     panel<void>(
-      'Memory & routines',
+      'Daily check-ins',
       (c, u) => [
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
@@ -1227,9 +1275,18 @@ extension _AppDialogs on _DeskState {
   }
 
   Future<void> dataDialog() async {
-    panel<void>(
+    final p = project;
+    final danger = OutlinedButton.styleFrom(
+      foregroundColor: const Color(0xFFB42336),
+      side: const BorderSide(color: Color(0x55B42336)),
+    );
+    await panel<void>(
       'Export & erase',
       (c, u) => [
+        const Text('Export', style: label),
+        const SizedBox(height: 4),
+        const Text('Save a copy of your workspace as a file. Sign-in keys are not included.', style: small),
+        gap,
         FilledButton(
           onPressed: () async {
             final file = await Operations.exportWorkspace(ws, ctrl.dataDir);
@@ -1237,26 +1294,47 @@ extension _AppDialogs on _DeskState {
           },
           child: const Text('Export workspace'),
         ),
+        gapLg,
+        const Divider(),
         gap,
-        TextButton(
-          onPressed: () {
-            if (project == null) {
-              tell('Open a project first to erase it.');
-              return;
-            }
-            Operations.eraseProject(ws, project!['id'].toString());
-            go(Scene.list);
-            tell('Project erased from this device.');
-          },
-          child: const Text('Erase open project'),
-        ),
-        TextButton(
-          onPressed: () {
+        const Text('Erase', style: label),
+        const SizedBox(height: 4),
+        const Text('Erased work cannot be recovered. Export a copy first if you may need it.', style: small),
+        gap,
+        if (p != null) ...[
+          OutlinedButton(
+            style: danger,
+            onPressed: () async {
+              final yes = await confirm(
+                'Erase ${p["name"]}?',
+                'This removes the project, its chats and its tasks from this device.',
+                'Erase project',
+              );
+              if (!yes || !c.mounted) return;
+              Navigator.pop(c);
+              Operations.eraseProject(ws, p['id'].toString());
+              go(Scene.list);
+              tell('Project erased from this device.');
+            },
+            child: Text('Erase ${clip(p["name"].toString(), 40)}'),
+          ),
+          gap,
+        ],
+        OutlinedButton(
+          style: danger,
+          onPressed: () async {
+            final yes = await confirm(
+              'Erase everything?',
+              'This removes every project, chat, task, draft and memory from this device. Saved sign-ins stay.',
+              'Erase everything',
+            );
+            if (!yes || !c.mounted) return;
+            Navigator.pop(c);
             Operations.eraseAll(ws);
-            tell('Local workspace erased. Secrets in the vault were left in place.');
-            refresh();
+            go(Scene.chat);
+            tell('Local workspace erased.');
           },
-          child: const Text('Erase all local workspace data'),
+          child: const Text('Erase everything'),
         ),
       ],
     );

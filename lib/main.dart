@@ -278,7 +278,11 @@ class _DeskState extends State<Desk> {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          SnackBar(content: Text(t), duration: const Duration(seconds: 3)),
+          SnackBar(
+            content: Text(t),
+            width: compact ? null : 440,
+            duration: const Duration(seconds: 4),
+          ),
         );
     }
   }
@@ -340,7 +344,7 @@ class _DeskState extends State<Desk> {
       return;
     }
     if (!Platform.isWindows) return;
-    unawaited(Process.run('cmd.exe', ['/c', 'start', '', rawPath]));
+    unawaited(DesktopShell.openExternal(rawPath));
   }
 
   void _openThreadKey(String threadKey) {
@@ -1908,12 +1912,12 @@ class _DeskState extends State<Desk> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(
-                        'Assigned tools (${roleTools.length})',
+                        'Can use ${roleTools.length} tools',
                         style: label.copyWith(fontSize: 13.5),
                       ),
                       TextButton(
                         onPressed: tools,
-                        child: const Text('Built-in tools'),
+                        child: const Text('View all'),
                       ),
                     ],
                   ),
@@ -1922,7 +1926,7 @@ class _DeskState extends State<Desk> {
                     runSpacing: 5,
                     children: [
                       for (final tn in roleTools.take(8))
-                        statusBadge(tn.replaceFirst('ca_', ''), color: iris),
+                        statusBadge(humanizeToolName(tn), color: iris),
                       if (roleTools.length > 8)
                         statusBadge('+${roleTools.length - 8} more', color: muted),
                     ],
