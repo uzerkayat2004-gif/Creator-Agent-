@@ -306,6 +306,22 @@ extension _Studio on _DeskState {
                               '${value.characters.length} characters${platform == "X" && value.characters.length > 280 ? " · Over 280" : ""}',
                               style: caption,
                             ),
+                            if (versions.length > 1)
+                              Wrap(
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text('Earlier versions', style: caption),
+                                  for (var i = versions.length - 2; i >= 0 && i >= versions.length - 6; i--)
+                                    TextButton(
+                                      onPressed: () => u(() {
+                                        value = versions[i].toString();
+                                        editReason = 'Restored version ${i + 1}';
+                                        edit++;
+                                      }),
+                                      child: Text('Restore ${i + 1}'),
+                                    ),
+                                ],
+                              ),
                             if (secret)
                               Text(
                                 'Contains a private word or possible credential.',

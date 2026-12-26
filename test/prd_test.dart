@@ -45,4 +45,13 @@ void main() {
     ]);
     expect(PhoneLink.clockChanges(DateTime.utc(2026, 12, 26), offsetAt: (_) => 330), isEmpty);
   });
+
+  test('HUB-03 an unclear project name offers every match, and an exact name opens', () {
+    ws.create('Rome', 'a', 0);
+    ws.create('Rome roads', 'b', 0);
+    expect(ws.openProjectMatches('open rom'), hasLength(2));
+    expect(ws.matchOpenProject('open rom'), isNull);
+    expect(ws.matchOpenProject('open Rome')!['name'], 'Rome');
+    expect(ws.openProjectMatches('Tell me about Rome'), isEmpty);
+  });
 }

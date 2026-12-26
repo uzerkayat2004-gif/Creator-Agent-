@@ -144,18 +144,24 @@ extension Round2 on Workspace {
   }
 
   Data? matchOpenProject(String text) {
+    final hits = openProjectMatches(text);
+    return hits.length == 1 ? hits.single : null;
+  }
+
+  /// Projects an "open ..." request could mean. An exact name wins.
+  List<Data> openProjectMatches(String text) {
     final normalized = text.toLowerCase().replaceAll(RegExp(r'[.!?]+$'), '').trim();
     final match = RegExp(
       r'^(?:please\s+)?(?:open|show|go to|switch to)\s+(?:the\s+)?(.+?)(?:\s+project)?$',
     ).firstMatch(normalized);
-    if (match == null) return null;
+    if (match == null) return const [];
     final needle = match.group(1)!.trim();
-    if (needle.isEmpty || needle == 'projects' || needle == 'chat') return null;
+    if (needle.isEmpty || needle == 'projects' || needle == 'chat') return const [];
     final hits = active
         .where((p) => p['name'].toString().toLowerCase().contains(needle))
         .toList();
-    if (hits.length == 1) return hits.single;
-    return null;
+    final exact = hits.where((p) => p['name'].toString().toLowerCase() == needle).toList();
+    return exact.length == 1 ? exact : hits;
   }
 
   List<Data> attachmentsFor(String? projectId) {

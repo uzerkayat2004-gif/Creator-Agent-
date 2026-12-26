@@ -1132,10 +1132,24 @@ class _DeskState extends State<Desk> {
     );
 
     if (!mounted) return;
-    final opened = ws.matchOpenProject(s);
-    if (opened != null && !forceAi) {
-      enter(opened);
-    }
+    final matches = forceAi ? const <Data>[] : ws.openProjectMatches(s);
+    final opened = matches.length > 1
+        ? await showDialog<Data>(
+            context: context,
+            builder: (ctx) => SimpleDialog(
+              title: const Text('Which project?'),
+              children: [
+                for (final p in matches)
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.pop(ctx, p),
+                    child: Text('${p["name"]}'),
+                  ),
+              ],
+            ),
+          )
+        : matches.firstOrNull;
+    if (!mounted) return;
+    if (opened != null) enter(opened);
     if (res.outcome == SendOutcome.blockedSecret ||
         res.outcome == SendOutcome.engineUnavailable ||
         res.outcome == SendOutcome.failed) {
