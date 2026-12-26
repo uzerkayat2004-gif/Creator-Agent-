@@ -159,10 +159,19 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
             if win32gui.IsIconic(hwnd):
                 print('Window was minimized before timing; restoring it')
                 win32gui.ShowWindow(hwnd, win32con.SW_SHOWNOACTIVATE)
+            # Windows only lets the thread that owns the front window pass focus on.
+            owner = win32process.GetWindowThreadProcessId(win32gui.GetForegroundWindow())[0]
+            me = ctypes.windll.kernel32.GetCurrentThreadId()
+            ctypes.windll.user32.AttachThreadInput(me, owner, True)
             try:
+                win32gui.SetWindowPos(hwnd, win32con.HWND_TOPMOST, 0, 0, 0, 0, win32con.SWP_NOSIZE | win32con.SWP_NOMOVE)
                 win32gui.SetForegroundWindow(hwnd)
             except win32gui.error:
                 pass
+            finally:
+                ctypes.windll.user32.AttachThreadInput(me, owner, False)
+            front = win32gui.GetForegroundWindow()
+            print('In front:', front == hwnd, '' if front == hwnd else win32gui.GetClassName(front))
             for second in range(8):
                 time.sleep(1)
                 if win32gui.IsIconic(hwnd):

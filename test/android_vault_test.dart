@@ -46,5 +46,5 @@ void main() {
     SecretVault(dir).write('gateway-token', 'third');
     await SecretVault.settled;
     expect(disk(), isNot(contains('third')), reason: 'never stored in the clear');
-  });
+  }, skip: Platform.isWindows ? 'Windows seals with DPAPI instead' : null);
 }
