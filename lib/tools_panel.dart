@@ -1,19 +1,14 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 
 import 'agent_controller.dart';
 import 'creator_toolkit.dart';
 import 'design.dart';
-import 'mcp_manager.dart';
 import 'role_capabilities.dart';
 import 'workspace.dart';
 
-/// 3-tab Tools & MCP Hub:
-/// 1. Local Engines (21 zero-key Python/CLI engines + live YouTube test)
-/// 2. OpenClaw MCP (safe `mcp.servers` registry, one-click recipes, live probe)
-/// 3. Role Permissions (canonical 8-role tool allowlist matrix)
+/// Local engine health and the tools each role may use.
 class ToolsHealthDialog extends StatefulWidget {
   const ToolsHealthDialog({
     super.key,
@@ -36,27 +31,18 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
   late int _tab;
   Map<String, dynamic>? _probe;
   String? _testStatus;
-  String? _mcpStatus;
   bool _loading = true;
   bool _testing = false;
-  bool _probingMcp = false;
-  List<McpServerEntry> _mcpServers = const [];
 
   CreatorToolkit get _toolkit =>
       widget.controller.bridge?.toolkit ??
       CreatorToolkit(dataDir: widget.controller.dataDir);
-  McpManager get _mcp => McpManager(runtime: widget.controller.runtime);
 
   @override
   void initState() {
     super.initState();
     _tab = widget.initialTab == 2 ? 2 : 0;
     _load();
-    _reloadMcp();
-  }
-
-  void _reloadMcp() {
-    setState(() => _mcpServers = _mcp.listServers());
   }
 
   Future<void> _load({bool force = false}) async {
@@ -94,52 +80,6 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
     }
   }
 
-  Future<void> _addRecipe(McpRecipe r) async {
-    try {
-      _mcp.upsertServer(r.id, r.buildConfig(widget.controller.dataDir));
-      _reloadMcp();
-      setState(() {
-        _mcpStatus = r.defaultEnabled
-            ? 'Added "${r.title}". Click Probe or restart Gateway to load tools.'
-            : 'Added "${r.title}" (disabled template). ${r.requiresSetupNote ?? ""}';
-      });
-    } catch (e) {
-      setState(() => _mcpStatus = 'Could not add MCP recipe: $e');
-    }
-  }
-
-  Future<void> _probeMcp([String? name]) async {
-    setState(() {
-      _probingMcp = true;
-      _mcpStatus = name == null ? 'Probing all OpenClaw MCP servers…' : 'Probing "$name"…';
-    });
-    final res = await _mcp.probe(name: name);
-    if (!mounted) return;
-    if (res['ok'] == true) {
-      final tools = (res['tools'] as List?)?.length ?? 0;
-      setState(() {
-        _probingMcp = false;
-        _mcpStatus = 'MCP probe passed: $tools tool${tools == 1 ? "" : "s"} discovered.';
-      });
-    } else {
-      setState(() {
-        _probingMcp = false;
-        _mcpStatus = 'MCP probe issue: ${res["error"] ?? "no enabled server responded"}';
-      });
-    }
-  }
-
-  Future<void> _addCustomMcpDialog() async {
-    final savedName = await showDialog<String>(
-      context: context,
-      builder: (_) => _AddCustomMcpDialog(mcp: _mcp),
-    );
-    if (savedName != null && mounted) {
-      _reloadMcp();
-      setState(() => _mcpStatus = 'Saved "$savedName" to isolated OpenClaw MCP registry.');
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final roleTools = roleToolAllowlist[widget.activeAgentId] ?? const <String>[];
@@ -171,7 +111,7 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
                         Text('Built-in tools', style: label.copyWith(fontSize: 19)),
                         Text(
                           _loading
-                              ? 'Probing local engines…'
+                              ? 'Checking tools…'
                               : '$readyCount/$totalCount engines ready · ${roleTools.length} tools for ${widget.activeAgentId}',
                           style: small,
                         ),
@@ -188,8 +128,8 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
                 runSpacing: 6,
                 children: [
                   for (final entry in const [
-                    (0, 'Local Engines', Icons.memory_rounded),
-                    (2, 'Role Permissions', Icons.admin_panel_settings_outlined),
+                    (0, 'On this device', Icons.memory_rounded),
+                    (2, 'Who can use what', Icons.admin_panel_settings_outlined),
                   ])
                     ChoiceChip(
                       selected: _tab == entry.$1,
@@ -233,7 +173,7 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
                   widget.onOpenModels!();
                 },
                 icon: const Icon(Icons.hub_outlined, size: 17),
-                label: const Text('Models & OpenClaw'),
+                label: const Text('Models'),
               ),
           ],
         ),
@@ -294,126 +234,6 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
                 ),
         ),
       ],
-    );
-  }
-
-  Widget _buildMcpTab() {
-    final existingIds = _mcpServers.map((s) => s.name).toSet();
-    return SingleChildScrollView(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              FilledButton.icon(
-                onPressed: _addCustomMcpDialog,
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Add custom MCP'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _probingMcp || _mcpServers.isEmpty ? null : () => _probeMcp(),
-                icon: const Icon(Icons.radar_rounded, size: 17),
-                label: Text(_probingMcp ? 'Probing…' : 'Probe all'),
-              ),
-            ],
-          ),
-          if (_mcpStatus != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              _mcpStatus!,
-              style: small.copyWith(color: _mcpStatus!.contains('passed') ? mint : amber),
-            ),
-          ],
-          gap,
-          Text('Configured in isolated openclaw.json (${_mcpServers.length})', style: label),
-          const SizedBox(height: 6),
-          if (_mcpServers.isEmpty)
-            const Text(
-              'No external MCP servers added yet. All 48 built-in ca_* creator tools work out of the box without adding any MCP server.',
-              style: small,
-            )
-          else
-            for (final s in _mcpServers)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: pane(
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(s.name, style: label.copyWith(fontSize: 14)),
-                          ),
-                          Switch(
-                            value: s.enabled,
-                            onChanged: (v) {
-                              _mcp.setEnabled(s.name, v);
-                              _reloadMcp();
-                            },
-                          ),
-                          action(Icons.radar_rounded, 'Probe server', _probingMcp ? null : () => _probeMcp(s.name), size: 32),
-                          action(Icons.delete_outline, 'Remove server', () {
-                            _mcp.removeServer(s.name);
-                            _reloadMcp();
-                            setState(() => _mcpStatus = 'Removed "${s.name}".');
-                          }, size: 32, color: coral),
-                        ],
-                      ),
-                      Text(s.summary, style: caption),
-                      if (s.includeTools.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text('Filtered tools: ${s.includeTools.join(", ")}', style: caption.copyWith(color: iris)),
-                      ],
-                    ],
-                  ),
-                  color: studioCard,
-                  padding: const EdgeInsets.all(11),
-                ),
-              ),
-          gap,
-          const Text('Safe one-click OpenClaw MCP recipes', style: label),
-          const SizedBox(height: 6),
-          for (final r in McpManager.recipes)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: pane(
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(r.title, style: label.copyWith(fontSize: 13.5)),
-                        ),
-                        existingIds.contains(r.id)
-                            ? statusBadge('Added', color: mint)
-                            : OutlinedButton(
-                                onPressed: () => unawaited(_addRecipe(r)),
-                                child: const Text('Add'),
-                              ),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(r.description, style: caption),
-                    Text('Roles: ${r.roles}', style: caption.copyWith(color: iris)),
-                    if (r.requiresSetupNote != null)
-                      Text(r.requiresSetupNote!, style: caption.copyWith(color: amber)),
-                  ],
-                ),
-                color: studioCard,
-                padding: const EdgeInsets.all(11),
-              ),
-            ),
-          const SizedBox(height: 4),
-          Text(
-            'Note: Changes apply to Creator Agent’s isolated profile only. Restart Gateway (Models → Reconnect) after enabling a server.',
-            style: caption,
-          ),
-        ],
-      ),
     );
   }
 
@@ -484,131 +304,4 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
 String agentIdForRoleIndex(int? roleIdx) {
   if (roleIdx == null) return 'creator-manager';
   return roleAgentIds[roleIdx.clamp(0, roleAgentIds.length - 1)];
-}
-
-/// Keep unused dart:convert warnings away if needed by future custom JSON view.
-String formatMcpConfigPreview(Map<String, dynamic> cfg) =>
-    const JsonEncoder.withIndent('  ').convert(cfg);
-
-class _AddCustomMcpDialog extends StatefulWidget {
-  const _AddCustomMcpDialog({required this.mcp});
-  final McpManager mcp;
-
-  @override
-  State<_AddCustomMcpDialog> createState() => _AddCustomMcpDialogState();
-}
-
-class _AddCustomMcpDialogState extends State<_AddCustomMcpDialog> {
-  final _nameCtrl = TextEditingController();
-  final _cmdCtrl = TextEditingController(text: 'npx');
-  final _argsCtrl = TextEditingController(
-    text: '-y, @modelcontextprotocol/server-memory',
-  );
-  final _urlCtrl = TextEditingController();
-  bool _isHttp = false;
-  String? _err;
-
-  @override
-  void dispose() {
-    _nameCtrl.dispose();
-    _cmdCtrl.dispose();
-    _argsCtrl.dispose();
-    _urlCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: shade,
-      title: const Text('Add custom OpenClaw MCP server'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'Saved ONLY inside Creator Agent’s isolated openclaw.json. Never paste raw API keys or tokens here.',
-              style: caption,
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _nameCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Server name (a-z, 0-9, -, _)',
-              ),
-            ),
-            const SizedBox(height: 8),
-            SwitchListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Remote Streamable HTTP'),
-              value: _isHttp,
-              onChanged: (v) => setState(() => _isHttp = v),
-            ),
-            if (_isHttp)
-              TextField(
-                controller: _urlCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'HTTP URL (e.g. http://127.0.0.1:27123/mcp)',
-                ),
-              )
-            else ...[
-              TextField(
-                controller: _cmdCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Command (e.g. npx, uvx, node)',
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _argsCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Args (comma-separated)',
-                ),
-              ),
-            ],
-            if (_err != null) ...[
-              const SizedBox(height: 8),
-              Text(_err!, style: small.copyWith(color: coral)),
-            ],
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () {
-            try {
-              final cfg = _isHttp
-                  ? <String, dynamic>{
-                      'url': _urlCtrl.text.trim(),
-                      'transport': 'streamable-http',
-                      'enabled': true,
-                      'timeout': 20,
-                    }
-                  : <String, dynamic>{
-                      'command': _cmdCtrl.text.trim(),
-                      'args': _argsCtrl.text
-                          .split(',')
-                          .map((s) => s.trim())
-                          .where((s) => s.isNotEmpty)
-                          .toList(),
-                      'enabled': true,
-                      'timeout': 25,
-                    };
-              widget.mcp.upsertServer(_nameCtrl.text, cfg);
-              Navigator.pop(context, _nameCtrl.text.trim());
-            } catch (e) {
-              setState(() => _err = e.toString());
-            }
-          },
-          child: const Text('Save server'),
-        ),
-      ],
-    );
-  }
 }

@@ -2149,7 +2149,7 @@ class _DeskState extends State<Desk> {
                   ('/render', 'HyperFrames 9:16 MP4'),
                   ('/cover', 'Pillow cover PNG'),
                   ('/tools', 'Tools health check'),
-                  ('/models', 'Models & OpenClaw'),
+                  ('/models', 'Models'),
                   ('/note ', 'Save private local note'),
                 ];
                 suggestions.addAll(cmds.where((c) => c.$1.startsWith(cur.toLowerCase())));

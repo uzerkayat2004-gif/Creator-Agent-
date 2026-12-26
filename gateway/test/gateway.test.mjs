@@ -108,6 +108,7 @@ test('a paired phone reads the desktop records and a brief built from them', asy
   assert.equal(workerTick({ now }).ran, 1);
   assert.equal(workerTick({ now: now + 60000 }).ran, 0);
   const [job] = (await call(phone, 'job_list')).jobs;
+  assert.equal(job.installId, undefined);
   assert.match(job.result.body, /Overdue\n• Send invoice/);
   assert.match(job.result.body, /Due today\n• Record opening/);
   assert.match(job.result.body, /Roads of Rome — 33% complete/);

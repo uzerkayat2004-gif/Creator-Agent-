@@ -177,7 +177,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
                     ],
                   ),
                   statusBadge(
-                    widget.controller.isConnected ? 'OpenClaw connected' : 'Gateway offline',
+                    widget.controller.isConnected ? 'Engine ready' : 'Engine offline',
                     color: widget.controller.isConnected ? mint : muted,
                   ),
                 ],
@@ -185,7 +185,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
               const SizedBox(height: 8),
               if (runs.isEmpty)
                 const Text(
-                  'Agents are standing by. Ask a question in Main Chat, mention @Researcher / @Producer / @Editor / @Designer, or run /goal <topic> to watch every step live here.',
+                  'Ask something in Chat, mention a specialist such as @Researcher, or type /goal and a topic. Each step will show here.',
                   style: small,
                 )
               else
@@ -357,7 +357,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
               Text('Specialist handoffs (${delegations.length})', style: label),
               const SizedBox(height: 6),
               if (delegations.isEmpty)
-                const Text('No agent-to-agent delegations recorded yet.', style: small)
+                const Text('No work has been handed to a specialist yet.', style: small)
               else
                 for (final d in delegations.take(8))
                   tile(
@@ -379,7 +379,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Recent tool & action audit (${audit.length})', style: label),
+              Text('Recent actions', style: label),
               const SizedBox(height: 6),
               if (audit.isEmpty)
                 const Text('No tool executions logged yet.', style: small)

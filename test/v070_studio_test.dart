@@ -280,7 +280,7 @@ void main() {
         await t.pumpAndSettle();
         expect(find.text('Built-in tools'), findsOneWidget);
         expect(find.text('Safe one-click OpenClaw MCP recipes'), findsNothing);
-        final permTab = find.widgetWithText(ChoiceChip, 'Role Permissions');
+        final permTab = find.widgetWithText(ChoiceChip, 'Who can use what');
         await t.ensureVisible(permTab);
         await t.pumpAndSettle();
         await t.tap(permTab);

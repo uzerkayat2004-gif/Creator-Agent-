@@ -122,7 +122,7 @@ export function enqueueJob(args, deviceId) {
   };
   store.jobs.push(job);
   saveStore(store);
-  return { ok: true, job };
+  return { ok: true, job: publicJob(job) };
 }
 
 /** Local calendar day and minute for a snapshot that carries its UTC offset. */
@@ -209,8 +209,11 @@ export function workerTick({ now = Date.now() } = {}) {
   return { ok: true, ran: ran.length, jobs: ran };
 }
 
+/** Install ids act as credentials, so a linked device never sees another one. */
+const publicJob = ({ installId, ...job }) => job;
+
 export function listJobs(deviceId) {
   const store = loadStore();
   const installId = ownerOf(store, deviceId);
-  return { ok: true, jobs: store.jobs.filter((j) => j.installId === installId) };
+  return { ok: true, jobs: store.jobs.filter((j) => j.installId === installId).map(publicJob) };
 }
