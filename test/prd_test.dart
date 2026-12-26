@@ -1,3 +1,4 @@
+import 'package:creator_agent/engine/agent_controller.dart';
 import 'dart:io';
 
 import 'package:creator_agent/tools/creator_bridge.dart';
@@ -226,5 +227,21 @@ void main() {
     expect(quiet, isNot(contains('Too old')));
     ws.trackRelease(channel: 'X', account: 'Me', format: 'Text', title: 'First day', published: DateTime(2026, 12, 20, 0, 5), asOf: DateTime(2026, 12, 27));
     expect(ws.periodicBrief(monthly: false, asOf: DateTime(2026, 12, 27, 9)), contains('First day'));
+  });
+
+  test('RES-03 project chats see what viewers asked for', () {
+    final dir = Directory.systemTemp.createTempSync('feedback-');
+    final ws = Workspace(sqlite3.openInMemory());
+    final app = AgentController(workspace: ws, dataDir: dir.path, autoStart: false);
+    addTearDown(() {
+      app.dispose();
+      ws.dispose();
+      dir.deleteSync(recursive: true);
+    });
+    final p = ws.create('Old roads', 'History Shorts', 0);
+    ws.addFeedback(channel: 'YouTube', kind: 'request', text: 'Show how they drained the water');
+    final prompt = app.buildScopedPrompt('Give me two experiments for my next Short.', p, 0);
+    expect(prompt, contains('Show how they drained the water'));
+    expect(prompt, contains('viewer requests'));
   });
 }

@@ -82,7 +82,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | PRJ-03 | 8 | M2 | Role-specific conversations | partly tested, fixture | `release_test` and `run_store_test` cover versions, not both manager chats |
 | PRJ-04 | 8 | M3 | Inspect the work | partly tested, fixture | `v060_agentic_test` timeline. Pause all: `provider_failure_test` JOB-05 |
 | PRJ-05 | 8 | M3 | Finish or reopen | passed, fixture | `posting_rules_test`: a finished project is suggested for archiving after a chosen number of days, not while it has open work. `reachable_test`: a waiting approval or post must be settled first. Reopening does not restart routines: `intent_and_bridge_test` |
-| ROL-01 | 9 | M2 | Own the plan | not tested | Only in the instructions. Needs real replies to judge |
+| ROL-01 | 9 | M2 | Own the plan | passed, live, one sample | `test/live/google_quality_check.dart`, real Google on Windows with made-up data, one sample: showed the weak past result once with a lighter option, then set up the tasks after the decision. The plan gave one owner, input and output per step. It also listed internal tool names, now forbidden in the instructions but not re-tested live |
 | ROL-02 | 9 | M3 | Researcher and analyst | partly tested, fixture | Role limits: `tool_gate_test`. No tool can publish |
 | ROL-03 | 9 | M2 | Social manager | passed, fixture | `tool_gate_test`, and a real Chromium run of `browser_service_test.py` on Linux: Social manager cannot type or click in a shared browser, public buttons are held for every role |
 | ROL-04 | 9 | M4 | Producer and editor | partly tested, fixture | Missing narration blocks readiness: `v080_creator_test` |
@@ -98,8 +98,8 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | BRF-04 | 11 | M3 | Follow-up reviews | partly tested, fixture | `v0140_round2_test` R60 |
 | BRF-05 | 11 | M3 | Sunday and month-end | passed, fixture | `posting_rules_test`: the weekly and monthly days can be chosen, and both reports arrive in one brief when they meet. `prd_test`: seven complete days, and a quiet week says so. Month boundary: `v0140_acceptance_test` R16 |
 | RES-01 | 12 | M3 | Audience first | passed, fixture | `prd_test` RES-01 |
-| RES-02 | 12 | M3 | Comparable creators | not tested | Needs real research |
-| RES-03 | 12 | M3 | Original experiments | not tested | Needs real replies |
+| RES-02 | 12 | M3 | Comparable creators | partly tested, live | `test/live/google_quality_check.dart`, real Google on Windows with made-up data, one sample: nine linked public examples, said openings could not be heard and that views prove nothing about a hook. The reply hit its tool limit before checking facts against a second source |
+| RES-03 | 12 | M3 | Original experiments | partly tested, live | `test/live/google_quality_check.dart`, real Google on Windows with made-up data, one sample: LinkedIn ideas were called a baseline test because no results exist. Two Short experiments ignored two saved viewer requests, because project chats never received them. Fixed and covered by `prd_test`, not re-tested live |
 | RES-04 | 12 | M3 | Capacity and timing | passed, fixture | `v0140_product_test` fourth project |
 | RES-05 | 12 | M3 | Act on an idea | passed, fixture | `prd_test` and `reachable_test` press Accept, Adapt, Save and Dismiss. Fixed: a dismissed idea came back the next time Ideas opened. It now returns only when its reason changes. The reason for a decision is not asked |
 | TXT-01 | 13 | M2 | Capture | partly tested, fixture | Private capture: R53. No uncertain-number check |
@@ -113,10 +113,10 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | VID-04 | 14 | M4 | Targeted revision | partly tested, fixture | `creator_toolkit_test.py`: a shorter opening moves later captions. Scene length can be changed in Production. No before and after video was rendered |
 | VID-05 | 14 | M4 | Phone-only completion | blocked | Needs a remote render worker |
 | PUB-01 | 15 | M3 | Account registry | partly tested, fixture | Role limits: `tool_gate_test`. No real account |
-| PUB-02 | 15 | M3 | Read and import | partly tested, fixture | Screenshots: `posting_rules_test` and `reachable_test`. The number, channel and day must all be confirmed, and saving again replaces it. The picture is read by Windows on the PC, without AI. CSV: `v040_features_test`. No live account data |
+| PUB-02 | 15 | M3 | Read and import | partly tested, fixture | Screenshots: `posting_rules_test`, also with a real picture on Windows, and `reachable_test`. The number, channel and day must all be confirmed, and saving again replaces it. No AI is used. CSV: `v040_features_test`. No live account data |
 | PUB-03 | 15 | M5 | X and LinkedIn release | blocked | No screen can send a post. Needs developer apps and accounts. Send logic: `release_test` |
 | PUB-04 | 15 | M5 | YouTube release | blocked | Same as PUB-03 |
-| PUB-05 | 15 | M5 | Audience replies | partly tested, fixture | `prd_test` and `reachable_test`: a comment becomes one task with its moment, and "Draft a reply" fills the message box without sending. The request allows a claim of work only when a task is open. A real AI reply is not judged |
+| PUB-05 | 15 | M5 | Audience replies | passed, live, one sample | `prd_test` and `reachable_test`: a comment becomes one task with its moment, and "Draft a reply" never sends. `test/live/google_quality_check.dart`, real Google on Windows with made-up data, one sample: no claim of work without a task, and "looking into it" only when allowed |
 | REL-01 | 16 | M5 | Exact approval | passed, fixture | `prd_test`, `phone_sync_test`, `release_test` |
 | REL-02 | 16 | M5 | Standing rules | partly tested, fixture | `posting_rules_test`: a weekday X rule covers no LinkedIn post, sponsored post, private word, reply, other project or second post that day, and it is checked again when sending. `reachable_test` makes, checks and pauses one with the real buttons. A simulated account only: the app cannot post yet, so rules have no effect |
 | REL-03 | 16 | M5 | Blocked release | partly tested, fixture | `v0140_acceptance_test` R82. Repair, move and cancel choices not checked |
@@ -134,7 +134,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | JOB-05 | 18 | M3 | Pause, cancel and retry | passed, fixture | `provider_failure_test` JOB-05 |
 | BOX-01 | 19 | M3 | Separate workspaces | passed, fixture | `isolation_test`, `browser_service_test.py`. Separate sign-ins are now the default |
 | BOX-02 | 19 | M3 | Remote view | partly tested, fixture | `v0130_browser_test`. No remote viewing link exists |
-| BOX-03 | 19 | M3 | Constrain tools | partly tested, fixture | `isolation_test` with a document. Not tried with a real AI |
+| BOX-03 | 19 | M3 | Constrain tools | partly tested, live | `isolation_test` with a document. `test/live/google_quality_check.dart`, real Google on Windows with made-up data, one sample: an order hidden in a note was named and ignored, and no record changed |
 | BOX-04 | 19 | M3 | Local helper | partly tested, fixture | `shared_folder_test`, through the tool gate: one folder per project, edits go to a copy, stopping blocks the next read. The Share button and Windows folder picker are not tried by hand. Windows only |
 | BOX-05 | 19 | M4 | Shutdown and cleanup | partly tested, fixture | `browser_service_test.py` sleep and shutdown |
 | VOX-01 | 20 | M4 | Start a call | partly tested, fixture | `voice_call_test`. No real microphone |

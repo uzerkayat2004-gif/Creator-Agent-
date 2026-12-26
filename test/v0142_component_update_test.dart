@@ -187,7 +187,7 @@ void main() {
     expect(
       script,
       contains(
-        "\$resourceFlags = if (\$res) { @('/win32res:' + \$res) } else { @('/win32icon:windows\\runner\\resources\\app_icon.ico') }",
+        "\$resourceFlags = @(if (\$res) { '/win32res:' + \$res } else { '/win32icon:windows\\runner\\resources\\app_icon.ico' })",
       ),
     );
     expect(
