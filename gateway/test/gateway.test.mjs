@@ -167,3 +167,18 @@ test('quota refuses after the cap', () => {
 test('ssrf blocks loopback', async () => {
   await assert.rejects(() => assertPublicHttpUrl('http://127.0.0.1/'), /non-public|Local/);
 });
+
+test('the PC-off brief keeps its local time through a clock change', async () => {
+  const token = mintInstallToken('pc-clock-change');
+  const { status } = await handle(req('POST', '/v1/tool', {
+    token,
+    body: { tool: 'sync_push', args: { records: { 'brief/snapshot': { version: 1, hash: 'c', data: {
+      enabled: true, dailyMinute: 540, utcOffsetMinutes: -300, syncedAt: '2032-03-13T20:00:00Z', tasks: [],
+      clockChanges: [{ at: Date.parse('2032-03-14T07:00:00Z'), utcOffsetMinutes: -240 }],
+    } } } } },
+  }));
+  assert.equal(status, 200);
+  const mine = (now) => workerTick({ now }).jobs.filter((j) => j.installId === 'pc-clock-change').length;
+  assert.equal(mine(Date.parse('2032-03-14T12:59:00Z')), 0);
+  assert.equal(mine(Date.parse('2032-03-14T13:01:00Z')), 1);
+});

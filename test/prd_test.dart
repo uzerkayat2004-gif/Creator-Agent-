@@ -1,3 +1,4 @@
+import 'package:creator_agent/phone_link.dart';
 import 'package:creator_agent/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -33,5 +34,15 @@ void main() {
     expect(Workspace.progress(p), 60);
     (p['steps'] as List)[0]['done'] = false;
     expect(Workspace.progress(p), 40);
+  });
+
+  test('JOB-01 upcoming clock changes are sent with their exact minute', () {
+    final spring = DateTime.utc(2027, 3, 14, 7), autumn = DateTime.utc(2027, 11, 7, 6);
+    int newYork(DateTime t) => t.isBefore(spring) || !t.isBefore(autumn) ? -300 : -240;
+    expect(PhoneLink.clockChanges(DateTime.utc(2026, 12, 26, 10, 7), offsetAt: newYork), [
+      {'at': spring.millisecondsSinceEpoch, 'utcOffsetMinutes': -240},
+      {'at': autumn.millisecondsSinceEpoch, 'utcOffsetMinutes': -300},
+    ]);
+    expect(PhoneLink.clockChanges(DateTime.utc(2026, 12, 26), offsetAt: (_) => 330), isEmpty);
   });
 }

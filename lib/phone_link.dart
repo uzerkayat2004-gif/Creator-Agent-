@@ -26,6 +26,31 @@ class PhoneLink {
   bool get briefEnabled => _state['brief'] == true;
   String? get lastSync => _state['lastSync']?.toString();
 
+  /// Clock changes in the coming year, so a brief written while the PC is off
+  /// keeps its local time through daylight saving.
+  static List<Data> clockChanges(DateTime from, {int Function(DateTime utc)? offsetAt}) {
+    final offset = offsetAt ?? (utc) => utc.toLocal().timeZoneOffset.inMinutes;
+    final changes = <Data>[];
+    var at = from.toUtc();
+    var current = offset(at);
+    final end = at.add(const Duration(days: 370));
+    while (at.isBefore(end)) {
+      var next = at.add(const Duration(days: 1));
+      final after = offset(next);
+      if (after != current) {
+        var low = at;
+        while (next.difference(low) > const Duration(minutes: 1)) {
+          final mid = low.add(next.difference(low) ~/ 2);
+          offset(mid) == current ? low = mid : next = mid;
+        }
+        changes.add({'at': next.millisecondsSinceEpoch ~/ 60000 * 60000, 'utcOffsetMinutes': after});
+        current = after;
+      }
+      at = next;
+    }
+    return changes;
+  }
+
   /// Null when [raw] is a usable gateway address, otherwise what to fix.
   static String? addressProblem(String raw) {
     final uri = Uri.tryParse(raw.trim());
@@ -129,6 +154,7 @@ class PhoneLink {
       'enabled': briefEnabled,
       'dailyMinute': workspace.dailyMinute,
       'utcOffsetMinutes': time.timeZoneOffset.inMinutes,
+      'clockChanges': clockChanges(time),
       'counts': {
         'projects': workspace.active.length,
         'tasks': open.length,
