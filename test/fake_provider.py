@@ -5,6 +5,9 @@ import sys
 import time
 import urllib.request
 
+for stream in (sys.stdin, sys.stdout):
+    stream.reconfigure(encoding='utf-8')
+
 args = sys.argv[1:]
 log = os.environ['FAKE_PROVIDER_LOG']
 

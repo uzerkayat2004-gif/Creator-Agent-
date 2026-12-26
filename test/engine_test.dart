@@ -50,7 +50,16 @@ void main() {
   tearDown(() async {
     await engine.stop();
     engine.dispose();
-    dir.deleteSync(recursive: true);
+    // Windows keeps a stopped program's folder locked for a moment.
+    for (var tries = 0; ; tries++) {
+      try {
+        dir.deleteSync(recursive: true);
+        break;
+      } on FileSystemException {
+        if (tries == 20) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
   });
 
   List<Map> records(String kind) => File(log).existsSync()
