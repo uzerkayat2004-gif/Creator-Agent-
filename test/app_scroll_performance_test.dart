@@ -61,13 +61,11 @@ void main() {
       );
       await t.pumpWidget(CreatorApp(ws));
       await t.pumpAndSettle();
-      await t.tap(find.widgetWithText(TextButton, 'Projects'));
+      await t.tap(find.byKey(const ValueKey('nav-list')));
       await t.pumpAndSettle();
-      final projects = t.widget<ListView>(
-        find.byKey(const PageStorageKey('projects-list')),
-      );
-      expect(projects.childrenDelegate, isA<SliverChildBuilderDelegate>());
-      expect(projects.childrenDelegate.estimatedChildCount, 72);
+      final projects = t.widget<SliverGrid>(find.byType(SliverGrid));
+      expect(projects.delegate, isA<SliverChildBuilderDelegate>());
+      expect(projects.delegate.estimatedChildCount, 71);
       expect(find.text('Archived notebook fixture 0'), findsNothing);
       await t.tap(find.text('Workshop video').first);
       await t.pumpAndSettle();
@@ -94,7 +92,7 @@ void main() {
       expect(researchList().offset, closeTo(280, 1));
       await t.tap(find.text('Main chat').first);
       await t.pumpAndSettle();
-      await t.tap(find.widgetWithText(TextButton, 'Activity'));
+      await t.tap(find.byKey(const ValueKey('nav-activity')));
       await t.pumpAndSettle();
       expect(find.text('Live activity'), findsOneWidget);
       expect(find.text('Running now'), findsOneWidget);

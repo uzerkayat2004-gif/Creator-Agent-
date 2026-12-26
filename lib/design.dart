@@ -113,7 +113,7 @@ Widget action(
   tooltip: hint,
   onPressed: tap,
   style: IconButton.styleFrom(
-    backgroundColor: fill ? const Color(0xB3FFFFFF) : null,
+    backgroundColor: fill ? studioCard : null,
     foregroundColor: color ?? ink,
     minimumSize: Size(size, size),
   ),
@@ -350,14 +350,12 @@ class AgentBadge extends StatelessWidget {
                 color: active ? studioSelected : Colors.transparent,
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
-                  color: active ? const Color(0x1F191B1F) : Colors.transparent,
+                  color: Colors.transparent,
                 ),
                 boxShadow: active
                     ? const [
                         BoxShadow(
-                          color: Color(0x0A000000),
-                          blurRadius: 14,
-                          offset: Offset(0, 4),
+                          color: Colors.transparent,
                         ),
                       ]
                     : null,

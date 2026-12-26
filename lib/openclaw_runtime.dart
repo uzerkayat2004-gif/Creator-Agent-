@@ -473,6 +473,8 @@ Direct OS shell (`exec`/`bash`), file edits (`write`/`edit`), raw browser cookie
     }
   }
 
+  static const startupLimit = Duration(minutes: 5);
+
   Future<bool> portInUse([int? checkPort]) async {
     try {
       final socket = await Socket.connect(
@@ -488,6 +490,23 @@ Direct OS shell (`exec`/`bash`), file edits (`write`/`edit`), raw browser cookie
   }
 
   Future<bool> _portInUse() => portInUse();
+
+  /// True once the Gateway reports its sidecars are up. The port opens well
+  /// before that, and early connections stall in the handshake.
+  Future<bool> gatewayReady() async {
+    final http = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+    try {
+      final request = await http.getUrl(Uri.parse('http://127.0.0.1:$port/readyz'));
+      final response = await request.close().timeout(const Duration(seconds: 5));
+      await response.drain<void>();
+      // Builds without the probe answer 404; the open port is all they offer.
+      return response.statusCode == 200 || response.statusCode == 404;
+    } catch (_) {
+      return false;
+    } finally {
+      http.close(force: true);
+    }
+  }
 
   void appendLog(String chunk) {
     final clean = SecretVault.redact(chunk).trim();
@@ -531,16 +550,16 @@ Direct OS shell (`exec`/`bash`), file edits (`write`/`edit`), raw browser cookie
       final markedPort = marker is Map ? (marker['port'] as num?)?.toInt() : null;
       if (pid == null || marker['owner'] != 'creator-agent') return false;
       if (markedPort != null && markedPort != port) return false;
-      return _pidMatchesOwned(pid) && await portInUse(port);
+      return await _pidMatchesOwned(pid) && await portInUse(port);
     } catch (_) {
       return false;
     }
   }
 
-  bool _pidMatchesOwned(int pid) {
+  Future<bool> _pidMatchesOwned(int pid) async {
     if (!Platform.isWindows) return false;
     try {
-      final r = Process.runSync('powershell.exe', [
+      final r = await Process.run('powershell.exe', [
         '-NoProfile',
         '-NonInteractive',
         '-Command',
@@ -647,10 +666,11 @@ Direct OS shell (`exec`/`bash`), file edits (`write`/`edit`), raw browser cookie
         flush: true,
       );
 
-      // Wait for TCP loopback port to accept connections (cold Windows start can take ~30s).
-      final deadline = DateTime.now().add(const Duration(seconds: 100));
+      // A cold start on a busy laptop can take over two minutes. Restarting a
+      // live process only makes it start again from zero, so wait it out.
+      final deadline = DateTime.now().add(startupLimit);
       while (DateTime.now().isBefore(deadline)) {
-        if (await _portInUse()) {
+        if (await gatewayReady()) {
           lastDiagnostic =
               'Started isolated Creator Agent Gateway on 127.0.0.1:$port (PID ${proc.pid}).';
           return RuntimeStartResult.startedOwned;
@@ -667,6 +687,7 @@ Direct OS shell (`exec`/`bash`), file edits (`write`/`edit`), raw browser cookie
           return RuntimeStartResult.failed;
         }
       }
+      await stopOwned();
       lastDiagnostic = 'Gateway startup timed out on 127.0.0.1:$port.';
       return RuntimeStartResult.failed;
     } catch (e) {
@@ -689,7 +710,7 @@ Direct OS shell (`exec`/`bash`), file edits (`write`/`edit`), raw browser cookie
         const Duration(seconds: 3),
         onTimeout: () => -1,
       );
-    } else if (pid != null && _pidMatchesOwned(pid)) {
+    } else if (pid != null && await _pidMatchesOwned(pid)) {
       try {
         Process.killPid(pid);
       } catch (_) {}

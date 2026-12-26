@@ -279,19 +279,17 @@ class MainChatComposer extends StatelessWidget {
       curve: Curves.easeOut,
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: focus.hasFocus
-            ? const Color(0xF7FFFFFF)
-            : const Color(0xE7F9FBFC),
-        borderRadius: BorderRadius.circular(28),
+        color: shade,
+        borderRadius: BorderRadius.circular(radiusLg),
         border: Border.all(
           color: focus.hasFocus
-              ? const Color(0xFF567387)
-              : const Color(0xB4FFFFFF),
+              ? iris
+              : const Color(0xFFD5D8DE),
         ),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x200F2438),
-            blurRadius: 13,
+            color: Color(0x0F0F2438),
+            blurRadius: 10,
             offset: Offset(0, 4),
           ),
         ],

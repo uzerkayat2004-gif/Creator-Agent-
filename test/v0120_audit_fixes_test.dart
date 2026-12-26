@@ -332,7 +332,7 @@ void main() {
           ));
           await t.pumpAndSettle();
 
-          await t.tap(find.widgetWithText(TextButton, 'Projects'));
+          await t.tap(find.byKey(const ValueKey('nav-list')));
           await t.pumpAndSettle();
           await t.tap(find.text('Shorts Studio Test').first);
           await t.pumpAndSettle();

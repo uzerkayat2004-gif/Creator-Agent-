@@ -79,10 +79,12 @@ void main() {
     await t.tap(find.text('Football notes').last);
     await t.pumpAndSettle();
     expect(w.active.single['id'], project['id']);
-
-    await t.tap(find.widgetWithText(TextButton, 'Chat'));
+    await t.tap(find.byTooltip('Back to projects'));
     await t.pumpAndSettle();
-    await t.tap(find.widgetWithText(TextButton, 'Activity'));
+
+    await t.tap(find.byKey(const ValueKey('nav-chat')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('nav-activity')));
     await t.pumpAndSettle();
     expect(find.text('Activity'), findsWidgets);
     await t.pumpWidget(const SizedBox());
@@ -145,7 +147,7 @@ void main() {
       preview: 'Private Roman roads cut',
     );
     await pumpApp(t, w, scale: 1.8);
-    final review = find.text('Review approvals  →');
+    final review = find.text('Review approvals');
     await t.ensureVisible(review);
     await t.pumpAndSettle();
     await t.tap(review);
