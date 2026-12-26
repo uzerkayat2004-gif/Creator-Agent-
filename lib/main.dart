@@ -331,6 +331,7 @@ class _DeskState extends State<Desk> {
     _projectHover?.cancel();
     final sameProject = scene == Scene.project &&
         where == Scene.project && project?['id'] == item?['id'];
+    _pauseLive(false);
     setState(() {
       _browserOpen = _browserExpanded = false;
       _homeBrowserProject = null;
