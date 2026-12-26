@@ -71,7 +71,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | ACC-03 | 6 | M1 | Confirm the working profile | partly tested, fixture | Profile fields can be corrected and show where they came from: `v0140_round2_widget_test`. Default founder and history split not checked |
 | ACC-04 | 6 | M2 | Ask at the point of use | not tested | Drafting works without a connected account by design. No test declines a grant |
 | ACC-05 | 6 | M3 | Connection health | partly tested, fixture | Revoking one account pauses only its queued work: `v0140_round2_test`. An expired real account is not tested |
-| HUB-01 | 7 | M1 | Home and navigation | not tested | Text and scroll position are saved per chat in `lib/main.dart`. No test covers the return |
+| HUB-01 | 7 | M1 | Home and navigation | passed, fixture | `v0140_round2_widget_test` HUB-01: text and scroll position return, Windows layout only |
 | HUB-02 | 7 | M1 | Today sidebar | partly tested, fixture | Attention items link to the exact item: `prd_test`. The strip was not opened on a phone |
 | HUB-03 | 7 | M2 | Ask across projects | passed, fixture | `prd_test` HUB-03. An unclear name asks once. The AI path relies on its instructions |
 | HUB-04 | 7 | M2 | Tasks and calendar | passed, fixture | `prd_test` HUB-04: a chat tool moves the deadline of the same task, inside its project only. A real AI has not used it yet |
@@ -90,7 +90,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | MEM-02 | 10 | M2 | Searchable history | passed, fixture | `v0140_acceptance_test` R10 |
 | MEM-03 | 10 | M2 | Private versus publishable | partly tested, fixture | `v0140_acceptance_test` R9 and R13 |
 | MEM-04 | 10 | M2 | Inspect and correct | partly tested, fixture | Inspect, correct and forget: `v0140_round2_widget_test` R12, `erase_restore_test` |
-| MEM-05 | 10 | M3 | Learn from outcomes | not tested |  |
+| MEM-05 | 10 | M3 | Learn from outcomes | partly tested, fixture | `prd_test` MEM-05: a saved lesson reaches the next draft. Turning one weak post into an observation has no test |
 | BRF-01 | 11 | M3 | Daily entry | partly tested, fixture | `v0140_acceptance_test` R3 and R15 |
 | BRF-02 | 11 | M3 | Per-channel evidence | partly tested, fixture | Missing days and zero are different: `v040_features_test`. No live account data |
 | BRF-03 | 11 | M3 | Fair comparisons | passed, fixture | `v080_creator_test` baselines by age, channel, format and account |
@@ -100,7 +100,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | RES-02 | 12 | M3 | Comparable creators | not tested | Needs real research |
 | RES-03 | 12 | M3 | Original experiments | not tested | Needs real replies |
 | RES-04 | 12 | M3 | Capacity and timing | passed, fixture | `v0140_product_test` fourth project |
-| RES-05 | 12 | M3 | Act on an idea | not tested |  |
+| RES-05 | 12 | M3 | Act on an idea | partly tested, fixture | `prd_test` RES-05: accepting twice makes one project. Accept used to refuse every idea as a repeat of itself. The other buttons have no test |
 | TXT-01 | 13 | M2 | Capture | partly tested, fixture | Private capture: R53. No uncertain-number check |
 | TXT-02 | 13 | M2 | Draft for each channel | partly tested, fixture | Offline: `prd_test`. Real Google: 2 drafting messages on Windows, the second after a fix |
 | TXT-03 | 13 | M2 | Detect repetition | partly tested, fixture | R32 and `v040_features_test`. Paraphrase matching is word overlap only |
@@ -109,7 +109,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | VID-01 | 14 | M4 | Choose the deliverable | passed, fixture | `v0140_product_test` research stops before a cut |
 | VID-02 | 14 | M4 | Evidence and scenes | partly tested, fixture | Sources carry verified or disputed state |
 | VID-03 | 14 | M4 | Produce a review package | partly tested, fixture | Real 45 s render test on Windows tools only: `short_render_test`. Not played on a phone |
-| VID-04 | 14 | M4 | Targeted revision | not tested |  |
+| VID-04 | 14 | M4 | Targeted revision | partly tested, fixture | `creator_toolkit_test.py`: a shorter opening moves later captions. Scene length can be changed in Production. No before and after video was rendered |
 | VID-05 | 14 | M4 | Phone-only completion | blocked | Needs a remote render worker |
 | PUB-01 | 15 | M3 | Account registry | partly tested, fixture | Role limits: `tool_gate_test`. No real account |
 | PUB-02 | 15 | M3 | Read and import | partly tested, fixture | `v040_features_test` re-import by day. Undated rows are skipped, screenshots are not read |
@@ -117,10 +117,10 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | PUB-04 | 15 | M5 | YouTube release | blocked | Same as PUB-03 |
 | PUB-05 | 15 | M5 | Audience replies | partly tested, fixture | `prd_test` PUB-05: a comment becomes one task with the moment it mentions, from Channel review. No draft reply yet. Nothing can like or answer |
 | REL-01 | 16 | M5 | Exact approval | passed, fixture | `prd_test`, `phone_sync_test`, `release_test` |
-| REL-02 | 16 | M5 | Standing rules | not tested | No screen creates standing rules |
+| REL-02 | 16 | M5 | Standing rules | not tested | Not built: no screen creates standing rules, and posting itself is blocked |
 | REL-03 | 16 | M5 | Blocked release | partly tested, fixture | `v0140_acceptance_test` R82. Repair, move and cancel choices not checked |
 | REL-04 | 16 | M5 | Verify and reconcile | passed, fixture | `release_test` lost answer, cut-off send. No real provider |
-| REL-05 | 16 | M5 | Incident response | not tested |  |
+| REL-05 | 16 | M5 | Incident response | not tested | Not built: no screen reports a wrong file, and posting itself is blocked |
 | MOD-01 | 17 | M2 | Connections screen | partly tested, fixture | `engine_test`, `login_probe` |
 | MOD-02 | 17 | M2 | Model selection | passed, fixture | `provider_failure_test` MOD-02. The other model can answer one message or check one reply. Real ChatGPT not run |
 | MOD-03 | 17 | M2 | Provider boundaries | partly tested, fixture | `engine_test` refuses unknown models |
@@ -134,7 +134,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | BOX-01 | 19 | M3 | Separate workspaces | passed, fixture | `isolation_test`, `browser_service_test.py`. Separate sign-ins are now the default |
 | BOX-02 | 19 | M3 | Remote view | partly tested, fixture | `v0130_browser_test`. No remote viewing link exists |
 | BOX-03 | 19 | M3 | Constrain tools | partly tested, fixture | `isolation_test` with a document. Not tried with a real AI |
-| BOX-04 | 19 | M3 | Local helper | not tested | The app has no folder grants |
+| BOX-04 | 19 | M3 | Local helper | not tested | Not built: the app has no folder grants. Agents get their project folder and files the owner attaches |
 | BOX-05 | 19 | M4 | Shutdown and cleanup | partly tested, fixture | `browser_service_test.py` sleep and shutdown |
 | VOX-01 | 20 | M4 | Start a call | partly tested, fixture | `voice_call_test`. No real microphone |
 | VOX-02 | 20 | M4 | Natural conversation | partly tested, fixture | `voice_call_test`. No real microphone |

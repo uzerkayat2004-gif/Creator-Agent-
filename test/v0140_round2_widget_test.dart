@@ -1,5 +1,6 @@
 import 'package:creator_agent/main.dart';
 import 'package:creator_agent/proactive.dart';
+import 'package:creator_agent/smooth_scroll.dart';
 import 'package:creator_agent/workspace.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -35,6 +36,35 @@ void main() {
     expect(find.text('Confirmed'), findsOneWidget);
     await t.tapAt(const Offset(4, 4));
     await t.pumpAndSettle();
+    await t.pumpWidget(const SizedBox());
+    w.dispose();
+  });
+
+  testWidgets('HUB-01 a half-written message waits in the chat where it was typed', (t) async {
+    final w = Workspace(sqlite3.openInMemory());
+    w.profile['name'] = 'Uzer';
+    w.create('Bridge film', 'Facts', 0);
+    for (var i = 0; i < 30; i++) {
+      w.add('home', 'Note $i. ${'Some words to fill the line. ' * 6}', me: i.isEven);
+    }
+    await pumpApp(t, w);
+    final state = t.state(find.byType(Desk)) as dynamic;
+    final box = find.byType(TextField).last;
+    await t.enterText(box, 'Half a thought about');
+    ScrollController chat() => t
+        .widgetList<Scrollable>(find.byType(Scrollable))
+        .map((x) => x.controller)
+        .whereType<SmoothScrollController>()
+        .firstWhere((c) => c.hasClients && c.position.maxScrollExtent > 1000);
+    chat().jumpTo(300);
+    await t.pumpAndSettle();
+    state.enter(w.projects.first, role: 1);
+    await t.pumpAndSettle();
+    expect(find.text('Half a thought about'), findsNothing);
+    state.go(Scene.chat);
+    await t.pumpAndSettle();
+    expect(find.text('Half a thought about'), findsOneWidget);
+    expect(chat().offset, closeTo(300, 1));
     await t.pumpWidget(const SizedBox());
     w.dispose();
   });

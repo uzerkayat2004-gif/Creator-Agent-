@@ -184,12 +184,30 @@ extension ProactiveOps on Workspace {
     return 'Three priority projects are active. New work stays in the quiet backlog until one finishes.';
   }
 
+  /// Accepting twice opens the same project.
+  ({Data? project, String? refused}) acceptIdea(Data idea) {
+    final linked = find(idea['acceptedProject']);
+    if (linked != null) return (project: linked, refused: null);
+    final title = '${idea['title']}';
+    final verdict = evaluateIdeaAngle(title, ideaId: '${idea['id']}');
+    if (verdict['rejected'] == true) {
+      save();
+      return (project: null, refused: '${verdict['reason']}');
+    }
+    final social = idea['channel'] == 'X' || idea['channel'] == 'LinkedIn';
+    final made = create(title, '${idea['reason']}', social ? 1 : 0);
+    idea['acceptedProject'] = made['id'];
+    setIdeaStatus('${idea['id']}', 'accepted');
+    save();
+    return (project: made, refused: null);
+  }
+
   /// R32: refuse a launch angle that repeats a recent post or open idea.
-  Data evaluateIdeaAngle(String title, {String reason = ''}) {
+  Data evaluateIdeaAngle(String title, {String reason = '', String? ideaId}) {
     final cleaned = clean(title);
     String? hit = repeated(cleaned);
     if (hit == null) {
-      for (final idea in ideas.where((i) => i['status'] != 'dismissed')) {
+      for (final idea in ideas.where((i) => i['status'] != 'dismissed' && i['id'] != ideaId)) {
         if (clean(idea['title'].toString()).toLowerCase() == cleaned.toLowerCase()) {
           hit = idea['title'].toString();
           break;

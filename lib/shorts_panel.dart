@@ -422,6 +422,20 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
                                           _commit();
                                         },
                                       ),
+                                      for (final by in const [-1, 1])
+                                        IconButton(
+                                          tooltip: by < 0 ? 'One second shorter' : 'One second longer',
+                                          visualDensity: VisualDensity.compact,
+                                          icon: Icon(by < 0 ? Icons.remove : Icons.add, size: 18),
+                                          onPressed: () {
+                                            final now = (shots[i]['durationSec'] as num?)?.toInt() ?? 4;
+                                            final next = (now + by).clamp(2, 15);
+                                            if (next == now) return;
+                                            shots[i]['durationSec'] = next;
+                                            ws.replaceProjectShots(p, shots);
+                                            _commit();
+                                          },
+                                        ),
                                       IconButton(
                                         tooltip: 'Remove scene',
                                         visualDensity: VisualDensity.compact,

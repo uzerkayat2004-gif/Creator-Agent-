@@ -1131,18 +1131,12 @@ extension _AppDialogs on _DeskState {
                   children: [
                     TextButton(
                       onPressed: () {
-                        final verdict = ws.evaluateIdeaAngle(idea['title'].toString());
-                        if (verdict['rejected'] == true) {
-                          tell(verdict['reason'].toString());
-                          ws.save();
+                        final refused = ws.acceptIdea(idea).refused;
+                        if (refused != null) {
+                          tell(refused);
                           u(() {});
                           return;
                         }
-                        ws.setIdeaStatus(idea['id'].toString(), 'accepted');
-                        final title = idea['title'].toString();
-                        final kind = idea['channel'] == 'X' || idea['channel'] == 'LinkedIn' ? 1 : 0;
-                        ws.create(title, idea['reason'].toString(), kind);
-                        ws.save();
                         Navigator.pop(c);
                         refresh();
                       },

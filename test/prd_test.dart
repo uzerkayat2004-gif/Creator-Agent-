@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:creator_agent/creator_bridge.dart';
 import 'package:creator_agent/operations.dart';
 import 'package:creator_agent/phone_link.dart';
+import 'package:creator_agent/proactive.dart';
 import 'package:creator_agent/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -152,5 +153,26 @@ void main() {
     expect(ws.tasks.length, 1);
     expect(ws.rows('publications'), isEmpty);
     expect(ws.approvals, isEmpty);
+  });
+
+  test('RES-05 accepting an idea twice makes one linked project', () {
+    final idea = ws.addIdea(title: 'Why bridges hum in the wind', reason: 'Two viewers asked');
+    final first = ws.acceptIdea(idea), again = ws.acceptIdea(idea);
+    expect(first.refused, isNull);
+    expect(again.project!['id'], first.project!['id']);
+    expect(ws.projects.length, 1);
+    expect(idea['status'], 'accepted');
+    expect(first.project!['goal'], 'Two viewers asked');
+  });
+
+  test('MEM-05 a saved lesson reaches the next draft', () {
+    ws.saveMemory(
+      category: 'lesson',
+      text: '[X] Never open a bridge post with a question',
+      source: 'Draft edit',
+      reason: 'Learned from editing',
+    );
+    final context = ws.recallContext('home', 'Draft an X post about the bridge', draft: true);
+    expect(context, contains('Never open a bridge post with a question'));
   });
 }
