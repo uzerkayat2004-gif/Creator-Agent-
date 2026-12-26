@@ -250,7 +250,7 @@ void main() {
           await t.pumpAndSettle();
         }
         for (final tabName in const ['Preview', 'Steps', 'Files', 'Plan']) {
-          final chipFinder = find.widgetWithText(ChoiceChip, tabName);
+          final chipFinder = find.text(tabName);
           await t.ensureVisible(chipFinder);
           await t.pumpAndSettle();
           await t.tap(chipFinder);

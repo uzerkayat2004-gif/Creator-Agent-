@@ -1556,9 +1556,7 @@ class _DeskState extends State<Desk> {
             ),
             const SizedBox(height: 10),
             // Tabbed studio right pane: Preview | Browser | Steps | Files | Plan
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
+            Row(
               children: [
                 for (final t in const [
                   (0, 'Preview'),
@@ -1567,14 +1565,40 @@ class _DeskState extends State<Desk> {
                   (2, 'Files'),
                   (3, 'Plan'),
                 ])
-                  ChoiceChip(
-                    visualDensity: VisualDensity.compact,
-                    selected: _inspectorTab == t.$1,
-                    onSelected: (_) => t.$1==4?_showBrowser():setState(() {
-                      if (t.$1 == 2 && _inspectorTab != 2) _projectFiles = null;
-                      _inspectorTab = t.$1;
-                    }),
-                    label: Text(t.$2, style: const TextStyle(fontSize: 12)),
+                  Expanded(
+                    child: Semantics(
+                      selected: _inspectorTab == t.$1,
+                      button: true,
+                      child: InkWell(
+                        onTap: () => t.$1 == 4 ? _showBrowser() : setState(() {
+                          if (t.$1 == 2 && _inspectorTab != 2) _projectFiles = null;
+                          _inspectorTab = t.$1;
+                        }),
+                        child: Container(
+                          height: 40,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            border: Border(
+                              bottom: BorderSide(
+                                color: _inspectorTab == t.$1 ? iris : line,
+                                width: 2,
+                              ),
+                            ),
+                          ),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              t.$2,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: _inspectorTab == t.$1 ? iris : muted,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
               ],
             ),
@@ -2381,7 +2405,27 @@ class _DeskState extends State<Desk> {
     label: Text(text),
   );
 
+  Widget _logLine(Data m) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.only(top: 1),
+          child: Icon(Icons.history_rounded, size: 15, color: dim),
+        ),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Text(m['body']?.toString() ?? '', style: small.copyWith(fontSize: 13)),
+        ),
+        const SizedBox(width: 10),
+        Text(clock(m['at'].toString()), style: caption.copyWith(fontSize: 12)),
+      ],
+    ),
+  );
+
   Widget bubble(Data m) {
+    if (!isHome && m['source'] == 'Project log') return _logLine(m);
     final me = m['me'] == true;
     final p = ws.find(m['project']);
     final post = ws.rows('posts').where((x) => x['id'] == m['post']).firstOrNull;
