@@ -75,12 +75,20 @@ class PhoneLink {
     return null;
   }
 
-  Future<void> disconnect() async {
-    if (gateway.configured) await _call('pair_remove');
+  /// Returns an error and stays connected when the gateway could not unlink,
+  /// unless [force] removes the connection from this device only.
+  Future<String?> disconnect({bool force = false}) async {
+    if (gateway.configured) {
+      final res = await _call('pair_remove');
+      if (res['ok'] != true && !force) {
+        return 'The gateway did not confirm, so linked phones may still read your synced work. Try again, or remove it from this device only.';
+      }
+    }
     vault.delete('gateway-url');
     vault.delete('gateway-install-token');
     workspace.data.remove('phoneLink');
     workspace.save();
+    return null;
   }
 
   Future<Data> createCode() => _call('pair_start', {'device': 'windows'});

@@ -21,6 +21,8 @@ void main() {
 
   test('connects, syncs titles only, and collects each brief once', () async {
     final calls = <Map<String, dynamic>>[];
+    var refuse = false;
+    var linked = true;
     final server = await HttpServer.bind('127.0.0.1', 0);
     addTearDown(() => server.close(force: true));
     server.listen((req) async {
@@ -29,6 +31,8 @@ void main() {
       if (req.uri.path == '/v1/tool') {
         final body = jsonDecode(await utf8.decodeStream(req)) as Map<String, dynamic>;
         calls.add(body);
+        if (refuse) out = {'ok': false, 'error': 'down'};
+        if (body['tool'] == 'pair_status') out = {'ok': true, 'linkedToOther': linked};
         if (body['tool'] == 'job_list') {
           out = {
             'ok': true,
@@ -80,7 +84,10 @@ void main() {
     expect(briefs, hasLength(1));
     expect(briefs.single['body'], contains('1 open task'));
 
-    await link.disconnect();
+    refuse = true;
+    expect(await link.disconnect(), contains('did not confirm'));
+    expect(link.gateway.configured, isTrue);
+    expect(await link.disconnect(force: true), isNull);
     expect(link.gateway.configured, isFalse);
   });
 }

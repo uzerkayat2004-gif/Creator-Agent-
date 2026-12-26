@@ -509,6 +509,7 @@ extension _Round2Ui on _DeskState {
     String? shownCode;
     String? note;
     var busy = false;
+    var disconnectFailed = false;
     await panel<void>(Platform.isAndroid ? 'Connect to your PC' : 'Connect a phone', (c, u) {
       Future<void> run(Future<String?> Function() work) async {
         u(() {
@@ -552,11 +553,12 @@ extension _Round2Ui on _DeskState {
               onPressed: busy
                   ? null
                   : () => run(() async {
-                      await link.disconnect();
-                      shownCode = null;
-                      return null;
+                      final problem = await link.disconnect(force: disconnectFailed);
+                      disconnectFailed = problem != null;
+                      if (problem == null) shownCode = null;
+                      return problem;
                     }),
-              child: const Text('Disconnect'),
+              child: Text(disconnectFailed ? 'Remove here only' : 'Disconnect'),
             ),
           ),
           const Divider(height: 28),
