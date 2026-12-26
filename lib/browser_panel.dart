@@ -3,11 +3,18 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/gestures.dart' show PointerScrollEvent, GestureBinding;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import 'browser_service.dart';
 import 'design.dart';
-import 'workspace.dart';
+
+class BrowserLink {
+  BrowserLink(this.url);
+  final String url;
+  bool consumed = false;
+}
 
 /// Per-project, per-agent native browser inspector & control panel rendered in
 /// Project Studio's right pane (`Browser | Preview | Steps | Files | Plan`).
@@ -26,6 +33,11 @@ class AgentBrowserPanel extends StatefulWidget {
     required this.roleName,
     required this.accentColor,
     required this.isAgentBusy,
+    this.link,
+    this.expanded = false,
+    this.onExpand,
+    this.onClose,
+    this.onDetails,
   });
 
   final BrowserServiceClient? browser;
@@ -34,12 +46,23 @@ class AgentBrowserPanel extends StatefulWidget {
   final String roleName;
   final Color accentColor;
   final bool isAgentBusy;
+  final BrowserLink? link;
+  final bool expanded;
+  final VoidCallback? onExpand, onClose, onDetails;
 
   @override
   State<AgentBrowserPanel> createState() => _AgentBrowserPanelState();
 }
 
 class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
+  final _addressFocus = FocusNode();
+  String _url = '';
+  String _title = '';
+  String _text = '';
+  String _running = '';
+  Timer? _wheelTimer;
+  double _scroll = 0;
+  StreamSubscription<BrowserActivity>? _subscription;
   final TextEditingController _urlCtrl = TextEditingController();
   Timer? _pollTimer;
 
@@ -66,7 +89,31 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
   @override
   void initState() {
     super.initState();
-    unawaited(_refresh(allowLazyStart: false));
+    _watch();
+    _start();
+  }
+
+  void _watch() {
+    _subscription?.cancel();
+    _subscription = widget.browser?.activity.listen((e) {
+      if (!mounted ||
+          e.project != widget.projectId ||
+          e.role != widget.roleAgentId)
+        return;
+      setState(() => _running = e.busy ? e.action : '');
+      if (!e.busy) unawaited(_refresh(captureWhenAwake: true));
+    });
+  }
+
+  void _start() {
+    final link = widget.link;
+    if (link != null && !link.consumed) {
+      link.consumed = true;
+      _urlCtrl.text = link.url;
+      unawaited(_run({'action': 'open', 'url': link.url, 'newTab': true}));
+    } else {
+      unawaited(_refresh());
+    }
     _syncPoll();
   }
 
@@ -76,33 +123,41 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     if (oldWidget.projectId != widget.projectId ||
         oldWidget.roleAgentId != widget.roleAgentId ||
         oldWidget.browser != widget.browser) {
-      _requestGeneration++;
-      _refreshGeneration = null;
-      _loading = false;
-      _pngBytes = null;
-      _lastImage = null;
-      _awake = false;
-      _hasSavedProfile = false;
-      _lastAction = 'Ready to browse';
-      _blockerReason = '';
-      _awakeCount = 0;
-      _maxActive = 0;
-      _visible = false;
-      _paused = false;
-      _needsUser = false;
-      _tabs = const [];
-      _consoleErrors = const [];
-      _elementsText = '';
-      _error = '';
-      _urlCtrl.clear();
-      unawaited(_refresh(allowLazyStart: false));
+      _clearView();
+      _watch();
+      _start();
+    } else if (widget.link != null && !widget.link!.consumed) {
+      if (!_loading) _start();
+    } else if (oldWidget.isAgentBusy && !widget.isAgentBusy) {
+      unawaited(_refresh(captureWhenAwake: true));
     }
     _syncPoll();
   }
 
+  void _clearView() {
+    _requestGeneration++;
+    _refreshGeneration = null;
+    _loading = _awake = _visible = _paused = _needsUser = _hasSavedProfile =
+        _showRefs = false;
+    _pngBytes = null;
+    _lastImage = null;
+    _tabs = const [];
+    _consoleErrors = const [];
+    _url = _title = _text = _running = _blockerReason = _elementsText = _error =
+        '';
+    _lastAction = 'Ready to browse';
+    _maxActive = _awakeCount = 0;
+    _urlCtrl.clear();
+    _wheelTimer?.cancel();
+    _scroll = 0;
+  }
+
   @override
   void dispose() {
+    _subscription?.cancel();
     _pollTimer?.cancel();
+    _wheelTimer?.cancel();
+    _addressFocus.dispose();
     _urlCtrl.dispose();
     super.dispose();
   }
@@ -110,14 +165,16 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
   void _syncPoll() {
     final shouldPoll =
         widget.browser != null &&
-        (widget.isAgentBusy || _visible);
+        (widget.isAgentBusy || _awake || _visible || _paused);
     if (shouldPoll && _pollTimer == null) {
-      _pollTimer = Timer.periodic(const Duration(milliseconds: 2400), (_) {
-        if (mounted && !_loading) {
-          unawaited(_refresh(allowLazyStart: false, captureWhenAwake: true));
+      _pollTimer = Timer.periodic(const Duration(milliseconds: 1250), (tick) {
+        if (mounted &&
+            !_loading &&
+            (widget.isAgentBusy || _running.isNotEmpty || tick.tick.isEven)) {
+          unawaited(_refresh(captureWhenAwake: true));
         }
       });
-    } else if (!shouldPoll && _pollTimer != null) {
+    } else if (!shouldPoll) {
       _pollTimer?.cancel();
       _pollTimer = null;
     }
@@ -144,15 +201,14 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     setState(() {
       if (res['ok'] == false) {
         _error = res['error']?.toString() ?? 'Browser action failed.';
-      } else {
-        _error = '';
       }
       if (res.containsKey('awake')) _awake = res['awake'] == true;
       if (res.containsKey('hasSavedProfile')) {
         _hasSavedProfile = res['hasSavedProfile'] == true;
       }
       if (res.containsKey('visible')) _visible = res['visible'] == true;
-      if (res.containsKey('pausedByUser')) _paused = res['pausedByUser'] == true;
+      if (res.containsKey('pausedByUser'))
+        _paused = res['pausedByUser'] == true;
       if (res.containsKey('needsUser')) _needsUser = res['needsUser'] == true;
       if (res.containsKey('blockerReason')) {
         _blockerReason = res['blockerReason']?.toString() ?? '';
@@ -173,17 +229,27 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
             .map((e) => e.toString())
             .toList();
       }
-      if (res['elementsText'] is String) {
+      if (res.containsKey('url')) {
+        final url = res['url']?.toString() ?? '';
+        if (url != _url) {
+          _pngBytes = null;
+          _lastImage = null;
+          _elementsText = _text = '';
+        }
+        _url = url;
+        if (updateUrl && !_addressFocus.hasFocus && _error.isEmpty) {
+          final address = url == 'about:blank' ? '' : url;
+          if (_urlCtrl.text != address) _urlCtrl.text = address;
+        }
+      }
+      if (res.containsKey('title')) _title = res['title']?.toString() ?? '';
+      if (res['elementsText'] is String)
         _elementsText = res['elementsText'] as String;
-      }
-      final url = res['url']?.toString() ?? '';
-      if (updateUrl && url.isNotEmpty && url != 'about:blank' && url != _urlCtrl.text) {
-        _urlCtrl.text = url;
-      }
+      if (res['text'] is String) _text = res['text'] as String;
       if (res['awake'] == false || _visible || _paused) {
         _pngBytes = null;
         _lastImage = null;
-        _elementsText = '';
+        _elementsText = _text = '';
       } else if (decoded != null) {
         _pngBytes = decoded;
         _lastImage = b64;
@@ -201,26 +267,28 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     final generation = _requestGeneration;
     _refreshGeneration = generation;
     try {
-      final res = await client.call(
-        {
-          'action': captureWhenAwake && _awake && !_paused && !_visible
-              ? 'screenshot'
-              : 'status',
-          'onlyIfAwake': true,
-          'projectId': widget.projectId,
-          'role': widget.roleAgentId,
-          'fromAgent': false,
-          'includeBase64': true,
-        },
-        allowLazyStart: allowLazyStart,
-      );
+      final res = await client.call({
+        'action': captureWhenAwake && _awake && !_paused && !_visible
+            ? 'screenshot'
+            : 'status',
+        'onlyIfAwake': true,
+        'projectId': widget.projectId,
+        'role': widget.roleAgentId,
+        'fromAgent': false,
+        'includeBase64': true,
+      }, allowLazyStart: allowLazyStart);
       await _applyPayload(
         res,
         generation: generation,
-        updateUrl: !_urlCtrl.text.startsWith('http') || widget.isAgentBusy,
+        updateUrl: !_addressFocus.hasFocus,
       );
-      if (mounted && generation == _requestGeneration && res['ok'] == true &&
-          _awake && !_paused && !_visible && _pngBytes == null &&
+      if (mounted &&
+          generation == _requestGeneration &&
+          res['ok'] == true &&
+          _awake &&
+          !_paused &&
+          !_visible &&
+          _pngBytes == null &&
           !res.containsKey('imageBase64')) {
         final preview = await client.call({
           'action': 'screenshot',
@@ -237,10 +305,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     }
   }
 
-  Future<void> _run(
-    Map<String, dynamic> body, {
-    bool updateUrl = true,
-  }) async {
+  Future<void> _run(Map<String, dynamic> body, {bool updateUrl = true}) async {
     final client = widget.browser;
     if (client == null || _loading) return;
     final generation = ++_requestGeneration;
@@ -256,13 +321,18 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
         'role': widget.roleAgentId,
         'fromAgent': false,
       });
-      if (mounted && generation == _requestGeneration &&
-          body['action'] == 'reset_profile' && res['ok'] == true) {
+      if (mounted &&
+          generation == _requestGeneration &&
+          body['action'] == 'reset_profile' &&
+          res['ok'] == true) {
         _urlCtrl.clear();
       }
       await _applyPayload(res, generation: generation, updateUrl: updateUrl);
     } finally {
-      if (mounted && generation == _requestGeneration) setState(() => _loading = false);
+      if (mounted && generation == _requestGeneration) {
+        setState(() => _loading = false);
+        if (widget.link != null && !widget.link!.consumed) _start();
+      }
     }
   }
 
@@ -271,9 +341,15 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: shade,
-        title: Text('Reset ${widget.roleName} browser?'),
-        content: const Text(
-          'This clears cookies, saved logins, cache, and open tabs ONLY for this agent inside this project. Other agents and your personal browser are untouched.',
+        title: Text(
+          _shared
+              ? 'Clear shared sign-ins?'
+              : 'Reset ${widget.roleName} browser?',
+        ),
+        content: Text(
+          _shared
+              ? 'This signs out every project and agent on this device and clears all shared tabs. Separate profiles are kept.'
+              : 'This clears only the separate profile for this agent in this project.',
           style: small,
         ),
         actions: [
@@ -292,435 +368,758 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
       _pngBytes = null;
       _urlCtrl.clear();
       _elementsText = '';
-      await _run({'action': 'reset_profile'});
+      await _run({'action': 'reset_profile', 'confirmSharedReset': _shared});
     }
   }
 
+  bool get _shared => widget.browser?.shared ?? true;
+  bool get _live => _awake && !_paused && !_visible;
+  bool get _busy => _running.isNotEmpty || _loading;
+
+  String? _address(String raw) {
+    var address = raw.trim();
+    if (address.isEmpty) return null;
+    if (!address.contains('://')) {
+      if (address.contains(' ') || !address.contains('.')) {
+        return Uri.https('www.google.com', '/search', {
+          'q': address,
+        }).toString();
+      }
+      address = 'https://$address';
+    }
+    final u = Uri.tryParse(address);
+    if (u == null ||
+        !u.hasAuthority ||
+        u.host.isEmpty ||
+        u.userInfo.isNotEmpty ||
+        !['https', 'http'].contains(u.scheme))
+      return null;
+    return u.toString();
+  }
+
   void _navigateSubmitted([String? value]) {
-    final raw = (value ?? _urlCtrl.text).trim();
-    if (raw.isEmpty) return;
-    unawaited(_run({'action': 'open', 'url': raw}));
+    final target = _address(value ?? _urlCtrl.text);
+    if (target == null) {
+      setState(
+        () => _error = 'Enter a public website address or a search term.',
+      );
+      return;
+    }
+    _addressFocus.unfocus();
+    _urlCtrl.text = target;
+    unawaited(_run({'action': 'open', 'url': target}));
+  }
+
+  void _popOut() {
+    final target = _address(_urlCtrl.text);
+    _addressFocus.unfocus();
+    unawaited(
+      _run({
+        'action': 'pop_out',
+        if (target != null && target != _url) 'url': target,
+      }),
+    );
+  }
+
+  Future<void> _switchProfiles() async {
+    final client = widget.browser;
+    if (client == null || _loading) return;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          _shared
+              ? 'Use separate sign-ins?'
+              : 'Share sign-ins across projects?',
+        ),
+        content: Text(
+          _shared
+              ? 'All agents will switch to their own project profiles. Your shared sign-ins stay on this device. Switch back at any time.'
+              : 'All agents on this device can access sites signed in through the shared browser. Their tabs remain separate. Existing private profiles stay on this device.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(_shared ? 'Use separate profiles' : 'Share sign-ins'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    try {
+      await client.useShared(!client.shared);
+      if (!mounted) return;
+      setState(_clearView);
+      _start();
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => _error = 'Could not save the browser setting. Please retry.',
+        );
+    }
+  }
+
+  void _wheel(double delta) {
+    if (!_live || _loading) return;
+    _scroll += delta;
+    _wheelTimer ??= Timer(const Duration(milliseconds: 120), () {
+      _wheelTimer = null;
+      final amount = _scroll;
+      _scroll = 0;
+      if (mounted && _live && !_loading && amount != 0) {
+        unawaited(
+          _run({
+            'action': 'scroll',
+            'direction': amount > 0 ? 'down' : 'up',
+            'amount': amount.abs().round().clamp(100, 1400),
+          }),
+        );
+      }
+    });
+  }
+
+  Widget _icon(
+    IconData icon,
+    String tip,
+    VoidCallback? onTap, {
+    bool active = false,
+  }) => IconButton(
+    tooltip: tip,
+    onPressed: onTap,
+    style: IconButton.styleFrom(
+      foregroundColor: active ? mint : ink,
+      backgroundColor: active ? const Color(0xFFE1F4ED) : null,
+      minimumSize: const Size(32, 32),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      padding: const EdgeInsets.all(6),
+    ),
+    icon: Icon(icon, size: 17),
+  );
+
+  Widget _pill(
+    String text,
+    IconData icon,
+    VoidCallback? tap, {
+    bool primary = false,
+  }) => TextButton.icon(
+    onPressed: tap,
+    icon: Icon(icon, size: 15),
+    label: Text(text),
+    style: TextButton.styleFrom(
+      backgroundColor: primary ? ink : studioCard,
+      foregroundColor: primary ? Colors.white : ink,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      minimumSize: const Size(0, 34),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      textStyle: label.copyWith(fontSize: 12),
+    ),
+  );
+
+  Widget _tabsBar() => SizedBox(
+    height: 39,
+    child: Row(
+      children: [
+        Expanded(
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              for (final tab in _tabs)
+                Container(
+                  constraints: const BoxConstraints(maxWidth: 196),
+                  margin: const EdgeInsets.only(right: 5, top: 2, bottom: 2),
+                  decoration: BoxDecoration(
+                    color: tab['active'] == true
+                        ? Colors.white
+                        : Colors.transparent,
+                    border: Border.all(
+                      color: tab['active'] == true
+                          ? studioLine
+                          : Colors.transparent,
+                    ),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: InkWell(
+                          onTap: _loading || _paused
+                              ? null
+                              : () => _run({
+                                  'action': 'switch_tab',
+                                  'tabIndex': tab['index'],
+                                }),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 7,
+                            ),
+                            child: Text(
+                              tab['title']?.toString() ?? 'New tab',
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 1,
+                              style: caption.copyWith(
+                                color: tab['active'] == true ? ink : dim,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (_awake)
+                        _icon(
+                          Icons.close,
+                          'Close tab',
+                          _loading || _paused
+                              ? null
+                              : () => _run({
+                                  'action': 'close_tab',
+                                  'tabIndex': tab['index'],
+                                }),
+                        ),
+                    ],
+                  ),
+                ),
+              if (_tabs.isEmpty)
+                const Center(child: Text('New tab', style: caption)),
+            ],
+          ),
+        ),
+        _icon(
+          Icons.add,
+          'New tab',
+          _loading || _paused
+              ? null
+              : () async {
+                  await _run({'action': 'new_tab'});
+                  if (mounted) _addressFocus.requestFocus();
+                },
+        ),
+      ],
+    ),
+  );
+
+  Widget _navigation(double width) {
+    final canMove = _live && !_loading;
+    final travel = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _icon(
+          Icons.arrow_back_rounded,
+          'Back',
+          canMove ? () => _run({'action': 'back'}) : null,
+        ),
+        _icon(
+          Icons.arrow_forward_rounded,
+          'Forward',
+          canMove ? () => _run({'action': 'forward'}) : null,
+        ),
+        _icon(
+          Icons.refresh_rounded,
+          'Reload',
+          canMove ? () => _run({'action': 'reload'}) : null,
+        ),
+      ],
+    );
+    return Column(
+      children: [
+        Row(
+          children: [
+            if (width > 380) travel,
+            Expanded(
+              child: TextField(
+                controller: _urlCtrl,
+                focusNode: _addressFocus,
+                enabled: !_loading && !_paused,
+                keyboardType: TextInputType.url,
+                textInputAction: TextInputAction.go,
+                onTap: () {
+                  _urlCtrl.selection = TextSelection(
+                    baseOffset: 0,
+                    extentOffset: _urlCtrl.text.length,
+                  );
+                },
+                onSubmitted: _navigateSubmitted,
+                style: small.copyWith(fontSize: 13, color: ink),
+                decoration: InputDecoration(
+                  hintText: 'Search or enter address',
+                  hintStyle: caption,
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(
+                    vertical: 11,
+                    horizontal: 14,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(18),
+                    borderSide: BorderSide.none,
+                  ),
+                  filled: true,
+                  fillColor: Colors.white,
+                  suffixIconConstraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
+                  suffixIcon: _icon(
+                    Icons.arrow_forward_rounded,
+                    'Go',
+                    _loading || _paused ? null : _navigateSubmitted,
+                  ),
+                ),
+              ),
+            ),
+            if (width > 380)
+              _icon(
+                Icons.copy_rounded,
+                'Copy address',
+                _url.startsWith('http')
+                    ? () => Clipboard.setData(ClipboardData(text: _url))
+                    : null,
+              ),
+          ],
+        ),
+        if (width <= 380)
+          Row(
+            children: [
+              travel,
+              const Spacer(),
+              _icon(
+                Icons.copy_rounded,
+                'Copy address',
+                _url.startsWith('http')
+                    ? () => Clipboard.setData(ClipboardData(text: _url))
+                    : null,
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Widget _preview() {
+    if (_pngBytes == null || _url == 'about:blank' || !_live) {
+      final text = _visible
+          ? 'Sign-in window open'
+          : _paused
+          ? 'You have control'
+          : _busy
+          ? 'Opening page…'
+          : _hasSavedProfile
+          ? 'Pick up where you left off'
+          : 'Open a website';
+      return Container(
+        constraints: const BoxConstraints(minHeight: 166),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              _visible
+                  ? Icons.open_in_new_rounded
+                  : _paused
+                  ? Icons.pause_circle_outline
+                  : Icons.language_rounded,
+              size: 32,
+              color: widget.accentColor,
+            ),
+            const SizedBox(height: 12),
+            Text(text, style: label, textAlign: TextAlign.center),
+            const SizedBox(height: 6),
+            Text(
+              _visible
+                  ? 'Complete sign-in in Chromium. Resume when you are ready.'
+                  : _paused
+                  ? 'Agent actions and previews are paused.'
+                  : _busy
+                  ? 'Waiting for the browser…'
+                  : 'Paste a link above or open a source from chat.',
+              style: caption,
+              textAlign: TextAlign.center,
+            ),
+            if (!_awake && _hasSavedProfile && !_paused) ...[
+              const SizedBox(height: 14),
+              _pill(
+                'Resume session',
+                Icons.restore_rounded,
+                _loading
+                    ? null
+                    : () => _run({'action': 'snapshot', 'screenshot': true}),
+                primary: true,
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+    return AspectRatio(
+      aspectRatio: 1.6,
+      child: LayoutBuilder(
+        builder: (context, box) => Listener(
+          onPointerSignal: (event) {
+            if (event is PointerScrollEvent) {
+              GestureBinding.instance.pointerSignalResolver.register(
+                event,
+                (_) => _wheel(event.scrollDelta.dy),
+              );
+            }
+          },
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              onVerticalDragUpdate: (d) => _wheel(-d.delta.dy * 3),
+              onTapUp: (d) {
+                if (_busy || !_live || _pngBytes == null) return;
+                unawaited(
+                  _run({
+                    'action': 'click',
+                    'expectedUrl': _url,
+                    'xNorm': (d.localPosition.dx / box.maxWidth).clamp(0, 1),
+                    'yNorm': (d.localPosition.dy / box.maxHeight).clamp(0, 1),
+                  }),
+                );
+              },
+              child: Image.memory(
+                _pngBytes!,
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+                filterQuality: FilterQuality.medium,
+                semanticLabel: 'Live browser preview',
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (widget.browser == null) {
-      return pane(
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: widget.accentColor.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(
+    if (widget.browser == null)
+      return const Padding(
+        padding: EdgeInsets.all(20),
+        child: Text(
+          'Browser unavailable. Reconnect the desktop service.',
+          style: small,
+        ),
+      );
+    final state = _visible
+        ? 'Private window'
+        : _paused
+        ? 'Paused'
+        : _busy
+        ? 'Working'
+        : _awake
+        ? 'Live'
+        : 'Sleeping';
+    final activity = _running.isNotEmpty
+        ? '${widget.roleName} · ${_running.replaceAll("_", " ")}'
+        : _loading
+        ? 'Working…'
+        : _lastAction == 'Sleeping (lazy launch)'
+        ? 'Ready to browse'
+        : _lastAction;
+    return Material(
+      color: Colors.transparent,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final width = box.maxWidth;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(
                     Icons.language_rounded,
-                    size: 18,
+                    size: 19,
                     color: widget.accentColor,
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    '${widget.roleName} browser',
-                    style: label.copyWith(fontSize: 13.5),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            const Text(
-              'Isolated persistent Chromium browsers run on Windows desktop.',
-              style: small,
-            ),
-          ],
-        ),
-        color: studioRaised,
-        borderColor: studioLine,
-        radius: 20,
-        padding: const EdgeInsets.all(16),
-      );
-    }
-
-    final statusText = _paused
-        ? 'Paused'
-        : _needsUser
-        ? 'Needs you'
-        : _visible
-        ? 'Window open'
-        : _awake
-        ? 'Background'
-        : 'Sleeping';
-    final statusColor = _paused
-        ? iris
-        : _needsUser
-        ? amber
-        : _visible || _awake
-        ? mint
-        : muted;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Identity & status row
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Container(
-              width: 9,
-              height: 9,
-              decoration: BoxDecoration(
-                color: widget.accentColor,
-                shape: BoxShape.circle,
-              ),
-            ),
-            Text(
-              '${widget.roleName} browser',
-              style: label.copyWith(fontSize: 13),
-            ),
-            statusBadge(statusText, color: statusColor),
-            Text(
-              _maxActive > 0 ? '$_awakeCount/$_maxActive awake' : 'Local',
-              style: caption,
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(
-          _lastAction,
-          style: caption,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        if (!_awake && _hasSavedProfile && !_paused)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: _loading
-                  ? null
-                  : () => unawaited(_run({'action': 'snapshot', 'screenshot': true})),
-              icon: const Icon(Icons.restore_rounded, size: 16),
-              label: const Text('Resume session'),
-            ),
-          ),
-        const SizedBox(height: 4),
-        Text(
-          'Site sign-ins stay on this device for this project and agent. Sites can ask you to sign in again.',
-          style: caption,
-        ),
-        if (!_paused && _needsUser && _blockerReason.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          pane(
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _blockerReason,
-                  style: small.copyWith(color: const Color(0xFF92400E)),
-                ),
-                const SizedBox(height: 6),
-                FilledButton.icon(
-                  onPressed: _loading ? null : () => unawaited(_run({'action': 'pop_out'})),
-                  icon: const Icon(Icons.open_in_new_rounded, size: 15),
-                  label: const Text('Pop out window'),
-                ),
-              ],
-            ),
-            color: const Color(0xFFFFFBEB),
-            borderColor: amber.withValues(alpha: 0.55),
-            padding: const EdgeInsets.all(10),
-          ),
-        ],
-        if (_paused) ...[
-          const SizedBox(height: 8),
-          pane(
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                const Text(
-                  'You have control. The agent stays paused until you resume it.',
-                  style: small,
-                ),
-                TextButton(
-                  onPressed: _loading
-                      ? null
-                      : () => unawaited(_run({'action': 'set_paused', 'paused': false})),
-                  child: const Text('Resume agent'),
-                ),
-              ],
-            ),
-            color: studioCard,
-            borderColor: iris.withValues(alpha: 0.5),
-            padding: const EdgeInsets.all(10),
-          ),
-        ],
-        if (_error.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Text(_error, style: caption.copyWith(color: coral)),
-        ],
-        const SizedBox(height: 8),
-        // URL bar + nav controls
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _urlCtrl,
-                textInputAction: TextInputAction.go,
-                onSubmitted: _navigateSubmitted,
-                style: const TextStyle(fontSize: 12.5),
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: 'https://example.com',
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-                  filled: true,
-                  fillColor: studioCard,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: const BorderSide(color: studioLine),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            IconButton.filledTonal(
-              tooltip: 'Go',
-              visualDensity: VisualDensity.compact,
-              onPressed: _loading ? null : () => _navigateSubmitted(),
-              icon: _loading
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.arrow_forward_rounded, size: 16),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 4,
-          runSpacing: 4,
-          children: [
-            IconButton(
-              tooltip: 'Back',
-              visualDensity: VisualDensity.compact,
-              onPressed: _loading || !_awake ? null : () => unawaited(_run({'action': 'back'})),
-              icon: const Icon(Icons.arrow_back_rounded, size: 16),
-            ),
-            IconButton(
-              tooltip: 'Forward',
-              visualDensity: VisualDensity.compact,
-              onPressed: _loading || !_awake ? null : () => unawaited(_run({'action': 'forward'})),
-              icon: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
-            ),
-            IconButton(
-              tooltip: 'Reload',
-              visualDensity: VisualDensity.compact,
-              onPressed: _loading || !_awake ? null : () => unawaited(_run({'action': 'reload'})),
-              icon: const Icon(Icons.refresh_rounded, size: 16),
-            ),
-            IconButton(
-              tooltip: 'New tab',
-              visualDensity: VisualDensity.compact,
-              onPressed: _loading ? null : () => unawaited(_run({'action': 'new_tab'})),
-              icon: const Icon(Icons.add_box_outlined, size: 16),
-            ),
-            IconButton(
-              tooltip: 'Sleep browser',
-              visualDensity: VisualDensity.compact,
-              onPressed: _loading || !_awake ? null : () => unawaited(_run({'action': 'sleep'})),
-              icon: const Icon(Icons.bedtime_outlined, size: 16),
-            ),
-            IconButton(
-              tooltip: 'Reset profile',
-              visualDensity: VisualDensity.compact,
-              onPressed: _loading ? null : () => unawaited(_confirmReset()),
-              icon: const Icon(Icons.delete_outline_rounded, size: 16, color: coral),
-            ),
-          ],
-        ),
-        if (_tabs.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final tab in _tabs)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 5),
-                    child: InputChip(
-                      visualDensity: VisualDensity.compact,
-                      selected: tab['active'] == true,
-                      label: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 120),
-                        child: Text(
-                          tab['title']?.toString() ?? 'Tab',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11.5),
-                        ),
-                      ),
-                      onSelected: _loading
-                          ? null
-                          : (_) => unawaited(_run({
-                              'action': 'switch_tab',
-                              'tabIndex': tab['index'] ?? 0,
-                            })),
-                      onDeleted: _loading || !_awake
-                          ? null
-                          : () => unawaited(_run({
-                              'action': 'close_tab',
-                              'tabIndex': tab['index'] ?? 0,
-                            })),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${widget.roleName} browser',
+                      style: label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
-              ],
-            ),
-          ),
-        ],
-        const SizedBox(height: 8),
-        // Live viewport canvas
-        Container(
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: studioCard,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: _needsUser
-                  ? amber.withValues(alpha: 0.6)
-                  : _awake
-                  ? mint.withValues(alpha: 0.45)
-                  : studioLine,
-            ),
-          ),
-          child: _pngBytes != null
-              ? LayoutBuilder(
-                  builder: (ctx, box) => GestureDetector(
-                    onTapDown: (details) {
-                      if (_loading || !_awake) return;
-                      final w = box.maxWidth;
-                      final h = w * 10 / 16;
-                      if (w <= 0 || h <= 0) return;
-                      unawaited(_run({
-                        'action': 'click',
-                        'xNorm': (details.localPosition.dx / w).clamp(0.0, 1.0),
-                        'yNorm': (details.localPosition.dy / h).clamp(0.0, 1.0),
-                      }));
-                    },
-                    child: AspectRatio(
-                      aspectRatio: 16 / 10,
-                      child: Image.memory(
-                        _pngBytes!,
-                        fit: BoxFit.cover,
-                        gaplessPlayback: true,
-                      ),
+                  if (widget.onDetails != null)
+                    _icon(
+                      Icons.dashboard_outlined,
+                      'Work details',
+                      widget.onDetails,
                     ),
-                  ),
-                )
-              : Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    children: [
-                      Icon(
-                        _visible ? Icons.open_in_new_rounded : Icons.language_rounded,
-                        size: 28,
-                        color: widget.accentColor,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        _visible
-                            ? 'Live Chromium window is open'
-                            : 'Isolated profile ready',
-                        style: label.copyWith(fontSize: 13.5),
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        'Use Pop out window to sign in privately. Choose Resume agent when you finish.',
-                        style: caption,
-                        textAlign: TextAlign.center,
-                      ),
-                    ],
-                  ),
-                ),
-        ),
-        const SizedBox(height: 8),
-        // Action buttons
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            FilledButton.icon(
-              onPressed: _loading
-                  ? null
-                  : () => unawaited(_run({'action': _visible ? 'dock' : 'pop_out'})),
-              icon: Icon(
-                _visible ? Icons.picture_in_picture_alt_rounded : Icons.open_in_new_rounded,
-                size: 15,
-              ),
-              label: Text(_visible ? 'Back to pane' : 'Pop out window'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _loading
-                  ? null
-                  : () => unawaited(_run({'action': 'set_paused', 'paused': !_paused})),
-              icon: Icon(
-                _paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-                size: 15,
-              ),
-              label: Text(_paused ? 'Resume agent' : 'Take control'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _loading
-                  ? null
-                  : () async {
-                      setState(() => _showRefs = !_showRefs);
-                      if (_showRefs && _awake) {
-                        await _run({'action': 'snapshot', 'screenshot': true});
-                      }
-                    },
-              icon: const Icon(Icons.account_tree_outlined, size: 15),
-              label: Text(_showRefs ? 'Hide refs' : 'Inspect refs'),
-            ),
-          ],
-        ),
-        if (_showRefs) ...[
-          const SizedBox(height: 8),
-          pane(
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Interactive refs', style: label.copyWith(fontSize: 12.5)),
-                const SizedBox(height: 4),
-                SelectableText(
-                  _elementsText.isEmpty
-                      ? 'Open a URL or run Inspect refs while awake to view [eN] controls.'
-                      : clip(_elementsText, 2400),
-                  style: const TextStyle(fontFamily: 'Consolas', fontSize: 11.2, color: ink),
-                ),
-                if (_consoleErrors.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text('Console errors (${_consoleErrors.length})', style: caption.copyWith(color: coral)),
-                  for (final e in _consoleErrors.take(5))
-                    Text('• $e', style: caption.copyWith(color: coral), maxLines: 2, overflow: TextOverflow.ellipsis),
+                  if (widget.onExpand != null)
+                    _icon(
+                      widget.expanded
+                          ? Icons.fullscreen_exit_rounded
+                          : Icons.fullscreen_rounded,
+                      widget.expanded ? 'Restore sidebar' : 'Expand browser',
+                      widget.onExpand,
+                    ),
+                  if (widget.onClose != null)
+                    _icon(Icons.close, 'Close browser', widget.onClose),
                 ],
+              ),
+              const SizedBox(height: 8),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF0F1F4),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: studioLine),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+                      child: Column(
+                        children: [
+                          _tabsBar(),
+                          const SizedBox(height: 5),
+                          _navigation(width),
+                        ],
+                      ),
+                    ),
+                    if (_busy)
+                      const LinearProgressIndicator(
+                        minHeight: 2,
+                        color: mint,
+                        backgroundColor: studioLine,
+                      )
+                    else
+                      const Divider(height: 1, color: studioLine),
+                    ColoredBox(color: Colors.white, child: _preview()),
+                    const Divider(height: 1, color: studioLine),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.circle,
+                            size: 7,
+                            color: _paused
+                                ? amber
+                                : _awake || _busy
+                                ? mint
+                                : muted,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            state,
+                            style: caption.copyWith(
+                              color: ink,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              activity,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: caption,
+                            ),
+                          ),
+                          if (_live) ...[
+                            _icon(
+                              Icons.keyboard_arrow_up,
+                              'Scroll up',
+                              () => _wheel(-520),
+                            ),
+                            _icon(
+                              Icons.keyboard_arrow_down,
+                              'Scroll down',
+                              () => _wheel(520),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_error.isNotEmpty || (_needsUser && !_paused)) ...[
+                const SizedBox(height: 10),
+                SelectableText(
+                  _error.isEmpty ? _blockerReason : _error,
+                  style: caption.copyWith(
+                    color: _error.isEmpty ? amber : coral,
+                  ),
+                ),
               ],
-            ),
-            color: studioCard,
-            borderColor: studioLine,
-            padding: const EdgeInsets.all(10),
-          ),
-        ],
-      ],
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 6,
+                runSpacing: 7,
+                children: [
+                  if (_paused)
+                    _pill(
+                      'Resume agent',
+                      Icons.play_arrow_rounded,
+                      _loading
+                          ? null
+                          : () =>
+                                _run({'action': 'set_paused', 'paused': false}),
+                      primary: true,
+                    ),
+                  if (!_visible)
+                    _pill(
+                      'Pop out window',
+                      Icons.open_in_new_rounded,
+                      _loading ? null : _popOut,
+                      primary: !_paused,
+                    ),
+                  if (_visible)
+                    _pill(
+                      'Back to pane',
+                      Icons.picture_in_picture_alt,
+                      _loading ? null : () => _run({'action': 'dock'}),
+                    ),
+                  if (!_paused)
+                    _pill(
+                      'Take control',
+                      Icons.pan_tool_outlined,
+                      _loading
+                          ? null
+                          : () =>
+                                _run({'action': 'set_paused', 'paused': true}),
+                    ),
+                  _pill(
+                    _showRefs ? 'Hide inspector' : 'Inspect refs',
+                    Icons.manage_search_rounded,
+                    _loading || _paused
+                        ? null
+                        : () {
+                            setState(() => _showRefs = !_showRefs);
+                            if (_showRefs && _awake)
+                              unawaited(
+                                _run({
+                                  'action': 'snapshot',
+                                  'screenshot': true,
+                                }),
+                              );
+                          },
+                  ),
+                ],
+              ),
+              if (_showRefs && !_paused) ...[
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _title.isEmpty ? 'Page inspector' : _title,
+                        style: label,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    _icon(
+                      Icons.refresh,
+                      'Refresh inspection',
+                      _live && !_loading
+                          ? () =>
+                                _run({'action': 'snapshot', 'screenshot': true})
+                          : null,
+                    ),
+                  ],
+                ),
+                for (final entry in {
+                  'Page text': _text,
+                  'Interactive elements': _elementsText,
+                  'Console': _consoleErrors.join('\n'),
+                }.entries)
+                  if (entry.value.isNotEmpty)
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      childrenPadding: const EdgeInsets.only(bottom: 10),
+                      title: Text(entry.key, style: small.copyWith(color: ink)),
+                      initiallyExpanded: entry.key == 'Interactive elements',
+                      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SelectableText(
+                          entry.value,
+                          style: caption.copyWith(
+                            fontFamily: entry.key == 'Page text'
+                                ? null
+                                : 'Consolas',
+                          ),
+                        ),
+                      ],
+                    ),
+                if (_elementsText.isEmpty && _text.isEmpty)
+                  const Text(
+                    'Open a page to inspect its content and controls.',
+                    style: caption,
+                  ),
+              ],
+              const SizedBox(height: 18),
+              const Divider(height: 1, color: studioLine),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Icon(
+                    _shared ? Icons.people_outline : Icons.lock_outline,
+                    size: 17,
+                    color: dim,
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      _shared ? 'Shared sign-ins' : 'Separate sign-ins',
+                      style: label.copyWith(fontSize: 13),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _loading || _paused ? null : _switchProfiles,
+                    child: const Text('Change'),
+                  ),
+                ],
+              ),
+              Text(
+                _shared
+                    ? 'Sign in once per site. All projects and agents on this device can use the account. Each keeps its own tabs. Signing out affects everyone.'
+                    : 'Only this agent in this project can use these site sessions.',
+                style: caption,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  if (!_visible && !_paused)
+                    _pill(
+                      'Sign in',
+                      Icons.login_rounded,
+                      _loading ? null : _popOut,
+                    ),
+                  if (_maxActive > 0)
+                    Text('$_awakeCount/$_maxActive awake', style: caption),
+                  if (_awake && !_paused)
+                    TextButton(
+                      onPressed: _loading
+                          ? null
+                          : () => _run({'action': 'sleep'}),
+                      child: const Text('Sleep'),
+                    ),
+                  TextButton(
+                    onPressed: _loading ? null : _confirmReset,
+                    child: Text(
+                      _shared ? 'Clear shared sign-ins' : 'Reset profile',
+                      style: caption,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }

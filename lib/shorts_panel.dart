@@ -15,6 +15,7 @@ import 'workspace.dart';
 class ShortsProductionPanel extends StatefulWidget {
   const ShortsProductionPanel({
     super.key,
+    this.onOpenUrl,
     required this.workspace,
     required this.project,
     required this.onChanged,
@@ -26,6 +27,7 @@ class ShortsProductionPanel extends StatefulWidget {
     this.initialTab = 0,
   });
 
+  final ValueChanged<String>? onOpenUrl;
   final Workspace workspace;
   final Data project;
   final VoidCallback onChanged;
@@ -56,7 +58,7 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
     if (!Platform.isWindows || raw.trim().isEmpty) return;
     final uri = Uri.tryParse(raw.trim());
     if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
-      unawaited(Process.run('cmd.exe', ['/c', 'start', '', uri.toString()]));
+      widget.onOpenUrl?.call(uri.toString());
     } else if (File(raw).existsSync()) {
       unawaited(Process.run('cmd.exe', ['/c', 'start', '', raw]));
     }
