@@ -255,7 +255,7 @@ class _ModelPanelState extends State<ModelPanel> {
                         ),
                         SizedBox(height: 2),
                         Text(
-                          'Local engine · approved messages go to your provider',
+                          'Choose which AI answers in chat',
                           style: small,
                         ),
                       ],
@@ -285,7 +285,7 @@ class _ModelPanelState extends State<ModelPanel> {
                               children: [
                                 const Expanded(
                                   child: Text(
-                                    '2 · ChatGPT / Codex',
+                                    'ChatGPT / Codex',
                                     style: label,
                                   ),
                                 ),
@@ -303,12 +303,12 @@ class _ModelPanelState extends State<ModelPanel> {
                             Text(
                               hasAnyAuth
                                   ? 'OpenAI account connected to this workspace.'
-                                  : auth?.rawSummary ?? 'Checking Creator Agent’s isolated OpenClaw profile…',
+                                  : auth?.rawSummary ?? 'Checking your sign-in…',
                               style: small,
                             ),
                             const SizedBox(height: 6),
                             const Text(
-                              'Uses an isolated OpenClaw profile — never modifies your regular ~/.openclaw or terminal Codex login.',
+                              'This sign-in is separate from Codex in your terminal.',
                               style: caption,
                             ),
                             if (_loginNotice != null) ...[
@@ -472,13 +472,13 @@ class _ModelPanelState extends State<ModelPanel> {
                               children: [
                                 const Expanded(
                                   child: Text(
-                                    '3 · Model Selection',
+                                    'Model',
                                     style: label,
                                   ),
                                 ),
                                 statusBadge(
                                   !ctrl.isConnected
-                                      ? 'Gateway offline'
+                                      ? 'Engine offline'
                                       : models.isEmpty
                                       ? (googleActive
                                             ? 'Antigravity'
@@ -507,7 +507,7 @@ class _ModelPanelState extends State<ModelPanel> {
                               )
                             else
                               const Text(
-                                'Leave blank for the Gateway default model, or pick an exact provider/model ID. No silent paid fallback.',
+                                'Leave this blank for the default, or enter a provider/model name. It never switches to a paid model on its own.',
                                 style: small,
                               ),
                             const SizedBox(height: 10),
@@ -528,7 +528,7 @@ class _ModelPanelState extends State<ModelPanel> {
                               autocorrect: false,
                               enableSuggestions: false,
                               decoration: InputDecoration(
-                                labelText: 'Model ref (optional)',
+                                labelText: 'Model name (optional)',
                                 hintText:
                                     auth?.defaultModel ?? 'Gateway default',
                                 suffixIcon: models.isNotEmpty
@@ -577,7 +577,7 @@ class _ModelPanelState extends State<ModelPanel> {
                               children: [
                                 const Expanded(
                                   child: Text(
-                                    '4 · Last Successful Request',
+                                    'Last reply',
                                     style: label,
                                   ),
                                 ),
@@ -591,7 +591,7 @@ class _ModelPanelState extends State<ModelPanel> {
                             Text(
                               lastOk != null
                                   ? '${lastRoute ?? 'OpenClaw'} · ${lastOk.substring(0, lastOk.length > 19 ? 19 : lastOk.length).replaceFirst('T', ' ')}'
-                                  : 'Send a prompt in Chat to verify end-to-end OpenClaw inference.',
+                                  : 'Send a message in Chat to check that replies work.',
                               style: small,
                             ),
                           ],
