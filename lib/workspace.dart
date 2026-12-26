@@ -489,8 +489,6 @@ class Workspace {
     return route.sessionKey;
   }
 
-  String agentIdFor(String threadKey) => routeForThread(threadKey).agentId;
-
   String? threadKeyForSession(String sessionKey) {
     if (sessionKey == 'agent:creator-manager:main') return 'home';
     final map = data['sessionMap'] as Map;
@@ -562,9 +560,6 @@ class Workspace {
 
   Data? findMessageById(String key, String msgId) =>
       messages(key).where((m) => m['id'] == msgId).firstOrNull;
-
-  Data? findMessageByRunId(String key, String runId) =>
-      messages(key).where((m) => m['runId'] == runId && m['me'] != true).firstOrNull;
 
   Data? find(String? i) =>
       i == null ? null : projects.where((p) => p['id'] == i).firstOrNull;

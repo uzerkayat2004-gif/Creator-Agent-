@@ -146,6 +146,8 @@ void main() {
       () => HttpOverrides.runWithHttpOverrides(() async {
     final dir = Directory.systemTemp.createTempSync('ca-browser-lifecycle-');
     final client = BrowserServiceClient(dataDir: dir.path);
+    expect(client.shared, isFalse, reason: 'sharing sign-ins is a choice');
+    await client.useShared(true);
     const target = {'projectId': 'test-project', 'role': 'editor'};
     try {
       final paused = await client.call({...target, 'action': 'set_paused', 'paused': true});
@@ -394,7 +396,7 @@ void main() {
         expect(find.text('0/2 awake'), findsOneWidget);
         expect(find.text('Pop out window'), findsOneWidget);
         expect(find.text('Take control'), findsOneWidget);
-        expect(find.text('Shared sign-ins'), findsOneWidget);
+        expect(find.text('Separate sign-ins'), findsOneWidget);
         await t.tap(find.byTooltip('Browser settings'));
         await t.pumpAndSettle();
         final resume = find.text('Resume session');

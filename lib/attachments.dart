@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -101,9 +100,4 @@ if ($d.ShowDialog() -eq "OK") { $d.FileName }
     return '$draft\n\nAttached file: $name\n$text';
   }
 
-  static String encodeMeta(Data attachment) => jsonEncode({
-        'name': attachment['name'],
-        'path': attachment['path'],
-        'bytes': attachment['bytes'],
-      });
 }

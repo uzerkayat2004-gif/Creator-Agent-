@@ -6,8 +6,6 @@ import 'dart:io';
 /// `System.Speech.Recognition` (zero API keys, zero extra installs).
 class LocalDictation {
   Process? _proc;
-  bool get isListening => _proc != null;
-
   /// Listen for a single spoken phrase (up to [maxSeconds]) and return the
   /// recognized text, or `null` if cancelled/silent/unavailable.
   Future<String?> listenOnce({int maxSeconds = 15}) async {

@@ -64,7 +64,7 @@ void main() {
       supersedesId: saved['id'].toString(),
     );
     w.save();
-    expect(w.planningAnswer(), contains('morning'));
+    expect(w.searchMemory(query: 'cricket').single['text'], contains('morning'));
     await t.pumpWidget(const SizedBox());
     w.dispose();
   });
@@ -142,7 +142,7 @@ void main() {
     await t.tap(find.text('Posts · 1 due'));
     await t.pumpAndSettle();
     expect(find.textContaining('Roman roads cut'), findsWidgets);
-    w.completeDueCheck(w.releases.single, count: 88, lesson: 'Held the opening.');
+    w.observeRelease(w.releases.single, observed: DateTime.now(), count: 88, lesson: 'Held the opening.', asOf: DateTime.now());
     expect(w.checks(w.releases.single), isNotEmpty);
     await t.pumpWidget(const SizedBox());
     w.dispose();

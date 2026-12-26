@@ -20,7 +20,12 @@ class BrowserServiceClient {
   // The creator chooses storage, never the tool caller. Old per-role profiles
   // remain on disk and can be reopened in separate mode.
   File get _privateMode => File('$dataDir\\browser-separate-profiles');
-  late bool _shared = !_privateMode.existsSync();
+  File get _sharedMode => File('$dataDir\\browser-shared-sign-ins');
+  // Separate unless the creator chose sharing, or already signed in to the
+  // shared browser in a version where that was the default.
+  late bool _shared =
+      !_privateMode.existsSync() &&
+      (_sharedMode.existsSync() || Directory('$dataDir\\shared-browser').existsSync());
   bool get shared => _shared;
   final _events = StreamController<BrowserActivity>.broadcast();
   Stream<BrowserActivity> get activity => _events.stream;
@@ -28,6 +33,7 @@ class BrowserServiceClient {
     if (_shared == enabled) return;
     if (enabled) {
       if (await _privateMode.exists()) await _privateMode.delete();
+      await _sharedMode.create(recursive: true);
     } else {
       await _privateMode.create(recursive: true);
     }

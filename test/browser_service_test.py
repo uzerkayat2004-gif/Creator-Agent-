@@ -59,6 +59,12 @@ class Scheduler(unittest.TestCase):
             self.manager.shutdown()
             self.assertEqual(calls, ["open"])
 
+    def test_public_actions_are_held(self):
+        for label in ("Post", "Post all", " publish\n", "Reply", "Send", "Buy now", "Pay $12", "Delete post", "Follow"):
+            self.assertTrue(b.is_public_action(label), label)
+        for label in ("Search", "Next", "Read post about bridges", "Comments (12)", "Posts", "Log in", ""):
+            self.assertFalse(b.is_public_action(label), label)
+
     def test_safe_checkpoints_and_profile_controls(self):
         self.assertFalse(self.manager.dispatch({"action": "reset_profile", "projectId": "../bad"})["ok"])
         for action in ("reset_profile", "set_paused", "sleep_all", "pop_out", "dock"):
@@ -87,6 +93,8 @@ class BrowserSessions(unittest.TestCase):
                 <title>Fixture</title><body><a href="/next" target="_blank">Inspect next</a>
                 <p id="state"></p><script>
                 if (location.pathname === '/tall') document.body.style.height = "4000px";
+                if (location.pathname === '/compose') document.body.insertAdjacentHTML('beforeend',
+                  `<form onsubmit="event.preventDefault();this.append('SENT')"><input aria-label="Message"><button>Publish now</button></form>`);
                 if (location.pathname === '/logout') {
                   document.cookie='fixture=; Max-Age=0; Path=/; Secure';
                   localStorage.removeItem('fixture');
@@ -202,6 +210,22 @@ class BrowserSessions(unittest.TestCase):
         self.assertFalse(self.run_action("reset_profile")["hasSavedProfile"])
         self.assertIn("Guest", self.run_action("open", url=self.origin+"/read")["text"])
         self.assertTrue(self.run_action("status", project="other")["hasSavedProfile"])
+
+    def test_agent_cannot_press_public_controls(self):
+        def act(action, role="producer", **kw):
+            return self.manager.dispatch(dict(action=action, role=role, projectId="p", shared=True, fromAgent=True, **kw))
+        def ref(page, name):
+            return next(e["ref"] for e in page["elements"] if name in (e.get("name") or e.get("text") or ""))
+        page = act("open", url=self.origin+"/compose")
+        for held in (act("click", ref=ref(page, "Publish now")), act("click", text="Publish now"),
+                     act("type", ref=ref(page, "Message"), text="Hi", submit=True), act("press", key="Enter")):
+            self.assertTrue(held.get("needsUser"), held)
+        self.assertNotIn("SENT", act("snapshot")["text"])
+        self.assertTrue(act("type", ref=ref(page, "Message"), text="Hi")["ok"])
+        social = act("open", "social-manager", url=self.origin+"/compose")
+        self.assertTrue(social["ok"])
+        self.assertTrue(act("type", "social-manager", ref=ref(social, "Message"), text="Hi")["needsUser"])
+        self.assertTrue(act("scroll", "social-manager")["ok"])
 
     def test_shared_login_across_ten_projects_with_separate_tabs(self):
         def open_at(path, project, role="editor"):

@@ -421,7 +421,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     }
   }
 
-  bool get _shared => widget.browser?.shared ?? true;
+  bool get _shared => widget.browser?.shared ?? false;
   bool get _live => _awake && !_paused && !_visible;
   bool get _busy => _running.isNotEmpty || _loading;
 

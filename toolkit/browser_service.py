@@ -282,6 +282,19 @@ def _format_elements_text(elements: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+PUBLIC_ACTION = re.compile(
+    r"^\s*(post( all| now)?|re-?post|tweet|publish( now| video)?|schedule( post)?|reply|comment|send( now| message| invite| invitation)?|"
+    r"like|follow|connect|subscribe|delete( .*)?|remove account|buy( now)?|pay( .*)?|place order|purchase|checkout|"
+    r"confirm (order|purchase|payment)|start subscription)\s*$", re.I)
+HELD = ("This would post, message, delete or pay from the creator's own browser. "
+        "Agents cannot do that here. Prepare a private draft and let the creator do it.")
+
+
+def is_public_action(label: str) -> bool:
+    """True for a control that acts on the outside world. Reading and searching are not."""
+    return bool(PUBLIC_ACTION.match(re.sub(r"\s+", " ", label or "")[:120]))
+
+
 def resumable_url(url: str) -> str:
     """Skip credentials, fragments and common single-use login links."""
     try:
@@ -942,6 +955,17 @@ class _ProfileWorker:
             "lastPngAt": sess.last_png_at,
         }
 
+    def _held(self, loc: Any) -> bool:
+        return is_public_action(loc.evaluate(
+            "e => { const b = e.closest('button,a,[role=button],input') || e;"
+            " return b.getAttribute('aria-label') || b.innerText || b.value || ''; }"))
+
+    def _form_held(self, loc: Any) -> bool:
+        """Enter submits a form through its button, so the button decides."""
+        return any(is_public_action(label) for label in loc.evaluate(
+            "e => { const f = e.form || e.closest('form'); return f ? [...f.querySelectorAll('button,input[type=submit]')]"
+            ".map(b => b.getAttribute('aria-label') || b.innerText || b.value || '') : []; }"))
+
     def _locate_ref(self, pg: Any, ref: str) -> Any:
         cleaned = (ref or "").strip().lstrip("[]")
         if not re.match(r"^e\d+$", cleaned):
@@ -1170,6 +1194,8 @@ class _ProfileWorker:
         # Interactive page actions
         sess = self._ensure_session(project_id, role)
         pg = sess.active_page()
+        if from_agent and req.get("shared") and role == "social-manager" and action in ("click", "type", "press", "select"):
+            return {"ok": False, "needsUser": True, "error": "The Social manager can read here but cannot control a signed-in browser. Prepare a private draft instead."}
 
         if action == "click":
             if not from_agent and req.get("expectedUrl") and pg.url != req["expectedUrl"]:
@@ -1177,6 +1203,8 @@ class _ProfileWorker:
             ref = str(req.get("ref") or "").strip()
             if ref:
                 loc = self._locate_ref(pg, ref)
+                if from_agent and self._held(loc):
+                    return {"ok": False, "needsUser": True, "error": HELD}
                 loc.click(timeout=10000)
                 self._set_action(key, sess, f"Clicked [{ref.lstrip('[]')}]")
             elif req.get("xNorm") is not None and req.get("yNorm") is not None:
@@ -1185,6 +1213,8 @@ class _ProfileWorker:
                 size = pg.viewport_size or {"width": VIEWPORT_W, "height": VIEWPORT_H}
                 if pane and req.get("frameWidth") and (req["frameWidth"], req.get("frameHeight")) != (size["width"], size["height"]):
                     return {"ok": False, "error": "Page resized. Click again after the preview updates."}
+                if from_agent:
+                    return {"ok": False, "error": "Use a ref from a snapshot to click."}
                 px = xn * size["width"]
                 py = yn * size["height"]
                 pg.mouse.click(px, py)
@@ -1193,7 +1223,10 @@ class _ProfileWorker:
                 text = str(req.get("text") or "").strip()
                 if not text:
                     return {"ok": False, "error": "click requires ref (e.g. e2), text, or normalized coordinates."}
-                pg.get_by_text(text, exact=False).first.click(timeout=10000)
+                loc = pg.get_by_text(text, exact=False).first
+                if from_agent and self._held(loc):
+                    return {"ok": False, "needsUser": True, "error": HELD}
+                loc.click(timeout=10000)
                 self._set_action(key, sess, f'Clicked "{text[:32]}"')
             pg.wait_for_timeout(45 if pane else 250)
             pg = sess.active_page()
@@ -1203,6 +1236,8 @@ class _ProfileWorker:
             loc = self._locate_ref(pg, ref)
             loc.fill(text, timeout=10000)
             if req.get("submit"):
+                if from_agent and self._form_held(loc):
+                    return {"ok": False, "needsUser": True, "error": HELD}
                 loc.press("Enter")
                 pg.wait_for_timeout(650)
             self._set_action(key, sess, f"Typed into [{ref.lstrip('[]')}]")
@@ -1210,6 +1245,10 @@ class _ProfileWorker:
             k = str(req.get("key") or "Enter").strip()
             if k not in ("Enter", "Tab", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "PageDown", "PageUp", "Backspace", "Space"):
                 return {"ok": False, "error": f"Unsupported key '{k}'."}
+            if from_agent and k in ("Enter", "Space"):
+                focused = pg.locator(":focus").first
+                if focused.count() and (self._held(focused) or self._form_held(focused)):
+                    return {"ok": False, "needsUser": True, "error": HELD}
             pg.keyboard.press(k)
             pg.wait_for_timeout(350)
             self._set_action(key, sess, f"Pressed {k}")

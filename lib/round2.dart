@@ -164,12 +164,6 @@ extension Round2 on Workspace {
     return exact.length == 1 ? exact : hits;
   }
 
-  List<Data> attachmentsFor(String? projectId) {
-    return rows('attachments')
-        .where((a) => projectId == null ? a['projectId'] == null : a['projectId'] == projectId)
-        .toList();
-  }
-
   Data recordAttachment({
     required String name,
     required String path,
@@ -186,12 +180,6 @@ extension Round2 on Workspace {
     };
     rows('attachments').insert(0, row);
     return row;
-  }
-
-  bool canBrowseAttachment(Data attachment, String? projectId) {
-    final owner = attachment['projectId']?.toString();
-    if (owner == null || owner.isEmpty) return projectId == null;
-    return owner == projectId;
   }
 
   void pauseWorkForAccount(String provider) {
@@ -411,20 +399,6 @@ extension Round2 on Workspace {
     return row;
   }
 
-  Data requestAdapterSwitch({
-    required String from,
-    required String to,
-    required String reason,
-  }) {
-    return createApproval(
-      action: 'switch_adapter',
-      destination: to,
-      contentVersion: from,
-      preview: 'Switch from $from to $to because $reason. The saved brief stays.',
-      actor: 'producer',
-    );
-  }
-
   /// R34: recording checklist is bound to the current script version.
   List<Data> recordingChecklist(Data project) {
     final script = (project['script'] ?? project['goal'] ?? '').toString();
@@ -461,38 +435,4 @@ extension Round2 on Workspace {
     }
   }
 
-  /// R60: complete the due 24-hour check on the tracked post.
-  Data completeDueCheck(
-    Data release, {
-    required int count,
-    DateTime? asOf,
-    String lesson = '',
-  }) {
-    final time = asOf ?? DateTime.now();
-    observeRelease(release, observed: time, count: count, lesson: lesson, asOf: time);
-    recordAudit(
-      actor: 'creator',
-      action: 'post_check_completed',
-      outcome: 'ok',
-      detail: '${release["title"]} · ${nextCheck(release, time).label}',
-    );
-    return release;
-  }
-
-  Data? dueReminderTarget(DateTime time) {
-    final due = dueChecks(time);
-    if (due.isEmpty) return null;
-    data['lastAlert'] = {
-      'kind': 'post',
-      'id': due.first['id'],
-      'title': due.first['title'],
-    };
-    return due.first;
-  }
-
-  String planningAnswer() {
-    final activeNotes = searchMemory(includeHistorical: false, includePrivate: false);
-    if (activeNotes.isEmpty) return pendingFocus;
-    return activeNotes.map((m) => m['text']).join(' ');
-  }
 }

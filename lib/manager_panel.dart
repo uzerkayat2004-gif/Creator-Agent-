@@ -233,6 +233,43 @@ extension _ManagerPanel on _DeskState {
               },
             ),
           ),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.event_busy_outlined, size: 18),
+                label: Text(
+                  ws.planningWindowNote().isEmpty
+                      ? 'Set time off'
+                      : 'Time off until ${ws.data["availability"]["until"]}',
+                ),
+                onPressed: () async {
+                  final today = DateTime.now();
+                  final until = await showDatePicker(
+                    context: c,
+                    initialDate: today.add(const Duration(days: 7)),
+                    firstDate: today,
+                    lastDate: today.add(const Duration(days: 365)),
+                    helpText: 'Plan lighter work until',
+                  );
+                  if (until == null || !c.mounted) return;
+                  ws.setAvailability(publicReason: '', until: until);
+                  refresh();
+                  u(() {});
+                },
+              ),
+            ),
+            if (ws.planningWindowNote().isNotEmpty)
+              TextButton(
+                onPressed: () {
+                  ws.data.remove('availability');
+                  refresh();
+                  u(() {});
+                },
+                child: const Text('Clear'),
+              ),
+          ],
+        ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Daily brief in Main Chat'),

@@ -47,6 +47,35 @@ class _ActivityPanelState extends State<ActivityPanel> {
     return p == null ? roleName : '${p["name"]} · $roleName';
   }
 
+  Future<void> reportCutProblem(Data approval) async {
+    final project = widget.workspace.find(approval['projectId']?.toString());
+    if (project == null) return;
+    final field = TextEditingController();
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('What is wrong with this cut?'),
+        content: TextField(
+          controller: field,
+          autofocus: true,
+          maxLength: 200,
+          decoration: const InputDecoration(hintText: 'Bad audio in the opening'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, field.text.trim()),
+            child: const Text('Hold this cut'),
+          ),
+        ],
+      ),
+    );
+    if (reason == null || reason.isEmpty) return;
+    widget.workspace.flagCutUnready(project, reason);
+    widget.workspace.save();
+    widget.onChanged();
+  }
+
   @override
   Widget build(BuildContext context) {
     final runs = widget.controller.activeRuns;
@@ -322,6 +351,11 @@ class _ActivityPanelState extends State<ActivityPanel> {
                                 },
                                 child: const Text('Deny'),
                               ),
+                              if (a['action'] == 'review_cut')
+                                TextButton(
+                                  onPressed: () => unawaited(reportCutProblem(a)),
+                                  child: const Text('Report a problem'),
+                                ),
                             ],
                           ),
                         ],

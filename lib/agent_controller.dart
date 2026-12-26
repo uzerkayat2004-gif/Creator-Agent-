@@ -1645,6 +1645,7 @@ class AgentController extends ChangeNotifier {
       advance();
       steps.last['status']='pending';
       goal['status']='awaiting_review';
+      project..remove('cutReady')..remove('unreadyReason');
       goal['version']=version;
       final files=[cut['path'],cover['path'],tts['path'], if(srtPath!=null) srtPath].cast<String>();
       goal['files']=files;

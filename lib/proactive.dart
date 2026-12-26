@@ -184,32 +184,6 @@ extension ProactiveOps on Workspace {
     return 'Three priority projects are active. New work stays in the quiet backlog until one finishes.';
   }
 
-  String greetingBrief([DateTime? when]) {
-    final time = when ?? DateTime.now();
-    refreshIdeas(at: time);
-    final today = day(time);
-    final already = (data['dailyBriefShownDate'] ?? '').toString() == today;
-    final lines = <String>[
-      if (already) 'Here is today’s brief again.',
-      brief(time),
-      '',
-      capacityNote(),
-    ];
-    final cards = openIdeas.take(3).toList();
-    if (cards.isNotEmpty) {
-      lines.add('\nSuggested next moves');
-      for (final idea in cards) {
-        lines.add(
-          '• ${idea["title"]} — ${clip(idea["reason"].toString(), 110)}',
-        );
-      }
-      lines.add(
-        'Open Ideas to accept, adapt, save, or dismiss. Nothing is published.',
-      );
-    }
-    return lines.join('\n');
-  }
-
   /// R32: refuse a launch angle that repeats a recent post or open idea.
   Data evaluateIdeaAngle(String title, {String reason = ''}) {
     final cleaned = clean(title);
