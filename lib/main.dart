@@ -59,6 +59,7 @@ part 'ui/home_look.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   startFrameLog();
+  markStart('app code running');
   String? dir;
   try {
     dir = Platform.isAndroid
@@ -67,8 +68,13 @@ Future<void> main() async {
         : '${Platform.environment["LOCALAPPDATA"]}/CreatorAgent';
     if (dir == null) throw StateError('Storage unavailable');
     await SecretVault.unlock(['$dir/vault', '$dir/openclaw']);
+    markStart('sign-ins ready');
     final ws = Workspace.disk(dir);
+    markStart('data open');
     final ctrl = AgentController(workspace: ws, dataDir: dir);
+    markStart('controller ready');
+    WidgetsBinding.instance.addPostFrameCallback((_) => markStart('first frame built'));
+    unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => markStart('first frame drawn')));
     runApp(CreatorApp(ws, controller: ctrl, autoStart: Platform.isWindows));
   } catch (e) {
     runApp(

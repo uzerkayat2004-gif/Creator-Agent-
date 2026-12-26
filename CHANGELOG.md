@@ -9,6 +9,7 @@
 - Link a phone for tasks, approvals and requests. Off by default.
 - Voice calls, grouped notifications, pause all work, second opinion from your other plan.
 - Each agent has its own browser sign-ins by default and cannot press public buttons.
+- The first screen appears faster. The sky's grain texture held it back by up to several seconds.
 - Smoother scrolling, and separate morning, day, evening and night skies.
 - Fixed: Accept on an idea refused every idea as a repeat of itself.
 - Source files are grouped into `engine`, `tools`, `data`, `platform` and `ui`.

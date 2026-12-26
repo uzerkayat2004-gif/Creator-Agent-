@@ -21,3 +21,10 @@ void startFrameLog() {
     file.writeAsStringSync('$lines', mode: FileMode.append);
   });
 }
+
+/// Notes the wall-clock time of a startup step beside the frame log.
+void markStart(String step) {
+  final path = Platform.environment['CREATOR_AGENT_FRAME_LOG'];
+  if (path == null || path.isEmpty) return;
+  File('$path.start').writeAsStringSync('${DateTime.now().millisecondsSinceEpoch} $step\n', mode: FileMode.append);
+}

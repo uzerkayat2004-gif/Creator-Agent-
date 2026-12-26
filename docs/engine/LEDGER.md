@@ -147,7 +147,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | SEC-04 | 21 | M3 | Export and erase | partly tested, fixture | `phone_sync_test`, `erase_restore_test`. The export was not opened in another program |
 | SEC-05 | 21 | M3 | Owner action history | partly tested, fixture | Actions are recorded. Cost is not part of the record |
 | QUA-01 | 22 | M1 | Readable and accessible | partly tested, fixture | Many screens at 1280x720 and 360 at 125% text. No real phone |
-| QUA-02 | 22 | M1 | Fresh start and response | failed | Windows first screen took 1.9 to 6.4 s, so this is not met. Phone not measured |
+| QUA-02 | 22 | M1 | Fresh start and response | partly tested | On the owner's Windows PC with sample data, 10 of 10 launches drew the first frame in 1.6 to 2.6 s (`tool/start_time.py`), and 8 more showed a real screen in 1.9 to 2.4 s (`tool/upgrade_smoke.py`). Was up to 6.4 s. Phone and the 1 s acknowledgement are not measured |
 | QUA-03 | 22 | M3 | Continuity | partly tested, fixture | `phone_sync_test` conflicts. No timing on real devices |
 | QUA-04 | 22 | M4 | Output quality | partly tested, fixture | `v080_creator_test`, `v0140_product_test` |
 | QUA-05 | 22 | M5 | Safety and recovery | partly tested, fixture | `release_test`, `run_store_test` |

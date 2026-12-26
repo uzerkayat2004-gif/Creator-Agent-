@@ -300,24 +300,25 @@ class LiveSky extends ChangeNotifier {
   }
 
   static ui.Image? _grain;
-  static ui.Image _grainImage() {
-    final rec = ui.PictureRecorder();
-    final c = Canvas(rec);
+  static bool _grainAsked = false;
+
+  /// Decoded off the first frame. Drawing it pixel by pixel held the window blank.
+  void _loadGrain() {
+    if (_grainAsked) return;
+    _grainAsked = true;
     final r = math.Random(410);
-    final p = Paint()..isAntiAlias = false;
-    for (var y = 0; y < 128; y++) {
-      for (var x = 0; x < 128; x++) {
-        final v = r.nextInt(256);
-        c.drawRect(
-          Rect.fromLTWH(x.toDouble(), y.toDouble(), 1, 1),
-          p..color = v < 128 ? Color.fromARGB((128 - v) ~/ 16, 0, 0, 0) : Color.fromARGB((v - 128) ~/ 16, 255, 255, 255),
-        );
-      }
+    final pixels = Uint8List(128 * 128 * 4);
+    for (var i = 0; i < pixels.length; i += 4) {
+      final v = r.nextInt(256);
+      // Premultiplied, so white grain carries its own strength in every channel.
+      final a = (v < 128 ? 128 - v : v - 128) ~/ 16;
+      pixels[i] = pixels[i + 1] = pixels[i + 2] = v < 128 ? 0 : a;
+      pixels[i + 3] = a;
     }
-    final pic = rec.endRecording();
-    final out = pic.toImageSync(128, 128);
-    pic.dispose();
-    return out;
+    ui.decodeImageFromPixels(pixels, 128, 128, ui.PixelFormat.rgba8888, (image) {
+      _grain = image;
+      notifyListeners();
+    });
   }
 
   static final _stars = [
@@ -351,11 +352,14 @@ class LiveSky extends ChangeNotifier {
       }
     }
     // A fine fixed grain hides banding in the long gradients.
+    _loadGrain();
+    final grain = _grain;
+    if (grain == null) return;
     canvas.drawRect(
       rect,
       Paint()
         ..shader = ui.ImageShader(
-          _grain ??= _grainImage(),
+          grain,
           TileMode.repeated,
           TileMode.repeated,
           Matrix4.identity().storage,
