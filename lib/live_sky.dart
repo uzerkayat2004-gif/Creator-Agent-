@@ -94,6 +94,11 @@ class LiveSky extends ChangeNotifier {
 
   double _drift = 0;
   ui.Image? _image;
+
+  /// The view the sky is moving away from, and how far along that is.
+  ui.Image? _last;
+  double _mix = 1;
+  static const _beat = 1.4;
   Size _size = Size.zero;
   double _aspect = 0;
   bool _stale = true;
@@ -122,10 +127,17 @@ class LiveSky extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Moves the clouds on by [seconds].
+  /// Moves the clouds on by [seconds]. A new view is worked out once per beat
+  /// and blended in between, which looks smooth and costs little.
   void advance(double seconds) {
-    _drift += seconds * (.0016 + .0042 * wind);
-    _stale = true;
+    _mix += seconds / _beat;
+    if (_mix >= 1 && _image != null && !_stale) {
+      _last?.dispose();
+      _last = _image;
+      _image = null;
+      _drift += _beat * (.011 + .03 * wind);
+      _mix = 0;
+    }
     notifyListeners();
   }
 
@@ -137,7 +149,13 @@ class LiveSky extends ChangeNotifier {
     _size = aspect > 1 ? Size(120, (120 / aspect).roundToDouble()) : Size((120 * aspect).roundToDouble(), 120);
     _stale = false;
     final next = _render(_size.width.toInt(), _size.height.toInt());
-    old?.dispose();
+    if (old != null) {
+      // The place, time or window shape changed, so there is nothing to blend.
+      old.dispose();
+      _last?.dispose();
+      _last = null;
+      _mix = 1;
+    }
     return _image = next;
   }
 
@@ -285,12 +303,17 @@ class LiveSky extends ChangeNotifier {
     if (size.isEmpty) return;
     final img = imageFor(size);
     final rect = Offset.zero & size;
-    canvas.drawImageRect(
-      img,
-      Offset.zero & Size(img.width.toDouble(), img.height.toDouble()),
+    void draw(ui.Image image, double alpha) => canvas.drawImageRect(
+      image,
+      Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
       rect,
-      Paint()..filterQuality = FilterQuality.high,
+      Paint()
+        ..filterQuality = FilterQuality.high
+        ..color = Color.fromRGBO(0, 0, 0, alpha),
     );
+    final last = _last;
+    if (last != null && _mix < 1) draw(last, 1);
+    draw(img, last == null ? 1 : _mix.clamp(0.0, 1.0));
     final dark = _step(-7, -15, elevation) * (1 - .85 * _step(.35, .9, clouds));
     if (dark > .02) {
       for (final (x, y, s) in _stars) {

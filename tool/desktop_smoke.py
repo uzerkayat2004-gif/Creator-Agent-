@@ -29,6 +29,8 @@ want_activity = '--activity' in sys.argv
 want_settings = '--settings' in sys.argv
 
 ctypes.windll.user32.SetProcessDPIAware()
+# Captures come out black once the display sleeps, so keep it on for this run.
+ctypes.windll.kernel32.SetThreadExecutionState(0x80000003)
 
 
 def capture(hwnd: int, out_path: Path) -> None:
@@ -105,6 +107,9 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
         if '--offscreen' in sys.argv:
             # Keep out of the way of someone using this PC.
             win32gui.SetWindowPos(hwnd, 0, -5000, 0, 0, 0, win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE | win32con.SWP_NOZORDER)
+        elif '--behind' in sys.argv:
+            # Windows may stop drawing a window that is off every screen.
+            win32gui.SetWindowPos(hwnd, win32con.HWND_BOTTOM, 0, 0, 0, 0, win32con.SWP_NOSIZE | win32con.SWP_NOMOVE | win32con.SWP_NOACTIVATE)
         time.sleep(3)
         dpi = ctypes.windll.user32.GetDpiForWindow(hwnd) / 96.0
         cw = win32gui.GetClientRect(child)[2]
@@ -133,6 +138,17 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
         if '--skip-onboarding' in sys.argv:
             press_escape()
             capture(hwnd, root / 'build/chat-smoke.png')
+
+        # --tap=<name>:<x>:<y> clicks a place and captures the result; repeatable.
+        # --tap=<name>:wait:<seconds> only waits before the capture.
+        for step in [a[6:] for a in sys.argv if a.startswith('--tap=')]:
+            name, x, y = step.split(':')
+            if x == 'wait':
+                time.sleep(float(y))
+            else:
+                click(float(x) if float(x) >= 0 else logical_w + float(x), float(y))
+                time.sleep(2)
+            capture(hwnd, root / f'build/{name}-smoke.png')
 
         if want_projects:
             click(switcher, 42)
