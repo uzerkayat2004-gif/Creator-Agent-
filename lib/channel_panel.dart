@@ -473,6 +473,13 @@ class _ChannelReviewPanelState extends State<ChannelReviewPanel> {
                                         },
                                         child: Text(f['status'] == 'open' ? 'Mark done' : 'Reopen'),
                                       ),
+                                      if (ws.tasks.any((t) => t['id'] == f['taskId']))
+                                        Text('In your tasks', style: caption)
+                                      else
+                                        TextButton(
+                                          onPressed: () => setState(() => ws.taskFromFeedback(f)),
+                                          child: const Text('Make a task'),
+                                        ),
                                     ],
                                   ),
                                   Text(f['text'].toString(), style: small),

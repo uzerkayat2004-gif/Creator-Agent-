@@ -68,6 +68,7 @@ String humanizeToolName(String raw, {String status = 'done'}) {
     'ca_get_brief' => pick('Building brief', 'Built brief', 'Daily brief'),
     'ca_add_milestone' => pick('Adding milestone', 'Added milestone', 'Milestone'),
     'ca_add_task' => pick('Adding task', 'Added task', 'Task'),
+    'ca_reschedule_task' => pick('Moving task', 'Moved task', 'Task'),
     'ca_add_experiment' => pick('Logging experiment', 'Logged experiment', 'Experiment'),
     'ca_list_tools' => pick('Checking local tools', 'Checked local tools', 'Tool check'),
     _ => t.replaceFirst(RegExp(r'^ca_'), '').replaceAll('_', ' ').trim(),

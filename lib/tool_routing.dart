@@ -176,9 +176,9 @@ ToolRoute routeCreatorTurn(
       'Confirm destination and exact content version. An approval request is not an executed action. Never use desktop or browser as a shortcut.',
     );
   }
-  if (has(r'\b(tasks?|to.do|milestone|project status|create (a )?project)\b')) {
+  if (has(r'\b(tasks?|deadlines?|to.do|milestone|project status|create (a )?project)\b')) {
     return plan(
-      'ca_list_projects ca_find_project ca_list_tasks ca_add_task ca_add_milestone ca_create_project',
+      'ca_list_projects ca_find_project ca_list_tasks ca_add_task ca_reschedule_task ca_add_milestone ca_create_project',
       'Resolve exact IDs first. Write only what was requested.',
     );
   }

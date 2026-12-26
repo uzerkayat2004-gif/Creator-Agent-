@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:creator_agent/creator_bridge.dart';
 import 'package:creator_agent/operations.dart';
 import 'package:creator_agent/phone_link.dart';
 import 'package:creator_agent/workspace.dart';
@@ -117,5 +120,37 @@ void main() {
     ws.tasks.clear();
     final a = ws.createApproval(action: 'publish', destination: 'X', contentVersion: 'v1', preview: 'Hi');
     expect(ws.noticeDue(noon)!.link, 'approval:${a["id"]}');
+  });
+
+  test('HUB-04 moving a deadline in chat changes the same task, within the project only', () async {
+    final host = CreatorBridgeServer(
+      dataDir: Directory.systemTemp.path,
+      workspace: ws,
+    );
+    final mine = ws.create('Bridge film', 'Facts', 0), other = ws.create('Client film', 'Facts', 0);
+    final task = ws.task('Film the intro', project: '${mine['id']}', due: DateTime(2030, 5, 2))!;
+    final theirs = ws.task('Send the cut', project: '${other['id']}', due: DateTime(2030, 5, 2))!;
+    final chat = {
+      'sessionKey': ws.sessionKeyFor('${mine['id']}/0'),
+      'agentId': roleAgentIds[0],
+    };
+    Future<bool> move(Map t, String due) async =>
+        (await host.dispatch('ca_reschedule_task', {'taskId': t['id'], 'due': due}, chat))['ok'] == true;
+
+    expect(await move(task, '2030-05-09'), isTrue);
+    expect(ws.tasks.where((t) => t['text'] == 'Film the intro').single['due'], '2030-05-09');
+    expect(await move(task, '2030-02-31'), isFalse);
+    expect(await move(theirs, '2030-05-09'), isFalse);
+    expect(theirs['due'], '2030-05-02');
+  });
+
+  test('PUB-05 a comment becomes one task with its moment in the video, and no reply is sent', () {
+    final item = ws.addFeedback(channel: 'YouTube', kind: 'complaint', text: 'The sound drops out at 1:42');
+    final task = ws.taskFromFeedback(item);
+    expect(task['text'], startsWith('1:42 '));
+    expect(ws.taskFromFeedback(item)['id'], task['id']);
+    expect(ws.tasks.length, 1);
+    expect(ws.rows('publications'), isEmpty);
+    expect(ws.approvals, isEmpty);
   });
 }

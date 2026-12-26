@@ -387,6 +387,18 @@ class CreatorBridgeServer {
         workspace.save();
         return {'ok': true, 'task': t};
 
+      case 'ca_reschedule_task':
+        final moved = workspace.tasks.where((x) => x['id'] == args['taskId']).firstOrNull;
+        final to = DateTime.tryParse('${args['due']}');
+        if (moved == null) return {'ok': false, 'error': 'Task not found.'};
+        if (moved['project'] != null && !canAccessProject('${moved['project']}')) {
+          return {'ok': false, 'error': 'Access denied outside project scope.'};
+        }
+        if (to == null || day(to) != args['due']) return {'ok': false, 'error': 'That date does not exist.'};
+        workspace.rescheduleTask('${moved['id']}', to);
+        workspace.save();
+        return {'ok': true, 'task': moved};
+
       case 'ca_get_brief':
         final dateStr = args['date']?.toString();
         final when = dateStr != null ? DateTime.tryParse(dateStr) : null;

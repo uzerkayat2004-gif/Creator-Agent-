@@ -84,6 +84,14 @@ const toolCatalog = <String, ToolSpec>{
     roles: ['creator-manager', 'project-manager'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['taskId'], 'properties': {'taskId': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'done': {'type': 'boolean'}}},
   ),
+  'ca_reschedule_task': ToolSpec(
+    id: 'ca_reschedule_task',
+    label: 'Move task',
+    description: 'Change the deadline of an existing task. Get its id from ca_list_tasks. If two tasks could match, ask which one first.',
+    effect: ToolEffect.write,
+    roles: ['creator-manager', 'project-manager'],
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['taskId', 'due'], 'properties': {'taskId': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'due': {'type': 'string', 'pattern': '^\\d{4}-\\d{2}-\\d{2}\$'}}},
+  ),
   'ca_get_brief': ToolSpec(
     id: 'ca_get_brief',
     label: 'Get daily brief',

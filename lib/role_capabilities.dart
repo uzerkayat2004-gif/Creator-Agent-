@@ -26,6 +26,7 @@ const Map<String, String> toolSummaries = {
   'ca_list_tasks': 'List open/completed tasks',
   'ca_add_task': 'Create a tracked task',
   'ca_complete_task': 'Complete or reopen a task',
+  'ca_reschedule_task': 'Move a task to another date',
   'ca_get_brief': 'Daily factual brief',
   'ca_get_metrics': 'Comparable-window X/LinkedIn/YouTube metrics',
   'ca_record_draft': 'Save private X & LinkedIn draft pair',

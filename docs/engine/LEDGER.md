@@ -74,7 +74,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | HUB-01 | 7 | M1 | Home and navigation | not tested | Text and scroll position are saved per chat in `lib/main.dart`. No test covers the return |
 | HUB-02 | 7 | M1 | Today sidebar | partly tested, fixture | Attention items link to the exact item: `prd_test`. The strip was not opened on a phone |
 | HUB-03 | 7 | M2 | Ask across projects | passed, fixture | `prd_test` HUB-03. An unclear name asks once. The AI path relies on its instructions |
-| HUB-04 | 7 | M2 | Tasks and calendar | partly tested, fixture | Moving a task clears its old reminder: `v0140_round2_test`. Chat has no tool to change a deadline |
+| HUB-04 | 7 | M2 | Tasks and calendar | passed, fixture | `prd_test` HUB-04: a chat tool moves the deadline of the same task, inside its project only. A real AI has not used it yet |
 | HUB-05 | 7 | M3 | Activity and attention | passed, fixture | `prd_test` HUB-05 |
 | PRJ-01 | 8 | M1 | Create and find | passed, fixture | `prd_test` PRJ-01, `v0140_round2_widget_test` R31 R55 |
 | PRJ-02 | 8 | M1 | Progress with evidence | passed, fixture | `prd_test` PRJ-02 |
@@ -115,7 +115,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | PUB-02 | 15 | M3 | Read and import | partly tested, fixture | `v040_features_test` re-import by day. Undated rows are skipped, screenshots are not read |
 | PUB-03 | 15 | M5 | X and LinkedIn release | blocked | No screen can send a post. Needs developer apps and accounts. Send logic: `release_test` |
 | PUB-04 | 15 | M5 | YouTube release | blocked | Same as PUB-03 |
-| PUB-05 | 15 | M5 | Audience replies | not tested | No timestamped issue from a comment |
+| PUB-05 | 15 | M5 | Audience replies | partly tested, fixture | `prd_test` PUB-05: a comment becomes one task with the moment it mentions, from Channel review. No draft reply yet. Nothing can like or answer |
 | REL-01 | 16 | M5 | Exact approval | passed, fixture | `prd_test`, `phone_sync_test`, `release_test` |
 | REL-02 | 16 | M5 | Standing rules | not tested | No screen creates standing rules |
 | REL-03 | 16 | M5 | Blocked release | partly tested, fixture | `v0140_acceptance_test` R82. Repair, move and cancel choices not checked |

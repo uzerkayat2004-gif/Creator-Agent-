@@ -1153,6 +1153,18 @@ class Workspace {
 
   // --- Audience Feedback & Experiments (RES-01..05) ---
 
+  /// Turns a comment into one task and keeps the moment it mentions.
+  Data taskFromFeedback(Data item) {
+    final linked = tasks.where((t) => t['id'] == item['taskId']).firstOrNull;
+    if (linked != null) return linked;
+    final text = '${item['text']}';
+    final at = RegExp(r'\b(?:\d{1,2}:)?\d{1,2}:[0-5]\d\b').firstMatch(text)?[0];
+    final made = task(clip('${at == null ? '' : '$at '}Check on ${item['channel']}: $text', 200))!;
+    item['taskId'] = made['id'];
+    save();
+    return made;
+  }
+
   Data addFeedback({
     required String channel,
     required String kind,
