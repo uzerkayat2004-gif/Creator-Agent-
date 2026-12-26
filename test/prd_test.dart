@@ -1,0 +1,37 @@
+import 'package:creator_agent/workspace.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+/// Checks named after the product requirement they prove. Requirements already
+/// covered elsewhere are listed in docs/engine/LEDGER.md.
+void main() {
+  late Workspace ws;
+  setUp(() => ws = Workspace(sqlite3.openInMemory()));
+  tearDown(() => ws.dispose());
+
+  test('TXT-02 an offline draft uses only the words of the creator', () {
+    ws.setChannelPreference('LinkedIn', 'voice', 'warm');
+    const story = 'I cut setup from eight steps to three. It took one afternoon.';
+    final post = ws.draftFounderPair(story: story);
+    expect((post['X'] as List).single, 'I cut setup from eight steps to three.');
+    expect((post['LinkedIn'] as List).single, 'I cut setup from eight steps to three.\n\nIt took one afternoon.');
+  });
+
+  test('PRJ-01 creating the same project twice keeps one', () {
+    final first = ws.create('Rome roads', 'Explain Roman roads', 0);
+    expect(ws.create('  rome ROADS ', 'Something else', 0)['id'], first['id']);
+    expect(ws.projects, hasLength(1));
+    expect(first['goal'], 'Explain Roman roads');
+  });
+
+  test('PRJ-02 progress counts confirmed milestones and never guesses', () {
+    final p = ws.create('Rome roads', 'Explain', 0);
+    expect(Workspace.status(p), 'Planning');
+    for (var i = 1; i <= 5; i++) {
+      (p['steps'] as List).add({'text': 'Step $i', 'done': i <= 3});
+    }
+    expect(Workspace.progress(p), 60);
+    (p['steps'] as List)[0]['done'] = false;
+    expect(Workspace.progress(p), 40);
+  });
+}

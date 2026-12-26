@@ -285,25 +285,23 @@ extension ProductContract on Workspace {
     String? angle,
   }) {
     final facts = story.trim();
-    final xVoice = channelVoice('X');
-    final liVoice = channelVoice('LinkedIn');
-    final x = _compactX(facts, xVoice);
-    final linked = _linkedinLesson(facts, liVoice);
+    final x = _compactX(facts);
+    final linked = _linkedinStory(facts);
     return post(facts, x, linked, origin, projectId == null ? 'home' : '$projectId/0',
         projectId: projectId, angle: angle);
   }
 
-  String _compactX(String story, String voice) {
-    final hook = story.split(RegExp(r'[.!?]')).first.trim();
-    final body = clip(story, 220);
-    final tone = voice.isEmpty ? '' : ' ($voice)';
-    return clip('$hook. $body$tone', 280);
-  }
+  /// Without an AI the app only rearranges the creator's own words. It adds no
+  /// lesson, feeling or tone they did not give.
+  String _compactX(String story) => clip(_sentences(story).first, 280);
 
-  String _linkedinLesson(String story, String voice) {
-    final tone = voice.isEmpty ? 'professional and specific' : voice;
-    return 'A project note, written for a professional audience.\n\n$story\n\nWhat I am taking from this: keep the lesson concrete, skip private details, and say what changed.\n\nTone: $tone.';
-  }
+  String _linkedinStory(String story) => _sentences(story).join('\n\n');
+
+  List<String> _sentences(String story) => story
+      .split(RegExp(r'(?<=[.!?])\s+|\n+'))
+      .map((s) => s.trim())
+      .where((s) => s.isNotEmpty)
+      .toList();
 
   void reviseDraftChannel(Data post, String channel, String text) {
     final versions = (post[channel] as List);
