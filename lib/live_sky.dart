@@ -283,7 +283,20 @@ class LiveSky extends ChangeNotifier {
     final pic = rec.endRecording();
     final out = pic.toImageSync(w, h);
     pic.dispose();
-    return out;
+    // Smooth the enlargement once here, so each frame only needs a cheap scale.
+    const zoom = 5;
+    final big = ui.PictureRecorder();
+    Canvas(big).drawImageRect(
+      out,
+      Offset.zero & Size(w.toDouble(), h.toDouble()),
+      Offset.zero & Size(w * zoom.toDouble(), h * zoom.toDouble()),
+      Paint()..filterQuality = FilterQuality.high,
+    );
+    final bigPic = big.endRecording();
+    final smooth = bigPic.toImageSync(w * zoom, h * zoom);
+    bigPic.dispose();
+    out.dispose();
+    return smooth;
   }
 
   static ui.Image? _grain;
@@ -297,7 +310,7 @@ class LiveSky extends ChangeNotifier {
         final v = r.nextInt(256);
         c.drawRect(
           Rect.fromLTWH(x.toDouble(), y.toDouble(), 1, 1),
-          p..color = Color.fromARGB(255, v, v, v),
+          p..color = v < 128 ? Color.fromARGB((128 - v) ~/ 16, 0, 0, 0) : Color.fromARGB((v - 128) ~/ 16, 255, 255, 255),
         );
       }
     }
@@ -321,7 +334,7 @@ class LiveSky extends ChangeNotifier {
       Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
       rect,
       Paint()
-        ..filterQuality = FilterQuality.high
+        ..filterQuality = FilterQuality.low
         ..color = Color.fromRGBO(0, 0, 0, alpha),
     );
     final last = _last;
@@ -341,8 +354,6 @@ class LiveSky extends ChangeNotifier {
     canvas.drawRect(
       rect,
       Paint()
-        ..blendMode = BlendMode.softLight
-        ..color = const Color(0x0AFFFFFF)
         ..shader = ui.ImageShader(
           _grain ??= _grainImage(),
           TileMode.repeated,

@@ -159,6 +159,10 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
             if win32gui.IsIconic(hwnd):
                 print('Window was minimized before timing; restoring it')
                 win32gui.ShowWindow(hwnd, win32con.SW_SHOWNOACTIVATE)
+            try:
+                win32gui.SetForegroundWindow(hwnd)
+            except win32gui.error:
+                pass
             for second in range(8):
                 time.sleep(1)
                 if win32gui.IsIconic(hwnd):
@@ -167,6 +171,8 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
                                        f'front window class: {win32gui.GetClassName(front) if front else None}')
             frame_log.write_text('')
             time.sleep(span)
+            if win32gui.GetForegroundWindow() != hwnd:
+                print('Another window is in front, so the sky rests')
             idle = frame_log.read_text()
             frame_log.write_text('')
             left, top, right, bottom = win32gui.GetWindowRect(child)
