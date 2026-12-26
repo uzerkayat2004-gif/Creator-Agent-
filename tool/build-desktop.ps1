@@ -52,12 +52,13 @@ $cs = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $res = & "$PSScriptRoot\compile-windows-res.ps1"
 $resourceFlags = if ($res) { @('/win32res:' + $res) } else { @('/win32icon:windows\runner\resources\app_icon.ico') }
 # PowerShell unwraps the single flag above. Keep it an array when splatting csc.
-$hostArgs = @($resourceFlags) + @('/nologo', '/target:winexe', '/optimize+', '/platform:x64', "/out:$dest\Creator Agent.exe", 'tool\WindowsHost.cs')
+$wpf = Join-Path (Split-Path $cs) 'WPF'
+$playerRefs = @('WindowsFormsIntegration', 'PresentationCore', 'PresentationFramework', 'WindowsBase' | ForEach-Object { "/r:$wpf\$_.dll" }) + '/r:System.Xaml.dll'
+$hostArgs = @($resourceFlags) + $playerRefs + @('/nologo', '/target:winexe', '/optimize+', '/platform:x64', "/out:$dest\Creator Agent.exe", 'tool\WindowsHost.cs')
 & $cs @hostArgs
 if ($LASTEXITCODE) { throw 'Windows launcher build failed' }
 & $cs /nologo /target:exe /optimize+ /platform:x64 "/out:$assets\DeviceLogin.exe" tool\DeviceLogin.cs
 if ($LASTEXITCODE) { throw 'Windows login helper build failed' }
-$wpf = Join-Path (Split-Path $cs) 'WPF'
 & $cs /nologo /target:exe /optimize+ /platform:x64 "/out:$assets\ComputerUse.exe" "/r:$wpf\UIAutomationClient.dll" "/r:$wpf\UIAutomationTypes.dll" "/r:$wpf\WindowsBase.dll" /r:System.Web.Extensions.dll tool\ComputerUse.cs
 if ($LASTEXITCODE) { throw 'Windows computer-use helper build failed' }
 Write-Output $dest

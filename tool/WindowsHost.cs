@@ -47,7 +47,21 @@ sealed class CreatorWindow : Form {
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     static extern int SetCurrentProcessExplicitAppUserModelID(string appID);
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct FlutterMessage {
+        public UIntPtr structSize;
+        public IntPtr channel, message;
+        public UIntPtr size;
+        public IntPtr response;
+    }
+    delegate void MessageCallback(IntPtr messenger, IntPtr message, IntPtr data);
+    [DllImport(engine)] static extern IntPtr FlutterDesktopEngineGetMessenger(IntPtr engine);
+    [DllImport(engine)] static extern void FlutterDesktopMessengerSetCallback(IntPtr messenger, [MarshalAs(UnmanagedType.LPStr)] string channel, MessageCallback callback, IntPtr data);
+    [DllImport(engine)] static extern void FlutterDesktopMessengerSendResponse(IntPtr messenger, IntPtr response, byte[] data, UIntPtr size);
+
     IntPtr controller, child;
+    MessageCallback playerMessages;
+    VideoSurface player;
     NotifyIcon tray;
     readonly bool startMinimized;
     // Lets desktop_smoke.py run a copy with its own data beside the installed app.
@@ -123,6 +137,8 @@ sealed class CreatorWindow : Form {
         child = FlutterDesktopViewGetHWND(FlutterDesktopViewControllerGetView(controller));
         SetParent(child, Handle);
         UpdateChild();
+        playerMessages = OnPlayerMessage;
+        FlutterDesktopMessengerSetCallback(FlutterDesktopEngineGetMessenger(instance), "studio.creator/player", playerMessages, IntPtr.Zero);
         FlutterDesktopViewControllerForceRedraw(controller);
         if (startMinimized) {
             WindowState = FormWindowState.Minimized;
@@ -130,14 +146,57 @@ sealed class CreatorWindow : Form {
         }
     }
 
+    void OnPlayerMessage(IntPtr messenger, IntPtr raw, IntPtr data) {
+        var m = (FlutterMessage)Marshal.PtrToStructure(raw, typeof(FlutterMessage));
+        var body = new byte[(int)m.size.ToUInt64()];
+        if (body.Length > 0) Marshal.Copy(m.message, body, 0, body.Length);
+        string answer;
+        try { answer = RunPlayer(System.Text.Encoding.UTF8.GetString(body).Split('\t')); }
+        catch (Exception e) { answer = "error " + e.Message; }
+        if (m.response == IntPtr.Zero) return;
+        var reply = System.Text.Encoding.UTF8.GetBytes(answer);
+        FlutterDesktopMessengerSendResponse(messenger, m.response, reply, new UIntPtr((uint)reply.Length));
+    }
+
+    string RunPlayer(string[] c) {
+        if (c[0] == "open") {
+            ClosePlayer();
+            player = new VideoSurface(c[1], () => { if (child != IntPtr.Zero) SetFocus(child); });
+            Controls.Add(player);
+            return "ok";
+        }
+        if (player == null) return "closed";
+        if (c[0] == "close") { ClosePlayer(); return "ok"; }
+        if (c[0] == "rect") {
+            player.Bounds = new Rectangle(int.Parse(c[1]), int.Parse(c[2]), int.Parse(c[3]), int.Parse(c[4]));
+            player.BringToFront();
+            return "ok";
+        }
+        return player.Run(c);
+    }
+
+    void ClosePlayer() {
+        if (player == null) return;
+        var old = player;
+        player = null;
+        old.Stop();
+        Controls.Remove(old);
+        old.Dispose();
+        if (child != IntPtr.Zero) SetFocus(child);
+    }
+
     protected override void OnResize(EventArgs e) {
         base.OnResize(e);
-        if (WindowState == FormWindowState.Minimized) Hide();
+        if (WindowState == FormWindowState.Minimized) {
+            if (player != null) player.Run(new[] { "pause" });
+            Hide();
+        }
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e) {
         if (!allowExit && e.CloseReason == CloseReason.UserClosing) {
             e.Cancel = true;
+            if (player != null) player.Run(new[] { "pause" });
             Hide();
             return;
         }
@@ -207,5 +266,60 @@ sealed class CreatorWindow : Form {
             bool minimized = args.Any(a => String.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
             Application.Run(new CreatorWindow(minimized));
         }
+    }
+}
+
+/// Draws a video above the Flutter view. Dart sends its position and commands.
+sealed class VideoSurface : System.Windows.Forms.Integration.ElementHost {
+    readonly System.Windows.Controls.MediaElement media = new System.Windows.Controls.MediaElement();
+    bool playing = true, failed;
+
+    public VideoSurface(string path, Action refocus) {
+        TabStop = false;
+        BackColor = Color.Black;
+        Bounds = new Rectangle(0, 0, 1, 1);
+        media.LoadedBehavior = System.Windows.Controls.MediaState.Manual;
+        media.UnloadedBehavior = System.Windows.Controls.MediaState.Manual;
+        media.Stretch = System.Windows.Media.Stretch.Uniform;
+        media.ScrubbingEnabled = true;
+        media.Volume = 1;
+        media.MediaFailed += (s, e) => { failed = true; playing = false; };
+        media.MediaEnded += (s, e) => { playing = false; media.Pause(); };
+        var back = new System.Windows.Controls.Grid { Background = System.Windows.Media.Brushes.Black };
+        back.Children.Add(media);
+        back.MouseLeftButtonUp += (s, e) => { Toggle(); refocus(); };
+        Child = back;
+        media.Source = new Uri(path);
+        media.Play();
+    }
+
+    void Toggle() {
+        if (playing) { media.Pause(); playing = false; return; }
+        if (media.NaturalDuration.HasTimeSpan && media.Position >= media.NaturalDuration.TimeSpan) media.Position = TimeSpan.Zero;
+        media.Play();
+        playing = true;
+    }
+
+    public void Stop() { media.Stop(); media.Close(); }
+
+    public string Run(string[] c) {
+        var plain = System.Globalization.CultureInfo.InvariantCulture;
+        if (c[0] == "play") { if (!playing) Toggle(); }
+        else if (c[0] == "pause") { if (playing) Toggle(); }
+        else if (c[0] == "seek") media.Position = TimeSpan.FromMilliseconds(double.Parse(c[1], plain));
+        else if (c[0] == "volume") media.Volume = double.Parse(c[1], plain);
+        else if (c[0] == "speed") media.SpeedRatio = double.Parse(c[1], plain);
+        else if (c[0] == "state") {
+            double length = media.NaturalDuration.HasTimeSpan ? media.NaturalDuration.TimeSpan.TotalMilliseconds : 0;
+            return String.Join("\t", new[] {
+                playing ? "1" : "0",
+                media.Position.TotalMilliseconds.ToString("0", plain),
+                length.ToString("0", plain),
+                media.NaturalVideoWidth.ToString(plain),
+                media.NaturalVideoHeight.ToString(plain),
+                failed ? "failed" : "ok"
+            });
+        }
+        return "ok";
     }
 }

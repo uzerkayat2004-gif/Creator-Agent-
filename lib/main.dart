@@ -10,6 +10,7 @@ import 'activity_panel.dart';
 import 'agent_controller.dart';
 import 'agent_timeline.dart';
 import 'attachments.dart';
+import 'browser_live.dart';
 import 'browser_panel.dart';
 import 'browser_service.dart';
 import 'channel_panel.dart';
@@ -37,6 +38,8 @@ import 'shorts_panel.dart';
 import 'tools_panel.dart';
 import 'component_update.dart';
 import 'update_service.dart';
+import 'video_view.dart';
+import 'viewer.dart';
 import 'voice_input.dart';
 import 'workspace.dart';
 
@@ -136,7 +139,7 @@ class _DeskState extends State<Desk> {
   int _inspectorTab = 0;
   bool _browserOpen = false;
   bool _browserExpanded = false;
-  bool _dismissedBrowser = false;
+  final _liveBrowsers = <String, BrowserLive>{};
   String? _homeBrowserProject;
   BrowserLink? _browserLink;
   StreamSubscription<BrowserActivity>? _browserEvents;
@@ -206,12 +209,7 @@ class _DeskState extends State<Desk> {
     }
     ctrl.addListener(_onAgentUpdate);
     _browserEvents = ctrl.bridge?.browser.activity.listen((event) {
-      if (!mounted || !event.busy || event.role != _browserRole ||
-          (!isHome && scene != Scene.project) ||
-          (!isHome && event.project != _browserProject) ||
-          event.action == 'tabs' || event.action == 'status' ||
-          _dismissedBrowser || !wide) return;
-      if (!_browserOpen) _showBrowser(projectId:event.project);
+      if (mounted && event.busy && event.action != 'tabs' && event.action != 'status') _watchBrowser(event);
     });
     ws.aimSky();
     _lastSkyPhase = ws.resolveSkyPhase();
@@ -225,13 +223,13 @@ class _DeskState extends State<Desk> {
       if ((widget.autoStart || Platform.isAndroid) && ws.weatherDue) _loadWeather();
     });
     if (widget.autoStart || Platform.isAndroid) {
-      _cloudTimer = Timer.periodic(const Duration(milliseconds: 220), (_) {
+      _cloudTimer = Timer.periodic(const Duration(milliseconds: 70), (_) {
         final life = WidgetsBinding.instance.lifecycleState;
-        if (!mounted || scene == Scene.project) return;
+        if (!mounted) return;
         if (life != null && life != AppLifecycleState.resumed) return;
         if (!DesktopShell.inFront) return;
         if (MediaQuery.disableAnimationsOf(context)) return;
-        liveSky.advance(.22);
+        liveSky.advance(.07);
       });
       if (ws.weatherDue) _loadWeather();
     }
@@ -279,6 +277,9 @@ class _DeskState extends State<Desk> {
     _mic.stop();
     cut?.cancel();
     _browserEvents?.cancel();
+    for (final live in _liveBrowsers.values) {
+      live.dispose();
+    }
     ctrl.removeListener(_onAgentUpdate);
     if (_ownsController) ctrl.dispose();
     for (final sc in _scrolls.values) {
@@ -292,7 +293,6 @@ class _DeskState extends State<Desk> {
 
   void _onAgentUpdate() {
     if (!mounted) return;
-    if (!ctrl.isBusy(thread)) _dismissedBrowser=false;
     final runCount = ctrl.activeRunCount;
     final lastArtifact = ws.artifacts.firstOrNull?['id'];
     if (lastArtifact != _lastArtifactId ||
@@ -332,7 +332,7 @@ class _DeskState extends State<Desk> {
     final sameProject = scene == Scene.project &&
         where == Scene.project && project?['id'] == item?['id'];
     setState(() {
-      _browserOpen = _browserExpanded = _dismissedBrowser = false;
+      _browserOpen = _browserExpanded = false;
       _homeBrowserProject = null;
       _browserLink = null;
       scene = where;
@@ -366,6 +366,24 @@ class _DeskState extends State<Desk> {
       }
     } else if (scene == Scene.list || scene == Scene.activity) {
       go(Scene.chat);
+    }
+  }
+
+  /// Opens a video or picture inside the app, and anything else in its own app.
+  void openMedia(String path) {
+    if (!File(path).existsSync()) {
+      openFileDirect(path);
+    } else if (isImageFile(path)) {
+      unawaited(openImage(context, path, onReveal: Platform.isWindows ? () => openOutputPath(path) : null));
+    } else if (isVideoFile(path) && Platform.isWindows) {
+      unawaited(openVideo(
+        context,
+        path,
+        onExternal: () => openFileDirect(path),
+        onReveal: () => openOutputPath(path),
+      ));
+    } else {
+      openFileDirect(path);
     }
   }
 
@@ -406,7 +424,7 @@ class _DeskState extends State<Desk> {
     final lower = filePath.toLowerCase();
     final isText = RegExp(r'\.(md|txt|json|csv|srt|html|svg|log)$').hasMatch(lower);
     if (!isText) {
-      openFileDirect(filePath);
+      openMedia(filePath);
       return;
     }
     final f = File(filePath);
@@ -674,24 +692,52 @@ class _DeskState extends State<Desk> {
     );
   }
 
+  /// Shows an agent's browser inside the reply that is using it.
+  void _watchBrowser(BrowserActivity event) {
+    final client = ctrl.bridge?.browser;
+    final role = roleAgentIds.indexOf(event.role);
+    final key = event.role == 'creator-manager' ? 'home' : '${event.project}/$role';
+    final id = ctrl.activeRunFor(key)?.assistantMessageId;
+    if (client == null || id == null) return;
+    final known = _liveBrowsers[id];
+    if (known != null && known.project == event.project) return;
+    known?.dispose();
+    _liveBrowsers[id] = BrowserLive(
+      client: client,
+      project: event.project,
+      role: event.role,
+      running: () => ctrl.activeRunFor(key)?.assistantMessageId == id,
+    )..paused = _browserOpen;
+    if (_liveBrowsers.length > 10) {
+      _liveBrowsers.remove(_liveBrowsers.keys.first)?.dispose();
+    }
+    if (key == thread) setState(() {});
+  }
+
+  void _pauseLive(bool paused) {
+    for (final live in _liveBrowsers.values) {
+      live.paused = paused;
+    }
+  }
+
   void _showBrowser({String? url, String? projectId}) {
     if (!Platform.isWindows) {
       tell('The interactive browser runs on Windows desktop.');
       return;
     }
     focus.unfocus();
+    _pauseLive(true);
     setState(() {
       if (isHome && !_browserOpen) _homeBrowserProject = projectId;
       _browserOpen = true;
-      _dismissedBrowser = false;
       _browserLink = url==null ? null : BrowserLink(url);
     });
   }
 
   void _hideBrowser() {
+    _pauseLive(false);
     setState(() {
       _browserOpen = _browserExpanded = false;
-      _dismissedBrowser = ctrl.isBusy(thread);
       _browserLink = null;
     });
   }
@@ -2028,9 +2074,15 @@ class _DeskState extends State<Desk> {
             ),
           ),
           Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
-              child: conversation(),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                RepaintBoundary(child: CustomPaint(painter: LiveSkyPainter(), isComplex: true)),
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 20),
+                  child: conversation(),
+                ),
+              ],
             ),
           ),
         ],
@@ -2374,7 +2426,7 @@ class _DeskState extends State<Desk> {
                         children: [
                           if (latestImg != null)
                             GestureDetector(
-                              onTap: () => openFileDirect(latestImg['path'].toString()),
+                              onTap: () => openMedia(latestImg['path'].toString()),
                               child: ConstrainedBox(
                                 constraints: const BoxConstraints(maxHeight: 200),
                                 child: Image.file(File(latestImg['path'].toString()), fit: BoxFit.cover),
@@ -2486,7 +2538,7 @@ class _DeskState extends State<Desk> {
                                   IconButton(
                                     tooltip: 'Play MP4',
                                     visualDensity: VisualDensity.compact,
-                                    onPressed: () => openFileDirect(latestVideo['path'].toString()),
+                                    onPressed: () => openMedia(latestVideo['path'].toString()),
                                     icon: Icon(Icons.play_arrow_rounded, size: 18, color: mint),
                                   ),
                                 if (latestImg != null)
@@ -2774,7 +2826,7 @@ class _DeskState extends State<Desk> {
       child: ListView.builder(
         key: PageStorageKey(k),
         controller: sc,
-        padding: EdgeInsets.only(top: isHome ? _headerSpace : 12, bottom: isHome ? 14 : 18),
+        padding: EdgeInsets.only(top: isHome ? _headerSpace : 12, bottom: 14),
         reverse: true,
         itemCount: m.length,
         itemBuilder: (ctx, index) {
@@ -2800,19 +2852,18 @@ class _DeskState extends State<Desk> {
 
     return Center(
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: isHome ? 640 : 780),
+        constraints: const BoxConstraints(maxWidth: 640),
         child: Column(
           children: [
             Expanded(
               child: m.isEmpty
                   ? Padding(padding: EdgeInsets.only(top: isHome ? _headerSpace : 0), child: welcome())
-                  : isHome
-                  ? MainChatHistory(
+                  : MainChatHistory(
+                      key: ValueKey('history/$k'),
                       controller: sc,
-                      topInset: _headerSpace,
+                      topInset: isHome ? _headerSpace : 0,
                       child: history,
-                    )
-                  : history,
+                    ),
             ),
             if (busy && (m.isEmpty || m.last['state'] != 'sending'))
               Padding(
@@ -2970,15 +3021,7 @@ class _DeskState extends State<Desk> {
     );
   }
 
-  Widget _chatComposer(Widget child) => isHome
-      ? MainChatComposer(focus: focus, child: child)
-      : pane(
-          child,
-          radius: 28,
-          color: studioRaised,
-          borderColor: studioLine,
-          padding: const EdgeInsets.fromLTRB(20, 6, 7, 6),
-        );
+  Widget _chatComposer(Widget child) => MainChatComposer(focus: focus, child: child);
 
   Widget welcome() {
     final name = (ws.profile['name'] as String? ?? '').trim();
@@ -3008,7 +3051,7 @@ class _DeskState extends State<Desk> {
                 fontWeight: FontWeight.w400,
                 letterSpacing: -1.55,
                 height: 1.18,
-                color: isHome?ink:ink,
+                color: ink,
               ),
             ),
             const SizedBox(height: 8),
@@ -3018,7 +3061,7 @@ class _DeskState extends State<Desk> {
                   : duties[agent],
               style: TextStyle(
                 fontSize: 15.5,
-                color: isHome?ink.withValues(alpha:.78):muted,
+                color: ink.withValues(alpha:.78),
               ),
               textAlign: TextAlign.center,
             ),
@@ -3099,6 +3142,9 @@ class _DeskState extends State<Desk> {
     ),
   );
 
+  String _draftText(Data post) =>
+      '### X\n\n${(post["X"] as List).last}\n\n### LinkedIn\n\n${(post["LinkedIn"] as List).last}';
+
   Widget bubble(Data m, {Data? before}) {
     if (!isHome && m['source'] == 'Project log') return _logLine(m);
     final me = m['me'] == true;
@@ -3116,16 +3162,14 @@ class _DeskState extends State<Desk> {
     final state = m['state']?.toString();
     final errDetail = m['errorDetail']?.toString();
     final bodyText = m['body']?.toString() ?? '';
-    final isStudioAssistant = !isHome && !me && state != 'error';
-    final isPlainBubble = (isHome || me) &&
-        state != 'error' &&
-        p == null && post == null && appr == null && specThread == null &&
-        actionSummary == null && m['steps'] == null && m['sourceCards'] == null &&
-        m['artifactPath'] == null;
+    final isPlainBubble = state != 'error' && appr == null;
+    final steps = m['steps'] is List ? (m['steps'] as List).cast<Data>() : const <Data>[];
+    final live = _liveBrowsers[m['id']?.toString()];
+    final longMine = me && isLongMessage(bodyText);
     final textColor = ink;
     final laidOut = !me && bodyText.isNotEmpty &&
         !const ['error', 'streaming', 'sending'].contains(state);
-    final splitBubbles = laidOut && isPlainBubble;
+    final splitBubbles = (laidOut && isPlainBubble) || longMine;
     final sender = me ? null : (m['source'] ?? recipient).toString();
     final sameSender = before != null &&
         (before['me'] == true) == me &&
@@ -3146,9 +3190,9 @@ class _DeskState extends State<Desk> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: me ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       children: [
-            if (isStudioAssistant && !sameSender)
+            if (!isHome && !me && state != 'error' && !sameSender)
               Padding(
-                padding: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.only(bottom: 8, left: 2),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -3202,26 +3246,36 @@ class _DeskState extends State<Desk> {
                   ),
                 ),
               ),
+            if (steps.isNotEmpty)
+              AgentStepTimeline(
+                steps: steps,
+                lightSurface: true,
+                phaseLabel: isLiveMsg ? activeRun.currentPhase : null,
+                toolRound: isLiveMsg ? activeRun.toolRound : null,
+                startedAt: isLiveMsg ? activeRun.startedAt : null,
+              ),
+            if (live != null)
+              BrowserLiveCard(
+                live,
+                onControl: () => _showBrowser(projectId: live.project),
+              ),
             Container(
-              width: isStudioAssistant ? double.infinity : null,
               padding: splitBubbles
                   ? EdgeInsets.zero
-                  : isStudioAssistant
-                  ? const EdgeInsets.only(left: 33, right: 4)
                   : const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-              decoration: isStudioAssistant || splitBubbles
+              decoration: splitBubbles
                   ? null
                   : BoxDecoration(
                       color: state == 'error'
                           ? tone(0xFFFFF2F2, 0xFF3A2025)
-                          : isHome
-                          ? (me ? tone(0xA6CBD8E6, 0x2EFFFFFF) : tone(0xFCFFFFFF, 0xEB1D212B))
-                          : studioCard,
+                          : me
+                          ? tone(0xA6CBD8E6, 0x2EFFFFFF)
+                          : tone(0xFCFFFFFF, 0xF02A2F3A),
                       borderRadius: BorderRadius.circular(24),
                       border: state == 'error'
                           ? Border.all(color: coral.withValues(alpha: 0.45))
                           : null,
-                      boxShadow: isHome && !me
+                      boxShadow: !me
                           ? [
                               BoxShadow(
                                 color: tone(0x0F16283C, 0x33000000),
@@ -3235,18 +3289,22 @@ class _DeskState extends State<Desk> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (m['steps'] is List && (m['steps'] as List).isNotEmpty)
-                    AgentStepTimeline(
-                      steps: (m['steps'] as List).cast<Data>(),
-                      lightSurface: true,
-                      phaseLabel: isLiveMsg ? activeRun.currentPhase : null,
-                      toolRound: isLiveMsg ? activeRun.toolRound : null,
-                      startedAt: isLiveMsg ? activeRun.startedAt : null,
-                    ),
-                  if (laidOut)
+                  if (longMine)
+                    PeekCard(
+                      label: 'Your message',
+                      text: bodyText,
+                      height: 170,
+                      onOpenUrl: openUrl,
+                      child: RichMessageBody(
+                        bodyText,
+                        color: textColor,
+                        fontSize: compact ? 15.5 : 16,
+                        parseCache: _messageMarkdownCache,
+                      ),
+                    )
+                  else if (laidOut)
                     ReplyBody(
                       bodyText,
-                      bubbles: splitBubbles,
                       fontSize: compact ? 15.5 : 16,
                       cache: _messageMarkdownCache,
                       onOpenUrl: openUrl,
@@ -3358,7 +3416,7 @@ class _DeskState extends State<Desk> {
                 subtitle: 'Open specialist thread',
                 accent: Color(accents[specRole]),
                 onTap: () => enter(specProject, role: specRole),
-                lightSurface: isHome,
+                lightSurface: true,
               ),
             if (p != null && specProject == null)
               inlineActionCard(
@@ -3366,30 +3424,43 @@ class _DeskState extends State<Desk> {
                 title: p['name'].toString(),
                 subtitle: Workspace.status(p),
                 onTap: () => enter(p),
-                lightSurface: isHome,
+                lightSurface: true,
               ),
             if (post != null)
-              inlineActionCard(
-                icon: Icons.edit_note_rounded,
-                title: 'X & LinkedIn drafts',
-                subtitle: '${post["origin"]} · Private · Review versions',
-                accent: amber,
-                onTap: () => editPost(post),
-                lightSurface: isHome,
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: PeekCard(
+                  label: 'Draft',
+                  title: 'X & LinkedIn drafts',
+                  subtitle: '${post["origin"]} · Private',
+                  text: _draftText(post),
+                  height: 168,
+                  onEdit: () => editPost(post),
+                  child: RichMessageBody(_draftText(post), color: ink, fontSize: 15),
+                ),
               ),
             if (m['sourceCards'] is List && (m['sourceCards'] as List).isNotEmpty)
               richSourceStrip(
                 cards: (m['sourceCards'] as List).cast<Data>(),
                 onOpenUrl: openUrl,
-                lightSurface: isHome,
+                lightSurface: true,
               ),
-            if (m['artifactPath'] != null && m['artifactPath'].toString().isNotEmpty)
+            if (isVideoFile(m['artifactPath']?.toString() ?? '') &&
+                File(m['artifactPath'].toString()).existsSync())
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: VideoTile(
+                  m['artifactPath'].toString(),
+                  onPlay: () => openMedia(m['artifactPath'].toString()),
+                ),
+              )
+            else if (m['artifactPath'] != null && m['artifactPath'].toString().isNotEmpty)
               inlineMediaCard(
                 context: context,
                 filePath: m['artifactPath'].toString(),
-                onPlay: () => openFileDirect(m['artifactPath'].toString()),
+                onPlay: () => openMedia(m['artifactPath'].toString()),
                 onReveal: () => openOutputPath(m['artifactPath'].toString()),
-                lightSurface: isHome,
+                lightSurface: true,
               ),
       ],
     );
@@ -3397,7 +3468,7 @@ class _DeskState extends State<Desk> {
       padding: EdgeInsets.only(top: sameSender ? 5 : 14),
       child: MessageRow(
         me: me,
-        width: isStudioAssistant ? .9 : (compact ? .88 : .83),
+        width: compact ? .9 : .84,
         time: clock(m['at'].toString()),
         showTime: compact && !sameSender,
         enter: sentAt != null && DateTime.now().difference(sentAt).inSeconds < 2,

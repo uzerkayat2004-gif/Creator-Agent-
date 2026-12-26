@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
 import 'rich_text.dart';
+import 'viewer.dart';
 
 /// A piece of a reply: a short message, or a titled card for structured text.
 class ReplyPart {
@@ -85,33 +86,37 @@ List<ReplyPart> splitReply(String raw) {
       parts.add(ReplyPart(body.join('\n\n'), card: true, title: title));
     }
     if (end < blocks.length) parts.add(ReplyPart(blocks.last));
+  } else if (parts.length > 4 || parts.any((p) => isLongMessage(p.text))) {
+    // Long plain answers: the first message stays, the rest opens on demand.
+    final rest = parts.length > 1 ? parts.sublist(1) : parts.sublist(0);
+    return [
+      if (parts.length > 1) parts.first,
+      ReplyPart(rest.map((p) => p.text).join('\n\n'), card: true),
+    ];
   }
   return parts;
 }
 
-/// The white (or night) bubble used for replies on the main chat.
+/// The white (or night) bubble used for replies.
 BoxDecoration replyBubble() => BoxDecoration(
-  color: tone(0xFCFFFFFF, 0xEB1D212B),
+  color: tone(0xFCFFFFFF, 0xF02A2F3A),
   borderRadius: BorderRadius.circular(24),
   boxShadow: [
     BoxShadow(color: tone(0x0F16283C, 0x33000000), blurRadius: 18, offset: const Offset(0, 5)),
   ],
 );
 
-/// Shows a finished reply in any chat. [bubbles] is on for the main chat;
-/// agent chats use the same rhythm without bubbles.
+/// Shows a finished reply. Every chat uses this, so they all read the same.
 class ReplyBody extends StatelessWidget {
   const ReplyBody(
     this.text, {
     super.key,
-    required this.bubbles,
     required this.fontSize,
     this.cache,
     this.onOpenUrl,
   });
 
   final String text;
-  final bool bubbles;
   final double fontSize;
   final MainChatMarkdownCache? cache;
   final ValueChanged<String>? onOpenUrl;
@@ -133,102 +138,22 @@ class ReplyBody extends StatelessWidget {
       children: [
         for (final (i, p) in parts.indexed)
           Padding(
-            padding: EdgeInsets.only(top: i == 0 ? 0 : (bubbles ? 6 : 12)),
+            padding: EdgeInsets.only(top: i == 0 ? 0 : 6),
             child: p.card
-                ? _ReplyCard(part: p, glassy: bubbles, onOpenUrl: onOpenUrl, child: body(p))
-                : bubbles
-                ? Container(
+                ? PeekCard(
+                    label: p.title.isEmpty ? 'Full message' : 'Summary',
+                    title: p.title,
+                    text: p.text,
+                    onOpenUrl: onOpenUrl,
+                    child: body(p),
+                  )
+                : Container(
                     padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
                     decoration: replyBubble(),
                     child: body(p),
-                  )
-                : body(p),
+                  ),
           ),
       ],
-    );
-  }
-}
-
-class _ReplyCard extends StatefulWidget {
-  const _ReplyCard({required this.part, required this.glassy, required this.child, this.onOpenUrl});
-  final ReplyPart part;
-  final bool glassy;
-  final ValueChanged<String>? onOpenUrl;
-  final Widget child;
-
-  @override
-  State<_ReplyCard> createState() => _ReplyCardState();
-}
-
-class _ReplyCardState extends State<_ReplyCard> {
-  bool _open = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.part;
-    final long = p.text.length > 1100 || '\n'.allMatches(p.text).length > 26;
-    final closed = long && !_open;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: widget.glassy ? glassStrong : studioCard,
-        borderRadius: BorderRadius.circular(26),
-        border: Border.all(color: widget.glassy ? glassEdge : studioLine),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (p.title.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(11, 9, 11, 12),
-              child: RichMessageBody(
-                '# ${p.title}',
-                color: ink,
-                onOpenUrl: widget.onOpenUrl,
-                headingStyle: const TextStyle(
-                  fontFamily: 'Georgia',
-                  fontFamilyFallback: ['Noto Serif', 'serif'],
-                  fontSize: 20,
-                  height: 1.25,
-                  fontWeight: FontWeight.w400,
-                  letterSpacing: -.3,
-                ),
-              ),
-            ),
-          Container(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 15),
-            decoration: BoxDecoration(
-              color: widget.glassy ? tone(0xC8FFFFFF, 0x12FFFFFF) : studioRaised,
-              borderRadius: BorderRadius.circular(19),
-            ),
-            child: closed
-                ? ShaderMask(
-                    blendMode: BlendMode.dstIn,
-                    shaderCallback: (r) => const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Colors.white, Colors.white, Color(0x00FFFFFF)],
-                      stops: [0, .78, 1],
-                    ).createShader(r),
-                    child: SizedBox(
-                      height: 340,
-                      child: SingleChildScrollView(
-                        physics: const NeverScrollableScrollPhysics(),
-                        child: widget.child,
-                      ),
-                    ),
-                  )
-                : widget.child,
-          ),
-          if (long)
-            TextButton(
-              onPressed: () => setState(() => _open = !_open),
-              child: Text(_open ? 'Show less' : 'Show all'),
-            ),
-        ],
-      ),
     );
   }
 }
