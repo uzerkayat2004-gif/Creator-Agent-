@@ -74,12 +74,16 @@ class Operations {
     final threads = ws.data['threads'] as Map;
     threads.removeWhere((key, _) => key.toString().startsWith('$projectId/'));
     ws.tasks.removeWhere((t) => t['project'] == projectId);
+    // Drafts, memories, files and plans made for it go too.
+    for (final rows in ws.data.values.whereType<List>()) {
+      rows.removeWhere((row) => row is Map && row['projectId'] == projectId);
+    }
     ws.recordAudit(
       actor: 'creator',
       projectId: projectId,
       action: 'project_erased',
       outcome: 'ok',
-      detail: p['name'].toString(),
+      detail: projectId,
     );
     ws.save();
   }

@@ -12,6 +12,8 @@ import 'accounts.dart';
 import 'gateway_client.dart';
 import 'provider.dart';
 import 'intent.dart';
+import 'engine/upgrade_backup.dart';
+import 'operations.dart';
 import 'phone_link.dart';
 import 'engine.dart';
 import 'secret_vault.dart';
@@ -736,6 +738,24 @@ class AgentController extends ChangeNotifier {
   }
 
   /// Cancel an active run in a specific thread only.
+  /// Removes one project, or everything, from this device: chats, saved run
+  /// history and AI conversations. Erasing everything removes backups too.
+  Future<void> erase([String? projectId]) async {
+    for (final key in _activeRuns.keys.toList()) {
+      if (projectId == null || key.startsWith('$projectId/')) await cancelRun(key);
+    }
+    if (projectId == null) {
+      Operations.eraseAll(workspace);
+      eraseBackups(dataDir);
+    } else {
+      Operations.eraseProject(workspace, projectId);
+    }
+    runs.erase(projectId);
+    await engine.forgetConversations();
+    workspace.db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+    notifyListeners();
+  }
+
   void forgetMemory(String memoryId) {
     workspace.forgetMemory(memoryId);
     workspace.save();

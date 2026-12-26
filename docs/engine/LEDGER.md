@@ -47,6 +47,12 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | T5, local part: same file name in two projects never crosses; an order inside a document changes nothing | passed, fixture | `test/isolation_test.dart` with the real file tools, no AI. Revoked provider and over-budget alternative are pending |
 | T4, local part: changed content needs a new approval; a lost answer gives one send | passed, fixture | `test/release_test.dart`. Two real devices and a real destination are pending |
 | Gateway Node tests 15 passed; browser service Python tests 3 passed, 6 skipped on Linux | passed, fixture | Browser tests still need Windows |
+| Windows upgrade on sample data: old data opens, one checked backup, forced close, 7 more opens, back to the older app and forward again, damaged data left unchanged | passed, Windows | `tool/upgrade_smoke.py` with the built app in a throwaway profile. Low disk and a locked vault are pending. The owner's real data was not used |
+| First private-draft proof with scripted AIs, on Windows | passed, fixture | `test/first_proof_test.dart` on the owner's PC. Real providers are pending |
+| Windows start to first drawn screen: 1.9 to 6.4 s, the same in the older build | measured | Not caused by the engine. Belongs with the lag work |
+| Restore from the problem screen or from Export & erase | passed, fixture | `test/erase_restore_test.dart` |
+| Erasing a project or everything also removes its run history, drafts, memories and AI conversations. Erasing everything removes backups too | passed, fixture | `test/erase_restore_test.dart` searches the files on disk. Files the app made stay, and the dialog says so |
+| Browser service Python tests on Windows | passed, Windows | `test/browser_service_test.py` |
 | Restore: backup checked before use, replaced data kept, interrupted swap finished at next start, one process at a time | passed, fixture | `test/run_store_test.dart`, on Linux. There is no Restore button yet |
 | Sign-ins still in use move from the old `openclaw` folder to `vault` once; retired keys stay behind | passed, fixture | Not run with Windows DPAPI. Android still stores these as plain files, so Keystore is pending |
 | Low disk, locked vault, repeated upgrade, rollback and re-upgrade on Windows | pending | |

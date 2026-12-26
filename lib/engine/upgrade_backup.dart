@@ -62,7 +62,7 @@ File? backUpBeforeUpgrade(Database db, String dataDir, {DateTime? at}) {
 
 const _unreadable =
     'Your saved data could not be read. Nothing was changed. '
-    'Do not reinstall or delete anything. Keep the CreatorAgent folder and restore your last backup.';
+    'Restore a backup if one is offered below. Otherwise keep the CreatorAgent folder as it is and ask for help.';
 
 /// Counts and a fingerprint only, never content.
 Map<String, Object>? _describe(Database db) {
@@ -107,11 +107,44 @@ T withUpgradeLock<T>(String dataDir, T Function() work) {
   }
 }
 
-/// Puts a verified backup back. The data it replaces is kept beside the backups.
-/// The workspace must be closed first.
-Directory restoreBackup(String dataDir, File backup, {DateTime? at}) => withUpgradeLock(dataDir, () {
+/// Backups that can be restored, newest first.
+List<File> restorePoints(String dataDir) {
+  final folder = Directory('$dataDir${Platform.pathSeparator}backups');
+  if (!folder.existsSync()) return const [];
+  return folder
+      .listSync()
+      .whereType<File>()
+      .where((f) => f.path.endsWith('.sqlite') && File('${f.path}.json').existsSync())
+      .toList()
+    ..sort((a, b) => b.path.compareTo(a.path));
+}
+
+String restoreLabel(File backup) {
+  final t = backup.lastModifiedSync();
+  String two(int n) => '$n'.padLeft(2, '0');
+  return 'Backup from ${t.year}-${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
+}
+
+/// Removes every backup, and any restore that was still waiting for a restart.
+void eraseBackups(String dataDir) => withUpgradeLock(dataDir, () {
+  final folder = Directory('$dataDir${Platform.pathSeparator}backups');
+  if (folder.existsSync()) folder.deleteSync(recursive: true);
+  final waiting = File('$dataDir${Platform.pathSeparator}$_restored');
+  if (waiting.existsSync()) waiting.deleteSync();
+});
+
+/// Checks a backup and leaves it ready, so the next start switches to it. Safe
+/// while the workspace is open.
+void prepareRestore(String dataDir, File backup) => withUpgradeLock(dataDir, () {
+  final ready = _verifiedCopy(dataDir, backup);
+  final target = File('$dataDir${Platform.pathSeparator}$_restored');
+  if (target.existsSync()) target.deleteSync();
+  ready.renameSync(target.path);
+});
+
+File _verifiedCopy(String dataDir, File backup) {
   final sep = Platform.pathSeparator;
-  final ready = File('$dataDir$sep$_restored'), part = File('$dataDir$sep$_restored.part');
+  final part = File('$dataDir$sep$_restored.part');
   try {
     backup.copySync(part.path);
     final copy = sqlite3.open(part.path, mode: OpenMode.readOnly);
@@ -128,6 +161,14 @@ Directory restoreBackup(String dataDir, File backup, {DateTime? at}) => withUpgr
     if (part.existsSync()) part.deleteSync();
     throw UpgradeException('Nothing was restored and your data was not changed. (${e is UpgradeException ? e.message : e.runtimeType})');
   }
+  return part;
+}
+
+/// Puts a verified backup back. The data it replaces is kept beside the backups.
+/// The workspace must be closed first.
+Directory restoreBackup(String dataDir, File backup, {DateTime? at}) => withUpgradeLock(dataDir, () {
+  final sep = Platform.pathSeparator;
+  final part = _verifiedCopy(dataDir, backup);
   final stamp = (at ?? DateTime.now()).toUtc().toIso8601String().replaceAll(RegExp(r'[:.]'), '-');
   final aside = Directory('$dataDir${sep}backups${sep}replaced-$stamp')..createSync(recursive: true);
   // Fold the log into the old file, so an interrupted swap cannot separate them.
@@ -142,7 +183,7 @@ Directory restoreBackup(String dataDir, File backup, {DateTime? at}) => withUpgr
     // Unreadable data is still set aside as it is.
   }
   // From here on, finishRestore completes the swap if the app closes midway.
-  part.renameSync(ready.path);
+  part.renameSync('$dataDir$sep$_restored');
   _swap(dataDir, aside);
   return aside;
 });

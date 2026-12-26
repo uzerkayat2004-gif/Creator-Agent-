@@ -1346,6 +1346,36 @@ extension _AppDialogs on _DeskState {
         gapLg,
         const Divider(),
         gap,
+        if (restorePoints(ctrl.dataDir) case final points when points.isNotEmpty) ...[
+          Text('Restore', style: label),
+          const SizedBox(height: 4),
+          Text(
+            'Go back to a copy the app made before an upgrade. Work added since then is set aside, not deleted.',
+            style: small,
+          ),
+          gap,
+          for (final point in points.take(3))
+            OutlinedButton(
+              onPressed: () async {
+                final yes = await confirm(
+                  'Restore this backup?',
+                  '${restoreLabel(point)}. Creator Agent switches to it the next time it starts.',
+                  'Restore',
+                );
+                if (!yes) return;
+                try {
+                  prepareRestore(ctrl.dataDir, point);
+                  tell('Quit Creator Agent from the tray and open it again to finish restoring.');
+                } on UpgradeException catch (e) {
+                  tell(e.message);
+                }
+              },
+              child: Text(restoreLabel(point)),
+            ),
+          gapLg,
+          const Divider(),
+          gap,
+        ],
         Text('Erase', style: label),
         const SizedBox(height: 4),
         Text('Erased work cannot be recovered. Export a copy first if you may need it.', style: small),
@@ -1356,12 +1386,12 @@ extension _AppDialogs on _DeskState {
             onPressed: () async {
               final yes = await confirm(
                 'Erase ${p["name"]}?',
-                'This removes the project, its chats and its tasks from this device.',
+                'This removes the project with its chats, tasks, drafts and memories. Files it made stay in their folders, and backups made earlier still contain it. Google or OpenAI may still keep older messages.',
                 'Erase project',
               );
               if (!yes || !c.mounted) return;
               Navigator.pop(c);
-              Operations.eraseProject(ws, p['id'].toString());
+              await ctrl.erase(p['id'].toString());
               go(Scene.list);
               tell('Project erased from this device.');
             },
@@ -1374,12 +1404,12 @@ extension _AppDialogs on _DeskState {
           onPressed: () async {
             final yes = await confirm(
               'Erase everything?',
-              'This removes every project, chat, task, draft and memory from this device. Saved sign-ins stay.',
+              'This removes every project, chat, task, draft and memory, and the backups. Saved sign-ins and files you made or exported stay. Google or OpenAI may still keep older messages.',
               'Erase everything',
             );
             if (!yes || !c.mounted) return;
             Navigator.pop(c);
-            Operations.eraseAll(ws);
+            await ctrl.erase();
             go(Scene.chat);
             tell('Local workspace erased.');
           },

@@ -148,6 +148,8 @@ void main() {
       expect(client.requests, hasLength(2));
       client.replies[1].complete({
         'ok': true,
+        'awake': true,
+        'url': 'https://example.com',
         'lastAction': 'Second specialist ready',
       });
       await t.pump();

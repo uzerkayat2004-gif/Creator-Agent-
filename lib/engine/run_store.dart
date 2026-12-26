@@ -106,6 +106,22 @@ CREATE TABLE engine_events(
     });
   }
 
+  /// Removes the saved run history, including tool results, for one project or
+  /// for everything.
+  void erase([String? project]) => _atomic(() {
+    final runs = project == null
+        ? 'SELECT id FROM engine_runs'
+        : "SELECT id FROM engine_runs WHERE thread LIKE ? || '/%'";
+    final args = [?project];
+    _db.execute('DELETE FROM engine_events WHERE run_id IN ($runs)', args);
+    _db.execute('DELETE FROM engine_steps WHERE run_id IN ($runs)', args);
+    _db.execute('DELETE FROM engine_runs WHERE id IN ($runs)', args);
+    _db.execute(
+      'DELETE FROM engine_requests WHERE NOT EXISTS (SELECT 1 FROM engine_runs r '
+      'WHERE r.owner=engine_requests.owner AND r.request_id=engine_requests.id)',
+    );
+  });
+
   T _atomic<T>(T Function() work) {
     if (!_db.autocommit) return work();
     _db.execute('BEGIN IMMEDIATE');

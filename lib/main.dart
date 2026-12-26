@@ -53,8 +53,9 @@ part 'home_look.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  String? dir;
   try {
-    final dir = Platform.isAndroid
+    dir = Platform.isAndroid
         ? await const MethodChannel('studio.creator/storage')
               .invokeMethod<String>('root')
         : '${Platform.environment["LOCALAPPDATA"]}/CreatorAgent';
@@ -64,25 +65,75 @@ Future<void> main() async {
     runApp(CreatorApp(ws, controller: ctrl, autoStart: Platform.isWindows));
   } catch (e) {
     runApp(
-      MaterialApp(
-        home: Scaffold(
-          backgroundColor: night,
-          body: Center(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Text(
-                e is UpgradeException
-                    ? e.message
-                    : 'Could not open local storage. Close other Creator Agent windows and restart.',
-                style: TextStyle(color: ink, fontSize: 16),
-                textAlign: TextAlign.center,
-              ),
+      StorageProblem(
+        e is UpgradeException
+            ? e.message
+            : 'Could not open local storage. Close other Creator Agent windows and restart.',
+        dataDir: dir,
+        onRestored: main,
+      ),
+    );
+  }
+}
+
+/// Shown instead of the app when saved data cannot be opened.
+class StorageProblem extends StatefulWidget {
+  const StorageProblem(this.message, {super.key, this.dataDir, required this.onRestored});
+  final String message;
+  final String? dataDir;
+  final VoidCallback onRestored;
+
+  @override
+  State<StorageProblem> createState() => _StorageProblemState();
+}
+
+class _StorageProblemState extends State<StorageProblem> {
+  late var message = widget.message;
+  late final points = widget.dataDir == null ? const <File>[] : restorePoints(widget.dataDir!);
+
+  void restore(File backup) {
+    try {
+      restoreBackup(widget.dataDir!, backup);
+      widget.onRestored();
+    } on UpgradeException catch (e) {
+      setState(() => message = e.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    home: Scaffold(
+      backgroundColor: night,
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(message, style: TextStyle(color: ink, fontSize: 16), textAlign: TextAlign.center),
+                if (points.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  FilledButton(
+                    onPressed: () => restore(points.first),
+                    child: Text('Restore: ${restoreLabel(points.first)}'),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'The data that could not be opened is kept beside the backups.',
+                    style: TextStyle(color: muted, fontSize: 13),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ],
             ),
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
 }
 
 class CreatorApp extends StatelessWidget {
