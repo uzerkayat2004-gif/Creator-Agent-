@@ -29,6 +29,8 @@ want_activity = '--activity' in sys.argv
 want_settings = '--settings' in sys.argv
 
 ctypes.windll.user32.SetProcessDPIAware()
+# Captures come out black once the display sleeps, so keep it on for this run.
+ctypes.windll.kernel32.SetThreadExecutionState(0x80000003)
 
 
 def capture(hwnd: int, out_path: Path) -> None:
