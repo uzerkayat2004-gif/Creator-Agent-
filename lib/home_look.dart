@@ -223,7 +223,7 @@ extension _HomeLook on _DeskState {
     if (!mounted) return;
     ws.aimSky();
     _lastSkyPhase = ws.resolveSkyPhase();
-    final dark = _lastSkyPhase == 'night';
+    final dark = ws.darkSky();
     if (dark != darkMode) {
       darkMode = dark;
       void mark(Element e) {
@@ -236,13 +236,15 @@ extension _HomeLook on _DeskState {
   }
 
   void cycleSky() {
-    const modes = ['auto', 'morning', 'dusk', 'night'];
+    const modes = ['auto', 'dawn', 'morning', 'afternoon', 'dusk', 'night'];
     ws.skyMode = modes[(modes.indexOf(ws.skyMode) + 1) % modes.length];
     applySky();
     tell(switch (ws.skyMode) {
       'auto' => 'The sky follows your local time.',
-      'morning' => 'Always day.',
-      'dusk' => 'Always sunset.',
+      'dawn' => 'Always sunrise.',
+      'morning' => 'Always morning.',
+      'afternoon' => 'Always afternoon.',
+      'dusk' => 'Always evening.',
       _ => 'Always night.',
     });
   }
@@ -252,8 +254,8 @@ extension _HomeLook on _DeskState {
         tooltip: hint,
         onPressed: onTap,
         style: IconButton.styleFrom(
-          backgroundColor: solid ? tone(0xFF1A1A1C, 0xF0101216) : glass,
-          foregroundColor: solid ? Colors.white : ink,
+          backgroundColor: solid ? tone(0xFF1A1A1C, 0xFFF6F6F8) : glass,
+          foregroundColor: solid ? tone(0xFFFFFFFF, 0xFF1A1A1C) : ink,
           fixedSize: Size.square(size),
           minimumSize: Size.square(size),
           padding: EdgeInsets.zero,

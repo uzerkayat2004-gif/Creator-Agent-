@@ -40,13 +40,13 @@ extension _AppDialogs on _DeskState {
                   ),
                   gap,
                   Flexible(
-                    child: SingleChildScrollView(
+                    child: SmoothScroll(builder: (scroll) => SingleChildScrollView(controller: scroll, 
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         mainAxisSize: MainAxisSize.min,
                         children: body(ctx, update),
                       ),
-                    ),
+                    )),
                   ),
                 ],
               ),

@@ -12,6 +12,7 @@ import 'design.dart';
 import 'engine/model_record.dart';
 import 'engine.dart';
 import 'workspace.dart';
+import 'smooth_scroll.dart';
 
 /// Models control panel.
 ///
@@ -184,7 +185,7 @@ class _ModelPanelState extends State<ModelPanel> {
               ),
               gap,
               Flexible(
-                child: SingleChildScrollView(
+                child: SmoothScroll(builder: (scroll) => SingleChildScrollView(controller: scroll, 
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -628,7 +629,7 @@ class _ModelPanelState extends State<ModelPanel> {
                       ),
                     ],
                   ),
-                ),
+                )),
               ),
             ],
           ),

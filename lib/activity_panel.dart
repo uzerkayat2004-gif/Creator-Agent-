@@ -6,6 +6,7 @@ import 'agent_controller.dart';
 import 'agent_timeline.dart';
 import 'design.dart';
 import 'workspace.dart';
+import 'smooth_scroll.dart';
 
 /// Top-level Live Working View (`Activity` tab): shows every active reply
 /// with a ticking elapsed timer, current phase/tool round, active Goal pipelines,
@@ -54,7 +55,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
     final headingColor = ink;
     final subColor = muted;
 
-    return ListView(
+    return SmoothScroll(builder: (scroll) => ListView(controller: scroll, 
       padding: const EdgeInsets.only(top: 12, bottom: 28),
       children: [
         Wrap(
@@ -431,7 +432,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
           ),
         ),
       ],
-    );
+    ));
   }
 
   Widget _metricPill({
