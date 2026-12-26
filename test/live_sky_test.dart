@@ -10,10 +10,10 @@ void main() {
     final short = splitReply('Yes, that works.');
     expect(short.single.card, isFalse);
     final parts = splitReply(
-      'Here is the plan.\n\n## Week one\n\n### Posts\n- One\n- Two\n\n```\na\n\nb\n```\n\nShall I start?',
+      'Here is the plan.\n\n## Week **one** for clip_name\n\n### Posts\n- One\n- Two\n\n```\na\n\nb\n```\n\nShall I start?',
     );
     expect(parts.map((p) => p.card), [false, true, false]);
-    expect(parts[1].title, 'Week one');
+    expect(parts[1].title, 'Week **one** for clip_name');
     expect(parts[1].text, contains('a\n\nb'));
     expect(parts.last.text, 'Shall I start?');
   });

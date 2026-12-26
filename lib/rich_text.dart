@@ -82,6 +82,7 @@ class RichMessageBody extends StatelessWidget {
     this.fitParagraphWidth = false,
     this.parseCache,
     this.onOpenUrl,
+    this.headingStyle,
   });
 
   final String text;
@@ -90,6 +91,9 @@ class RichMessageBody extends StatelessWidget {
   final bool fitParagraphWidth;
   final MainChatMarkdownCache? parseCache;
   final ValueChanged<String>? onOpenUrl;
+
+  /// Replaces the default heading look, for card titles.
+  final TextStyle? headingStyle;
 
   void _defaultOpenUrl(String raw) {
     final uri = Uri.tryParse(raw);
@@ -186,7 +190,7 @@ class RichMessageBody extends StatelessWidget {
                 fontWeight: FontWeight.w600,
                 letterSpacing: -0.35,
                 height: 1.32,
-              ),
+              ).merge(headingStyle),
               pal,
               opener,
             ),

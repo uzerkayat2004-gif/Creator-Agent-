@@ -75,7 +75,7 @@ List<ReplyPart> splitReply(String raw) {
     final headings = body.where((b) => _heading.hasMatch(b.split('\n').first)).length;
     final topLevel = body.first.startsWith(RegExp(r'#{1,2}\s'));
     if (m != null && (topLevel || headings == 1)) {
-      title = m.group(1)!.replaceAll(RegExp(r'[*_`]'), '');
+      title = m.group(1)!;
       final rest = body.first.split('\n').skip(1).join('\n').trim();
       rest.isEmpty ? body.removeAt(0) : body[0] = rest;
     }
@@ -135,7 +135,7 @@ class ReplyBody extends StatelessWidget {
           Padding(
             padding: EdgeInsets.only(top: i == 0 ? 0 : (bubbles ? 6 : 12)),
             child: p.card
-                ? _ReplyCard(part: p, glassy: bubbles, child: body(p))
+                ? _ReplyCard(part: p, glassy: bubbles, onOpenUrl: onOpenUrl, child: body(p))
                 : bubbles
                 ? Container(
                     padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
@@ -150,9 +150,10 @@ class ReplyBody extends StatelessWidget {
 }
 
 class _ReplyCard extends StatefulWidget {
-  const _ReplyCard({required this.part, required this.glassy, required this.child});
+  const _ReplyCard({required this.part, required this.glassy, required this.child, this.onOpenUrl});
   final ReplyPart part;
   final bool glassy;
+  final ValueChanged<String>? onOpenUrl;
   final Widget child;
 
   @override
@@ -182,15 +183,17 @@ class _ReplyCardState extends State<_ReplyCard> {
           if (p.title.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(11, 9, 11, 12),
-              child: Text(
-                p.title,
-                style: TextStyle(
+              child: RichMessageBody(
+                '# ${p.title}',
+                color: ink,
+                onOpenUrl: widget.onOpenUrl,
+                headingStyle: const TextStyle(
                   fontFamily: 'Georgia',
-                  fontFamilyFallback: const ['Noto Serif', 'serif'],
+                  fontFamilyFallback: ['Noto Serif', 'serif'],
                   fontSize: 20,
                   height: 1.25,
+                  fontWeight: FontWeight.w400,
                   letterSpacing: -.3,
-                  color: ink,
                 ),
               ),
             ),
