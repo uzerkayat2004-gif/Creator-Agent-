@@ -65,6 +65,8 @@ const Map<String, String> toolSummaries = {
   'ca_browser_tabs': 'List open tabs and status for this agent\'s isolated browser',
   'ca_media_search': 'Public-domain image search (Wikimedia Commons + Openverse)',
   'ca_download_asset': 'Download public image/audio into project folder',
+  'ca_list_shared_folder': 'List the folder the creator shared with this project',
+  'ca_copy_shared_file': 'Copy a shared file into the project to work on',
   'ca_list_project_files': 'List files inside sandboxed project folder',
   'ca_read_project_file': 'Read markdown/text/json/srt inside project folder',
   'ca_write_project_file': 'Write scripts/dossiers/notes inside project folder',

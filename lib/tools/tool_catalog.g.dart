@@ -396,6 +396,22 @@ const toolCatalog = <String, ToolSpec>{
     roles: ['researcher', 'producer', 'editor', 'designer'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['url'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'url': {'type': 'string', 'minLength': 8, 'maxLength': 4000}, 'fileName': {'type': 'string', 'maxLength': 4000}}},
   ),
+  'ca_list_shared_folder': ToolSpec(
+    id: 'ca_list_shared_folder',
+    label: 'List shared folder',
+    description: 'List files in the one folder the creator shared with this project. Reading is limited to that folder. If none is shared, say which step needs it and stop.',
+    effect: ToolEffect.read,
+    roles: ['creator-manager', 'project-manager', 'researcher', 'analyst', 'social-manager', 'producer', 'editor', 'designer'],
+    input: {'type': 'object', 'additionalProperties': false, 'properties': {'folder': {'type': 'string', 'maxLength': 1000}, 'projectId': {'type': 'string', 'maxLength': 4000}}},
+  ),
+  'ca_copy_shared_file': ToolSpec(
+    id: 'ca_copy_shared_file',
+    label: 'Copy shared file',
+    description: 'Copy one file from the shared folder into this project\'s folder, then read or edit the copy with the project file tools. The original is never changed.',
+    effect: ToolEffect.write,
+    roles: ['creator-manager', 'project-manager', 'researcher', 'analyst', 'social-manager', 'producer', 'editor', 'designer'],
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['file'], 'properties': {'file': {'type': 'string', 'minLength': 1, 'maxLength': 1000}, 'projectId': {'type': 'string', 'maxLength': 4000}}},
+  ),
   'ca_list_project_files': ToolSpec(
     id: 'ca_list_project_files',
     label: 'List project output files',

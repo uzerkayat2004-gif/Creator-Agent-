@@ -40,7 +40,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | Tool calls in one reply run in order, at most 24, and stop after two identical results | passed, fixture (the 24 limit is untested) | `runProviderTool`, `test/run_store_test.dart` |
 | Tools offered over MCP with a secret key per chat; the key alone decides role and chat | passed, fixture | `lib/tools/tool_server.dart`, `test/tool_server_test.dart`. Used by the fake providers in `test/engine_test.dart` |
 | First proof: two private drafts, shorten X only, restart, explain, switch provider, recall | passed, fixture | `test/first_proof_test.dart`: real engine, tool server and saved data, scripted fake programs, on Linux. Still open: the same on Windows from an upgraded profile, and with a real model, which is what would show that no fact is invented and no client is named |
-| One channel of a draft can be revised; a stale edit is refused and older versions stay | passed, fixture | `ca_revise_draft`, `test/run_store_test.dart`. This is a 55th tool, added to the 54 stable names |
+| One channel of a draft can be revised; a stale edit is refused and older versions stay | passed, fixture | `ca_revise_draft`, `test/run_store_test.dart`. Added to the 54 stable names. There are now 58 tools |
 | Each model shows what it has really done here (untried, replied, used tools, signed out, limited, unavailable, failing), how it runs, its cost basis and where messages go | passed, fixture | `lib/engine/model_record.dart`, `test/engine_test.dart`. It records the model that was asked for; neither program is known to report the one that answered. Expired and revoked access both show as signed out |
 | 16 reviewed playbooks (six rewritten from 87c5e8a, ten new) chosen by role and message, shown on the reply and saved on the run | passed, fixture | `assets/skills`, `lib/tools/skill.dart`, `test/skill_test.dart`. Matching is by wording and picks at most three. Research, release and incident playbooks also take tools away. How well a real model follows them is untested |
 | Reply limits: 24 tool calls, 20 minutes in total, 4 minutes of silence, no third identical call | passed, fixture | The document suggests six model rounds. The provider's own program now runs those rounds and does not report them, so the app counts tool calls. Retune from real use. Byte and plan budgets per reply are pending |
@@ -53,7 +53,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | Windows upgrade on sample data: old data opens, one checked backup, forced close, 7 more opens, back to the older app and forward again, damaged data left unchanged | passed, Windows | `tool/upgrade_smoke.py` with the built app in a throwaway profile. Low disk and a locked vault are pending. The owner's real data was not used |
 | First private-draft proof with scripted AIs, on Windows | passed, fixture | `test/first_proof_test.dart` on the owner's PC. Real Google is covered above. Real ChatGPT and switching between real providers are pending |
 | Scrolling on the owner's PC, live blur on: 58 to 59 fps, 12 to 21% of frames over 16.7 ms. Without any blur: 57 fps, 2% | measured, one to two runs | `tool/desktop_smoke.py --frames=10`. The blur behind the switcher and message box was removed in 04573b0. Two runs of that build were invalid because other windows covered it, so the fix is not confirmed. The moving sky was never timed in front |
-| Windows start to first drawn screen: 1.9 to 6.4 s, the same in the older build | measured | Not caused by the engine. Belongs with the lag work |
+| Windows start to first drawn screen: was 1.9 to 6.4 s, now 1.6 to 2.6 s | measured | The sky's grain texture was the cause. See QUA-02 |
 | Restore from the problem screen or from Export & erase | passed, fixture | `test/erase_restore_test.dart` |
 | Erasing a project or everything also removes its run history, drafts, memories and AI conversations. Erasing everything removes backups too | passed, fixture | `test/erase_restore_test.dart` searches the files on disk. Files the app made stay, and the dialog says so |
 | Browser service Python tests on Windows | passed, Windows | `test/browser_service_test.py` |
@@ -67,9 +67,9 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | ID | PRD page | Gate | Requirement | Status | Evidence |
 |---|---:|---|---|---|---|
 | ACC-01 | 6 | M1 | Owner sign-in | partly tested, fixture | Pairing and disconnecting a phone: `gateway` tests. No owner identity to recover on a second device |
-| ACC-02 | 6 | M1 | A short working interview | partly tested, fixture | Profile setup and per-channel fields: `v0140_acceptance_test`. Interrupting and resuming setup is not tested |
+| ACC-02 | 6 | M1 | A short working interview | passed, fixture | `onboarding_test`: closed halfway through an answer, reopened from saved data, all 14 answers kept |
 | ACC-03 | 6 | M1 | Confirm the working profile | partly tested, fixture | Profile fields can be corrected and show where they came from: `v0140_round2_widget_test`. Default founder and history split not checked |
-| ACC-04 | 6 | M2 | Ask at the point of use | not tested | Drafting works without a connected account by design. No test declines a grant |
+| ACC-04 | 6 | M2 | Ask at the point of use | passed, fixture | `prd_test` ACC-04: with no shared folder the step names the missing permission, and offline drafting still works |
 | ACC-05 | 6 | M3 | Connection health | partly tested, fixture | Revoking one account pauses only its queued work: `v0140_round2_test`. An expired real account is not tested |
 | HUB-01 | 7 | M1 | Home and navigation | passed, fixture | `v0140_round2_widget_test` HUB-01: text and scroll position return, Windows layout only |
 | HUB-02 | 7 | M1 | Today sidebar | partly tested, fixture | Attention items link to the exact item: `prd_test`. The strip was not opened on a phone |
@@ -86,7 +86,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | ROL-03 | 9 | M2 | Social manager | passed, fixture | `tool_gate_test`, and a real Chromium run of `browser_service_test.py` on Linux: Social manager cannot type or click in a shared browser, public buttons are held for every role |
 | ROL-04 | 9 | M4 | Producer and editor | partly tested, fixture | Missing narration blocks readiness: `v080_creator_test` |
 | ROL-05 | 9 | M4 | Designer | partly tested, fixture | Changing the cover ends its approval: `v040_features_test` |
-| MEM-01 | 10 | M2 | Current preferences | partly tested, fixture | Today-only memory expires: `v0140_product_test`. Per-channel: R8. The two are not tested together |
+| MEM-01 | 10 | M2 | Current preferences | passed, fixture | `prd_test` MEM-01, from chat messages. Fixed: "my style is ... today" used to replace the lasting style for good |
 | MEM-02 | 10 | M2 | Searchable history | passed, fixture | `v0140_acceptance_test` R10 |
 | MEM-03 | 10 | M2 | Private versus publishable | partly tested, fixture | `v0140_acceptance_test` R9 and R13 |
 | MEM-04 | 10 | M2 | Inspect and correct | partly tested, fixture | Inspect, correct and forget: `v0140_round2_widget_test` R12, `erase_restore_test` |
@@ -134,7 +134,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | BOX-01 | 19 | M3 | Separate workspaces | passed, fixture | `isolation_test`, `browser_service_test.py`. Separate sign-ins are now the default |
 | BOX-02 | 19 | M3 | Remote view | partly tested, fixture | `v0130_browser_test`. No remote viewing link exists |
 | BOX-03 | 19 | M3 | Constrain tools | partly tested, fixture | `isolation_test` with a document. Not tried with a real AI |
-| BOX-04 | 19 | M3 | Local helper | not tested | Not built: the app has no folder grants. Agents get their project folder and files the owner attaches |
+| BOX-04 | 19 | M3 | Local helper | partly tested, fixture | `shared_folder_test`, through the tool gate: one folder per project, edits go to a copy, stopping blocks the next read. The Share button and Windows folder picker are not tried by hand. Windows only |
 | BOX-05 | 19 | M4 | Shutdown and cleanup | partly tested, fixture | `browser_service_test.py` sleep and shutdown |
 | VOX-01 | 20 | M4 | Start a call | partly tested, fixture | `voice_call_test`. No real microphone |
 | VOX-02 | 20 | M4 | Natural conversation | partly tested, fixture | `voice_call_test`. No real microphone |

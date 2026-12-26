@@ -37,6 +37,7 @@ import 'tools/render.dart';
 import 'ui/reply_layout.dart';
 import 'ui/rich_text.dart';
 import 'data/secret_vault.dart';
+import 'data/shared_folder.dart';
 import 'engine/role_capabilities.dart';
 import 'ui/shorts_panel.dart';
 import 'ui/tools_panel.dart';
@@ -584,6 +585,7 @@ class _DeskState extends State<Desk> {
       key: ValueKey(outDir.path),
       future: _projectFiles,
       builder: (context, snapshot) => _projectFilesView(
+        pid,
         outDir,
         snapshot.data ?? const [],
         waiting: snapshot.connectionState == ConnectionState.waiting,
@@ -592,7 +594,54 @@ class _DeskState extends State<Desk> {
     );
   }
 
+  Widget _sharedFolderCard(String pid) {
+    final project = ws.find(pid);
+    if (project == null) return const SizedBox.shrink();
+    final shared = SharedFolder(ws, dataDir: ctrl.dataDir);
+    final path = shared.of(project);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: pane(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(path == null ? 'Share a folder' : 'Shared folder', style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Text(
+              path ?? 'Agents in this project can then read that folder and copy files from it. Your originals are never changed.',
+              style: small,
+            ),
+            const SizedBox(height: 6),
+            path == null
+                ? TextButton(
+                    onPressed: () async {
+                      final picked = await AttachmentService(dataDir: ctrl.dataDir).pickFolder();
+                      if (picked == null || !mounted) return;
+                      final problem = shared.share(project, picked);
+                      setState(() {});
+                      if (problem != null) tell(problem);
+                    },
+                    child: const Text('Choose folder'),
+                  )
+                : TextButton(
+                    onPressed: () {
+                      setState(() => shared.stop(project));
+                      tell('Agents can no longer read this folder. Copies already in the project stay.');
+                    },
+                    child: const Text('Stop sharing'),
+                  ),
+          ],
+        ),
+        color: studioRaised,
+        borderColor: studioLine,
+        radius: 16,
+        padding: const EdgeInsets.all(14),
+      ),
+    );
+  }
+
   Widget _projectFilesView(
+    String pid,
     Directory outDir,
     List<ProjectOutputFile> files, {
     required bool waiting,
@@ -619,6 +668,7 @@ class _DeskState extends State<Desk> {
             ),
           ],
         ),
+        if (Platform.isWindows || ws.find(pid)?['sharedFolder'] != null) _sharedFolderCard(pid),
         if (files.isEmpty)
           pane(
             Text(

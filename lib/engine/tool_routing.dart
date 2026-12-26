@@ -211,7 +211,7 @@ ToolRoute routeCreatorTurn(
   }
   if (has(r'\b(files?|pdf|folder|attachments?|documents?)\b')) {
     return plan(
-      'ca_list_project_files ca_read_project_file ca_read_pdf',
+      'ca_list_project_files ca_read_project_file ca_read_pdf ca_list_shared_folder ca_copy_shared_file',
       'List this project’s files first. Read the right file type without inventing a path.',
     );
   }

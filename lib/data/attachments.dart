@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -37,6 +38,25 @@ if ($d.ShowDialog() -eq "OK") { $d.FileName }
       }
     }
     return null;
+  }
+
+  Future<String?> pickFolder() async {
+    if (!Platform.isWindows) return null;
+    const script = r'''
+Add-Type -AssemblyName System.Windows.Forms
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$d = New-Object System.Windows.Forms.FolderBrowserDialog
+$d.Description = "Choose the folder to share with this project"
+$d.ShowNewFolderButton = $false
+if ($d.ShowDialog() -eq "OK") { $d.SelectedPath }
+''';
+    final res = await Process.run(
+      'powershell.exe',
+      ['-NoProfile', '-STA', '-Command', script],
+      stdoutEncoding: utf8,
+    );
+    final path = '${res.stdout}'.trim();
+    return path.isEmpty ? null : path;
   }
 
   Future<Data> ingest(String path, {String? projectId}) async {

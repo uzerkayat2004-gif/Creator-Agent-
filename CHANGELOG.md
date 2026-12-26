@@ -11,6 +11,8 @@
 - Each agent has its own browser sign-ins by default and cannot press public buttons.
 - The first screen appears faster. The sky's grain texture held it back by up to several seconds.
 - Smoother scrolling, and separate morning, day, evening and night skies.
+- Share one folder with a project. Agents work on copies and never change your originals.
+- Fixed: a preference for today only no longer replaces the lasting one.
 - Fixed: Accept on an idea refused every idea as a repeat of itself.
 - Source files are grouped into `engine`, `tools`, `data`, `platform` and `ui`.
 

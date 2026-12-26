@@ -163,7 +163,9 @@ extension Continuity on Workspace {
       r'^my (name|timezone|channel|goal|audience|series|style|posting schedule|brand) is ',
       caseSensitive: false,
     ).firstMatch(value)?[1]?.toLowerCase();
-    final old = field == null
+    // Something true for today sits beside the lasting answer, never replaces it.
+    final todayOnly = RegExp(r'\btoday\b', caseSensitive: false).hasMatch(raw);
+    final old = field == null || todayOnly
         ? null
         : memoryItems
               .where(
@@ -174,7 +176,6 @@ extension Continuity on Workspace {
                     m['source'] == 'Your chat',
               )
               .firstOrNull;
-    final todayOnly = RegExp(r'\btoday\b', caseSensitive: false).hasMatch(raw);
     final endOfDay = DateTime.now();
     final saved = saveMemory(
       category: field != null

@@ -175,4 +175,31 @@ void main() {
     final context = ws.recallContext('home', 'Draft an X post about the bridge', draft: true);
     expect(context, contains('Never open a bridge post with a question'));
   });
+
+  test('MEM-01 today only on X ends tonight and leaves the lasting preferences alone', () {
+    void say(String text) => ws.learnFromTurn('home', ws.add('home', text, me: true)..['origin'] = 'openclaw');
+    say('Remember that LinkedIn stays formal');
+    say('My style is plain and dry');
+    say('Remember that X posts are more casual today');
+    say('My style is casual today');
+    List<String> known() => [for (final m in ws.searchMemory()) '${m['text']}'];
+    expect(known(), containsAll(['LinkedIn stays formal', 'X posts are more casual today', 'My style is casual today']));
+
+    // Tomorrow, as the saved end times see it.
+    for (final m in ws.memoryItems.where((m) => m['expiresAt'] != null)) {
+      m['expiresAt'] = DateTime.now().subtract(const Duration(minutes: 1)).toIso8601String();
+    }
+    expect(known(), unorderedEquals(['LinkedIn stays formal', 'My style is plain and dry']));
+  });
+
+  test('ACC-04 without a shared folder the step says so, and drafting still works', () async {
+    final dir = Directory.systemTemp.createTempSync('declined-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final p = ws.create('Alpha', 'Posts', 1);
+    final host = CreatorBridgeServer(workspace: ws, dataDir: dir.path);
+    final res = await host.dispatch('ca_list_shared_folder', {'projectId': p['id']}, {'sessionKey': ws.sessionKeyFor('home')});
+    expect(res['needsUser'], isTrue);
+    expect(res['error'], contains('share one in the project under Files'));
+    expect(ws.draftFounderPair(story: 'I cut setup to three steps.')['X'], isNotEmpty);
+  });
 }

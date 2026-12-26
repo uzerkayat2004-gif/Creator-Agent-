@@ -11,6 +11,7 @@ import 'tool_caller.dart';
 import 'tool_catalog.g.dart';
 import 'tool_spec.dart';
 import '../data/quality_gate.dart';
+import '../data/shared_folder.dart';
 import '../data/workspace.dart';
 
 typedef DelegateHandler = Future<Map<String, dynamic>> Function({
@@ -1057,6 +1058,21 @@ class CreatorBridgeServer {
           workspace.save();
         }
         return _auditAndReturn(inferredAgentId, pid, tool, res);
+
+      case 'ca_list_shared_folder':
+      case 'ca_copy_shared_file':
+        final owner = args['projectId'] == null && scopedProjectId != null
+            ? workspace.find(scopedProjectId)
+            : resolveProjectArg();
+        if (owner == null) return {'ok': false, 'error': 'Name the project whose shared folder to use.'};
+        if (!canAccessProject('${owner['id']}')) {
+          return {'ok': false, 'error': 'Access denied outside project scope.'};
+        }
+        final shared = SharedFolder(workspace, dataDir: toolkit.dataDir);
+        final res = tool == 'ca_list_shared_folder'
+            ? shared.list(owner, '${args['folder'] ?? ''}')
+            : await shared.copy(owner, '${args['file']}', toolkit.outputDirFor('${owner['id']}'));
+        return _auditAndReturn(inferredAgentId, '${owner['id']}', tool, res);
 
       case 'ca_list_project_files':
         final p = resolveProjectArg();
