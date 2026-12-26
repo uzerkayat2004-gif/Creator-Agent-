@@ -42,6 +42,8 @@ void main() {
             scrollDelta: const Offset(0, -120),
           ),
         );
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 250));
         expect(scroll.offset, greaterThan(start));
         final wheelOffset = scroll.offset;
         await t.pump(const Duration(milliseconds: 16));

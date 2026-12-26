@@ -135,7 +135,7 @@ class LiveSky extends ChangeNotifier {
       _last?.dispose();
       _last = _image;
       _image = null;
-      _drift += _beat * (.011 + .03 * wind);
+      _drift += _beat * (.026 + .05 * wind);
       _mix = 0;
     }
     notifyListeners();

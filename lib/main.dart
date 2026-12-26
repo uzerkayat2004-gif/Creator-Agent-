@@ -43,6 +43,7 @@ import 'video_view.dart';
 import 'viewer.dart';
 import 'voice_input.dart';
 import 'workspace.dart';
+import 'smooth_scroll.dart';
 
 part 'video.dart';
 part 'dialogs.dart';
@@ -185,7 +186,7 @@ class _DeskState extends State<Desk> {
     return _scrolls.putIfAbsent(key, () {
       final saved = (ws.data['scroll'] as Map)[key];
       final offset = (saved is num) ? saved.toDouble() : 0.0;
-      final sc = ScrollController(initialScrollOffset: offset);
+      final sc = SmoothScrollController(initialScrollOffset: offset);
       sc.addListener(() {
         if (sc.hasClients) {
           (ws.data['scroll'] as Map)[key] = sc.offset;
@@ -225,13 +226,13 @@ class _DeskState extends State<Desk> {
       if ((widget.autoStart || Platform.isAndroid) && ws.weatherDue) _loadWeather();
     });
     if (widget.autoStart || Platform.isAndroid) {
-      _cloudTimer = Timer.periodic(const Duration(milliseconds: 70), (_) {
+      _cloudTimer = Timer.periodic(const Duration(milliseconds: 33), (_) {
         final life = WidgetsBinding.instance.lifecycleState;
         if (!mounted) return;
         if (life != null && life != AppLifecycleState.resumed) return;
         if (!DesktopShell.inFront) return;
         if (MediaQuery.disableAnimationsOf(context)) return;
-        liveSky.advance(.07);
+        liveSky.advance(.033);
       });
       if (ws.weatherDue) _loadWeather();
     }
@@ -1514,7 +1515,7 @@ class _DeskState extends State<Desk> {
     final posts = ws.releases.length;
     final entries = ws.rows('metrics').length;
     final stories = ws.rows('posts').length;
-    return ListView(
+    return SmoothScroll(builder: (scroll) => ListView(controller: scroll, 
       padding: const EdgeInsets.only(top: 78, bottom: 22),
       children: [
         if (waiting.isNotEmpty) ...[
@@ -1651,7 +1652,7 @@ class _DeskState extends State<Desk> {
             ),
         ]),
       ],
-    );
+    ));
   }
 
   Widget checkTask(Data t, {VoidCallback? update}) {
@@ -1741,7 +1742,7 @@ class _DeskState extends State<Desk> {
       gap,
       ],
     );
-    return Material(color: Colors.transparent, child: ListView.builder(
+    return Material(color: Colors.transparent, child: SmoothScroll(builder: (scroll) => ListView.builder(controller: scroll, 
       key: const PageStorageKey('projects-list'),
       padding: const EdgeInsets.only(top: 10),
       itemCount: 1 + (projects.isEmpty ? 1 : projects.length),
@@ -1761,7 +1762,7 @@ class _DeskState extends State<Desk> {
           onEnter: (_) {
             _projectHover?.cancel();
             if (peek != p['id']) {
-              _projectHover = Timer(const Duration(milliseconds: 70), () {
+              _projectHover = Timer(const Duration(milliseconds: 33), () {
                 if (mounted && scene == Scene.list && peek != p['id']) {
                   setState(() => peek = p['id']);
                 }
@@ -1792,14 +1793,14 @@ class _DeskState extends State<Desk> {
           ),
         );
       },
-    ));
+    )));
   }
 
   Widget overview(List<Data> projects) {
     final p = projects.where((x) => x['id'] == peek).firstOrNull ??
         projects.firstOrNull;
     return Center(
-      child: SingleChildScrollView(
+      child: SmoothScroll(builder: (scroll) => SingleChildScrollView(controller: scroll, 
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
           child: pane(
@@ -1873,7 +1874,7 @@ class _DeskState extends State<Desk> {
             padding: const EdgeInsets.all(28),
           ),
         ),
-      ),
+      )),
     );
   }
 
@@ -1929,7 +1930,7 @@ class _DeskState extends State<Desk> {
             ),
             const SizedBox(height: 12),
             Expanded(
-              child: ListView(
+              child: SmoothScroll(builder: (scroll) => ListView(controller: scroll, 
                 children: [
                   if (compact && filter.isEmpty) ...[
                     Wrap(
@@ -1962,7 +1963,7 @@ class _DeskState extends State<Desk> {
                     if (roles[i].toLowerCase().contains(filter.toLowerCase()))
                       _buildAgentRow(pid, i),
                 ],
-              ),
+              )),
             ),
             Divider(color: studioLine, height: 18),
             if (Platform.isWindows && (p['team'] as List).contains(5))
@@ -2269,7 +2270,7 @@ class _DeskState extends State<Desk> {
         decoration: BoxDecoration(
           border: Border(left: BorderSide(color: studioLine)),
         ),
-        child: ListView(
+        child: SmoothScroll(builder: (scroll) => ListView(controller: scroll, 
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
           children: [
             Row(
@@ -2810,7 +2811,7 @@ class _DeskState extends State<Desk> {
             tile('Built-in tools', 'Engines and roles', Icons.extension_outlined, tools),
             ],
           ],
-        ),
+        )),
       ),
     );
   }

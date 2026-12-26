@@ -7,6 +7,7 @@ import 'creator_toolkit.dart';
 import 'design.dart';
 import 'role_capabilities.dart';
 import 'workspace.dart';
+import 'smooth_scroll.dart';
 
 /// Local engine health and the tools each role may use.
 class ToolsHealthDialog extends StatefulWidget {
@@ -190,7 +191,7 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
         Expanded(
           child: _loading
               ? const Center(child: CircularProgressIndicator())
-              : SingleChildScrollView(
+              : SmoothScroll(builder: (scroll) => SingleChildScrollView(controller: scroll, 
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -231,7 +232,7 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
                       ),
                     ],
                   ),
-                ),
+                )),
         ),
       ],
     );
@@ -239,7 +240,7 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
 
   Widget _buildPermissionsTab() {
     final allAgents = ['creator-manager', ...roleAgentIds];
-    return SingleChildScrollView(
+    return SmoothScroll(builder: (scroll) => SingleChildScrollView(controller: scroll, 
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -296,7 +297,7 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
             ),
         ],
       ),
-    );
+    ));
   }
 }
 

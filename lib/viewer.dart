@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'chat_finish.dart';
 import 'design.dart';
 import 'rich_text.dart';
+import 'smooth_scroll.dart';
 
 const readerTitle = TextStyle(
   fontFamily: 'Georgia',
@@ -251,7 +252,7 @@ class ReaderPage extends StatefulWidget {
 }
 
 class _ReaderPageState extends State<ReaderPage> {
-  final _scroll = ScrollController();
+  final _scroll = SmoothScrollController();
   bool _copied = false;
 
   @override
