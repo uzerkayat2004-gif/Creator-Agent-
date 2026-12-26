@@ -27,7 +27,7 @@ The helper supports a limited set of media and zoom buttons, selecting tabs, ver
 
 ## Developer checks
 
-- Regenerate CLI signatures after editing native schemas with `node tool/sync-tool-signatures.mjs`. Check drift with `node tool/sync-tool-signatures.mjs --check`.
+- Edit tools in `contracts/tools/tools.json`, then run `dart run tool/generate_tools.dart`. Add `--check` to find drift.
 - Run `node --test openclaw-plugin/test/*.test.mjs` and `flutter test --no-pub`.
 - Run `.\tool\test-computer-use.ps1` on Windows. Its own temporary form verifies UI Automation without clicking in another program.
 - Build with `.\tool\build-desktop.ps1`. Verify `data\ComputerUse.exe` and the plugin are present in the Windows app component. Keep the existing split runtime.

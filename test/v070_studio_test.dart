@@ -15,7 +15,7 @@ import 'fake_engine.dart';
 
 void main() {
   test('Updated contract assigns all 54 ca_* tools with strict role isolation', () {
-    expect(creatorContractVersion, '0.14.2-tools.2');
+    expect(creatorContractVersion, '0.15.0-tools.1');
     final allAssigned = roleToolAllowlist.values.expand((e) => e).toSet();
     expect(allAssigned.length, 54);
     for (final t in const [

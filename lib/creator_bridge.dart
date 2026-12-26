@@ -5,6 +5,8 @@ import 'browser_service.dart';
 import 'computer_use.dart';
 import 'creator_toolkit.dart';
 import 'role_capabilities.dart';
+import 'tools/tool_caller.dart';
+import 'tools/tool_catalog.g.dart';
 import 'workspace.dart';
 
 typedef DelegateHandler = Future<Map<String, dynamic>> Function({
@@ -66,45 +68,70 @@ class CreatorBridgeServer {
         .hasMatch(lower);
   }
 
+  static const _pathKeys = {'path', 'srtPath', 'audioPath', 'backgroundImage', 'assetPath'};
+
+  /// Checks every file reference in [value], however deeply nested.
+  bool _pathsInside(String projectId, Object? value) {
+    if (value is List) return value.every((v) => _pathsInside(projectId, v));
+    if (value is! Map) return true;
+    for (final MapEntry(:key, value: item) in value.entries) {
+      if (!_pathKeys.contains(key)) {
+        if (!_pathsInside(projectId, item)) return false;
+        continue;
+      }
+      final raw = item?.toString() ?? '';
+      if (raw.isEmpty) continue;
+      if (raw.startsWith(r'\\') || raw.startsWith('//')) return false;
+      String normal(String v) => Platform.isWindows ? v.toLowerCase() : v;
+      try {
+        final root = normal(toolkit.outputDirFor(projectId).resolveSymbolicLinksSync()) + Platform.pathSeparator;
+        if (!normal(File(raw).resolveSymbolicLinksSync()).startsWith(root)) return false;
+      } on FileSystemException {
+        return false;
+      }
+    }
+    return true;
+  }
+
   Future<Map<String, dynamic>> dispatch(
     String tool,
     Map<String, dynamic> args,
     Map<String, dynamic> caller,
   ) async {
-    final sessionKey = caller['sessionKey']?.toString() ?? '';
-    final callerThread = sessionKey.isEmpty
-        ? null
-        : workspace.threadKeyForSession(sessionKey);
-    final callerRoleIdx = (callerThread != null && callerThread.contains('/'))
-        ? int.tryParse(callerThread.split('/').last) ?? 0
-        : 0;
-    final inferredAgentId = callerThread == 'home'
-        ? 'creator-manager'
-        : (callerThread != null && callerThread.contains('/'))
-            ? roleAgentIds[callerRoleIdx.clamp(0, roleAgentIds.length - 1)]
-            : (caller['agentId']?.toString() ?? 'creator-manager');
-    final isGlobalManager =
-        callerThread == 'home' || inferredAgentId == 'creator-manager';
-    final scopedProjectId = (callerThread != null && callerThread.contains('/'))
-        ? callerThread.split('/').first
-        : null;
-
-    if (callerThread != null && allowTools?.call(callerThread) == false) {
-      return ComputerUse.blocked('Tools are disabled for this turn.');
-    }
-    if (!canRoleUseTool(inferredAgentId, tool)) {
+    final who = ToolCaller.resolve(workspace, caller);
+    Map<String, dynamic> refuse(String why, String detail) {
       workspace.recordAudit(
-        actor: inferredAgentId,
-        projectId: scopedProjectId,
+        actor: who?.agentId ?? 'unknown',
+        projectId: who?.projectId,
         action: 'tool_denied',
         outcome: 'denied',
-        detail: '$inferredAgentId cannot invoke $tool',
+        detail: detail,
       );
-      return {
-        'ok': false,
-        'error': 'Role "$inferredAgentId" does not have permission for "$tool".',
-      };
+      return {'ok': false, 'error': why};
     }
+
+    if (who == null) {
+      return refuse('This chat could not be verified, so no tool was run.', 'Unverified caller for $tool');
+    }
+    final callerThread = who.thread;
+    final callerRoleIdx = who.role;
+    final inferredAgentId = who.agentId;
+    final isGlobalManager = who.isManager;
+    final scopedProjectId = who.projectId;
+
+    if (allowTools?.call(callerThread) == false) {
+      return ComputerUse.blocked('Tools are disabled for this turn.');
+    }
+    final spec = toolCatalog[tool];
+    if (spec == null) return refuse('Unknown tool: $tool', 'Unknown tool $tool');
+    if (!canRoleUseTool(inferredAgentId, tool)) {
+      return refuse(
+        'Role "$inferredAgentId" does not have permission for "$tool".',
+        '$inferredAgentId cannot invoke $tool',
+      );
+    }
+    final problem = spec.problem(args);
+    if (problem != null) return refuse(problem, 'Invalid arguments for $tool');
 
     bool canAccessProject(String projectId) =>
         isGlobalManager || scopedProjectId == projectId;
@@ -118,21 +145,11 @@ class CreatorBridgeServer {
     }
 
     // Local inputs for a project specialist must resolve within its own folder.
-    if (!isGlobalManager && scopedProjectId != null) {
-      for (final key in ['path', 'srtPath', 'audioPath', 'backgroundImage']) {
-        final raw = args[key]?.toString() ?? '';
-        if (raw.isEmpty) continue;
-        const error = {'ok': false, 'error': 'Add this file to the current project folder in Files first.'};
-        try {
-          if (raw.startsWith(r'\\') || raw.startsWith('//')) return error;
-          String normalized(String value) => Platform.isWindows ? value.toLowerCase() : value;
-          final root = normalized(toolkit.outputDirFor(scopedProjectId).resolveSymbolicLinksSync()) + Platform.pathSeparator;
-          final path = normalized(File(raw).resolveSymbolicLinksSync());
-          if (!path.startsWith(root)) return error;
-        } on FileSystemException {
-          return error;
-        }
-      }
+    if (scopedProjectId != null && !_pathsInside(scopedProjectId, args)) {
+      return refuse(
+        'Add this file to the current project folder in Files first.',
+        'File outside the project for $tool',
+      );
     }
 
     Data? resolveProjectArg() {
@@ -336,7 +353,7 @@ class CreatorBridgeServer {
           return {'ok': false, 'error': 'Access denied outside project scope.'};
         }
         final repeat = workspace.repeated(source);
-        final key = callerThread ?? 'home';
+        final key = callerThread;
         final post = workspace.post(
           source,
           xText,
@@ -469,7 +486,7 @@ class CreatorBridgeServer {
           return {'ok': false, 'error': 'Delegation runner is unavailable.'};
         }
         return onDelegate!(
-          fromThread: callerThread ?? 'home',
+          fromThread: callerThread,
           projectId: pid,
           roleIndex: roleIdx,
           instruction: instruction,
@@ -487,7 +504,7 @@ class CreatorBridgeServer {
         if (result['ok']==true && result['engine']=='urllib' &&
             result['status']==200 && (text.isEmpty || (text.length<600 &&
             RegExp(r'enable javascript|requires javascript|javascript is disabled',caseSensitive:false).hasMatch(text))) &&
-            canRoleUseTool(inferredAgentId,'ca_browser_open') && callerThread != null) {
+            canRoleUseTool(inferredAgentId,'ca_browser_open')) {
           final rendered = await dispatch('ca_browser_open', {
             'url':args['url'], if(requestedId.isNotEmpty)'projectId':requestedId,
           },caller);
@@ -775,7 +792,7 @@ class CreatorBridgeServer {
       // --- 0.13.0 Per-Project, Per-Agent Persistent Native Browser Tools ---
       case 'ca_computer_observe':
       case 'ca_computer_act':
-        if (callerThread == null || caller['agentId'] != inferredAgentId ||
+        if (caller['agentId'] != inferredAgentId ||
             allowDesktop?.call(callerThread) != true || requestedId.isNotEmpty) {
           return _auditAndReturn(inferredAgentId, scopedProjectId, tool,
             ComputerUse.blocked('Computer use needs a direct owner request in the current thread.'));

@@ -238,12 +238,15 @@ void main() {
         expect(r['ok'], isFalse, reason: '$bad must be blocked for agents');
       }
 
-      // Attempts to spoof role/fromAgent are overwritten by bridge!
-      final okA = await bridge.dispatch(
+      // Attempts to spoof role/fromAgent are refused before the browser runs.
+      final spoofed = await bridge.dispatch(
         'ca_browser_act',
         {'action': 'click', 'ref': 'e1', 'role': 'designer', 'fromAgent': false},
         researcherA,
       );
+      expect(spoofed['ok'], isFalse);
+      expect(stub.calls, isEmpty);
+      final okA = await bridge.dispatch('ca_browser_act', {'action': 'click', 'ref': 'e1'}, researcherA);
       expect(okA['ok'], isTrue);
       expect(stub.calls.last['projectId'], pidA);
       expect(stub.calls.last['role'], 'researcher');

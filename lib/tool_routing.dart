@@ -1,5 +1,5 @@
 import 'role_capabilities.dart';
-import 'tool_signatures.dart';
+import 'tools/tool_catalog.g.dart';
 
 typedef CreatorCall = ({String tool, Map<String, dynamic> args});
 
@@ -317,36 +317,12 @@ Future<List<Map<String, dynamic>>> executeToolBatch(
   return results;
 }
 
-/// Copy the native plugin's argument contract for the text-only route.
-/// Return a repair instruction without echoing any user content.
+/// A repair hint when a call does not match its contract. Never echoes content.
 String? validateToolCall(CreatorCall call, String role) {
-  final signature = toolSignatures[call.tool];
-  if (signature == null || !canRoleUseTool(role, call.tool)) {
+  final spec = toolCatalog[call.tool];
+  if (spec == null || !canRoleUseTool(role, call.tool)) {
     return 'Unavailable tool for this role. Choose an allowed tool.';
   }
-  final names = <String>{};
-  for (final field in signature.split(', ').where((v) => v.isNotEmpty)) {
-    final parts = field.split(':');
-    final key = parts.first.replaceAll('?', '');
-    names.add(key);
-    if (!call.args.containsKey(key) && parts.first.endsWith('?')) continue;
-    final value = call.args[key];
-    final type = parts.last;
-    final valid = switch (type) {
-      'string' => value is String,
-      'integer' => value is int,
-      'number' => value is num,
-      'boolean' => value is bool,
-      'array' => value is List,
-      'object' => value is Map,
-      _ => type.split('|').contains(value),
-    };
-    if (!valid) {
-      return 'Expected $key of type $type. Use ${call.tool}($signature).';
-    }
-  }
-  if (call.args.keys.any((k) => !names.contains(k))) {
-    return 'Unknown argument. Use ${call.tool}($signature).';
-  }
-  return null;
+  final problem = spec.problem(call.args);
+  return problem == null ? null : '$problem Use ${call.tool}(${spec.signature}).';
 }

@@ -1,0 +1,121 @@
+# Native engine ledger
+
+Status words: pending, passed, failed, blocked. "Passed" names the kind of evidence:
+fixture (fake provider or synthetic data), local (real component on this machine),
+remote, or owner-verified. Nothing here is a live provider result unless it says so.
+
+## Source refs
+
+| Ref | Commit | Relation |
+|---|---|---|
+| main | 87c5e8a | Ancestor of the engine branch |
+| codex/browser-sidebar-performance | bdf6665 | Contained in the engine branch |
+| devin/1798293177-codex-browser | 83578ae | Contained in the engine branch |
+| devin/1798293585-own-engine | 1619aba | Start of this work |
+| devin/1798293984-smooth-ui | c8def15 | Separate UI work; conflicts with this branch in `lib/main.dart` only |
+
+Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
+
+## Engine changes
+
+| Item | Status | Evidence |
+|---|---|---|
+| Tool contracts are the single source; drift fails a test | passed, fixture | `contracts/tools/tools.json`, `test/tool_gate_test.dart` |
+| Unknown, forged or stale caller is denied, no fallback to creator manager | passed, fixture | `lib/tools/tool_caller.dart`, `test/tool_gate_test.dart` |
+| 432 role and tool pairs compared with the legacy listing | passed, fixture | `test/fixtures/legacy_tool_roles.json` |
+| Nested arguments validated at the gate, not only for text-only models | passed, fixture | `test/tool_gate_test.dart` |
+| Nested file paths kept inside the project (`scenes[].path` escaped before) | passed, fixture | `test/tool_gate_test.dart` |
+| Browser and computer tools still listed for all eight roles | pending | Needs the reviewed target policy, see ROL-03 and BOX-01 |
+| Google Antigravity drives the app's text tool loop | failed | Google's FAQ forbids it. Replace with the unmodified program using our tools over MCP, or one bounded job |
+| Durable requests, runs, steps and events | pending | |
+| Profile migration with backup and rollback | pending | |
+
+## Requirements
+
+| ID | PRD page | Gate | Requirement | Status | Evidence |
+|---|---:|---|---|---|---|
+| ACC-01 | 6 | M1 | Owner sign-in | pending | |
+| ACC-02 | 6 | M1 | A short working interview | pending | |
+| ACC-03 | 6 | M1 | Confirm the working profile | pending | |
+| ACC-04 | 6 | M2 | Ask at the point of use | pending | |
+| ACC-05 | 6 | M3 | Connection health | pending | |
+| HUB-01 | 7 | M1 | Home and navigation | pending | |
+| HUB-02 | 7 | M1 | Today sidebar | pending | |
+| HUB-03 | 7 | M2 | Ask across projects | pending | |
+| HUB-04 | 7 | M2 | Tasks and calendar | pending | |
+| HUB-05 | 7 | M3 | Activity and attention | pending | |
+| PRJ-01 | 8 | M1 | Create and find | pending | |
+| PRJ-02 | 8 | M1 | Progress with evidence | pending | |
+| PRJ-03 | 8 | M2 | Role-specific conversations | pending | |
+| PRJ-04 | 8 | M3 | Inspect the work | pending | |
+| PRJ-05 | 8 | M3 | Finish or reopen | pending | |
+| ROL-01 | 9 | M2 | Own the plan | pending | |
+| ROL-02 | 9 | M3 | Researcher and analyst | pending | |
+| ROL-03 | 9 | M2 | Social manager | pending | |
+| ROL-04 | 9 | M4 | Producer and editor | pending | |
+| ROL-05 | 9 | M4 | Designer | pending | |
+| MEM-01 | 10 | M2 | Current preferences | pending | |
+| MEM-02 | 10 | M2 | Searchable history | pending | |
+| MEM-03 | 10 | M2 | Private versus publishable | pending | |
+| MEM-04 | 10 | M2 | Inspect and correct | pending | |
+| MEM-05 | 10 | M3 | Learn from outcomes | pending | |
+| BRF-01 | 11 | M3 | Daily entry | pending | |
+| BRF-02 | 11 | M3 | Per-channel evidence | pending | |
+| BRF-03 | 11 | M3 | Fair comparisons | pending | |
+| BRF-04 | 11 | M3 | Follow-up reviews | pending | |
+| BRF-05 | 11 | M3 | Sunday and month-end | pending | |
+| RES-01 | 12 | M3 | Audience first | pending | |
+| RES-02 | 12 | M3 | Comparable creators | pending | |
+| RES-03 | 12 | M3 | Original experiments | pending | |
+| RES-04 | 12 | M3 | Capacity and timing | pending | |
+| RES-05 | 12 | M3 | Act on an idea | pending | |
+| TXT-01 | 13 | M2 | Capture | pending | |
+| TXT-02 | 13 | M2 | Draft for each channel | pending | |
+| TXT-03 | 13 | M2 | Detect repetition | pending | |
+| TXT-04 | 13 | M2 | Edit independently | pending | |
+| TXT-05 | 13 | M3 | Daily idea prompt | pending | |
+| VID-01 | 14 | M4 | Choose the deliverable | pending | |
+| VID-02 | 14 | M4 | Evidence and scenes | pending | |
+| VID-03 | 14 | M4 | Produce a review package | pending | |
+| VID-04 | 14 | M4 | Targeted revision | pending | |
+| VID-05 | 14 | M4 | Phone-only completion | pending | |
+| PUB-01 | 15 | M3 | Account registry | pending | |
+| PUB-02 | 15 | M3 | Read and import | pending | |
+| PUB-03 | 15 | M5 | X and LinkedIn release | pending | |
+| PUB-04 | 15 | M5 | YouTube release | pending | |
+| PUB-05 | 15 | M5 | Audience replies | pending | |
+| REL-01 | 16 | M5 | Exact approval | pending | |
+| REL-02 | 16 | M5 | Standing rules | pending | |
+| REL-03 | 16 | M5 | Blocked release | pending | |
+| REL-04 | 16 | M5 | Verify and reconcile | pending | |
+| REL-05 | 16 | M5 | Incident response | pending | |
+| MOD-01 | 17 | M2 | Connections screen | pending | |
+| MOD-02 | 17 | M2 | Model selection | pending | |
+| MOD-03 | 17 | M2 | Provider boundaries | pending | |
+| MOD-04 | 17 | M3 | Failure and fallback | pending | |
+| MOD-05 | 17 | M4 | Portable assignments | pending | |
+| JOB-01 | 18 | M3 | Schedule | pending | |
+| JOB-02 | 18 | M3 | Queue and execution | pending | |
+| JOB-03 | 18 | M3 | Offline delivery | pending | |
+| JOB-04 | 18 | M3 | Notification priorities | pending | |
+| JOB-05 | 18 | M3 | Pause, cancel and retry | pending | |
+| BOX-01 | 19 | M3 | Separate workspaces | pending | |
+| BOX-02 | 19 | M3 | Remote view | pending | |
+| BOX-03 | 19 | M3 | Constrain tools | pending | |
+| BOX-04 | 19 | M3 | Local helper | pending | |
+| BOX-05 | 19 | M4 | Shutdown and cleanup | pending | |
+| VOX-01 | 20 | M4 | Start a call | pending | |
+| VOX-02 | 20 | M4 | Natural conversation | pending | |
+| VOX-03 | 20 | M4 | Voice handoff | pending | |
+| VOX-04 | 20 | M4 | Confirm consequences | pending | |
+| VOX-05 | 20 | M4 | Drop and reconnect | pending | |
+| SEC-01 | 21 | M1 | Default restrictions | pending | |
+| SEC-02 | 21 | M2 | Protected information | pending | |
+| SEC-03 | 21 | M2 | No surprise charges | pending | |
+| SEC-04 | 21 | M3 | Export and erase | pending | |
+| SEC-05 | 21 | M3 | Owner action history | pending | |
+| QUA-01 | 22 | M1 | Readable and accessible | pending | |
+| QUA-02 | 22 | M1 | Fresh start and response | pending | |
+| QUA-03 | 22 | M3 | Continuity | pending | |
+| QUA-04 | 22 | M4 | Output quality | pending | |
+| QUA-05 | 22 | M5 | Safety and recovery | pending | |
