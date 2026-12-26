@@ -341,7 +341,7 @@ extension Continuity on Workspace {
   bool get localAlerts => data['localAlerts'] != false;
   bool alertIfDue(DateTime time) {
     if (!localAlerts) return false;
-    if (inQuietHours(time) && pendingApprovals.isEmpty) return false;
+    if (inQuietHours(time)) return false;
     final date = day(time);
     final seen = (data['alertDays'] ??= <String, dynamic>{}) as Map;
     seen.removeWhere(
@@ -351,30 +351,13 @@ extension Continuity on Workspace {
           ) <
           0,
     );
-    final notices = <String, String>{};
-    for (final task in tasks) {
-      if (task['done'] == true ||
-          task['due'] == null ||
-          task['due'].toString().compareTo(date) > 0) {
-        continue;
-      }
-      if (task['project'] != null && find(task['project'])?['closed'] == true) {
-        continue;
-      }
-      final k = 'task-${task["id"]}';
-      if (seen[k] != date) {
-        notices[k] =
-            '${task["due"] == date ? "Due today" : "Overdue"} · ${clip(task["text"], 110)}';
-      }
-    }
-    for (final post in dueChecks(time)) {
-      final window = nextCheck(post, time).label;
-      final k = 'post-${post["id"]}-$window';
-      if (!seen.containsKey(k)) {
-        notices[k] =
-            '$window review · ${post["channel"]} · ${clip(post["title"], 74)}';
-      }
-    }
+    final notices = {
+      for (final a in attention(time))
+        // Approvals and stopped goals already have their own message.
+        if (a.key.startsWith('task-') && seen[a.key] != date ||
+            a.key.startsWith('post-') && !seen.containsKey(a.key))
+          a.key: a.title,
+    };
     if (notices.isEmpty) return false;
     for (final key in notices.keys) {
       seen[key] = date;
@@ -397,8 +380,7 @@ extension Continuity on Workspace {
 
   bool get dailyEnabled => data['offerDailyBrief'] == true;
   int get dailyMinute => (data['dailyMinute'] as int?) ?? 540;
-  String get dailyTime =>
-      '${(dailyMinute ~/ 60).toString().padLeft(2, "0")}:${(dailyMinute % 60).toString().padLeft(2, "0")}';
+  String get dailyTime => clockLabel(dailyMinute);
   String get pendingFocus {
     final latest = <String>{};
     final goal = goals

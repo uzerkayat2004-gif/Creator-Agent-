@@ -15,6 +15,7 @@ part 'post_reviews.dart';
 part 'continuity.dart';
 part 'product_contract.dart';
 part 'round2.dart';
+part 'attention.dart';
 
 typedef Data = Map<String, dynamic>;
 
@@ -74,6 +75,8 @@ const chatModeLocal = 'local_only';
 
 String id() =>
     '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 30)}';
+String clockLabel(int minute) =>
+    '${(minute ~/ 60).toString().padLeft(2, "0")}:${(minute % 60).toString().padLeft(2, "0")}';
 String clean(String s) => s.trim().replaceAll(RegExp(r'\s+'), ' ');
 String clip(String s, int n) {
   if (s.runes.length <= n) return s;

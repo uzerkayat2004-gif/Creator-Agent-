@@ -215,6 +215,24 @@ extension _ManagerPanel on _DeskState {
             u(() {});
           },
         ),
+        for (final (key, name, fallback) in const [
+          ('quietHoursStart', 'Quiet from', 22 * 60),
+          ('quietHoursEnd', 'Quiet until', 8 * 60),
+        ])
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.bedtime_outlined, size: 18),
+              label: Text('$name · ${clockLabel((ws.data[key] as int?) ?? fallback)}'),
+              onPressed: () async {
+                final t = await chooseTime((ws.data[key] as int?) ?? fallback);
+                if (t == null || !c.mounted) return;
+                ws.data[key] = t;
+                refresh();
+                u(() {});
+              },
+            ),
+          ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Daily brief in Main Chat'),

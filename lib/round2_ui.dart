@@ -484,6 +484,14 @@ extension _Round2Ui on _DeskState {
 
   Future<void> openDeepLink(String raw) async {
     final link = raw.trim();
+    if (link == 'chat' || link == 'activity') {
+      go(link == 'chat' ? Scene.chat : Scene.activity);
+      return;
+    }
+    if (link == 'tasks') {
+      tasksDialog();
+      return;
+    }
     if (link.startsWith('approval:')) {
       approvalsDialog();
       return;

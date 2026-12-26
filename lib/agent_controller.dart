@@ -303,16 +303,15 @@ class AgentController extends ChangeNotifier {
 
   /// Exchanges with the linked device, then runs what the phone asked for.
   Future<void> syncPhone({bool force = false}) async {
-    final before = workspace.messages('home').length;
     await phoneLink.sync(force: force);
     if (_disposed) return;
-    if (workspace.messages('home').length > before && phoneLink.isReader) {
-      final last = workspace.messages('home').last;
-      if (last['me'] != true) {
+    if (Platform.isAndroid) {
+      final notice = workspace.noticeDue(DateTime.now());
+      if (notice != null) {
         unawaited(DeviceBridge.showNotification(
-          title: '${last["source"] ?? "Creator Agent"}',
-          body: clip(stripMarkdown('${last["body"]}'), 160),
-          deepLink: 'chat',
+          title: notice.title,
+          body: stripMarkdown(notice.body),
+          deepLink: notice.link,
         ));
       }
     }
@@ -1430,6 +1429,9 @@ class AgentController extends ChangeNotifier {
       steps[stage]['status']=error?'error':'blocked';
       goal['status']=error?'failed':'needs_input';
       goal['reason']=why;
+      goal['stoppedAt']=workspace.productionVersion(project);
+      // Stopping again for the same reason moves the request, not repeats it.
+      workspace.messages('$pid/0').removeWhere((m)=>m['me']!=true&&m['source']=='Project manager'&&m['body']==why);
       workspace.add('$pid/0',why,source:'Project manager',origin:'local',project:pid);
       commit();
       return goal;

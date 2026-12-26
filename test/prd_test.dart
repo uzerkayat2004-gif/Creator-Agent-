@@ -77,4 +77,45 @@ void main() {
     expect(x['status'], 'superseded');
     expect(linkedIn['status'], 'approved');
   });
+
+  test('HUB-05 repeated stops for one missing input are one request that clears when it is supplied', () {
+    final p = ws.create('Rome', 'Explain roads', 0);
+    for (var i = 0; i < 5; i++) {
+      ws.createGoal(projectId: p['id'].toString(), title: 'Short', steps: [])
+        ..['status'] = 'needs_input'
+        ..['reason'] = 'Add your footage'
+        ..['stoppedAt'] = ws.productionVersion(p);
+    }
+    final time = DateTime(2030, 5, 2, 12);
+    expect(ws.attention(time).single.link, 'project:${p["id"]}');
+    ws.projectShots(p).add({'text': 'Road', 'assetStatus': 'ready'});
+    expect(ws.attention(time), isEmpty);
+    expect(ws.noticeDue(time), isNull);
+  });
+
+  test('JOB-04 notices are grouped, wait for quiet hours and snooze, and link to the item', () {
+    final night = DateTime(2030, 5, 2, 23), noon = DateTime(2030, 5, 3, 12);
+    ws.add('home', 'Old message');
+    expect(ws.noticeDue(DateTime(2030, 5, 2, 12)), isNull);
+    final first = ws.task('Film', due: DateTime(2030, 5, 2))!;
+    ws.task('Edit', due: DateTime(2030, 5, 2));
+    ws.add('home', 'Your draft is ready');
+    expect(ws.noticeDue(night), isNull);
+    final notice = ws.noticeDue(noon)!;
+    expect(notice.title, '3 updates');
+    expect(notice.body, contains('Overdue · Film'));
+    expect(notice.link, 'activity');
+    expect(ws.noticeDue(noon), isNull, reason: 'told once');
+
+    ws.snooze('task-${first["id"]}', noon.add(const Duration(hours: 1)));
+    expect(ws.attention(noon), hasLength(1));
+    expect(ws.noticeDue(noon), isNull);
+    final again = ws.noticeDue(noon.add(const Duration(hours: 2)))!;
+    expect(again.body, 'Overdue · Film');
+    expect(again.link, 'tasks');
+
+    ws.tasks.clear();
+    final a = ws.createApproval(action: 'publish', destination: 'X', contentVersion: 'v1', preview: 'Hi');
+    expect(ws.noticeDue(noon)!.link, 'approval:${a["id"]}');
+  });
 }

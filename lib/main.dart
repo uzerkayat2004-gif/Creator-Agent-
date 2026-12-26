@@ -202,6 +202,7 @@ class _DeskState extends State<Desk> {
   String? _homeBrowserProject;
   BrowserLink? _browserLink;
   StreamSubscription<BrowserActivity>? _browserEvents;
+  AppLifecycleListener? _resume;
   String get _browserRole => project == null ? 'creator-manager' :
     roleAgentIds[agent.clamp(0,roleAgentIds.length-1)];
   String get _browserProject => project?['id']?.toString() ?? _homeBrowserProject ?? 'home';
@@ -267,6 +268,12 @@ class _DeskState extends State<Desk> {
       _ownsController = true;
     }
     ctrl.addListener(_onAgentUpdate);
+    if (Platform.isAndroid) {
+      _resume = AppLifecycleListener(onResume: () {
+        unawaited(_openTappedLink());
+        unawaited(ctrl.syncPhone());
+      });
+    }
     _browserEvents = ctrl.bridge?.browser.activity.listen((event) {
       if (mounted && event.busy && event.action != 'tabs' && event.action != 'status') _watchBrowser(event);
     });
@@ -331,6 +338,7 @@ class _DeskState extends State<Desk> {
   @override
   void dispose() {
     pending?.cancel();
+    _resume?.dispose();
     _cloudTimer?.cancel();
     _skyTimer?.cancel();
     _updateTimer?.cancel();
@@ -848,11 +856,13 @@ class _DeskState extends State<Desk> {
     ]);
   }
 
-  Future<void> _afterLaunch() async {
+  Future<void> _openTappedLink() async {
     final link = await DeviceBridge.consumeLaunchLink();
-    if (link != null && link.isNotEmpty && mounted) {
-      await openDeepLink(link);
-    }
+    if (link != null && link.isNotEmpty && mounted) await openDeepLink(link);
+  }
+
+  Future<void> _afterLaunch() async {
+    await _openTappedLink();
     if (Platform.isWindows) {
       unawaited(ctrl.updates.check());
       _updateTimer?.cancel();
@@ -1485,6 +1495,7 @@ class _DeskState extends State<Desk> {
                       workspace: ws,
                       controller: ctrl,
                       onOpenThread: _openThreadKey,
+                      onOpenLink: openDeepLink,
                       onOpenTools: tools,
                       onOpenModels: modelSettings,
                       onOpenApprovals: approvalsDialog,

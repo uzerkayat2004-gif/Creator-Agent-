@@ -17,6 +17,7 @@ class ActivityPanel extends StatefulWidget {
     required this.workspace,
     required this.controller,
     required this.onOpenThread,
+    this.onOpenLink,
     required this.onOpenTools,
     required this.onOpenModels,
     required this.onOpenApprovals,
@@ -26,6 +27,7 @@ class ActivityPanel extends StatefulWidget {
   final Workspace workspace;
   final AgentController controller;
   final void Function(String threadKey) onOpenThread;
+  final void Function(String link)? onOpenLink;
   final VoidCallback onOpenTools;
   final VoidCallback onOpenModels;
   final VoidCallback onOpenApprovals;
@@ -147,6 +149,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
           ],
         ),
         gapLg,
+        ..._needsYou(),
         // 1. Live active runs
         pane(
           Column(
@@ -433,6 +436,58 @@ class _ActivityPanelState extends State<ActivityPanel> {
         ),
       ],
     ));
+  }
+
+  List<Widget> _needsYou() {
+    final time = DateTime.now();
+    final waiting = widget.workspace.attention(time);
+    final later = widget.workspace.attention(time, includeSnoozed: true).length - waiting.length;
+    if (waiting.isEmpty && later == 0) return const [];
+    void snooze(String key, DateTime until) {
+      widget.workspace.snooze(key, until);
+      setState(() {});
+      widget.onChanged();
+    }
+
+    return [
+      pane(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Needs you', style: label),
+            for (final a in waiting.take(8))
+              Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      onTap: () => widget.onOpenLink?.call(a.link),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: Text(a.title, style: small.copyWith(color: ink)),
+                      ),
+                    ),
+                  ),
+                  PopupMenuButton<DateTime>(
+                    tooltip: 'Remind me later',
+                    icon: Icon(Icons.snooze_rounded, size: 18, color: muted),
+                    onSelected: (until) => snooze(a.key, until),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(value: time.add(const Duration(hours: 1)), child: const Text('In 1 hour')),
+                      PopupMenuItem(
+                        value: DateTime(time.year, time.month, time.day + 1, 9),
+                        child: const Text('Tomorrow at 09:00'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            if (waiting.length > 8) Text('${waiting.length - 8} more', style: caption),
+            if (later > 0) Text('$later snoozed', style: caption),
+          ],
+        ),
+      ),
+      gapLg,
+    ];
   }
 
   Widget _metricPill({
