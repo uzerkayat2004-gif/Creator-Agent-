@@ -26,7 +26,10 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | Nested arguments validated at the gate, not only for text-only models | passed, fixture | `test/tool_gate_test.dart` |
 | Nested file paths kept inside the project (`scenes[].path` escaped before) | passed, fixture | `test/tool_gate_test.dart` |
 | Browser and computer tools still listed for all eight roles | pending | Needs the reviewed target policy, see ROL-03 and BOX-01 |
-| Google Antigravity no longer drives an app-side tool loop; its own program calls our tools over MCP | passed, fixture | `test/engine_test.dart` with a fake program. Not tried with the real `agy`: permission rules, folder trust and the user's own global MCP servers are unverified |
+| Google Antigravity no longer drives an app-side tool loop; its own program calls our tools over MCP | passed, fixture | `test/engine_test.dart` with a fake program. The real program is covered in the next row |
+| Real Google sign-in, `agy` 1.6.4 with Gemini Helium High on the owner's PC: tools accepted, two drafts saved, X shortened alone, both recalled after a restart | passed, live | `test/live/google_live_check.dart`, 5 made-up messages, run with the owner's permission. Replies took 15 to 47 s; opening the program took about 8 s |
+| Real Google: reading a file outside the project | not read, enforcement unproven | The model said it had no such access and did not try a built-in tool, so the deny rules themselves were not exercised. The owner's own global MCP servers are also untested |
+| Drafts add no reason the creator did not give | passed, live, one sample | The first live draft invented a reason. The playbook asked for one; after the fix, one new draft had none and asked for it instead |
 | Requests, runs, steps and events saved before work starts, in their own tables | passed, fixture | `lib/engine/run_store.dart`, `test/run_store_test.dart` |
 | Retry reuses finished changes; an interrupted change is never repeated on its own | passed, fixture | `test/run_store_test.dart` |
 | Replies cut off by closing the app become retryable instead of showing Working | passed, fixture | `test/run_store_test.dart` |
@@ -48,7 +51,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | T4, local part: changed content needs a new approval; a lost answer gives one send | passed, fixture | `test/release_test.dart`. Two real devices and a real destination are pending |
 | Gateway Node tests 15 passed; browser service Python tests 3 passed, 6 skipped on Linux | passed, fixture | Browser tests still need Windows |
 | Windows upgrade on sample data: old data opens, one checked backup, forced close, 7 more opens, back to the older app and forward again, damaged data left unchanged | passed, Windows | `tool/upgrade_smoke.py` with the built app in a throwaway profile. Low disk and a locked vault are pending. The owner's real data was not used |
-| First private-draft proof with scripted AIs, on Windows | passed, fixture | `test/first_proof_test.dart` on the owner's PC. Real providers are pending |
+| First private-draft proof with scripted AIs, on Windows | passed, fixture | `test/first_proof_test.dart` on the owner's PC. Real Google is covered above. Real ChatGPT and switching between real providers are pending |
 | Windows start to first drawn screen: 1.9 to 6.4 s, the same in the older build | measured | Not caused by the engine. Belongs with the lag work |
 | Restore from the problem screen or from Export & erase | passed, fixture | `test/erase_restore_test.dart` |
 | Erasing a project or everything also removes its run history, drafts, memories and AI conversations. Erasing everything removes backups too | passed, fixture | `test/erase_restore_test.dart` searches the files on disk. Files the app made stay, and the dialog says so |
