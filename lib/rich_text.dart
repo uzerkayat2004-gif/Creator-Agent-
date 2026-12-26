@@ -6,6 +6,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'design.dart' show tone, studioHover, mint;
+
 import 'desktop_shell.dart';
 
 /// Strip markdown syntax for compact single-line previews (sidebar agent rows,
@@ -105,8 +107,8 @@ class RichMessageBody extends StatelessWidget {
       isLight: isLight,
       fg: color,
       muted: isLight ? const Color(0xFF5A5F69) : color.withValues(alpha: 0.72),
-      link: isLight ? const Color(0xFF1D4ED8) : const Color(0xFF8AB4FF),
-      codeBg: isLight ? const Color(0x0E18181B) : const Color(0x2E000000),
+      link: isLight ? tone(0xFF1D4ED8, 0xFF8AB4FF) : const Color(0xFF8AB4FF),
+      codeBg: isLight ? studioHover : const Color(0x2E000000),
       codeFg: isLight ? const Color(0xFF1E293B) : color,
       border: isLight ? const Color(0x1C18181B) : const Color(0x24FFFFFF),
       headerBg: isLight ? const Color(0x0918181B) : const Color(0x18FFFFFF),
@@ -361,7 +363,7 @@ class _CodeBlockViewState extends State<_CodeBlockView> {
                         Icon(
                           _copied ? Icons.check_rounded : Icons.copy_rounded,
                           size: 13,
-                          color: _copied ? const Color(0xFF00785B) : pal.muted,
+                          color: _copied ? mint : pal.muted,
                         ),
                         const SizedBox(width: 4),
                         Text(

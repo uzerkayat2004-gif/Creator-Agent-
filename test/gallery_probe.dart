@@ -30,7 +30,9 @@ void main() {
       });
       final ws = Workspace(sqlite3.openInMemory());
       ws.profile['name'] = 'Ari';
-      ws.skyMode = 'morning';
+      ws.skyMode = Platform.environment['SKY'] ?? 'morning';
+      ws.data['skyPlace'] = <String, dynamic>{'name': 'Surat', 'country': 'IN', 'lat': 21.17, 'lon': 72.83};
+      ws.data['skyWeather'] = <String, dynamic>{'temp': 25.2, 'feels': 24, 'humidity': 40, 'code': 2, 'cloud': 48, 'wind': 9, 'at': DateTime.now().toIso8601String()};
       ws.data['offerDailyBrief'] = true;
       final p = ws.create(
         'The roads of Rome',

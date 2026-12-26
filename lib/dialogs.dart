@@ -13,7 +13,7 @@ extension _AppDialogs on _DeskState {
           insetPadding: const EdgeInsets.all(14),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(22),
-            side: const BorderSide(color: line),
+            side: BorderSide(color: line),
           ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 540, maxHeight: 740),
@@ -104,6 +104,9 @@ extension _AppDialogs on _DeskState {
     panel<void>(
       'Create & quick actions',
       (c, u) => [
+        choose(c, 'Attach a file', 'Add a file to your message', Icons.attach_file_rounded, () => unawaited(attachFile())),
+        if (project != null)
+          choose(c, 'New milestone', 'Add a step to this project', Icons.flag_outlined, addStep),
         choose(c, 'New project', 'Create a brief and workspace', Icons.create_new_folder_outlined, newProject),
         choose(c, 'New task', 'Add a deadline', Icons.add_task, () => addTask(project)),
         choose(c, 'Quick capture', 'Save a private note from typing or dictation', Icons.edit_note_outlined, () => unawaited(quickCapture())),
@@ -112,6 +115,9 @@ extension _AppDialogs on _DeskState {
           unawaited(send('/brief'));
         }),
         choose(c, 'Memory & routines', 'Preferences, decisions, and schedules', Icons.auto_awesome_motion_outlined, memoryAndRoutines),
+        choose(c, 'What I remember', 'Notes and messages used for your next reply', Icons.psychology_alt_outlined, contextPanel),
+        if (input.text.trim().isNotEmpty)
+          choose(c, 'Send straight to the AI', 'Skips local commands', Icons.bolt_outlined, () => unawaited(send(null, true))),
         choose(c, 'Approvals', '${ws.pendingApprovals.length} pending human decisions', Icons.shield_outlined, approvalsDialog),
         choose(c, 'Commands & help', 'See local shortcuts and commands', Icons.help_outline, () => unawaited(send('/help'))),
       ],
@@ -152,7 +158,7 @@ extension _AppDialogs on _DeskState {
       return [
         field('Project name', (s) => u(() => name = s)),
         field('What are we making?', (s) => u(() => goal = s), lines: 2),
-        const Text('Project type', style: label),
+        Text('Project type', style: label),
         gap,
         Wrap(
           spacing: 7,
@@ -319,13 +325,13 @@ extension _AppDialogs on _DeskState {
     panel<void>(
       'Approvals & decisions',
       (c, u) => [
-        const Text(
+        Text(
           'Publishing, outreach, replies, deletions, sensitive edits, and spending stop here until you decide. Approvals are tied to the exact version.',
           style: small,
         ),
         gap,
         if (ws.approvals.isEmpty)
-          const Text('No approval requests recorded yet.', style: small),
+          Text('No approval requests recorded yet.', style: small),
         for (final a in ws.approvals)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
@@ -389,7 +395,7 @@ extension _AppDialogs on _DeskState {
                   ],
                 ],
               ),
-              color: const Color(0xFFF5F5F6),
+              color: studioCard,
             ),
           ),
       ],
@@ -413,12 +419,12 @@ extension _AppDialogs on _DeskState {
             OutlinedButton.icon(onPressed:(){Navigator.pop(c);managerSettings();},icon:const Icon(Icons.schedule,size:18),label:const Text('Check-ins')),
           ]),
           SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Conversation recall'),
-             subtitle:const Text('Send relevant excerpts from prior shared chats with new requests. Private /note entries stay local.',style:small),
+             subtitle:Text('Send relevant excerpts from prior shared chats with new requests. Private /note entries stay local.',style:small),
              value:ws.recallEnabled,onChanged:(v){ws.data['chatRecall']=v;refresh();u((){});}),
           SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Learn from my messages'),
-             subtitle:const Text('Save clear preferences and decisions from sent messages. Correct or forget them below. Saved memories remain available separately.',style:small),
+             subtitle:Text('Save clear preferences and decisions from sent messages. Correct or forget them below. Saved memories remain available separately.',style:small),
              value:ws.learnEnabled,onChanged:(v){ws.data['learnPreferences']=v;refresh();u((){});}),
-          const Text('Use /remember for a lasting instruction or /recall to look up past conversations. Forgetting a saved note does not erase provider sessions.',style:caption),
+          Text('Use /remember for a lasting instruction or /recall to look up past conversations. Forgetting a saved note does not erase provider sessions.',style:caption),
           gap,
           Wrap(
             spacing: 8,
@@ -451,9 +457,9 @@ extension _AppDialogs on _DeskState {
             value: showHistorical,
             onChanged: (v) => u(() => showHistorical = v),
           ),
-          const Text('What I remember uses the current draft. Correct a note here, then reopen that view.', style: caption),
+          Text('What I remember uses the current draft. Correct a note here, then reopen that view.', style: caption),
           if (items.isEmpty)
-            const Text('No saved memory entries match.', style: small),
+            Text('No saved memory entries match.', style: small),
           for (final m in items.take(20))
             pane(
               Column(
@@ -505,7 +511,7 @@ extension _AppDialogs on _DeskState {
                         IconButton(
                           tooltip: 'Forget',
                           visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.delete_outline, size: 17, color: coral),
+                          icon: Icon(Icons.delete_outline, size: 17, color: coral),
                           onPressed: () {
                             ws.forgetMemory(m['id'].toString());
                             refresh();
@@ -523,19 +529,19 @@ extension _AppDialogs on _DeskState {
                   ),
                 ],
               ),
-              color: const Color(0xFFF5F5F6),
+              color: studioCard,
               padding: const EdgeInsets.all(12),
             ),
           gap,
           const Divider(),
-          const Text('Advanced OpenClaw routines', style: label),
-          const Text(
+          Text('Advanced OpenClaw routines', style: label),
+          Text(
             'Scheduled jobs run locally only while Creator Agent / OpenClaw Gateway is running.',
             style: caption,
           ),
           gap,
           if (ws.routines.isEmpty)
-            const Text('No routines configured.', style: small),
+            Text('No routines configured.', style: small),
           for (final r in ws.routines)
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -624,7 +630,7 @@ extension _AppDialogs on _DeskState {
     final ok = await panel<bool>(
       'Schedule routine',
       (c, u) => [
-        const Text(
+        Text(
           'Advanced OpenClaw schedule. Runs as an isolated agent with the Gateway default model while this PC is on. Saving authorizes automatic sends and model quota use. For project context use Check-ins.',
           style: caption,
         ),
@@ -709,14 +715,14 @@ extension _AppDialogs on _DeskState {
       color: studioCard,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: studioLine),
+        side: BorderSide(color: studioLine),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (int i = 0; i < children.length; i++) ...[
-            if (i > 0) const Divider(height: 1, indent: 46, color: studioLine),
+            if (i > 0) Divider(height: 1, indent: 46, color: studioLine),
             children[i],
           ],
         ],
@@ -758,7 +764,7 @@ extension _AppDialogs on _DeskState {
           color: studioCard,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: studioLine),
+            side: BorderSide(color: studioLine),
           ),
           clipBehavior: Clip.antiAlias,
           child: Padding(
@@ -766,9 +772,9 @@ extension _AppDialogs on _DeskState {
             child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Thinking speed', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ink)),
+              Text('Thinking speed', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ink)),
               const SizedBox(height: 3),
-              const Text('Auto picks Fast for quick chat, Deep for research.', style: caption),
+              Text('Auto picks Fast for quick chat, Deep for research.', style: caption),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 6,
@@ -792,10 +798,10 @@ extension _AppDialogs on _DeskState {
                     ),
                 ],
               ),
-              const Divider(height: 22, color: studioLine),
-              const Text('Chat send', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ink)),
+              Divider(height: 22, color: studioLine),
+              Text('Chat send', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ink)),
               const SizedBox(height: 3),
-              const Text('Publishing, deletes, and spend always ask separately.', style: caption),
+              Text('Publishing, deletes, and spend always ask separately.', style: caption),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 6,
@@ -817,14 +823,14 @@ extension _AppDialogs on _DeskState {
                     ),
                 ],
               ),
-              const Divider(height: 22, color: studioLine),
+              Divider(height: 22, color: studioLine),
               if (Platform.isWindows)
                 Material(
                   type: MaterialType.transparency,
                   child: SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Start with Windows'),
-                    subtitle: const Text('Off by default. Opens minimized to the tray so the 9 AM brief can still run.', style: caption),
+                    subtitle: Text('Off by default. Opens minimized to the tray so the 9 AM brief can still run.', style: caption),
                     value: ws.data['startWithWindows'] == true,
                     onChanged: (v) async {
                       ws.data['startWithWindows'] = v;
@@ -834,10 +840,10 @@ extension _AppDialogs on _DeskState {
                     },
                   ),
                 ),
-              const Divider(height: 22, color: studioLine),
+              Divider(height: 22, color: studioLine),
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text('Sky appearance', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ink)),
                   ),
                   Text(
@@ -845,6 +851,12 @@ extension _AppDialogs on _DeskState {
                     style: caption,
                   ),
                 ],
+              ),
+              tile(
+                ws.place == null ? 'Set your city' : ws.place!['name'],
+                'Real sunrise, sunset and weather for the sky',
+                Icons.location_on_outlined,
+                () => unawaited(chooseCity()),
               ),
               const SizedBox(height: 8),
               Wrap(
@@ -865,8 +877,7 @@ extension _AppDialogs on _DeskState {
                       label: Text(phase.$2),
                       onSelected: (_) {
                         ws.skyMode = phase.$1;
-                        _lastSkyPhase = ws.resolveSkyPhase();
-                        refresh();
+                        applySky();
                         u(() {});
                       },
                     ),
@@ -902,7 +913,7 @@ extension _AppDialogs on _DeskState {
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Text('Creator Agent $creatorAgentVersion', style: caption),
+            Text('Creator Agent $creatorAgentVersion', style: caption),
             TextButton.icon(
               onPressed: () async {
                 await Clipboard.setData(
@@ -924,7 +935,7 @@ extension _AppDialogs on _DeskState {
     panel<void>(
       'Permissions & audit log',
       (c, u) => [
-        const Text(
+        Text(
           'Publishing, replies, outreach, deletions, and spending require your approval every time. Sign-in keys are encrypted on this device and never included in exports.',
           style: small,
         ),
@@ -949,7 +960,7 @@ extension _AppDialogs on _DeskState {
             null,
           ),
         const Divider(),
-        const Text('Recent audit events', style: label),
+        Text('Recent audit events', style: label),
         gap,
         for (final a in ws.auditLog.take(15))
           tile(
@@ -1035,7 +1046,7 @@ extension _AppDialogs on _DeskState {
           (s) => overrideModel = s,
           initial: overrideModel,
         ),
-        const Text(
+        Text(
           'Scope: strictly confined to this project’s data, milestones, tasks, and sources. No shell, file deletion, or publishing access.',
           style: caption,
         ),
@@ -1107,7 +1118,7 @@ extension _AppDialogs on _DeskState {
         Text(ws.capacityNote(), style: small),
         gap,
         if (ws.openIdeas.isEmpty)
-          const Text('No open ideas yet. The manager will suggest next moves from your goals and work.', style: small),
+          Text('No open ideas yet. The manager will suggest next moves from your goals and work.', style: small),
         for (final idea in ws.openIdeas.take(8))
           pane(
             Column(
@@ -1178,7 +1189,7 @@ extension _AppDialogs on _DeskState {
     panel<void>(
       'Accounts',
       (c, u) => [
-        const Text(
+        Text(
           'Connect a channel to read its results or publish approved posts. Every post still needs your approval. Drafting works without an account.',
           style: small,
         ),
@@ -1188,9 +1199,9 @@ extension _AppDialogs on _DeskState {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Set up your gateway first', style: label),
+                Text('Set up your gateway first', style: label),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   'Sign-in runs through your own gateway, which keeps the developer app keys off this device.',
                   style: small,
                 ),
@@ -1307,7 +1318,7 @@ extension _AppDialogs on _DeskState {
             u(() {});
           },
         ),
-        const Text('Say “casual tone today” to save a today-only preference.', style: small),
+        Text('Say “casual tone today” to save a today-only preference.', style: small),
       ],
     );
   }
@@ -1315,15 +1326,15 @@ extension _AppDialogs on _DeskState {
   Future<void> dataDialog() async {
     final p = project;
     final danger = OutlinedButton.styleFrom(
-      foregroundColor: const Color(0xFFB42336),
-      side: const BorderSide(color: Color(0x55B42336)),
+      foregroundColor: coral,
+      side: BorderSide(color: coral.withValues(alpha: .35)),
     );
     await panel<void>(
       'Export & erase',
       (c, u) => [
-        const Text('Export', style: label),
+        Text('Export', style: label),
         const SizedBox(height: 4),
-        const Text('Save a copy of your workspace as a file. Sign-in keys are not included.', style: small),
+        Text('Save a copy of your workspace as a file. Sign-in keys are not included.', style: small),
         gap,
         FilledButton(
           onPressed: () async {
@@ -1335,9 +1346,9 @@ extension _AppDialogs on _DeskState {
         gapLg,
         const Divider(),
         gap,
-        const Text('Erase', style: label),
+        Text('Erase', style: label),
         const SizedBox(height: 4),
-        const Text('Erased work cannot be recovered. Export a copy first if you may need it.', style: small),
+        Text('Erased work cannot be recovered. Export a copy first if you may need it.', style: small),
         gap,
         if (p != null) ...[
           OutlinedButton(

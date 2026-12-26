@@ -87,9 +87,9 @@ void main() {
       expect(w.active.length, 1);
       expect(t.takeException(), isNull);
       await t.enterText(find.byType(TextField).last, 'Keep this note');
-      await t.tap(find.text('Projects').first);
+      await t.tap(find.widgetWithText(TextButton, 'Projects').first);
       await t.pumpAndSettle();
-      expect(find.text('Project manager'), findsNothing);
+      expect(find.byTooltip('Work details'), findsNothing);
       await t.tap(find.text('Bridge Short').first);
       await t.pumpAndSettle();
       expect(find.text('Project manager'), findsWidgets);

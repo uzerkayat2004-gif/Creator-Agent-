@@ -1,48 +1,106 @@
-import 'package:flutter/rendering.dart' show RenderBox;
+import 'dart:ui' show ImageFilter;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
 
-/// Main-chat only. Projects and specialist conversations keep their own
-/// viewport and appearance. The list stays mounted as the edge cues change.
+/// Fades scrolling content into whatever is behind it, sky included.
+class EdgeFade extends StatelessWidget {
+  const EdgeFade({
+    super.key,
+    required this.child,
+    this.top = 0,
+    this.bottom = 0,
+    this.topInset = 0,
+  });
+
+  final Widget child;
+  final double top;
+  final double bottom;
+
+  /// Fully hidden band above the fade, for content passing under a header.
+  final double topInset;
+
+  @override
+  Widget build(BuildContext context) => ShaderMask(
+    blendMode: BlendMode.dstIn,
+    shaderCallback: (rect) {
+      final h = rect.height <= 0 ? 1.0 : rect.height;
+      final a = (topInset / h).clamp(0.0, 1.0);
+      final b = ((topInset + top) / h).clamp(a, 1.0);
+      final c = (1 - bottom / h).clamp(b, 1.0);
+      return LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          top > 0 ? const Color(0x00FFFFFF) : Colors.white,
+          top > 0 ? const Color(0x00FFFFFF) : Colors.white,
+          Colors.white,
+          Colors.white,
+          bottom > 0 ? const Color(0x00FFFFFF) : Colors.white,
+        ],
+        stops: [0, a, b, c, 1],
+      ).createShader(rect);
+    },
+    child: child,
+  );
+}
+
+/// Frosted glass for the few surfaces that content scrolls behind.
+class Frosted extends StatelessWidget {
+  const Frosted({super.key, required this.child, required this.radius, this.color});
+
+  final Widget child;
+  final double radius;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(radius),
+    child: BackdropFilter(
+      filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: color ?? glass,
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(color: glassEdge),
+        ),
+        child: child,
+      ),
+    ),
+  );
+}
+
+/// Main-chat history: soft edges and a button back to the newest message.
 class MainChatHistory extends StatefulWidget {
   const MainChatHistory({
     super.key,
     required this.controller,
     required this.child,
-    this.backdropKey,
-    this.skyPhase,
+    this.topInset = 0,
   });
 
   final ScrollController controller;
   final Widget child;
-  final GlobalKey? backdropKey;
-  final String? skyPhase;
+  final double topInset;
 
   @override
   State<MainChatHistory> createState() => _MainChatHistoryState();
 }
 
 class _MainChatHistoryState extends State<MainChatHistory> {
-  final _topStripKey = GlobalKey();
-  final _bottomStripKey = GlobalKey();
-  bool _above = false;
   bool _below = false;
   bool _olderHistory = false;
-  ({bool above, bool below, bool olderHistory})? _pending;
+  ({bool below, bool olderHistory})? _pending;
   bool _queued = false;
 
   void _read(ScrollMetrics metrics) {
     final next = (
-      above: metrics.extentAfter > 4,
       below: metrics.extentBefore > 4,
       olderHistory: metrics.extentBefore > 72,
     );
     _pending = next;
-    if (_queued ||
-        next == (above: _above, below: _below, olderHistory: _olderHistory)) {
-      return;
-    }
+    if (_queued || next == (below: _below, olderHistory: _olderHistory)) return;
     _queued = true;
     // Scroll notifications arrive after layout. Defer the local update and
     // avoid a build on every scroll tick.
@@ -50,13 +108,10 @@ class _MainChatHistoryState extends State<MainChatHistory> {
       _queued = false;
       if (!mounted) return;
       final state = _pending;
-      if (state == null ||
-          state ==
-              (above: _above, below: _below, olderHistory: _olderHistory)) {
+      if (state == null || state == (below: _below, olderHistory: _olderHistory)) {
         return;
       }
       setState(() {
-        _above = state.above;
         _below = state.below;
         _olderHistory = state.olderHistory;
       });
@@ -72,7 +127,7 @@ class _MainChatHistoryState extends State<MainChatHistory> {
     } else {
       position.animateTo(
         position.minScrollExtent,
-        duration: const Duration(milliseconds: 220),
+        duration: const Duration(milliseconds: 320),
         curve: Curves.easeOutCubic,
       );
     }
@@ -80,6 +135,7 @@ class _MainChatHistoryState extends State<MainChatHistory> {
 
   @override
   Widget build(BuildContext context) {
+    final still = MediaQuery.disableAnimationsOf(context);
     return NotificationListener<ScrollMetricsNotification>(
       onNotification: (notice) {
         if (notice.depth == 0) _read(notice.metrics);
@@ -90,185 +146,59 @@ class _MainChatHistoryState extends State<MainChatHistory> {
           if (notice.depth == 0) _read(notice.metrics);
           return false;
         },
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final viewport = constraints.biggest;
-            final backdrop = widget.backdropKey;
-            final phase = widget.skyPhase;
-            final window = MediaQuery.sizeOf(context);
-            final edgeHeight = (viewport.height * .2)
-                .clamp(0.0, 27.0)
-                .toDouble();
-            Widget strip(GlobalKey key, bool top) => Positioned(
-              top: top ? 0 : null,
-              bottom: top ? null : 0,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            EdgeFade(
+              top: 46,
+              topInset: widget.topInset * .35,
+              bottom: _below ? 34 : 0,
+              child: RepaintBoundary(child: widget.child),
+            ),
+            Positioned(
+              bottom: 12,
               left: 0,
               right: 0,
-              height: edgeHeight,
-              child: IgnorePointer(
-                child: RepaintBoundary(
-                  child: CustomPaint(
-                    key: key,
-                    painter: _MainChatSkyStrip(
-                      phase: phase!,
-                      skyKey: backdrop!,
-                      stripKey: key,
-                      top: top,
-                      viewport: viewport,
-                      window: window,
-                    ),
+              child: Center(
+                child: AnimatedSwitcher(
+                  duration: still ? Duration.zero : const Duration(milliseconds: 180),
+                  transitionBuilder: (child, a) =>
+                      FadeTransition(opacity: a, child: ScaleTransition(scale: a, child: child)),
+                  // Only the active control can take focus or clicks.
+                  layoutBuilder: (current, previous) => Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      for (final old in previous)
+                        ExcludeFocus(
+                          child: ExcludeSemantics(child: IgnorePointer(child: old)),
+                        ),
+                      ?current,
+                    ],
                   ),
+                  child: _olderHistory
+                      ? IconButton.filledTonal(
+                          key: const ValueKey('chat-jump-visible'),
+                          tooltip: 'Jump to latest message',
+                          onPressed: _latest,
+                          style: IconButton.styleFrom(
+                            backgroundColor: glassStrong,
+                            foregroundColor: ink,
+                            minimumSize: const Size.square(42),
+                          ),
+                          icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 24),
+                        )
+                      : const SizedBox.shrink(key: ValueKey('chat-jump-hidden')),
                 ),
               ),
-            );
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                // Keep the scrolling list in its own layer. Fixed edge strips
-                // can be composited over it without alpha-masking the full list.
-                RepaintBoundary(child: widget.child),
-                if (backdrop != null && phase != null && edgeHeight > 0) ...[
-                  if (_above) strip(_topStripKey, true),
-                  if (_below) strip(_bottomStripKey, false),
-                ],
-                Positioned(
-                  bottom: 9,
-                  left: 0,
-                  right: 0,
-                  child: Center(
-                    child: AnimatedSwitcher(
-                      duration: MediaQuery.disableAnimationsOf(context)
-                          ? Duration.zero
-                          : const Duration(milliseconds: 140),
-                      // Only the active control can take focus or clicks.
-                      layoutBuilder: (current, previous) => Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          for (final old in previous)
-                            ExcludeFocus(
-                              child: ExcludeSemantics(
-                                child: IgnorePointer(child: old),
-                              ),
-                            ),
-                          if (current != null) current,
-                        ],
-                      ),
-                      child: _olderHistory
-                          ? IconButton.filledTonal(
-                              key: const ValueKey('chat-jump-visible'),
-                              tooltip: 'Jump to latest message',
-                              onPressed: _latest,
-                              style: IconButton.styleFrom(
-                                backgroundColor: const Color(0xF5F6F8FB),
-                                foregroundColor: ink,
-                                minimumSize: const Size.square(38),
-                                side: const BorderSide(
-                                  color: Color(0x25142537),
-                                ),
-                              ),
-                              icon: const Icon(
-                                Icons.keyboard_arrow_down_rounded,
-                                size: 22,
-                              ),
-                            )
-                          : const SizedBox.shrink(
-                              key: ValueKey('chat-jump-hidden'),
-                            ),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-/// Same atmosphere in the static wallpaper and thin feathered edge strips.
-class MainChatSky extends CustomPainter {
-  const MainChatSky(this.phase);
-  final String phase;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    AmbientSky(phase).paint(canvas, size);
-    if (phase != 'night') {
-      canvas.drawRect(
-        Offset.zero & size,
-        Paint()..color = const Color(0x18DEE4EA),
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(MainChatSky previous) => phase != previous.phase;
-}
-
-class _MainChatSkyStrip extends CustomPainter {
-  const _MainChatSkyStrip({
-    required this.phase,
-    required this.skyKey,
-    required this.stripKey,
-    required this.top,
-    required this.viewport,
-    required this.window,
-  });
-
-  final String phase;
-  final GlobalKey skyKey;
-  final GlobalKey stripKey;
-  final bool top;
-  final Size viewport;
-  final Size window;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final sky = skyKey.currentContext?.findRenderObject();
-    final edge = stripKey.currentContext?.findRenderObject();
-    if (sky is! RenderBox ||
-        edge is! RenderBox ||
-        !sky.hasSize ||
-        !edge.hasSize)
-      return;
-    final anchor = sky.globalToLocal(edge.localToGlobal(Offset.zero));
-    final bounds = Offset.zero & size;
-    // The offscreen operation is just this thin, stationary feather. Unlike
-    // a shader mask on the whole viewport, it does not blend the moving list.
-    canvas.save();
-    canvas.clipRect(bounds);
-    canvas.saveLayer(bounds, Paint());
-    canvas.save();
-    canvas.translate(-anchor.dx, -anchor.dy);
-    MainChatSky(phase).paint(canvas, sky.size);
-    canvas.restore();
-    canvas.drawRect(
-      bounds,
-      Paint()
-        ..blendMode = BlendMode.dstIn
-        ..shader = LinearGradient(
-          begin: top ? Alignment.topCenter : Alignment.bottomCenter,
-          end: top ? Alignment.bottomCenter : Alignment.topCenter,
-          colors: const [Colors.white, Color(0xA8FFFFFF), Color(0x00FFFFFF)],
-          stops: const [0, .43, 1],
-        ).createShader(bounds),
-    );
-    canvas.restore();
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(_MainChatSkyStrip old) =>
-      phase != old.phase ||
-      top != old.top ||
-      viewport != old.viewport ||
-      window != old.window ||
-      skyKey != old.skyKey ||
-      stripKey != old.stripKey;
-}
-
-/// A compact, frosted Main Chat composer without a costly full-window blur.
+/// The message box: a frosted pill that grows with its text.
 class MainChatComposer extends StatelessWidget {
   const MainChatComposer({super.key, required this.focus, required this.child});
   final FocusNode focus;
@@ -278,31 +208,165 @@ class MainChatComposer extends StatelessWidget {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: focus,
     child: Material(type: MaterialType.transparency, child: child),
-    builder: (context, child) => AnimatedContainer(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 140),
-      curve: Curves.easeOut,
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(
-        color: focus.hasFocus
-            ? const Color(0xF7FFFFFF)
-            : const Color(0xE7F9FBFC),
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(
-          color: focus.hasFocus
-              ? const Color(0xFF567387)
-              : const Color(0xB4FFFFFF),
-        ),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x200F2438),
-            blurRadius: 13,
-            offset: Offset(0, 4),
-          ),
-        ],
-      ),
-      child: child,
+    builder: (context, child) => Frosted(
+      radius: 30,
+      color: focus.hasFocus ? tone(0xC4F6F7F9, 0xB02A3040) : tone(0x99EEF0F3, 0x942A3040),
+      child: Padding(padding: const EdgeInsets.fromLTRB(20, 7, 8, 7), child: child),
     ),
   );
+}
+
+/// A line between days, like a messenger.
+class DayLine extends StatelessWidget {
+  const DayLine(this.text, {super.key, this.first = false});
+  final String text;
+
+  /// The oldest day needs no line above it.
+  final bool first;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(0, 22, 0, 12),
+    child: Column(
+      children: [
+        if (!first) ...[
+          Container(height: 1, color: ink.withValues(alpha: .07)),
+          const SizedBox(height: 12),
+        ],
+        Text(text, style: caption.copyWith(fontSize: 13, color: ink.withValues(alpha: .5))),
+      ],
+    ),
+  );
+}
+
+/// One message with its time and copy button beside it, shown on hover.
+class MessageRow extends StatefulWidget {
+  const MessageRow({
+    super.key,
+    required this.me,
+    required this.child,
+    required this.time,
+    required this.width,
+    this.onCopy,
+    this.showTime = false,
+    this.enter = false,
+  });
+
+  final bool me;
+  final Widget child;
+  final String time;
+
+  /// Share of the column a message may fill.
+  final double width;
+  final VoidCallback? onCopy;
+
+  /// Puts the time under the message, for touch screens.
+  final bool showTime;
+
+  /// Plays the arrival motion once.
+  final bool enter;
+
+  @override
+  State<MessageRow> createState() => _MessageRowState();
+}
+
+class _MessageRowState extends State<MessageRow> with SingleTickerProviderStateMixin {
+  bool _hover = false;
+  AnimationController? _arrival;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.enter) {
+      _arrival = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 340),
+      )..forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _arrival?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = caption.copyWith(fontSize: 12, color: ink.withValues(alpha: .58));
+    final copy = widget.onCopy == null
+        ? null
+        : IconButton(
+            tooltip: 'Copy reply',
+            onPressed: widget.onCopy,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 28, height: 26),
+            style: IconButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              minimumSize: Size.zero,
+              foregroundColor: ink.withValues(alpha: .58),
+            ),
+            icon: const Icon(Icons.copy_rounded, size: 14),
+          );
+    final side = widget.showTime
+        ? null
+        : AnimatedOpacity(
+            opacity: _hover ? 1 : 0,
+            duration: const Duration(milliseconds: 130),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: widget.me ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+              children: [Text(widget.time, maxLines: 1, style: style), ?copy],
+            ),
+          );
+    Widget row = LayoutBuilder(
+      builder: (context, box) => Row(
+        mainAxisAlignment: widget.me ? MainAxisAlignment.end : MainAxisAlignment.start,
+        children: [
+          if (widget.me && side != null) ...[
+            Expanded(child: Align(alignment: Alignment.centerRight, child: side)),
+            const SizedBox(width: 10),
+          ],
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: box.maxWidth * widget.width),
+            child: widget.child,
+          ),
+          if (!widget.me && side != null) ...[
+            const SizedBox(width: 10),
+            Expanded(child: Align(alignment: Alignment.centerLeft, child: side)),
+          ],
+        ],
+      ),
+    );
+    if (widget.showTime) {
+      row = Column(
+        crossAxisAlignment: widget.me ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: [
+          row,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 5, 8, 0),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [Text(widget.time, style: style), const SizedBox(width: 4), ?copy],
+            ),
+          ),
+        ],
+      );
+    }
+    row = MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: row,
+    );
+    final arrival = _arrival;
+    if (arrival == null || MediaQuery.disableAnimationsOf(context)) return row;
+    final curve = CurvedAnimation(parent: arrival, curve: Curves.easeOutCubic);
+    return FadeTransition(
+      opacity: curve,
+      child: SlideTransition(
+        position: Tween(begin: const Offset(0, .12), end: Offset.zero).animate(curve),
+        child: row,
+      ),
+    );
+  }
 }

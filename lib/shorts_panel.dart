@@ -325,7 +325,7 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
       insetPadding: const EdgeInsets.all(14),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(22),
-        side: const BorderSide(color: line),
+        side: BorderSide(color: line),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 660, maxHeight: 780),
@@ -390,7 +390,7 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
                     children: [
                       if (tab == 0) ...[
                         if (shots.isEmpty)
-                          const Text('No scenes planned yet. Add one manually or ask the Producer.', style: small),
+                          Text('No scenes planned yet. Add one manually or ask the Producer.', style: small),
                         for (int i = 0; i < shots.length; i++)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),
@@ -425,7 +425,7 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
                                       IconButton(
                                         tooltip: 'Remove scene',
                                         visualDensity: VisualDensity.compact,
-                                        icon: const Icon(Icons.delete_outline, size: 18, color: coral),
+                                        icon: Icon(Icons.delete_outline, size: 18, color: coral),
                                         onPressed: () {
                                           shots.removeAt(i);
                                           ws.replaceProjectShots(p, shots);
@@ -493,7 +493,7 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
                         ),
                       ] else if (tab == 1) ...[
                         if (sources.isEmpty)
-                          const Text('No sources logged yet. Track verified vs disputed historical claims here.', style: small),
+                          Text('No sources logged yet. Track verified vs disputed historical claims here.', style: small),
                         for (int i = 0; i < sources.length; i++)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),
@@ -524,7 +524,7 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
                                         child: Text(
                                           sources[i]['url'].toString(),
                                           style: caption.copyWith(
-                                            color: const Color(0xFF1D4ED8),
+                                            color: tone(0xFF1D4ED8, 0xFF8AB4FF),
                                             decoration: TextDecoration.underline,
                                           ),
                                           maxLines: 2,
@@ -548,7 +548,7 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
                                     IconButton(
                                       tooltip: 'Remove source',
                                       visualDensity: VisualDensity.compact,
-                                      icon: const Icon(Icons.delete_outline, size: 17, color: coral),
+                                      icon: Icon(Icons.delete_outline, size: 17, color: coral),
                                       onPressed: () {
                                         sources.removeAt(i);
                                         _commit();
@@ -568,13 +568,13 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
                           label: const Text('Add source'),
                         ),
                       ] else ...[
-                        const Text(
+                        Text(
                           'Selecting a different cover automatically marks any pending approval for this project as superseded.',
                           style: caption,
                         ),
                         gap,
                         if (covers.isEmpty)
-                          const Text('No cover or title alternatives saved yet.', style: small),
+                          Text('No cover or title alternatives saved yet.', style: small),
                         for (final c in covers)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),

@@ -229,7 +229,7 @@ class _ModelPanelState extends State<ModelPanel> {
       insetPadding: const EdgeInsets.all(14),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(24),
-        side: const BorderSide(color: line),
+        side: BorderSide(color: line),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 620, maxHeight: 820),
@@ -241,7 +241,7 @@ class _ModelPanelState extends State<ModelPanel> {
             children: [
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -283,7 +283,7 @@ class _ModelPanelState extends State<ModelPanel> {
                           children: [
                             Row(
                               children: [
-                                const Expanded(
+                                Expanded(
                                   child: Text(
                                     'ChatGPT / Codex',
                                     style: label,
@@ -307,7 +307,7 @@ class _ModelPanelState extends State<ModelPanel> {
                               style: small,
                             ),
                             const SizedBox(height: 6),
-                            const Text(
+                            Text(
                               'This sign-in is separate from Codex in your terminal.',
                               style: caption,
                             ),
@@ -406,7 +406,7 @@ class _ModelPanelState extends State<ModelPanel> {
                             ],
                           ],
                         ),
-                        color: const Color(0xFFF5F5F6),
+                        color: studioCard,
                       ),
                       gap,
 
@@ -430,9 +430,9 @@ class _ModelPanelState extends State<ModelPanel> {
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('Thinking speed', style: label),
+                            Text('Thinking speed', style: label),
                             const SizedBox(height: 4),
-                            const Text(
+                            Text(
                               'Auto matches reasoning effort to your message: Fast for quick replies and greetings, Balanced for scripts/drafts, Deep for research and strategy.',
                               style: caption,
                             ),
@@ -460,7 +460,7 @@ class _ModelPanelState extends State<ModelPanel> {
                             ),
                           ],
                         ),
-                        color: const Color(0xFFF5F5F6),
+                        color: studioCard,
                       ),
                       gap,
                       // 3. Model availability & selection
@@ -470,7 +470,7 @@ class _ModelPanelState extends State<ModelPanel> {
                           children: [
                             Row(
                               children: [
-                                const Expanded(
+                                Expanded(
                                   child: Text(
                                     'Model',
                                     style: label,
@@ -494,7 +494,7 @@ class _ModelPanelState extends State<ModelPanel> {
                             ),
                             const SizedBox(height: 6),
                             if (googleActive)
-                              const Text(
+                              Text(
                                 'Using the Google model selected above. Choose a different route to switch away from Antigravity.',
                                 style: small,
                               )
@@ -506,7 +506,7 @@ class _ModelPanelState extends State<ModelPanel> {
                                 style: small.copyWith(color: amber),
                               )
                             else
-                              const Text(
+                              Text(
                                 'Leave this blank for the default, or enter a provider/model name. It never switches to a paid model on its own.',
                                 style: small,
                               ),
@@ -564,7 +564,7 @@ class _ModelPanelState extends State<ModelPanel> {
                             ),
                           ],
                         ),
-                        color: const Color(0xFFF5F5F6),
+                        color: studioCard,
                       ),
                       gap,
 
@@ -575,7 +575,7 @@ class _ModelPanelState extends State<ModelPanel> {
                           children: [
                             Row(
                               children: [
-                                const Expanded(
+                                Expanded(
                                   child: Text(
                                     'Last reply',
                                     style: label,
@@ -596,7 +596,7 @@ class _ModelPanelState extends State<ModelPanel> {
                             ),
                           ],
                         ),
-                        color: const Color(0xFFF5F5F6),
+                        color: studioCard,
                       ),
                       gap,
 
@@ -605,9 +605,9 @@ class _ModelPanelState extends State<ModelPanel> {
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('Chat sending preference', style: label),
+                            Text('Chat sending preference', style: label),
                             const SizedBox(height: 4),
-                            const Text(
+                            Text(
                               'Consent to send chat to your selected provider is separate from permission to publish, delete, or spend.',
                               style: caption,
                             ),
@@ -640,12 +640,12 @@ class _ModelPanelState extends State<ModelPanel> {
                             ),
                           ],
                         ),
-                        color: const Color(0xFFF5F5F6),
+                        color: studioCard,
                       ),
                       gap,
 
                       Material(
-                        color: const Color(0xFFF5F5F6),
+                        color: studioCard,
                         borderRadius: BorderRadius.circular(16),
                         child: ExpansionTile(
                           title: const Text('Advanced / Diagnostics'),
@@ -653,7 +653,7 @@ class _ModelPanelState extends State<ModelPanel> {
                           children: [
                             Row(
                               children: [
-                                const Expanded(
+                                Expanded(
                                   child: Text('Local engine', style: label),
                                 ),
                                 statusBadge(

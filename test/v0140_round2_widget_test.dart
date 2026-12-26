@@ -48,6 +48,9 @@ void main() {
       reason: 'Planning surfaced the cricket stream.',
     );
     await pumpApp(t, w);
+    await t.tap(find.byTooltip('Create or quick actions'));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.textContaining('What I remember'));
     await t.tap(find.textContaining('What I remember'));
     await t.pumpAndSettle();
     expect(find.text('What I remember'), findsWidgets);
@@ -128,6 +131,12 @@ void main() {
     expect(w.alertIfDue(DateTime.now()), isTrue);
     await pumpApp(t, w);
     expect(find.textContaining('Needs your attention'), findsWidgets);
+    await t.dragUntilVisible(
+      find.text('Channel review'),
+      find.byType(ListView).first,
+      const Offset(0, -120),
+    );
+    await t.pumpAndSettle();
     await t.tap(find.text('Channel review'));
     await t.pumpAndSettle();
     await t.tap(find.text('Posts · 1 due'));
@@ -149,7 +158,7 @@ void main() {
       preview: 'Private Roman roads cut',
     );
     await pumpApp(t, w, scale: 1.8);
-    final review = find.text('Review approvals  →');
+    final review = find.text('Review approvals');
     await t.ensureVisible(review);
     await t.pumpAndSettle();
     await t.tap(review);

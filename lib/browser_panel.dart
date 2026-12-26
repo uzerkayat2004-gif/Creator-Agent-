@@ -492,7 +492,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     onPressed: onTap,
     style: IconButton.styleFrom(
       foregroundColor: active ? mint : ink,
-      backgroundColor: active ? const Color(0xFFE1F4ED) : null,
+      backgroundColor: active ? tone(0xFFE1F4ED, 0xFF1D3A31) : null,
       minimumSize: const Size(32, 32),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       padding: const EdgeInsets.all(6),
@@ -511,7 +511,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     label: Text(text),
     style: TextButton.styleFrom(
       backgroundColor: primary ? ink : studioCard,
-      foregroundColor: primary ? Colors.white : ink,
+      foregroundColor: primary ? onInk : ink,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       minimumSize: const Size(0, 34),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -533,7 +533,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
                   margin: const EdgeInsets.only(right: 5, top: 2, bottom: 2),
                   decoration: BoxDecoration(
                     color: tab['active'] == true
-                        ? Colors.white
+                        ? onInk
                         : Colors.transparent,
                     border: Border.all(
                       color: tab['active'] == true
@@ -584,7 +584,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
                   ),
                 ),
               if (_tabs.isEmpty)
-                const Center(child: Text('New tab', style: caption)),
+                Center(child: Text('New tab', style: caption)),
             ],
           ),
         ),
@@ -657,7 +657,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
                     borderSide: BorderSide.none,
                   ),
                   filled: true,
-                  fillColor: Colors.white,
+                  fillColor: studioRaised,
                   suffixIconConstraints: const BoxConstraints(
                     minWidth: 32,
                     minHeight: 32,
@@ -798,7 +798,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
   @override
   Widget build(BuildContext context) {
     if (widget.browser == null)
-      return const Padding(
+      return Padding(
         padding: EdgeInsets.all(20),
         child: Text(
           'Browser unavailable. Reconnect the desktop service.',
@@ -866,7 +866,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
               const SizedBox(height: 8),
               DecoratedBox(
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF0F1F4),
+                  color: studioCard,
                   borderRadius: BorderRadius.circular(18),
                   border: Border.all(color: studioLine),
                 ),
@@ -884,15 +884,15 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
                       ),
                     ),
                     if (_busy)
-                      const LinearProgressIndicator(
+                      LinearProgressIndicator(
                         minHeight: 2,
                         color: mint,
                         backgroundColor: studioLine,
                       )
                     else
-                      const Divider(height: 1, color: studioLine),
+                      Divider(height: 1, color: studioLine),
                     ColoredBox(color: Colors.white, child: _preview()),
-                    const Divider(height: 1, color: studioLine),
+                    Divider(height: 1, color: studioLine),
                     Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
@@ -1053,13 +1053,13 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
                       ],
                     ),
                 if (_elementsText.isEmpty && _text.isEmpty)
-                  const Text(
+                  Text(
                     'Open a page to inspect its content and controls.',
                     style: caption,
                   ),
               ],
               const SizedBox(height: 18),
-              const Divider(height: 1, color: studioLine),
+              Divider(height: 1, color: studioLine),
               const SizedBox(height: 10),
               Row(
                 children: [

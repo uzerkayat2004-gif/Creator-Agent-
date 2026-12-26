@@ -92,7 +92,7 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
       insetPadding: const EdgeInsets.all(14),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(22),
-        side: const BorderSide(color: line),
+        side: BorderSide(color: line),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 740, maxHeight: 800),
@@ -225,7 +225,7 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
                           ),
                         ),
                       const SizedBox(height: 6),
-                      const Text(
+                      Text(
                         'Local engines ship with the app. Paid search, voice, and image routes use the owner gateway. You do not install tools, add MCP servers, or paste API keys.',
                         style: caption,
                       ),
@@ -243,7 +243,7 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
+          Text(
             'Strict per-role tool isolation enforced by both OpenClaw config and CreatorBridgeServer. Raw OS shell, file mutation outside Outputs/, and publishing remain locked down.',
             style: small,
           ),
@@ -275,7 +275,7 @@ class _ToolsHealthDialogState extends State<ToolsHealthDialog> {
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                               decoration: BoxDecoration(
-                                color: const Color(0x10000000),
+                                color: line,
                                 borderRadius: BorderRadius.circular(8),
                                 border: Border.all(color: line),
                               ),

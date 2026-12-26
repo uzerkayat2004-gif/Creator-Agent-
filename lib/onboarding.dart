@@ -105,7 +105,7 @@ class _OnboardingDialogState extends State<OnboardingDialog> {
       insetPadding: const EdgeInsets.all(14),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(22),
-        side: const BorderSide(color: line),
+        side: BorderSide(color: line),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520, maxHeight: 680),
@@ -188,7 +188,7 @@ class _OnboardingDialogState extends State<OnboardingDialog> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Text(
+                        Text(
                           'Publishing and paid spend remain OFF. You can edit any field later.',
                           style: small,
                         ),

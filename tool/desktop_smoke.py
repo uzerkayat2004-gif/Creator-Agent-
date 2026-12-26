@@ -119,7 +119,7 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
 
         # Centre of the Chat | Projects | Activity switcher in the main pane.
         logical_w = cw / dpi
-        main_left = 20 + min(364, max(268, logical_w * 0.26)) + 22
+        main_left = min(420, max(300, logical_w * 0.27)) + 20
         switcher = main_left + (logical_w - main_left - 20) / 2
 
         def press_escape():
@@ -152,16 +152,14 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
             time.sleep(25)
             capture(hwnd, root / 'build/connected-smoke.png')
 
-        if want_models:
-            click(logical_w - 215, 42)
-            time.sleep(12)
-            capture(hwnd, root / 'build/models-smoke.png')
-            click(logical_w - 420, 8)
-            press_escape()
-
-        if want_settings:
-            click(logical_w - 36, 42)
+        if want_settings or want_models:
+            click(logical_w - 41, 38)
             capture(hwnd, root / 'build/settings-smoke.png')
+
+        if want_models:
+            click(logical_w / 2, 272)
+            time.sleep(6)
+            capture(hwnd, root / 'build/models-smoke.png')
 
         log = Path(data, 'CreatorAgent', 'openclaw', 'engine.log')
         if log.is_file():

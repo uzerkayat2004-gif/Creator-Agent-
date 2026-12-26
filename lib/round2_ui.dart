@@ -11,7 +11,7 @@ extension _Round2Ui on _DeskState {
     await panel<void>(
       'Creator profile',
       (c, u) => [
-        const Text(
+        Text(
           'Your manager uses these when it plans and writes. Each channel keeps its own voice.',
           style: small,
         ),
@@ -54,7 +54,7 @@ extension _Round2Ui on _DeskState {
                               _provenance[ws.profileProvenance(field.$1)] ?? 'Inferred',
                               style: caption,
                             ),
-                            const Icon(Icons.expand_more_rounded, size: 16, color: dim),
+                            Icon(Icons.expand_more_rounded, size: 16, color: dim),
                           ],
                         ),
                       ),
@@ -91,7 +91,7 @@ extension _Round2Ui on _DeskState {
     panel<void>(
       'Studio workflows',
       (c, u) => [
-        const Text(
+        Text(
           'Everything here stays on this device. Nothing is sent to anyone.',
           style: small,
         ),
@@ -127,7 +127,7 @@ extension _Round2Ui on _DeskState {
     return panel<List<String>>(
       'What can $name see?',
       (c, u) => [
-        if (ws.active.isEmpty) const Text('Create a project first.', style: small),
+        if (ws.active.isEmpty) Text('Create a project first.', style: small),
         for (final p in ws.active)
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
@@ -351,7 +351,7 @@ extension _Round2Ui on _DeskState {
     panel<void>(
       'Live test notes',
       (c, u) => [
-        const Text(
+        Text(
           'Record founder timing, three real mornings, and the operational matrix here. These notes stay on this device.',
           style: small,
         ),
@@ -526,7 +526,7 @@ extension _Round2Ui on _DeskState {
 
       final connected = ctrl.gateway.configured;
       return [
-        const Text(
+        Text(
           'Your phone and PC meet at your gateway, a small server you run. It also signs in your channels and writes your brief when the PC is off.',
           style: small,
         ),
@@ -563,7 +563,7 @@ extension _Round2Ui on _DeskState {
           ),
           const Divider(height: 28),
           if (Platform.isAndroid && !link.isReader) ...[
-            const Text('Enter the code from your PC', style: label),
+            Text('Enter the code from your PC', style: label),
             gap,
             field('Pairing code', (s) => code = s),
             FilledButton(
@@ -571,18 +571,18 @@ extension _Round2Ui on _DeskState {
               child: const Text('Connect to PC'),
             ),
           ] else if (link.isReader) ...[
-            const Text('Connected to your PC', style: label),
+            Text('Connected to your PC', style: label),
             const SizedBox(height: 4),
-            const Text('Your daily brief arrives in Chat, even when the PC is off.', style: small),
+            Text('Your daily brief arrives in Chat, even when the PC is off.', style: small),
             gap,
             OutlinedButton(
               onPressed: busy ? null : () => run(() => link.sync(force: true)),
               child: const Text('Check now'),
             ),
           ] else ...[
-            const Text('Pair your phone', style: label),
+            Text('Pair your phone', style: label),
             const SizedBox(height: 4),
-            const Text('Open Creator Agent on your phone, go to Settings, then Connect a phone, and enter this code.', style: small),
+            Text('Open Creator Agent on your phone, go to Settings, then Connect a phone, and enter this code.', style: small),
             gap,
             if (shownCode != null) ...[
               Center(
@@ -591,7 +591,7 @@ extension _Round2Ui on _DeskState {
                   style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700, letterSpacing: 5),
                 ),
               ),
-              const Center(child: Text('Works for 10 minutes', style: caption)),
+              Center(child: Text('Works for 10 minutes', style: caption)),
               gap,
             ],
             OutlinedButton(
@@ -621,7 +621,7 @@ extension _Round2Ui on _DeskState {
         ],
         if (note != null) ...[
           gap,
-          Text(note!, style: small.copyWith(color: const Color(0xFFB42336))),
+          Text(note!, style: small.copyWith(color: coral)),
         ],
       ];
     });

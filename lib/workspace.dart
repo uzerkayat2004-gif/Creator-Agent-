@@ -8,6 +8,7 @@ import 'package:sqlite3/open.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'intent.dart';
+import 'live_sky.dart' show sunElevation;
 
 part 'post_reviews.dart';
 part 'continuity.dart';
@@ -84,6 +85,15 @@ String day(DateTime d) =>
 String dateLabel(DateTime d) =>
     '${const ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][d.weekday - 1]}, ${const ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.month - 1]} ${d.day}';
 String now() => DateTime.now().toIso8601String();
+String longDate(DateTime d) {
+  const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const months = [
+    'January', 'February', 'March', 'April', 'May', 'June', 'July',
+    'August', 'September', 'October', 'November', 'December',
+  ];
+  return '${days[d.weekday - 1]}, ${months[d.month - 1]} ${d.day}';
+}
+
 String clock(String s) {
   final d = DateTime.tryParse(s);
   if (d == null) return '';
@@ -387,7 +397,17 @@ class Workspace {
     if (mode == 'dawn' || mode == 'afternoon' || mode == 'dusk' || mode == 'night') {
       return mode;
     }
-    final h = (when ?? DateTime.now()).hour;
+    final time = when ?? DateTime.now();
+    final place = data['skyPlace'];
+    if (place is Map && place['lat'] is num && place['lon'] is num) {
+      final lat = (place['lat'] as num).toDouble(), lon = (place['lon'] as num).toDouble();
+      final height = sunElevation(time, lat, lon);
+      final rising = sunElevation(time.add(const Duration(minutes: 5)), lat, lon) > height;
+      if (height < -5) return 'night';
+      if (height < 7) return rising ? 'dawn' : 'dusk';
+      return rising ? 'morning' : 'afternoon';
+    }
+    final h = time.hour;
     if (h >= 5 && h < 7) return 'dawn';
     if (h >= 7 && h < 12) return 'morning';
     if (h >= 12 && h < 17) return 'afternoon';
