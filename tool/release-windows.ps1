@@ -1,12 +1,9 @@
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
-$version = '0.15.0'
-$pubspec = Get-Content -LiteralPath 'pubspec.yaml' | Where-Object { $_ -match '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)' } | Select-Object -First 1
-if ($pubspec -match '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)') { $version = $Matches[1] }
-$build = 23
-if ((Get-Content -LiteralPath 'pubspec.yaml' | Select-String '^version:\s*[0-9.]+\+([0-9]+)')) {
-    $build = [int]$Matches[1]
-}
+$line = Get-Content -LiteralPath 'pubspec.yaml' | Where-Object { $_ -match '^version:' } | Select-Object -First 1
+if ($line -notmatch '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)') { throw 'pubspec.yaml has no version like 1.2.3+4.' }
+$version = $Matches[1]
+$build = [int]$Matches[2]
 New-Item -ItemType Directory -Force -Path '..\output' | Out-Null
 $out = Join-Path (Resolve-Path '..\output') "release-$version"
 $stage = Join-Path $PWD ("build\stage-app-" + [guid]::NewGuid().ToString('N'))
