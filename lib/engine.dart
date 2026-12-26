@@ -188,6 +188,17 @@ class CreatorEngine extends ChangeNotifier {
     }
   }
 
+  /// Starts every chat fresh with its provider, so it cannot keep using
+  /// something the creator removed. A copy may remain with the provider.
+  Future<void> forgetConversations() async {
+    for (final key in _sessions.keys.toList()) {
+      for (final account in Account.values) {
+        _remember(key, account, null);
+      }
+      if (!_turns.containsKey(key)) await _closeGoogle(key);
+    }
+  }
+
   /// Whether the provider still holds this chat, so context can stay short.
   bool remembers(String sessionKey, String model) {
     final provider = providerFor(model);

@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+
 import 'gateway_client.dart';
 import 'secret_vault.dart';
 import 'workspace.dart';
@@ -22,6 +24,8 @@ class PublishingService {
   final bool simulate;
   bool simulateTimeout = false;
   final Map<String, Map<String, dynamic>> _destinationReceipts = {};
+
+  final _sending = <String>{};
 
   static const providers = ['youtube', 'linkedin', 'x'];
 
@@ -188,6 +192,34 @@ class PublishingService {
     workspace.save();
   }
 
+  /// Everything a post would send, as one fingerprint. An approval holds this,
+  /// so changing a word, a file, the account or the visibility needs a new one.
+  static String releaseDigest({
+    required String provider,
+    required String destination,
+    required String body,
+    required String visibility,
+    String? mediaPath,
+  }) {
+    final media = mediaPath == null
+        ? null
+        : File(mediaPath).existsSync()
+        ? sha256.convert(File(mediaPath).readAsBytesSync()).toString()
+        : 'missing';
+    return sha256.convert(utf8.encode(jsonEncode([provider, destination, body, visibility, media]))).toString();
+  }
+
+  static String _digestOf(Data job) => releaseDigest(
+    provider: job['provider'].toString(),
+    destination: job['destination'].toString(),
+    body: job['body'].toString(),
+    visibility: job['visibility'].toString(),
+    mediaPath: job['mediaPath']?.toString(),
+  );
+
+  static bool _expired(Data approval) =>
+      DateTime.tryParse(approval['expiresAt']?.toString() ?? '')?.isBefore(DateTime.now()) == true;
+
   Data enqueue({
     required String approvalId,
     required String provider,
@@ -207,8 +239,7 @@ class PublishingService {
     if (approval['contentVersion'] != contentVersion) {
       throw StateError('Approval is bound to a different version.');
     }
-    final expires = DateTime.tryParse(approval['expiresAt']?.toString() ?? '');
-    if (expires != null && expires.isBefore(DateTime.now())) {
+    if (_expired(approval)) {
       approval['status'] = 'expired';
       throw StateError('Approval expired. Request a fresh decision.');
     }
@@ -224,15 +255,25 @@ class PublishingService {
     if (workspace.data['quotaPaused'] == true) {
       throw StateError('Quota is paused. Inputs are kept and no paid route was used.');
     }
+    final shown = provider == 'youtube' ? 'private' : visibility;
+    final digest = releaseDigest(
+      provider: provider,
+      destination: destination,
+      body: body,
+      visibility: shown,
+      mediaPath: mediaPath,
+    );
+    final approved = approval['releaseDigest'];
+    if (approved == null ? !simulate : approved != digest) {
+      throw StateError('This is not exactly what was approved. Ask for a new approval.');
+    }
     final existing = queue
-        .where(
-          (q) =>
-              q['approvalId'] == approvalId &&
-              q['contentVersion'] == contentVersion &&
-              q['status'] != 'failed',
-        )
+        .where((q) => q['approvalId'] == approvalId && q['status'] != 'failed')
         .firstOrNull;
-    if (existing != null) return existing;
+    if (existing != null) {
+      if (existing['digest'] == digest) return existing;
+      throw StateError('That approval was already used for a different post.');
+    }
     final job = <String, dynamic>{
       'id': id(),
       'approvalId': approvalId,
@@ -240,7 +281,8 @@ class PublishingService {
       'destination': destination,
       'contentVersion': contentVersion,
       'body': body,
-      'visibility': provider == 'youtube' ? 'private' : visibility,
+      'visibility': shown,
+      'digest': digest,
       'projectId': ?projectId,
       'mediaPath': ?mediaPath,
       'status': 'queued',
@@ -256,6 +298,14 @@ class PublishingService {
     if (job == null) return {'ok': false, 'error': 'Publication not found.'};
     if (job['status'] == 'published') {
       return {'ok': true, 'receipt': job['receipt'], 'duplicate': true};
+    }
+    // A job still marked as sending was cut off, so nobody knows if it arrived.
+    if (job['status'] == 'sending' && !_sending.contains(publicationId)) {
+      job['status'] = 'unknown';
+      workspace.save();
+    }
+    if (job['status'] == 'sending') {
+      return {'ok': false, 'error': 'This post is being sent right now.'};
     }
     if (job['status'] == 'unknown') {
       final existing = _destinationReceipts[job['id'].toString()];
@@ -274,10 +324,13 @@ class PublishingService {
     final approval = workspace.approvals
         .where((a) => a['id'] == job['approvalId'])
         .firstOrNull;
-    if (approval == null || approval['status'] != 'approved') {
+    if (approval == null ||
+        approval['status'] != 'approved' ||
+        _expired(approval) ||
+        job['digest'] != _digestOf(job)) {
       job['status'] = 'blocked';
       workspace.save();
-      return {'ok': false, 'error': 'Approval is missing, stale, or revoked.'};
+      return {'ok': false, 'error': 'The approval is missing, expired, revoked or for a different version.'};
     }
     if (workspace.data['publishPaused'] == true) {
       job['status'] = 'paused';
@@ -285,6 +338,7 @@ class PublishingService {
       return {'ok': false, 'error': 'Publishing is paused.'};
     }
     job['status'] = 'sending';
+    _sending.add(publicationId);
     workspace.save();
     try {
       if (simulate && simulateTimeout) {
@@ -299,7 +353,7 @@ class PublishingService {
       final receipt = simulate
           ? await _simulate(job)
           : await _official(job);
-      if (receipt['verified'] != true && receipt['id'] == null) {
+      if (receipt['verified'] != true || receipt['id'] == null) {
         job['status'] = 'unknown';
         workspace.save();
         return {
@@ -322,7 +376,9 @@ class PublishingService {
       workspace.save();
       return {'ok': true, 'receipt': receipt};
     } catch (e) {
-      job['status'] = 'failed';
+      // Only a refusal that came before sending is safe to try again.
+      final sent = e is! _NotSent;
+      job['status'] = sent ? 'unknown' : 'failed';
       job['error'] = e.toString();
       final incident = {
         'id': id(),
@@ -334,7 +390,9 @@ class PublishingService {
       };
       incidents.insert(0, incident);
       workspace.save();
-      return {'ok': false, 'error': e.toString(), 'incidentId': incident['id']};
+      return {'ok': false, 'error': e.toString(), if (sent) 'unknown': true, 'incidentId': incident['id']};
+    } finally {
+      _sending.remove(publicationId);
     }
   }
 
@@ -352,13 +410,13 @@ class PublishingService {
   Future<Map<String, dynamic>> _official(Data job) async {
     final client = gateway;
     if (client == null || !client.configured) {
-      throw StateError(
+      throw _NotSent(
         'Official publish needs the owner gateway. Use the labeled handoff instead.',
       );
     }
     final token = vault.read('${job["provider"]}-access-token');
     if (token == null || token.isEmpty) {
-      throw StateError('Connect ${job["provider"]} before publishing.');
+      throw _NotSent('Connect ${job["provider"]} before publishing.');
     }
     final media = job['mediaPath']?.toString();
     String? mediaBase64;
@@ -392,4 +450,9 @@ class PublishingService {
     workspace.save();
     return row;
   }
+}
+
+/// Raised only when nothing has left this device.
+class _NotSent extends StateError {
+  _NotSent(super.message);
 }

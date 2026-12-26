@@ -736,6 +736,12 @@ class AgentController extends ChangeNotifier {
   }
 
   /// Cancel an active run in a specific thread only.
+  void forgetMemory(String memoryId) {
+    workspace.forgetMemory(memoryId);
+    workspace.save();
+    unawaited(engine.forgetConversations());
+  }
+
   Future<void> cancelRun(String threadKey) async {
     final run = _activeRuns[threadKey];
     if (run == null) return;

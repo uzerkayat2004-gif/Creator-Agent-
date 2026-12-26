@@ -138,6 +138,15 @@ void main() {
     expect(modelProofText(reopened, google), contains('sends your messages to Google'));
   });
 
+  test('forgetting drops the provider conversation', () async {
+    await ask('one');
+    expect(engine.remembers(home, google), isTrue);
+    await engine.forgetConversations();
+    expect(engine.remembers(home, google), isFalse);
+    await ask('two');
+    expect(records('start').last['args'], isNot(contains('--conversation')));
+  });
+
   test('a reply that never ends is stopped, however busy it looks', () async {
     final strict = CreatorEngine(
       dataDir: dir.path,

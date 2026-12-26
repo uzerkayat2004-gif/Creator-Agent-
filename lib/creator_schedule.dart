@@ -55,7 +55,8 @@ extension CreatorSchedule on AgentController {
 
   bool dueTurn(Data job, DateTime time) {
     if (job['enabled'] != true ||
-        job['lastDay'] == day(time) ||
+        // Travelling west can bring back a day that already ran.
+        (job['lastDay']?.toString() ?? '').compareTo(day(time)) >= 0 ||
         job['firstDay'].toString().compareTo(day(time)) > 0) {
       return false;
     }

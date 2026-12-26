@@ -424,7 +424,7 @@ extension _AppDialogs on _DeskState {
           SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Learn from my messages'),
              subtitle:Text('Save clear preferences and decisions from sent messages. Correct or forget them below. Saved memories remain available separately.',style:small),
              value:ws.learnEnabled,onChanged:(v){ws.data['learnPreferences']=v;refresh();u((){});}),
-          Text('Use /remember for a lasting instruction or /recall to look up past conversations. Forgetting a saved note does not erase provider sessions.',style:caption),
+          Text('Use /remember for a lasting instruction or /recall to look up past conversations. Forgetting a note also starts your chats fresh with the AI. Google or OpenAI may still keep older messages in your account.',style:caption),
           gap,
           Wrap(
             spacing: 8,
@@ -513,7 +513,7 @@ extension _AppDialogs on _DeskState {
                           visualDensity: VisualDensity.compact,
                           icon: Icon(Icons.delete_outline, size: 17, color: coral),
                           onPressed: () {
-                            ws.forgetMemory(m['id'].toString());
+                            ctrl.forgetMemory(m['id'].toString());
                             refresh();
                             u(() {});
                           },

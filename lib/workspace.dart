@@ -857,8 +857,9 @@ class Workspace {
     String? projectId,
     int? role,
     String actor = 'agent',
+    String? releaseDigest,
   }) {
-    final hash = contentHash('$action|$destination|$contentVersion|$preview');
+    final hash = contentHash('$action|$destination|$contentVersion|$preview${releaseDigest ?? ''}');
     final duplicate = approvals
         .where((a) => a['status'] == 'pending' && a['contentHash'] == hash)
         .firstOrNull;
@@ -873,6 +874,7 @@ class Workspace {
       'contentVersion': contentVersion,
       'contentHash': hash,
       'preview': preview,
+      'releaseDigest': ?releaseDigest,
       'status': 'pending',
       'requestedBy': actor,
       'createdAt': now(),
