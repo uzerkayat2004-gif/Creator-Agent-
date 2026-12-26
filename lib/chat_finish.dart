@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
@@ -46,7 +44,8 @@ class EdgeFade extends StatelessWidget {
   );
 }
 
-/// Frosted glass for the few surfaces that content scrolls behind.
+/// Glass over the sky. Blurring what is behind it on every frame made scrolling
+/// late on integrated graphics, and the sky is soft already, so it is only tinted.
 class Frosted extends StatelessWidget {
   const Frosted({super.key, required this.child, required this.radius, this.color});
 
@@ -55,20 +54,17 @@ class Frosted extends StatelessWidget {
   final Color? color;
 
   @override
-  Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(radius),
-    child: BackdropFilter(
-      filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: color ?? glass,
-          borderRadius: BorderRadius.circular(radius),
-          border: Border.all(color: glassEdge),
-        ),
-        child: child,
+  Widget build(BuildContext context) {
+    final base = color ?? glass;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: base.withValues(alpha: base.a + (1 - base.a) * .4),
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: glassEdge),
       ),
-    ),
-  );
+      child: ClipRRect(borderRadius: BorderRadius.circular(radius), child: child),
+    );
+  }
 }
 
 /// Main-chat history: soft edges and a button back to the newest message.
