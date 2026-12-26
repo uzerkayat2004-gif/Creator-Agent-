@@ -135,8 +135,10 @@ class PhoneLink {
       ],
       'projects': [
         for (final p in workspace.active.where((p) => allowed(p['name'])).take(8))
-          if (allowed(Workspace.status(p)))
-            {'name': clip(p['name'].toString(), 80), 'status': clip(Workspace.status(p), 120)},
+          {
+            'name': clip(p['name'].toString(), 80),
+            'status': Workspace.progress(p) == null ? 'Planning' : '${Workspace.progress(p)}% complete',
+          },
       ],
     };
   }

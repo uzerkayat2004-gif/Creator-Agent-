@@ -60,7 +60,7 @@ void main() {
     ws.profile['private'] = 'divorce';
     ws.task('Record the opening');
     ws.task('Call about the divorce');
-    ws.create('Roads of Rome', 'A secret brief body', 0);
+    ws.step(ws.create('Roads of Rome', 'A secret brief body', 0), 'Interview the source');
     final vault = SecretVault(dir.path);
     final link = PhoneLink(
       workspace: ws,
@@ -77,6 +77,7 @@ void main() {
     expect(sent, contains('Roads of Rome'));
     expect(sent, isNot(contains('divorce')));
     expect(sent, isNot(contains('secret brief body')));
+    expect(sent, isNot(contains('Interview the source')));
 
     expect(await link.enterCode('abcd'), isNull);
     expect(await link.sync(force: true), isNull);
