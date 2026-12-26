@@ -110,7 +110,8 @@ $cs = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $res = & "$PSScriptRoot\compile-windows-res.ps1"
 # csc.exe error CS1565: /win32res and /win32icon cannot be combined.
 # The compiled .res already contains VERSIONINFO and app_icon.ico.
-$resourceFlags = if ($res) { @('/win32res:' + $res) } else { @('/win32icon:windows\runner\resources\app_icon.ico') }
+# PowerShell unwraps a single flag, so @() keeps it an array for csc.
+$resourceFlags = @(if ($res) { '/win32res:' + $res } else { '/win32icon:windows\runner\resources\app_icon.ico' })
 $flags = $resourceFlags + @('/nologo', '/target:winexe', '/optimize+', '/platform:x64', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll', '/r:Microsoft.CSharp.dll', '/r:System.Windows.Forms.dll')
 $launcherArgs = $resourceFlags + @('/nologo', '/target:winexe', '/optimize+', '/platform:x64', '/r:System.Windows.Forms.dll', "/out:$stage\Launcher.exe", 'tool\StableLauncher.cs')
 & $cs @launcherArgs
