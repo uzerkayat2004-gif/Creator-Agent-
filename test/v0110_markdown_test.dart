@@ -6,6 +6,7 @@ import 'package:creator_agent/design.dart';
 import 'package:creator_agent/main.dart';
 import 'package:creator_agent/rich_text.dart';
 import 'package:creator_agent/workspace.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -13,6 +14,32 @@ import 'package:sqlite3/sqlite3.dart';
 import 'openclaw_test.dart' show FakeGatewaySocket, buildFakeClient;
 
 void main() {
+  testWidgets('links keep parentheses inside the address', (t) async {
+    const url = 'https://en.wikipedia.org/wiki/Rome_(city)';
+    final opened = <String>[];
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: RichMessageBody(
+            '# Read [Rome]($url) (see $url).',
+            color: ink,
+            onOpenUrl: opened.add,
+          ),
+        ),
+      ),
+    );
+    for (final rich in t.widgetList<RichText>(find.byType(RichText))) {
+      rich.text.visitChildren((s) {
+        if (s is TextSpan && s.recognizer is TapGestureRecognizer) {
+          (s.recognizer! as TapGestureRecognizer).onTap!();
+        }
+        return true;
+      });
+    }
+    expect(opened, [url, url]);
+    expect(stripMarkdown('[Rome]($url) next'), 'Rome next');
+  });
+
   test('stripMarkdown cleans sidebar previews cleanly', () {
     expect(
       stripMarkdown("Hey! We're still in **Planning** for **A YouTube sorts production.**"),

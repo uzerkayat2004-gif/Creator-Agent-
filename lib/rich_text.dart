@@ -17,7 +17,7 @@ String stripMarkdown(String input) {
   var s = input.replaceAll('\r\n', '\n');
   s = s.replaceAll(RegExp(r'```[\s\S]*?```'), ' [code] ');
   s = s.replaceAllMapped(
-    RegExp(r'\[([^\]]+)\]\((https?://[^)\s]+)\)'),
+    RegExp(r'\[([^\]]+)\]\((https?://(?:[^()\s]|\([^()\s]*\))+)\)'),
     (m) => m.group(1) ?? '',
   );
   s = s.replaceAll(RegExp(r'^#{1,6}\s+', multiLine: true), '');
@@ -554,9 +554,9 @@ List<InlineSpan> _buildInlineSpans(
   }
   final spans = <InlineSpan>[];
   final tokenRe = RegExp(
-    r'\[([^\]]+)\]\((https?://[^)\s]+)\)'
+    r'\[([^\]]+)\]\((https?://(?:[^()\s]|\([^()\s]*\))+)\)'
     r'|`([^`\n]+)`'
-    r'|(https?://[^\s<>\]\)]+)'
+    r'|(https?://(?:\([^()\s<>]*\)|[^\s<>\]\)])+)'
     r'|\*\*\*([^\n]+?)\*\*\*'
     r'|\*\*([^\n]+?)\*\*'
     r'|\*([^\s*\n](?:[^\n]*?[^\s*\n])?)\*'
@@ -606,7 +606,7 @@ List<InlineSpan> _buildInlineSpans(
       var cleanUrl = bareUrl;
       var trailing = '';
       while (cleanUrl.isNotEmpty &&
-          RegExp(r'[.,;:!?)]').hasMatch(cleanUrl[cleanUrl.length - 1])) {
+          RegExp(r'[.,;:!?]').hasMatch(cleanUrl[cleanUrl.length - 1])) {
         trailing = cleanUrl[cleanUrl.length - 1] + trailing;
         cleanUrl = cleanUrl.substring(0, cleanUrl.length - 1);
       }
