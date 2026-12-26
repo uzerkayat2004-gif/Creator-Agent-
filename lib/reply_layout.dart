@@ -88,9 +88,10 @@ List<ReplyPart> splitReply(String raw) {
     if (end < blocks.length) parts.add(ReplyPart(blocks.last));
   } else if (parts.length > 4 || parts.any((p) => isLongMessage(p.text))) {
     // Long plain answers: the first message stays, the rest opens on demand.
-    final rest = parts.length > 1 ? parts.sublist(1) : parts.sublist(0);
+    final keep = parts.length > 1 && !isLongMessage(parts.first.text);
+    final rest = keep ? parts.sublist(1) : parts;
     return [
-      if (parts.length > 1) parts.first,
+      if (keep) parts.first,
       ReplyPart(rest.map((p) => p.text).join('\n\n'), card: true),
     ];
   }

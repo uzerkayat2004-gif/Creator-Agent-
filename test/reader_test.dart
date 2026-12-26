@@ -62,6 +62,9 @@ void main() {
     expect(parts.first.card, isFalse);
     expect(parts.last.card, isTrue);
     expect('${parts.first.text}\n\n${parts.last.text}', text.trim());
+    final opening = '${'word ' * 220}\n\nShort end.';
+    expect(splitReply(opening).single.card, isTrue);
+    expect(splitReply(opening).single.text, opening);
     expect(splitReply('Short.\n\nReply.').every((p) => !p.card), isTrue);
   });
 
