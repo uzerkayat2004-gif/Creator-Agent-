@@ -1,30 +1,31 @@
-import 'dart:math' as math;
-import 'dart:ui' as ui;
-
 import 'package:material_ui/material_ui.dart';
 
 import 'workspace.dart';
 
 part 'atmosphere.dart';
 
-const ink = Color(0xFF1C1C1E);
-const muted = Color(0xFF555961);
-const dim = Color(0xFF666B73);
-const iris = Color(0xFF303237);
+const ink = Color(0xFF17181C);
+const muted = Color(0xFF50545E);
+const dim = Color(0xFF686D78);
+const iris = Color(0xFF4B45C6);
 const mint = Color(0xFF00785B);
 const amber = Color(0xFF965109);
 const coral = Color(0xFFB72C3D);
-const night = Color(0xFFF6F6F7);
+const night = Color(0xFFF7F7F8);
 const shade = Color(0xFFFFFFFF);
-const glass = Color(0xBDFDFDFE);
-const glassStrong = Color(0xD8FFFFFF);
-const line = Color(0x20171B22);
+const glass = Color(0xFFFFFFFF);
+const glassStrong = Color(0xFFFFFFFF);
+const line = Color(0xFFE6E7EB);
 const studioBg = Color(0xFFFFFFFF);
-const studioRail = Color(0xFFF9F9FA);
-const studioCard = Color(0xFFF2F2F4);
-const studioLine = Color(0x17191B1F);
+const studioRail = Color(0xFFF7F7F8);
+const studioCard = Color(0xFFF3F4F6);
+const studioLine = Color(0xFFE6E7EB);
 const studioRaised = Color(0xFFFFFFFF);
-const studioSelected = Color(0xFFFFFFFF);
+const studioSelected = Color(0xFFECECF9);
+const irisSoft = Color(0xFFECECF9);
+const radiusSm = 8.0;
+const radiusMd = 12.0;
+const radiusLg = 16.0;
 const studioHover = Color(0x0F191B1F);
 const accents = [
   0xFF8861EC,
@@ -160,7 +161,7 @@ Widget pane(
   Widget child, {
   EdgeInsets? padding,
   Color color = glass,
-  double radius = 24,
+  double radius = radiusLg,
   Color borderColor = line,
 }) => Container(
   padding: padding ?? const EdgeInsets.all(16),
@@ -168,13 +169,8 @@ Widget pane(
     color: color,
     borderRadius: BorderRadius.circular(radius),
     border: Border.all(
-      color: color == glass || color == glassStrong
-          ? const Color(0x5AFFFFFF)
-          : borderColor,
+      color: borderColor,
     ),
-    boxShadow: const [
-      BoxShadow(color: Color(0x06000000), blurRadius: 20, offset: Offset(0, 8)),
-    ],
   ),
   child: Material(type: MaterialType.transparency, child: child),
 );

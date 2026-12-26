@@ -186,7 +186,7 @@ class _MainChatHistoryState extends State<MainChatHistory> {
   }
 }
 
-/// Same atmosphere in the static wallpaper and thin feathered edge strips.
+/// Same canvas in the static background and thin feathered edge strips.
 class MainChatSky extends CustomPainter {
   const MainChatSky(this.phase);
   final String phase;
@@ -194,12 +194,6 @@ class MainChatSky extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     AmbientSky(phase).paint(canvas, size);
-    if (phase != 'night') {
-      canvas.drawRect(
-        Offset.zero & size,
-        Paint()..color = const Color(0x18DEE4EA),
-      );
-    }
   }
 
   @override
