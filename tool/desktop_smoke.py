@@ -11,11 +11,15 @@ import urllib.request
 from pathlib import Path
 
 from PIL import Image
+import win32api
 import win32con
 import win32event
 import win32gui
 import win32process
 import win32ui
+
+# Without this, Windows scales our coordinates but not the ones the app receives.
+ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 
 root = Path(__file__).resolve().parents[1]
 args = [a for a in sys.argv[1:] if not a.startswith('--')]
@@ -153,6 +157,31 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
                 time.sleep(2)
             capture(hwnd, root / f'build/{name}-smoke.png')
 
+        def hold_pointer():
+            # Flutter scrolls whatever is under the real pointer, not the posted position.
+            left, top, right, bottom = win32gui.GetWindowRect(child)
+            win32api.SetCursorPos((left + int((main_left + logical_w) / 2 * dpi), (top + bottom) // 2))
+
+        def page_moves():
+            # Frame times mean nothing if the page is too short to scroll.
+            left, top, right, bottom = win32gui.GetWindowRect(child)
+            at = (((top + bottom) // 2) << 16) | ((left + int((main_left + logical_w) / 2 * dpi)) & 0xFFFF)
+            print('wheel at', at & 0xFFFF, at >> 16, 'page', (left, top, right, bottom), 'scale', dpi)
+            for name, step in (('before', 0), ('after', 60)):
+                for _ in range(60 if step else 0):
+                    win32gui.PostMessage(child, 0x020A, step << 16, at)
+                    time.sleep(0.016)
+                time.sleep(1)
+                capture(hwnd, root / f'build/scroll-{name}.png')
+
+        if '--check-scroll' in sys.argv:
+            pointer = win32api.GetCursorPos()
+            hold_pointer()
+            try:
+                page_moves()
+            finally:
+                win32api.SetCursorPos(pointer)
+
         # --frames=<seconds> times an idle spell, then a scroll through the open page.
         if 'frames' in options:
             span = float(options['frames'])
@@ -186,6 +215,8 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
             frame_log.write_text('')
             left, top, right, bottom = win32gui.GetWindowRect(child)
             at = (((top + bottom) // 2) << 16) | ((left + int((main_left + logical_w) / 2 * dpi)) & 0xFFFF)
+            pointer = win32api.GetCursorPos()
+            hold_pointer()
             end, tick = time.time() + span, 0
             while time.time() < end:
                 step = 60 if (tick // 90) % 2 == 0 else -60
@@ -193,6 +224,8 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
                 tick += 1
                 time.sleep(0.016)
             time.sleep(1)
+            win32api.SetCursorPos(pointer)
+            print('Still in front:', win32gui.GetForegroundWindow() == hwnd)
             if win32gui.IsIconic(hwnd):
                 raise RuntimeError('Window was minimized during timing; numbers are not valid')
             for name, text in (('idle', idle), ('scroll', frame_log.read_text())):
