@@ -7,7 +7,8 @@ $build = 22
 if ((Get-Content -LiteralPath 'pubspec.yaml' | Select-String '^version:\s*[0-9.]+\+([0-9]+)')) {
     $build = [int]$Matches[1]
 }
-$out = Join-Path $PWD "build\release-$version"
+New-Item -ItemType Directory -Force -Path '..\output' | Out-Null
+$out = Join-Path (Resolve-Path '..\output') "release-$version"
 $stage = Join-Path $PWD ("build\stage-app-" + [guid]::NewGuid().ToString('N'))
 $runtimeStage = Join-Path $PWD ("build\stage-runtime-" + [guid]::NewGuid().ToString('N'))
 $cacheRoot = Join-Path $PWD 'build\component-cache'
