@@ -116,7 +116,7 @@ extension _Shell on _DeskState {
                 onTap: approvalsDialog,
                 borderRadius: BorderRadius.circular(99),
                 child: statusBadge(
-                  compact ? '$approvals' : '$approvals to approve',
+                  '$approvals to approve',
                   color: amber,
                   icon: Icons.shield_outlined,
                 ),

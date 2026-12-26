@@ -353,7 +353,7 @@ void main() {
             expect(find.textContaining('Auto'), findsWidgets);
 
             // Plan tab renders clickable source artifact instead of dead row.
-            final planChip = find.text('Plan');
+            final planChip = find.widgetWithText(ChoiceChip, 'Plan');
             await t.ensureVisible(planChip);
             await t.pumpAndSettle();
             await t.tap(planChip);
@@ -374,7 +374,7 @@ void main() {
             expect(find.textContaining('Open link'), findsOneWidget);
 
             // Files tab renders Refresh and readable light preview with Copy button.
-            final filesChip = find.text('Files');
+            final filesChip = find.widgetWithText(ChoiceChip, 'Files');
             await t.scrollUntilVisible(
               filesChip,
               -180,
