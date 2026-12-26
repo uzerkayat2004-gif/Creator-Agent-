@@ -156,7 +156,15 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
         # --frames=<seconds> times an idle spell, then a scroll through the open page.
         if 'frames' in options:
             span = float(options['frames'])
-            time.sleep(8)
+            if win32gui.IsIconic(hwnd):
+                print('Window was minimized before timing; restoring it')
+                win32gui.ShowWindow(hwnd, win32con.SW_SHOWNOACTIVATE)
+            for second in range(8):
+                time.sleep(1)
+                if win32gui.IsIconic(hwnd):
+                    front = win32gui.GetForegroundWindow()
+                    raise RuntimeError(f'Window was minimized again after {second + 1} s; '
+                                       f'front window class: {win32gui.GetClassName(front) if front else None}')
             frame_log.write_text('')
             time.sleep(span)
             idle = frame_log.read_text()
@@ -170,6 +178,8 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
                 tick += 1
                 time.sleep(0.016)
             time.sleep(1)
+            if win32gui.IsIconic(hwnd):
+                raise RuntimeError('Window was minimized during timing; numbers are not valid')
             for name, text in (('idle', idle), ('scroll', frame_log.read_text())):
                 rows = [tuple(map(int, line.split(','))) for line in text.splitlines()]
                 if not rows:
