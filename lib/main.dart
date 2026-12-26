@@ -35,6 +35,7 @@ import 'frame_log.dart';
 import 'render.dart';
 import 'reply_layout.dart';
 import 'rich_text.dart';
+import 'secret_vault.dart';
 import 'role_capabilities.dart';
 import 'shorts_panel.dart';
 import 'tools_panel.dart';
@@ -63,6 +64,7 @@ Future<void> main() async {
               .invokeMethod<String>('root')
         : '${Platform.environment["LOCALAPPDATA"]}/CreatorAgent';
     if (dir == null) throw StateError('Storage unavailable');
+    await SecretVault.unlock(['$dir/vault', '$dir/openclaw']);
     final ws = Workspace.disk(dir);
     final ctrl = AgentController(workspace: ws, dataDir: dir);
     runApp(CreatorApp(ws, controller: ctrl, autoStart: Platform.isWindows));

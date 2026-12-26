@@ -58,7 +58,8 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | Erasing a project or everything also removes its run history, drafts, memories and AI conversations. Erasing everything removes backups too | passed, fixture | `test/erase_restore_test.dart` searches the files on disk. Files the app made stay, and the dialog says so |
 | Browser service Python tests on Windows | passed, Windows | `test/browser_service_test.py` |
 | Restore: backup checked before use, replaced data kept, interrupted swap finished at next start, one process at a time | passed, fixture | `test/run_store_test.dart`, on Linux. There is no Restore button yet |
-| Sign-ins still in use move from the old `openclaw` folder to `vault` once; retired keys stay behind | passed, fixture | Not run with Windows DPAPI. Android still stores these as plain files, so Keystore is pending |
+| Sign-ins still in use move from the old `openclaw` folder to `vault` once; retired keys stay behind | passed, fixture | Not run with Windows DPAPI. |
+| Android sign-ins are sealed with the Android Keystore; plain files from older versions are sealed and removed; a lost key reads as signed out | passed, fixture | `test/android_vault_test.dart` with a mocked keystore. Not run on a phone or emulator |
 | Low disk, locked vault, repeated upgrade, rollback and re-upgrade on Windows | pending | |
 
 ## Requirements

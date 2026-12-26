@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/services.dart';
 
 final class _DataBlob extends Struct {
   @Uint32()
@@ -34,14 +35,73 @@ typedef _CryptProtectDart = int Function(
 typedef _LocalFreeNative = Pointer<Void> Function(Pointer<Void> hMem);
 typedef _LocalFreeDart = Pointer<Void> Function(Pointer<Void> hMem);
 
-/// OS-protected secret storage using Windows DPAPI (`CRYPTPROTECT_UI_FORBIDDEN`)
-/// scoped to the current Windows user account. Falls back to memory-only when
-/// running on non-Windows platforms or in unit tests without disk persistence.
+/// Secrets protected by the system: Windows DPAPI for the current user, and the
+/// Android Keystore. Other platforms are used only by tests and store plain files.
 class SecretVault {
   SecretVault(this.dir);
 
   final String dir;
-  final Map<String, String> _memory = {};
+  late final Map<String, String> _memory = _sealing ? _opened[dir] ??= {} : {};
+
+  static const _keystore = MethodChannel('studio.creator/keystore');
+  static final Map<String, Map<String, String>> _opened = {};
+  static bool _sealing = Platform.isAndroid;
+  static Future<void> _writes = Future.value();
+
+  /// Completes when every change so far is on disk.
+  static Future<void> get settled => _writes;
+
+  /// Opens the Android vault folders before the app reads them, and seals any
+  /// plain file an older version left. A secret that cannot be opened is left
+  /// on disk and reads as missing, so the app asks to sign in again.
+  static Future<void> unlock(Iterable<String> dirs, {bool force = false}) async {
+    if (!Platform.isAndroid && !force) return;
+    _sealing = true;
+    for (final dir in dirs) {
+      final values = _opened[dir] = {};
+      final folder = Directory(dir);
+      if (!folder.existsSync()) continue;
+      for (final file in folder.listSync().whereType<File>()) {
+        final name = file.uri.pathSegments.last;
+        try {
+          if (name.endsWith('.sealed')) {
+            final plain = await _keystore.invokeMethod<String>('unprotect', {
+              'cipher': file.readAsStringSync(),
+            });
+            if (plain != null && plain.isNotEmpty) {
+              values[name.substring(0, name.length - 7)] = plain;
+            }
+          } else if (name.endsWith(_plainSuffix)) {
+            final key = name.substring(0, name.length - _plainSuffix.length);
+            if (File('$dir${Platform.pathSeparator}$key.sealed').existsSync()) {
+              file.deleteSync();
+              continue;
+            }
+            final plain = file.readAsStringSync().trim();
+            if (plain.isEmpty) continue;
+            values[key] = plain;
+            await _seal(dir, key, plain);
+            file.deleteSync();
+          }
+        } catch (_) {
+          // Left as it is, see above.
+        }
+      }
+    }
+  }
+
+  static Future<void> _seal(String dir, String name, String plain) async {
+    final cipher = await _keystore.invokeMethod<String>('protect', {'plain': plain});
+    if (cipher == null || cipher.isEmpty) throw StateError('Android credential protection failed.');
+    Directory(dir).createSync(recursive: true);
+    final target = File('$dir${Platform.pathSeparator}$name.sealed');
+    final temp = File('${target.path}.tmp')..writeAsStringSync(cipher, flush: true);
+    temp.renameSync(target.path);
+  }
+
+  /// Sealed changes run one after another, so the last one wins.
+  static void _queue(Future<void> Function() change) =>
+      _writes = _writes.then((_) => change()).catchError((_) {});
 
   static const int _uiForbidden = 0x1;
 
@@ -69,11 +129,13 @@ class SecretVault {
     return File('$dir${Platform.pathSeparator}$name.dpapi');
   }
 
+  static const _plainSuffix = '.secret';
+
   File _androidFile(String name) {
     if (!RegExp(r'^[a-z0-9_-]{1,40}$').hasMatch(name)) {
       throw ArgumentError('Invalid secret key name.');
     }
-    return File('$dir${Platform.pathSeparator}$name.secret');
+    return File('$dir${Platform.pathSeparator}$name$_plainSuffix');
   }
 
   /// Credentials that still have a use. Other files in an older folder, such as
@@ -113,6 +175,7 @@ class SecretVault {
   String? read(String name) {
     final cached = _memory[name];
     if (cached != null && cached.isNotEmpty) return cached;
+    if (_sealing) return null;
     if (!Platform.isWindows) {
       final file = _androidFile(name);
       if (!file.existsSync()) return null;
@@ -141,6 +204,14 @@ class SecretVault {
 
   void delete(String name) {
     _memory.remove(name);
+    if (_sealing) {
+      _androidFile(name);
+      _queue(() async {
+        final file = File('$dir${Platform.pathSeparator}$name.sealed');
+        if (file.existsSync()) file.deleteSync();
+      });
+      return;
+    }
     if (!Platform.isWindows) {
       final file = _androidFile(name);
       if (file.existsSync()) file.deleteSync();
@@ -155,6 +226,11 @@ class SecretVault {
     if (trimmed.isEmpty) {
       delete(name);
       return;
+    }
+    if (_sealing) {
+      _androidFile(name);
+      _memory[name] = trimmed;
+      return _queue(() => _seal(dir, name, trimmed));
     }
     _memory[name] = trimmed;
     if (!Platform.isWindows) {
