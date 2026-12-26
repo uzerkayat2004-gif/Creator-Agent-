@@ -88,6 +88,7 @@ extension CreatorSchedule on AgentController {
         final idea = _ideaPromptIfDue(time);
         if (brief || alert || idea) _scheduleChanged();
       }
+      if (allPaused) return;
       await runRoutines(time);
       if (isConnected) await runWaitingRetries(time);
       for (final job in schedules.toList()) {
@@ -159,6 +160,36 @@ extension CreatorSchedule on AgentController {
     } finally {
       _checking = false;
     }
+  }
+
+  bool get allPaused => workspace.data['allPaused'] == true;
+
+  /// Stops running replies and holds everything scheduled. Finished work stays.
+  Future<void> pauseAll() async {
+    workspace.data['allPaused'] = true;
+    workspace.recordAudit(actor: 'creator', action: 'all_work_paused', outcome: 'ok');
+    for (final thread in busyThreads.toList()) {
+      await cancelRun(thread);
+    }
+    workspace.save();
+    _scheduleChanged();
+  }
+
+  /// Work that came due during the pause is skipped, not run late.
+  void resumeAll([DateTime? at]) {
+    final time = at ?? DateTime.now();
+    bool missed(Data j) =>
+        dueTurn(j, time) ||
+        j['enabled'] == true && j['cadence'] == 'Once' && '${j["firstDay"]}'.compareTo(day(time)) < 0;
+    for (final job in schedules.where(missed).toList()) {
+      job['lastDay'] = day(time);
+      if (job['cadence'] == 'Once') job['enabled'] = false;
+      setScheduledStatus(job, 'Skipped while paused');
+    }
+    workspace.data.remove('allPaused');
+    workspace.recordAudit(actor: 'creator', action: 'all_work_resumed', outcome: 'ok');
+    workspace.save();
+    _scheduleChanged();
   }
 
   bool _ideaPromptIfDue(DateTime time) {

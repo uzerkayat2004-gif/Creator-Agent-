@@ -179,6 +179,27 @@ class _ActivityPanelState extends State<ActivityPanel> {
         ),
         gapLg,
         ..._needsYou(),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: widget.controller.allPaused
+              ? FilledButton.icon(
+                  onPressed: () {
+                    widget.controller.resumeAll();
+                    widget.onChanged();
+                  },
+                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                  label: const Text('Resume scheduled work'),
+                )
+              : OutlinedButton.icon(
+                  onPressed: () async {
+                    await widget.controller.pauseAll();
+                    widget.onChanged();
+                  },
+                  icon: const Icon(Icons.pause_rounded, size: 18),
+                  label: const Text('Pause all work'),
+                ),
+        ),
+        gap,
         // 1. Live active runs
         pane(
           Column(

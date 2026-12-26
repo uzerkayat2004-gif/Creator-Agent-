@@ -324,7 +324,7 @@ class AgentController extends ChangeNotifier {
   /// Runs each request once. It is marked as started before it is sent, so a
   /// restart reports it as unfinished instead of running it again.
   Future<void> runPhoneAsks() async {
-    if (_asking || _disposed) return;
+    if (_asking || _disposed || allPaused) return;
     _asking = true;
     var finished = false;
     try {
@@ -933,6 +933,8 @@ class AgentController extends ChangeNotifier {
     unawaited(syncPhone(force: true));
   }
 
+  Iterable<String> get busyThreads => _activeRuns.keys;
+
   Future<void> cancelRun(String threadKey) async {
     final run = _activeRuns[threadKey];
     if (run == null) return;
@@ -1531,8 +1533,11 @@ class AgentController extends ChangeNotifier {
       return goal;
     }
     final server=bridge!;
-    Future<Data> tool(int role,String name,Data args)=>server.dispatch(name,args,
-      {'sessionKey':workspace.sessionKeyFor('$pid/$role'),'agentId':roleAgentIds[role]});
+    Future<Data> tool(int role,String name,Data args){
+      if(allPaused)throw StateError('Paused');
+      return server.dispatch(name,args,
+        {'sessionKey':workspace.sessionKeyFor('$pid/$role'),'agentId':roleAgentIds[role]});
+    }
     bool valid(Data result,String ext){
       final file=File(result['path']?.toString()??result['srtPath']?.toString()??'');
       return result['ok']==true && file.path.toLowerCase().endsWith(ext)&&file.existsSync()&&file.lengthSync()>0;
@@ -1662,6 +1667,7 @@ class AgentController extends ChangeNotifier {
       commit();
       return goal;
     }catch(_){
+      if(allPaused)return stop('You paused all work here. Resume it in Activity, then retry.');
       return stop('${steps[stage]["role"]} could not finish. Check Activity for the last tool result and retry.',error:true);
     }
   }

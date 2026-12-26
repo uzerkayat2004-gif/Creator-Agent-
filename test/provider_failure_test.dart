@@ -84,6 +84,40 @@ void main() {
     expect(ws.messages('home').first['body'], 'Earlier note');
   });
 
+  test('JOB-05 pausing stops scheduled work, and missed work is skipped on resume', () async {
+    final dir = Directory.systemTemp.createTempSync('pause-');
+    final ws = Workspace.disk(dir.path);
+    final app = AgentController(
+      workspace: ws,
+      dataDir: dir.path,
+      engine: CreatorEngine(dataDir: dir.path, backend: _FakePrograms('${dir.path}/provider.log')),
+      autoStart: false,
+    );
+    addTearDown(() async {
+      await app.engine.stop();
+      app.dispose();
+      ws.dispose();
+      dir.deleteSync(recursive: true);
+    });
+    ws.add('home', 'Finished work', me: false, state: 'complete');
+    final time = DateTime(2030, 5, 2, 12);
+    Map<String, dynamic> job(String cadence, String first) => {
+      'id': cadence, 'thread': 'home', 'prompt': 'Check in', 'cadence': cadence, 'enabled': true,
+      'minute': 9 * 60, 'firstDay': first, 'model': app.activeModel,
+    };
+    app.schedules
+      ..add(job('Every day', '2030-05-01'))
+      ..add(job('Once', '2030-05-01'));
+    await app.pauseAll();
+    await app.runChecks(time);
+    expect(app.schedules.every((j) => j['lastDay'] == null), isTrue);
+    app.resumeAll(time);
+    expect(app.schedules.any((j) => app.dueTurn(j, time)), isFalse);
+    expect(app.schedules.last['enabled'], isFalse);
+    expect(app.dueTurn(app.schedules.first, time.add(const Duration(days: 1))), isTrue);
+    expect(ws.messages('home').any((m) => m['body'] == 'Finished work'), isTrue);
+  });
+
   test('SEC-03 paid API keys never reach the plan programs', () {
     final names = const _FakePrograms('').environment.keys.map((k) => k.toUpperCase());
     expect(names.where((k) => k.endsWith('_API_KEY') && RegExp('OPENAI|CODEX|GEMINI|GOOGLE|ANTHROPIC').hasMatch(k)), isEmpty);
