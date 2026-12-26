@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
 
-Color skyText(String phase) => ink;
+Color skyText(String phase) => phase == 'night' ? Colors.white : ink;
 
 ThemeData creatorTheme() {
   final colors =
@@ -32,9 +32,9 @@ ThemeData creatorTheme() {
     colorScheme: colors,
     fontFamily: 'Inter',
   );
-  final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(radiusMd));
+  final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(16));
   final inputShape = OutlineInputBorder(
-    borderRadius: BorderRadius.circular(radiusMd),
+    borderRadius: BorderRadius.circular(15),
     borderSide: const BorderSide(color: line),
   );
   return base.copyWith(
@@ -77,7 +77,7 @@ ThemeData creatorTheme() {
       border: inputShape,
       enabledBorder: inputShape,
       focusedBorder: inputShape.copyWith(
-        borderSide: const BorderSide(color: iris, width: 1.5),
+        borderSide: const BorderSide(color: ink),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
@@ -85,7 +85,7 @@ ThemeData creatorTheme() {
         backgroundColor: ink,
         foregroundColor: Colors.white,
         minimumSize: const Size(68, 43),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: const StadiumBorder(),
         padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 11),
       ),
     ),
@@ -94,7 +94,7 @@ ThemeData creatorTheme() {
         foregroundColor: ink,
         side: const BorderSide(color: Color(0x33191A1C)),
         minimumSize: const Size(64, 41),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: const StadiumBorder(),
       ),
     ),
     textButtonTheme: TextButtonThemeData(

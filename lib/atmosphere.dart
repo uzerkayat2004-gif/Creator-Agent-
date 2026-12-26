@@ -1,17 +1,147 @@
 part of 'design.dart';
 
-/// Flat canvas behind the shell. [phase] is kept for callers that track the
-/// local time of day.
+/// Soft, defocused light with a fine, fixed grain. A single cached texture
+/// prevents the background from sparkling when chat is streaming.
 class AmbientSky extends CustomPainter {
   const AmbientSky(this.phase);
   final String phase;
 
-  @override
-  void paint(Canvas canvas, Size size) =>
-      canvas.drawRect(Offset.zero & size, Paint()..color = night);
+  static ui.Image? _grain;
+  static ui.Image _texture() {
+    final recording = ui.PictureRecorder();
+    final c = Canvas(recording);
+    final rng = math.Random(410);
+    final paint = Paint()..isAntiAlias = false;
+    for (int shade = 0; shade < 16; shade++) {
+      paint.color = Color.fromARGB(255, 17 * shade, 17 * shade, 17 * shade);
+      final points = <Offset>[];
+      for (var y = 0; y < 96; y++) {
+        for (var x = 0; x < 96; x++) {
+          if (rng.nextInt(16) == 0) points.add(Offset(x + .5, y + .5));
+        }
+      }
+      c.drawPoints(ui.PointMode.points, points, paint..strokeWidth = 1);
+    }
+    final pic = recording.endRecording();
+    final result = pic.toImageSync(96, 96);
+    pic.dispose();
+    return result;
+  }
 
   @override
-  bool shouldRepaint(AmbientSky old) => false;
+  void paint(Canvas canvas, Size size) {
+    final (high, middle, low, sky, haze, warm) = switch (phase) {
+      'night' => (
+        0xFF344353,
+        0xFF586A7C,
+        0xFF8C8791,
+        0xFF576E8F,
+        0xFFA2ADC3,
+        0xFFE3B7A5,
+      ),
+      'dusk' => (
+        0xFF66778B,
+        0xFF899AB4,
+        0xFFBFA7A8,
+        0xFF7F93B9,
+        0xFFEECEE0,
+        0xFFFFCE9C,
+      ),
+      'dawn' => (
+        0xFF8A9EAF,
+        0xFFC6C3CA,
+        0xFFF0D3BE,
+        0xFF99B7DA,
+        0xFFFFE4DF,
+        0xFFFFD1B4,
+      ),
+      'afternoon' => (
+        0xFF7795AD,
+        0xFFACC0D2,
+        0xFFC6C4C2,
+        0xFF92B7DF,
+        0xFFF6F7F5,
+        0xFFFFE0C9,
+      ),
+      _ => (
+        0xFF7C95A9,
+        0xFFB4C6D5,
+        0xFFD4D1CF,
+        0xFF9ABDE4,
+        0xFFFFFFFF,
+        0xFFFFE4CA,
+      ),
+    };
+    final rect = Offset.zero & size;
+    canvas.save();
+    canvas.clipRect(rect);
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(high), Color(middle), Color(low)],
+          stops: const [0, .58, 1],
+        ).createShader(rect),
+    );
+    void light(
+      double x,
+      double y,
+      double w,
+      double h,
+      int color,
+      double alpha, {
+      double tilt = 0,
+    }) {
+      canvas.save();
+      canvas.translate(size.width * x, size.height * y);
+      canvas.rotate(tilt);
+      canvas.scale(size.width * w, size.height * h);
+      const area = Rect.fromLTRB(-1, -1, 1, 1);
+      canvas.drawRect(
+        area,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [
+              Color(color).withValues(alpha: alpha),
+              Color(color).withValues(alpha: alpha * .78),
+              Color(color).withValues(alpha: 0),
+            ],
+            stops: const [0, .35, 1],
+          ).createShader(area),
+      );
+      canvas.restore();
+    }
+
+    light(.51, .24, .5, .86, sky, .95, tilt: .22);
+    light(.07, .37, .42, .68, 0xFF636F75, .33);
+    light(.7, .59, .24, .5, sky, .66, tilt: .33);
+    light(.37, .69, .52, .26, haze, .45, tilt: -.41);
+    light(.88, .73, .29, .56, haze, .49, tilt: -.58);
+    light(.85, .99, .35, .25, warm, .86, tilt: .1);
+    light(.48, 1.04, .34, .20, 0xFFA59A9D, .48);
+    light(.02, .9, .37, .26, haze, .52, tilt: .24);
+    if (phase == 'night') {
+      canvas.drawRect(rect, Paint()..color = const Color(0x9A0F1925));
+    }
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..color = const Color(0x06FFFFFF)
+        ..shader = ui.ImageShader(
+          _grain ??= _texture(),
+          TileMode.repeated,
+          TileMode.repeated,
+          Matrix4.identity().storage,
+          filterQuality: FilterQuality.none,
+        ),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(AmbientSky old) => old.phase != phase;
 }
 
 class _AgentMark extends CustomPainter {
