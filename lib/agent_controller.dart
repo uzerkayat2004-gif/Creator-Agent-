@@ -457,7 +457,7 @@ class AgentController extends ChangeNotifier {
         final providers = await client.signedInProviders(refresh: refresh);
         return OpenClawAuthStatus.fromProviders(
           providers,
-          defaultModel: authStatus?.defaultModel,
+          defaultModel: runtime.configuredDefaultModel ?? authStatus?.defaultModel,
         );
       } catch (_) {
         // Older engines lack this call; the CLI reports the same state slowly.

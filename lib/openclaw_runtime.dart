@@ -198,6 +198,23 @@ class OpenClawRuntime {
     return env;
   }
 
+  static String? _openAiDefault(dynamic config) {
+    final ref = config['agents']?['defaults']?['model'];
+    final id = ref is Map ? ref['primary'] : ref;
+    return id is String && RegExp(r'^openai(?:-codex)?/[\w.-]+$').hasMatch(id) ? id : null;
+  }
+
+  /// The OpenAI default chosen at sign-in, or null when none is saved.
+  String? get configuredDefaultModel {
+    try {
+      return _openAiDefault(jsonDecode(File(configPath).readAsStringSync()));
+    } on FileSystemException {
+      return null;
+    } on FormatException {
+      return null;
+    }
+  }
+
   /// Write isolated `openclaw.json` + role lane-contract workspaces.
   /// Never writes secrets into `openclaw.json`.
   void ensureConfig(OpenClawPaths paths) {
@@ -264,11 +281,7 @@ class OpenClawRuntime {
     bool hasEnabledMcp = false;
     try {
       final old = jsonDecode(File(configPath).readAsStringSync());
-      final ref = old['agents']?['defaults']?['model'];
-      final id = ref is Map ? ref['primary'] : ref;
-      if (id is String && RegExp(r'^openai(?:-codex)?/[\w.-]+$').hasMatch(id)) {
-        primary = id;
-      }
+      primary = _openAiDefault(old);
       final mcp = old['mcp'];
       if (mcp is Map && mcp['servers'] is Map && (mcp['servers'] as Map).isNotEmpty) {
         preservedMcp = Map<String, dynamic>.from(mcp);
