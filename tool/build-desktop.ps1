@@ -26,7 +26,20 @@ if (Test-Path -LiteralPath $bundled) {
     foreach ($name in 'runtime', 'openclaw', 'python', 'engines', 'ms-playwright', 'piper') {
         $src = Join-Path $bundled $name
         if (Test-Path -LiteralPath $src) {
-            Copy-Item $src (Join-Path $assets $name) -Recurse -Force
+            # Copy-Item nests the source inside an existing destination folder
+            # (data\runtime\runtime, data\piper\piper\piper, ...), which doubled
+            # the bundled runtime on every rebuild. Replace the destination instead.
+            $target = Join-Path $assets $name
+            if (Test-Path -LiteralPath $target) {
+                $existing = Get-Item -LiteralPath $target -Force
+                if ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    # Remove only the link itself, never what it points at.
+                    [IO.Directory]::Delete($existing.FullName, $false)
+                } else {
+                    Remove-Item -LiteralPath $target -Recurse -Force
+                }
+            }
+            Copy-Item -LiteralPath $src -Destination $target -Recurse -Force
         }
     }
     if (Test-Path (Join-Path $bundled 'MANIFEST.json')) {
