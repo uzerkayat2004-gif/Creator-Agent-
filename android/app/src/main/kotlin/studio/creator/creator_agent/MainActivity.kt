@@ -9,9 +9,16 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
@@ -33,6 +40,14 @@ class MainActivity : FlutterActivity() {
     private var pickResult: MethodChannel.Result? = null
     private var speechResult: MethodChannel.Result? = null
     private var launchLink: String? = null
+    private val callPermission = 7145
+    private val main = Handler(Looper.getMainLooper())
+    private var callChannel: MethodChannel? = null
+    private var callStart: MethodChannel.Result? = null
+    private var recognizer: SpeechRecognizer? = null
+    private var recognizerFailures = 0
+    private var voice: TextToSpeech? = null
+    private var spoken: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
@@ -124,6 +139,24 @@ class MainActivity : FlutterActivity() {
                 )
                 result.success(true)
             }
+        callChannel = MethodChannel(engine.dartExecutor.binaryMessenger, "studio.creator/call").apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "listen" -> startCall(result)
+                    "stopListening" -> {
+                        stopCall()
+                        result.success(null)
+                    }
+                    "speak" -> speak(call.arguments as? String ?: "", result)
+                    "hush" -> {
+                        voice?.stop()
+                        finishSpeech()
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
         MethodChannel(engine.dartExecutor.binaryMessenger, "studio.creator/links")
             .setMethodCallHandler { call, result ->
                 if (call.method == "consume") {
@@ -134,6 +167,142 @@ class MainActivity : FlutterActivity() {
                     result.notImplemented()
                 }
             }
+    }
+
+    private fun startCall(result: MethodChannel.Result) {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            result.error("speech", "No speech recognition", null)
+            return
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            callStart?.success(false)
+            callStart = result
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), callPermission)
+            return
+        }
+        stopCall()
+        recognizerFailures = 0
+        recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { own ->
+            own.setRecognitionListener(object : RecognitionListener {
+                override fun onResults(results: Bundle?) {
+                    if (recognizer !== own) return
+                    recognizerFailures = 0
+                    results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        ?.let { callChannel?.invokeMethod("phrase", it) }
+                    listenAgain(own, 150)
+                }
+
+                override fun onError(error: Int) {
+                    if (recognizer !== own) return
+                    val silence = error == SpeechRecognizer.ERROR_NO_MATCH ||
+                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                    if (!silence && ++recognizerFailures > 3) {
+                        stopCall()
+                        callChannel?.invokeMethod("dropped", null)
+                    } else {
+                        listenAgain(own, if (silence) 200 else 800)
+                    }
+                }
+
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            listenAgain(own, 0)
+        }
+        result.success(true)
+    }
+
+    private fun listenAgain(own: SpeechRecognizer, delay: Long) {
+        main.postDelayed({
+            if (recognizer === own) {
+                own.startListening(
+                    Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+                    ),
+                )
+            }
+        }, delay)
+    }
+
+    private fun stopCall() {
+        val own = recognizer
+        recognizer = null
+        own?.cancel()
+        own?.destroy()
+    }
+
+    private fun speak(text: String, result: MethodChannel.Result) {
+        finishSpeech()
+        spoken = result
+        val ready = voice
+        if (ready != null) {
+            say(ready, text)
+            return
+        }
+        voice = TextToSpeech(this) { status ->
+            val made = voice
+            if (status != TextToSpeech.SUCCESS || made == null) {
+                voice = null
+                finishSpeech()
+            } else {
+                made.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(id: String?) {}
+                    override fun onDone(id: String?) = main.post { finishSpeech(id) }.let {}
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(id: String?) = main.post { finishSpeech(id) }.let {}
+                })
+                if (spoken === result) say(made, text)
+            }
+        }
+    }
+
+    private var utterance = 0
+
+    private fun say(engine: TextToSpeech, text: String) {
+        utterance += 1
+        if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "$utterance") != TextToSpeech.SUCCESS) finishSpeech()
+    }
+
+    private fun finishSpeech(id: String? = null) {
+        if (id != null && id != "$utterance") return
+        val done = spoken
+        spoken = null
+        done?.success(null)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != callPermission) return
+        val pending = callStart ?: return
+        callStart = null
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startCall(pending) else pending.success(false)
+    }
+
+    // The microphone never stays on while the app is out of sight.
+    override fun onStop() {
+        super.onStop()
+        if (recognizer != null) {
+            stopCall()
+            voice?.stop()
+            finishSpeech()
+            callChannel?.invokeMethod("dropped", null)
+        }
+    }
+
+    override fun onDestroy() {
+        stopCall()
+        voice?.shutdown()
+        voice = null
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

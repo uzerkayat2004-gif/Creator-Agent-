@@ -218,7 +218,10 @@ class PhoneSync {
     final cut = key.indexOf('/');
     final kind = key.substring(0, cut), rowId = key.substring(cut + 1);
     if (kind == 'task') ws.tasks.removeWhere((t) => t['id'] == rowId);
-    if (kind == 'ask') asks.remove(rowId);
+    if (kind == 'ask') {
+      // Taken back on the phone. A run that already started is stopped next.
+      asks[rowId]?['status'] == 'started' ? asks[rowId]['status'] = 'stop' : asks.remove(rowId);
+    }
     if (!reader) return;
     if (key == 'reply/pc') state['on'] = false;
     if (kind == 'approval') ws.approvals.removeWhere((a) => a['id'] == rowId);

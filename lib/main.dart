@@ -14,6 +14,7 @@ import 'attachments.dart';
 import 'browser_live.dart';
 import 'browser_panel.dart';
 import 'browser_service.dart';
+import 'call_screen.dart';
 import 'channel_panel.dart';
 import 'chat_finish.dart';
 import 'connect.dart';
@@ -43,6 +44,7 @@ import 'component_update.dart';
 import 'update_service.dart';
 import 'video_view.dart';
 import 'viewer.dart';
+import 'voice_call.dart';
 import 'voice_input.dart';
 import 'workspace.dart';
 import 'smooth_scroll.dart';
@@ -918,6 +920,26 @@ class _DeskState extends State<Desk> {
     if (input.text.trim() == text) input.clear();
     refresh();
     tell('Saved privately.');
+  }
+
+  Future<void> startCall() async {
+    if (_listening) await toggleMic();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => CallScreen(
+        call: VoiceCall(
+          ctrl: ctrl,
+          thread: thread,
+          io: VoiceIO.device(),
+          project: project,
+          role: project == null ? 0 : agent,
+        ),
+        onApprovals: approvalsDialog,
+      ),
+    );
+    refresh();
   }
 
   Future<void> toggleMic() async {
@@ -3067,6 +3089,8 @@ class _DeskState extends State<Desk> {
                       () => unawaited(toggleMic()),
                       color: _listening ? coral : muted,
                     ),
+                  if (Platform.isWindows || Platform.isAndroid)
+                    action(Icons.call_outlined, 'Start a voice call', () => unawaited(startCall()), color: muted),
                   const SizedBox(width: 2),
                   busy
                       ? IconButton.filled(

@@ -358,6 +358,12 @@ class AgentController extends ChangeNotifier {
           finished = true;
         }
       }
+      for (final entry in shared.asks.entries.toList()) {
+        if (entry.value['status'] != 'stop') continue;
+        await stopRequest('${entry.value["thread"]}', entry.key);
+        shared.asks.remove(entry.key);
+        finished = true;
+      }
       for (final ask in shared.asks.values) {
         if (ask['status'] != 'started' || isBusy('${ask["thread"]}')) continue;
         shared.collectReply(ask as Data);
@@ -847,6 +853,19 @@ class AgentController extends ChangeNotifier {
     workspace.forgetMemory(memoryId);
     workspace.save();
     unawaited(engine.forgetConversations());
+  }
+
+  /// Stops one request, whether it runs here or waits for the PC.
+  Future<void> stopRequest(String threadKey, String messageId) async {
+    if (_activeRuns[threadKey]?.userMessageId == messageId) return cancelRun(threadKey);
+    final asked = workspace.findMessageById(threadKey, messageId);
+    if (asked?['ask'] != true) return;
+    asked!
+      ..remove('ask')
+      ..['state'] = 'aborted';
+    workspace.save();
+    notifyListeners();
+    unawaited(syncPhone(force: true));
   }
 
   Future<void> cancelRun(String threadKey) async {
