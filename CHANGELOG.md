@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0+23
 
 - The engine is built into the app. OpenClaw and its server are gone, so nothing has to start before you can chat.
 - Requests are saved before they run, survive a restart and are not repeated.

@@ -1,9 +1,9 @@
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
-$version = '0.14.2'
+$version = '0.15.0'
 $pubspec = Get-Content -LiteralPath 'pubspec.yaml' | Where-Object { $_ -match '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)' } | Select-Object -First 1
 if ($pubspec -match '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)') { $version = $Matches[1] }
-$build = 22
+$build = 23
 if ((Get-Content -LiteralPath 'pubspec.yaml' | Select-String '^version:\s*[0-9.]+\+([0-9]+)')) {
     $build = [int]$Matches[1]
 }

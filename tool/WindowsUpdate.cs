@@ -11,9 +11,9 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("Creator Agent Update")]
 [assembly: System.Reflection.AssemblyProduct("Creator Agent")]
 [assembly: System.Reflection.AssemblyCompany("Uzer Kayat")]
-[assembly: System.Reflection.AssemblyVersion("0.14.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.14.2.22")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.14.2")]
+[assembly: System.Reflection.AssemblyVersion("0.15.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.15.0.23")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.15.0")]
 
 internal static class ComponentUpdate {
     static readonly string App = "Creator Agent";
@@ -54,20 +54,24 @@ internal static class ComponentUpdate {
         return hash.Length <= 12 ? hash : hash.Substring(0, 12);
     }
 
+    static bool IsLink(string path) {
+        return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+    }
+
+    // Removes a linked folder itself and never what it points at.
     static void DeleteTree(string dir) {
         if (!DirExists(dir)) return;
         string root = LongPath(dir);
-        foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories)) {
-            try { File.SetAttributes(file, FileAttributes.Normal); } catch { }
-            try { File.Delete(file); } catch { }
-        }
-        foreach (var sub in Directory.GetDirectories(root, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length)) {
-            try { Directory.Delete(sub, false); } catch { }
-        }
-        try { Directory.Delete(root, false); } catch { }
-        if (DirExists(dir)) {
-            try { Directory.Delete(dir, true); } catch { }
-        }
+        try {
+            if (!IsLink(root)) {
+                foreach (var file in Directory.GetFiles(root)) {
+                    try { File.SetAttributes(file, FileAttributes.Normal); } catch { }
+                    try { File.Delete(file); } catch { }
+                }
+                foreach (var sub in Directory.GetDirectories(root)) DeleteTree(sub);
+            }
+            Directory.Delete(root, false);
+        } catch { }
     }
 
     static string Destination(string root, string relative) {
