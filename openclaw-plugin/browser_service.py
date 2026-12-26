@@ -739,6 +739,9 @@ class _ProfileWorker:
             initial = context.pages[0] if context.pages else context.new_page()
         sess = _ProfileSession(key, project_id, role, profile_dir, context, visible=want_visible)
         sess.claim(initial)
+        if want_visible:
+            # A visible window holds one session, so tabs opened from its toolbar belong to it.
+            context.on("page", lambda pg: sess.claim(pg, activate=False))
         self._restore(sess, replacing_active)
         self._set_action(key, sess, "Visible window open" if want_visible else "Browser ready")
         return sess
