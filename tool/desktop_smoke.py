@@ -57,6 +57,9 @@ def capture(hwnd: int, out_path: Path) -> None:
 
 with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=True) as data:
     env = dict(os.environ, LOCALAPPDATA=data, CREATOR_AGENT_INSTANCE='_smoke')
+    frame_log = Path(data, 'frames.csv')
+    if 'frames' in options:
+        env['CREATOR_AGENT_FRAME_LOG'] = str(frame_log)
     home = Path(data, 'CreatorAgent')
     home.mkdir()
     if 'seed' in options:
@@ -149,6 +152,33 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
                 click(float(x) if float(x) >= 0 else logical_w + float(x), float(y))
                 time.sleep(2)
             capture(hwnd, root / f'build/{name}-smoke.png')
+
+        # --frames=<seconds> times an idle spell, then a scroll through the open page.
+        if 'frames' in options:
+            span = float(options['frames'])
+            time.sleep(8)
+            frame_log.write_text('')
+            time.sleep(span)
+            idle = frame_log.read_text()
+            frame_log.write_text('')
+            left, top, right, bottom = win32gui.GetWindowRect(child)
+            at = (((top + bottom) // 2) << 16) | ((left + int((main_left + logical_w) / 2 * dpi)) & 0xFFFF)
+            end, tick = time.time() + span, 0
+            while time.time() < end:
+                step = 60 if (tick // 90) % 2 == 0 else -60
+                win32gui.PostMessage(child, 0x020A, (step & 0xFFFF) << 16, at)
+                tick += 1
+                time.sleep(0.016)
+            time.sleep(1)
+            for name, text in (('idle', idle), ('scroll', frame_log.read_text())):
+                rows = [tuple(map(int, line.split(','))) for line in text.splitlines()]
+                if not rows:
+                    print(name, 'no frames')
+                    continue
+                pick = lambda i, q: sorted(r[i] for r in rows)[int((len(rows) - 1) * q)] / 1000
+                print(f'{name}: {len(rows) / span:.0f} fps, build p50 {pick(1, .5):.1f} p95 {pick(1, .95):.1f} ms, '
+                      f'raster p50 {pick(2, .5):.1f} p95 {pick(2, .95):.1f} ms, '
+                      f'over 16.7 ms: {sum(max(r[1], r[2]) > 16700 for r in rows) * 100 // len(rows)}%')
 
         if want_projects:
             click(switcher, 42)

@@ -29,6 +29,7 @@ import 'operations.dart';
 import 'proactive.dart';
 import 'publishing.dart';
 import 'project_outputs.dart';
+import 'frame_log.dart';
 import 'openclaw_client.dart';
 import 'render.dart';
 import 'reply_layout.dart';
@@ -52,6 +53,7 @@ part 'home_look.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  startFrameLog();
   try {
     final dir = Platform.isAndroid
         ? await const MethodChannel('studio.creator/storage')
