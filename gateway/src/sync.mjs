@@ -6,7 +6,7 @@ const maxPairAttempts = 10;
 const attempts = new Map();
 
 /** Paired devices read and write the records of the device that made the code. */
-function ownerOf(store, installId) {
+export function ownerOf(store, installId) {
   return store.links[installId] || installId;
 }
 

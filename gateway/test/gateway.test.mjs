@@ -182,3 +182,40 @@ test('the PC-off brief keeps its local time through a clock change', async () =>
   assert.equal(mine(Date.parse('2032-03-14T12:59:00Z')), 0);
   assert.equal(mine(Date.parse('2032-03-14T13:01:00Z')), 1);
 });
+
+test('two devices exchange changes without overwriting or reviving anything', async () => {
+  const pc = mintInstallToken('share-pc');
+  const phone = mintInstallToken('share-phone');
+  const { code } = await call(pc, 'pair_start');
+  await call(phone, 'pair_complete', { code });
+  const swap = (token, args) => call(token, 'sync_exchange', args);
+
+  const first = await swap(pc, { push: { 'task/a': { data: { text: 'Film' } }, 'approval/p': { data: { status: 'pending' } } } });
+  assert.deepEqual(first.accepted, { 'task/a': 1, 'approval/p': 2 });
+  assert.deepEqual(first.changes, {});
+  const seen = await swap(phone, { since: 0 });
+  assert.equal(seen.changes['task/a'].data.text, 'Film');
+
+  // A phone cannot rewrite an approval, only answer it.
+  const forged = await swap(phone, { epoch: seen.epoch, since: 2, push: { 'approval/p': { base: 2, data: { status: 'approved' } } } });
+  assert.deepEqual(forged.refused, ['approval/p']);
+
+  const edit = { epoch: seen.epoch, since: 2, push: { 'task/a': { base: 1, data: { text: 'Film indoors' } } } };
+  assert.equal((await swap(phone, edit)).accepted['task/a'], 3);
+  assert.equal((await swap(phone, edit)).accepted['task/a'], 3, 'the same change twice stays one');
+  const late = await swap(pc, { epoch: seen.epoch, since: 2, push: { 'task/a': { base: 1, data: { text: 'Film outside' } } } });
+  assert.equal(late.conflicts['task/a'].data.text, 'Film indoors');
+
+  const gone = await swap(pc, { epoch: seen.epoch, since: 3, push: { 'task/a': { base: 3, deleted: true } } });
+  const revive = await swap(phone, { epoch: seen.epoch, since: 3, push: { 'task/a': { base: 3, data: { text: 'Back' } } } });
+  assert.deepEqual(revive.conflicts['task/a'], { rev: gone.accepted['task/a'], deleted: true });
+
+  assert.equal((await call(phone, 'sync_erase')).ok, false);
+  assert.equal((await call(pc, 'sync_erase')).ok, true);
+  const after = await swap(phone, { epoch: seen.epoch, since: 4, push: { 'task/b': { data: { text: 'Old' } } } });
+  assert.equal(after.reset, true);
+  assert.deepEqual(after.changes, {});
+
+  await call(phone, 'pair_remove');
+  assert.deepEqual((await swap(phone, { since: 0 })).changes, {}, 'an unlinked phone reads nothing');
+});
