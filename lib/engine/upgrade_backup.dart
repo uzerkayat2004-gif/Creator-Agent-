@@ -60,6 +60,10 @@ File? backUpBeforeUpgrade(Database db, String dataDir, {DateTime? at}) {
   }
 }
 
+const _unreadable =
+    'Your saved data could not be read. Nothing was changed. '
+    'Do not reinstall or delete anything. Keep the CreatorAgent folder and restore your last backup.';
+
 /// Counts and a fingerprint only, never content.
 Map<String, Object>? _describe(Database db) {
   final rows = db.select('SELECT content FROM local_state WHERE id=1');
@@ -69,9 +73,9 @@ Map<String, Object>? _describe(Database db) {
   try {
     data = jsonDecode(text);
   } on FormatException {
-    throw const UpgradeException('Your saved data could not be read.');
+    throw const UpgradeException(_unreadable);
   }
-  if (data is! Map) throw const UpgradeException('Your saved data could not be read.');
+  if (data is! Map) throw const UpgradeException(_unreadable);
   final threads = data['threads'];
   return {
     'fingerprint': contentHash(text),

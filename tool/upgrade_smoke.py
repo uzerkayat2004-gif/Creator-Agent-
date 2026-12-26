@@ -52,7 +52,7 @@ def kept(before, after):
         for key, rows in before['threads'].items())
 
 
-def capture(hwnd, name):
+def picture(hwnd):
     l, t, r, b = win32gui.GetWindowRect(hwnd)
     dc = win32gui.GetWindowDC(hwnd)
     src = win32ui.CreateDCFromHandle(dc)
@@ -61,15 +61,22 @@ def capture(hwnd, name):
     bmp.CreateCompatibleBitmap(src, r - l, b - t)
     dst.SelectObject(bmp)
     ctypes.windll.user32.PrintWindow(hwnd, dst.GetSafeHdc(), 2)
-    Image.frombuffer('RGB', (r - l, b - t), bmp.GetBitmapBits(True), 'raw', 'BGRX', 0, 1).save(root / f'build/upgrade-{name}.png')
+    image = Image.frombuffer('RGB', (r - l, b - t), bmp.GetBitmapBits(True), 'raw', 'BGRX', 0, 1).copy()
     dst.DeleteDC()
     src.DeleteDC()
     win32gui.ReleaseDC(hwnd, dc)
     win32gui.DeleteObject(bmp.GetHandle())
+    return image
+
+
+def drawn(image):
+    """True once the app itself shows more than one flat colour below the title bar."""
+    w, h = image.size
+    return len(image.crop((20, 60, w - 20, h - 20)).resize((200, 120)).getcolors(24000)) > 20
 
 
 def run(app, profile, name, seconds=8):
-    """Opens the app behind other windows, then ends it abruptly. Returns seconds until its window showed."""
+    """Opens the app, then ends it abruptly. Returns seconds until its first real screen, or None."""
     env = dict(os.environ, LOCALAPPDATA=str(profile), CREATOR_AGENT_INSTANCE='_upgrade',
                PATH=f'{windir}\\System32;{windir}')
     start = time.time()
@@ -83,16 +90,20 @@ def run(app, profile, name, seconds=8):
     while not found and proc.poll() is None and time.time() - start < 60:
         win32gui.EnumWindows(look, None)
         time.sleep(.05)
-    shown = time.time() - start
+    painted = None
+    while found and painted is None and proc.poll() is None and time.time() - start < 40:
+        if drawn(picture(found[0])):
+            painted = time.time() - start
+        else:
+            time.sleep(.1)
     if found:
         win32gui.SetWindowPos(found[0], win32con.HWND_BOTTOM, 0, 0, 0, 0,
                               win32con.SWP_NOSIZE | win32con.SWP_NOMOVE | win32con.SWP_NOACTIVATE)
         time.sleep(seconds)
-        capture(found[0], name)
-    children = subprocess.run(['tasklist', '/v', '/fo', 'csv'], capture_output=True, text=True, errors='replace').stdout
+        picture(found[0]).save(root / f'build/upgrade-{name}.png')
     subprocess.run(['taskkill', '/f', '/t', '/pid', str(proc.pid)], capture_output=True)
     time.sleep(1.5)
-    return shown if found else None, children
+    return painted
 
 
 with tempfile.TemporaryDirectory(prefix='creator-upgrade-', ignore_cleanup_errors=True) as tmp:
@@ -103,21 +114,23 @@ with tempfile.TemporaryDirectory(prefix='creator-upgrade-', ignore_cleanup_error
     shutil.copy(seed, db)
     _, before, _ = content(db)
 
-    shown, _ = run(current, profile, 'first')
+    shown = run(current, profile, 'first')
     version, after, healthy = content(db)
     backups = list((home / 'backups').glob('*.sqlite'))
-    check('opens old data', shown is not None, f'{shown or 0:.1f}s to window')
+    check('opens old data', shown is not None, f'{shown or 0:.1f}s to first screen')
     check('data upgraded and kept', version == 1 and healthy == 'ok' and kept(before, after))
     check('one checked backup', len(backups) == 1 and content(backups[0])[1] == before)
 
-    shown, _ = run(current, profile, 'again', 5)
-    check('reopens after a forced close', shown is not None and kept(before, content(db)[1]), f'{shown or 0:.1f}s to window')
+    shown = run(current, profile, 'again', 5)
+    check('reopens after a forced close', shown is not None and kept(before, content(db)[1]), f'{shown or 0:.1f}s to first screen')
+    times = [run(current, profile, f'reopen{i}', 1) for i in range(6)]
+    check('six more reopens all draw', None not in times, ' '.join(f'{t:.1f}s' if t else 'BLANK' for t in times))
     check('no second backup', len(list((home / 'backups').glob('*.sqlite'))) == 1)
 
     if older:
-        shown, _ = run(older, profile, 'older')
+        shown = run(older, profile, 'older')
         check('older app still opens the data', shown is not None and kept(before, content(db)[1]))
-        shown, _ = run(current, profile, 'reupgrade', 5)
+        shown = run(current, profile, 'reupgrade', 5)
         check('newer app opens it again', shown is not None and kept(before, content(db)[1]))
 
     profile = Path(tmp, 'two')
@@ -129,7 +142,8 @@ with tempfile.TemporaryDirectory(prefix='creator-upgrade-', ignore_cleanup_error
     link.commit()
     link.close()
     digest = hashlib.sha256(broken.read_bytes()).digest()
-    run(current, profile, 'broken', 5)
+    shown = run(current, profile, 'broken', 5)
+    check('damaged data shows a message', shown is not None)
     link = sqlite3.connect(broken)
     same = link.execute('SELECT content FROM local_state WHERE id=1').fetchone()[0] == '{"projects": ['
     link.close()
