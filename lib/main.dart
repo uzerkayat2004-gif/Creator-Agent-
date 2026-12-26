@@ -1019,7 +1019,7 @@ class _DeskState extends State<Desk> {
   }
 
   /// Unified conversation pipeline used by Enter, Send, Ask AI, /commands, and @mentions.
-  Future<void> send([String? given, bool forceAi = false, String? retryId]) async {
+  Future<void> send([String? given, bool forceAi = false, String? retryId, String? model]) async {
     final s = (given ?? input.text).trim();
     if (s.isEmpty) return;
     final k = thread;
@@ -1161,6 +1161,7 @@ class _DeskState extends State<Desk> {
       roleIdx: currentRole,
       forceAi: forceAi,
       retryUserMessageId: retryId,
+      model: model,
     );
 
     if (!mounted) return;
@@ -3498,12 +3499,11 @@ class _DeskState extends State<Desk> {
                               ),
                             if (ctrl.otherModel case final other?)
                               Tooltip(
-                                message: 'Recent messages in this chat are sent to ${other.name}. All chats use it until you change it in Models.',
+                                message: 'Recent messages in this chat are sent to ${other.name}. Your usual model stays the same for the next one.',
                                 child: TextButton.icon(
                                   onPressed: () {
                                     ctrl.cancelRetry(thread);
-                                    ws.data['activeOpenClawModel'] = other.model;
-                                    unawaited(send(prevUserBody!, true, prevUserId));
+                                    unawaited(send(prevUserBody!, true, prevUserId, other.model));
                                   },
                                   icon: const Icon(Icons.swap_horiz_rounded, size: 16),
                                   label: Text('Use ${other.name} instead'),
@@ -3624,6 +3624,15 @@ class _DeskState extends State<Desk> {
             : () async {
                 await Clipboard.setData(ClipboardData(text: bodyText));
                 tell('Copied reply.');
+              },
+        reviewTip: 'Ask ${ctrl.otherModel?.name} to check this reply. Only this text is sent.',
+        onReview: me || m['id'] == null || state != 'complete' || m['reviewOf'] != null ||
+                ctrl.otherModel == null || ctrl.isReviewing('${m["id"]}')
+            ? null
+            : () async {
+                tell('Asking for a second opinion.');
+                final problem = await ctrl.secondOpinion(thread, '${m["id"]}');
+                if (problem != null && mounted) tell(problem);
               },
         child: body,
       ),

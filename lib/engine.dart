@@ -151,6 +151,8 @@ class CreatorEngine extends ChangeNotifier {
     return out;
   }
 
+  bool _offersTools(String agentId) => agentId != reviewerAgentId && tools?.address != null;
+
   static Account? providerFor(String model) => model.startsWith(googlePrefix)
       ? Account.google
       : model.isEmpty || model.startsWith(openAiPrefix) || model.startsWith('openai-codex/')
@@ -197,6 +199,13 @@ class CreatorEngine extends ChangeNotifier {
       }
       if (!_turns.containsKey(key)) await _closeGoogle(key);
     }
+  }
+
+  Future<void> forgetConversation(String key) async {
+    for (final account in Account.values) {
+      _remember(key, account, null);
+    }
+    if (!_turns.containsKey(key)) await _closeGoogle(key);
   }
 
   /// Whether the provider still holds this chat, so context can stay short.
@@ -321,7 +330,7 @@ class CreatorEngine extends ChangeNotifier {
     _writeGoogleTools(directory, sessionKey, agentId);
     final process = await backend.start(
       Account.google,
-      googleArguments(model, conversation: conversation, tools: tools?.address != null),
+      googleArguments(model, conversation: conversation, tools: _offersTools(agentId)),
       directory: directory,
     );
     final chat = _GoogleChat(process, model);
@@ -352,7 +361,7 @@ class CreatorEngine extends ChangeNotifier {
   void _writeGoogleTools(String directory, String sessionKey, String agentId) {
     final file = File([directory, '.agents', 'mcp_config.json'].join(Platform.pathSeparator));
     final server = tools, address = server?.address;
-    if (server == null || address == null) {
+    if (server == null || address == null || !_offersTools(agentId)) {
       if (file.existsSync()) file.deleteSync();
       return;
     }
@@ -488,7 +497,7 @@ class CreatorEngine extends ChangeNotifier {
     String? effort,
   ) async {
     final directory = _workDir(turn.sessionKey);
-    final toolAddress = tools?.address;
+    final toolAddress = _offersTools(agentId) ? tools?.address : null;
     final key = toolAddress == null ? null : tools!.open(turn.sessionKey, agentId);
     final process = await backend.start(
       Account.codex,

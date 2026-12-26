@@ -131,7 +131,11 @@ bool canRoleUseTool(String agentId, String toolName) {
 }
 
 /// Standing instructions sent once, at the start of a new provider conversation.
+/// Checks one text for the creator. It is not a project role and gets no tools.
+const reviewerAgentId = 'reviewer';
+
 String roleBriefing(String agentId) {
+  if (agentId == reviewerAgentId) return 'You check one text for a creator. You have no tools and no other context.';
   final index = roleAgentIds.indexOf(agentId);
   final name = index < 0 ? 'Creator manager' : roles[index];
   final duty = index < 0

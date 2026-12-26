@@ -244,6 +244,8 @@ class MessageRow extends StatefulWidget {
     required this.time,
     required this.width,
     this.onCopy,
+    this.onReview,
+    this.reviewTip = '',
     this.showTime = false,
     this.enter = false,
   });
@@ -255,6 +257,10 @@ class MessageRow extends StatefulWidget {
   /// Share of the column a message may fill.
   final double width;
   final VoidCallback? onCopy;
+
+  /// Asks another model to check this reply.
+  final VoidCallback? onReview;
+  final String reviewTip;
 
   /// Puts the time under the message, for touch screens.
   final bool showTime;
@@ -304,6 +310,20 @@ class _MessageRowState extends State<MessageRow> with SingleTickerProviderStateM
             ),
             icon: const Icon(Icons.copy_rounded, size: 14),
           );
+    final review = widget.onReview == null
+        ? null
+        : IconButton(
+            tooltip: widget.reviewTip,
+            onPressed: widget.onReview,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 28, height: 26),
+            style: IconButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              minimumSize: Size.zero,
+              foregroundColor: ink.withValues(alpha: .58),
+            ),
+            icon: const Icon(Icons.rule_rounded, size: 15),
+          );
     final side = widget.showTime
         ? null
         : AnimatedOpacity(
@@ -312,7 +332,10 @@ class _MessageRowState extends State<MessageRow> with SingleTickerProviderStateM
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: widget.me ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-              children: [Text(widget.time, maxLines: 1, style: style), ?copy],
+              children: [
+                Text(widget.time, maxLines: 1, style: style),
+                if (copy != null || review != null) Row(mainAxisSize: MainAxisSize.min, children: [?copy, ?review]),
+              ],
             ),
           );
     Widget row = LayoutBuilder(
@@ -343,7 +366,7 @@ class _MessageRowState extends State<MessageRow> with SingleTickerProviderStateM
             padding: const EdgeInsets.fromLTRB(8, 5, 8, 0),
             child: Row(
               mainAxisSize: MainAxisSize.min,
-              children: [Text(widget.time, style: style), const SizedBox(width: 4), ?copy],
+              children: [Text(widget.time, style: style), const SizedBox(width: 4), ?copy, ?review],
             ),
           ),
         ],

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:creator_agent/accounts.dart';
@@ -82,6 +83,60 @@ void main() {
     expect(prompts(), 2);
     expect(ws.messages('home').where((m) => m['me'] == true), hasLength(2));
     expect(ws.messages('home').first['body'], 'Earlier note');
+  });
+
+  test('MOD-02 another model answers one message or checks one reply, and the usual one stays', () async {
+    final dir = Directory.systemTemp.createTempSync('review-');
+    final ws = Workspace.disk(dir.path);
+    final app = AgentController(
+      workspace: ws,
+      dataDir: dir.path,
+      engine: CreatorEngine(dataDir: dir.path, backend: _FakePrograms('${dir.path}/provider.log')),
+      autoStart: false,
+    );
+    addTearDown(() async {
+      await app.engine.stop();
+      app.dispose();
+      ws.dispose();
+      dir.deleteSync(recursive: true);
+    });
+    const google = 'antigravity-cli/gemini-helium-high';
+    ws.data['activeOpenClawModel'] = google;
+    await app.startEngine();
+    app.authStatus = const AccountStatus(openAi: Connection.signedIn, google: Connection.signedIn);
+    List<String> prompts() => [
+      for (final l in File('${dir.path}/provider.log').readAsLinesSync())
+        if (jsonDecode(l) case {'kind': 'prompt', 'text': final String text}) text,
+    ];
+    Future<void> say(String text, [String? model]) async {
+      await app.sendMessage(rawText: text, threadKey: 'home', forceAi: true, model: model);
+      for (var i = 0; i < 200 && app.isBusy('home'); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+    }
+
+    await say('Remember the blue plan');
+    await say('Name the green plan', app.otherModel!.model);
+    expect(app.activeModel, google);
+    expect('${ws.messages('home').last['route']}', startsWith('openai/'));
+    await say('Which plans did I mention');
+    expect('${ws.messages('home').last['route']}', google);
+    expect(prompts().last, contains('Name the green plan'), reason: 'the usual model missed that message');
+
+    final reply = ws.add('home', 'We cut setup from eight steps to three.', state: 'complete', origin: 'openclaw');
+    expect(await app.secondOpinion('home', '${reply['id']}'), isNull);
+    expect(prompts().last, contains('eight steps to three'));
+    expect(prompts().last, isNot(contains('blue plan')));
+    expect(ws.messages('home').last['source'], 'Second opinion · ChatGPT');
+    expect(app.activeModel, google);
+    expect(File('${dir.path}/provider.log').readAsLinesSync().lastWhere((l) => l.contains('"start"')),
+        isNot(contains('mcp_servers')), reason: 'a reviewer gets no tools');
+
+    ws.profile['private'] = 'Northwind';
+    final secret = ws.add('home', 'Northwind signed today.', state: 'complete', origin: 'openclaw');
+    final before = prompts().length;
+    expect(await app.secondOpinion('home', '${secret['id']}'), contains('Nothing was sent'));
+    expect(prompts().length, before);
   });
 
   test('JOB-05 pausing stops scheduled work, and missed work is skipped on resume', () async {

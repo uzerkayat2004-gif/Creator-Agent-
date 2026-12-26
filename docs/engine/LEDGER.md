@@ -1,6 +1,6 @@
 # Native engine ledger
 
-Status words: pending, passed, failed, blocked. "Passed" names the kind of evidence:
+Status words: pending, passed, failed, blocked, partly tested, not tested. "Passed" names the kind of evidence:
 fixture (fake provider or synthetic data), local (real component on this machine),
 remote, or owner-verified. Nothing here is a live provider result unless it says so.
 
@@ -57,7 +57,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | Restore from the problem screen or from Export & erase | passed, fixture | `test/erase_restore_test.dart` |
 | Erasing a project or everything also removes its run history, drafts, memories and AI conversations. Erasing everything removes backups too | passed, fixture | `test/erase_restore_test.dart` searches the files on disk. Files the app made stay, and the dialog says so |
 | Browser service Python tests on Windows | passed, Windows | `test/browser_service_test.py` |
-| Restore: backup checked before use, replaced data kept, interrupted swap finished at next start, one process at a time | passed, fixture | `test/run_store_test.dart`, on Linux. There is no Restore button yet |
+| Restore: backup checked before use, replaced data kept, interrupted swap finished at next start, one process at a time | passed, fixture | `test/run_store_test.dart`, on Linux.  |
 | Sign-ins still in use move from the old `openclaw` folder to `vault` once; retired keys stay behind | passed, fixture | Not run with Windows DPAPI. |
 | Android sign-ins are sealed with the Android Keystore; plain files from older versions are sealed and removed; a lost key reads as signed out | passed, fixture | `test/android_vault_test.dart` with a mocked keystore. Not run on a phone or emulator |
 | Low disk, locked vault, repeated upgrade, rollback and re-upgrade on Windows | pending | |
@@ -66,88 +66,88 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 
 | ID | PRD page | Gate | Requirement | Status | Evidence |
 |---|---:|---|---|---|---|
-| ACC-01 | 6 | M1 | Owner sign-in | pending | |
-| ACC-02 | 6 | M1 | A short working interview | pending | |
-| ACC-03 | 6 | M1 | Confirm the working profile | pending | |
-| ACC-04 | 6 | M2 | Ask at the point of use | pending | |
-| ACC-05 | 6 | M3 | Connection health | pending | |
-| HUB-01 | 7 | M1 | Home and navigation | pending | |
-| HUB-02 | 7 | M1 | Today sidebar | pending | |
-| HUB-03 | 7 | M2 | Ask across projects | pending | |
-| HUB-04 | 7 | M2 | Tasks and calendar | pending | |
-| HUB-05 | 7 | M3 | Activity and attention | pending | |
-| PRJ-01 | 8 | M1 | Create and find | pending | |
-| PRJ-02 | 8 | M1 | Progress with evidence | pending | |
-| PRJ-03 | 8 | M2 | Role-specific conversations | pending | |
-| PRJ-04 | 8 | M3 | Inspect the work | pending | |
-| PRJ-05 | 8 | M3 | Finish or reopen | pending | |
-| ROL-01 | 9 | M2 | Own the plan | pending | |
-| ROL-02 | 9 | M3 | Researcher and analyst | pending | |
-| ROL-03 | 9 | M2 | Social manager | pending | |
-| ROL-04 | 9 | M4 | Producer and editor | pending | |
-| ROL-05 | 9 | M4 | Designer | pending | |
-| MEM-01 | 10 | M2 | Current preferences | pending | |
-| MEM-02 | 10 | M2 | Searchable history | pending | |
-| MEM-03 | 10 | M2 | Private versus publishable | pending | |
-| MEM-04 | 10 | M2 | Inspect and correct | pending | |
-| MEM-05 | 10 | M3 | Learn from outcomes | pending | |
-| BRF-01 | 11 | M3 | Daily entry | pending | |
-| BRF-02 | 11 | M3 | Per-channel evidence | pending | |
-| BRF-03 | 11 | M3 | Fair comparisons | pending | |
-| BRF-04 | 11 | M3 | Follow-up reviews | pending | |
-| BRF-05 | 11 | M3 | Sunday and month-end | pending | |
-| RES-01 | 12 | M3 | Audience first | pending | |
-| RES-02 | 12 | M3 | Comparable creators | pending | |
-| RES-03 | 12 | M3 | Original experiments | pending | |
-| RES-04 | 12 | M3 | Capacity and timing | pending | |
-| RES-05 | 12 | M3 | Act on an idea | pending | |
-| TXT-01 | 13 | M2 | Capture | pending | |
-| TXT-02 | 13 | M2 | Draft for each channel | pending | |
-| TXT-03 | 13 | M2 | Detect repetition | pending | |
-| TXT-04 | 13 | M2 | Edit independently | pending | |
-| TXT-05 | 13 | M3 | Daily idea prompt | pending | |
-| VID-01 | 14 | M4 | Choose the deliverable | pending | |
-| VID-02 | 14 | M4 | Evidence and scenes | pending | |
-| VID-03 | 14 | M4 | Produce a review package | pending | |
-| VID-04 | 14 | M4 | Targeted revision | pending | |
-| VID-05 | 14 | M4 | Phone-only completion | pending | |
-| PUB-01 | 15 | M3 | Account registry | pending | |
-| PUB-02 | 15 | M3 | Read and import | pending | |
-| PUB-03 | 15 | M5 | X and LinkedIn release | pending | |
-| PUB-04 | 15 | M5 | YouTube release | pending | |
-| PUB-05 | 15 | M5 | Audience replies | pending | |
-| REL-01 | 16 | M5 | Exact approval | pending | |
-| REL-02 | 16 | M5 | Standing rules | pending | |
-| REL-03 | 16 | M5 | Blocked release | pending | |
-| REL-04 | 16 | M5 | Verify and reconcile | pending | |
-| REL-05 | 16 | M5 | Incident response | pending | |
-| MOD-01 | 17 | M2 | Connections screen | pending | |
-| MOD-02 | 17 | M2 | Model selection | pending | |
-| MOD-03 | 17 | M2 | Provider boundaries | pending | |
-| MOD-04 | 17 | M3 | Failure and fallback | pending | |
-| MOD-05 | 17 | M4 | Portable assignments | pending | |
-| JOB-01 | 18 | M3 | Schedule | pending | |
-| JOB-02 | 18 | M3 | Queue and execution | pending | |
-| JOB-03 | 18 | M3 | Offline delivery | pending | |
-| JOB-04 | 18 | M3 | Notification priorities | pending | |
-| JOB-05 | 18 | M3 | Pause, cancel and retry | pending | |
-| BOX-01 | 19 | M3 | Separate workspaces | pending | |
-| BOX-02 | 19 | M3 | Remote view | pending | |
-| BOX-03 | 19 | M3 | Constrain tools | pending | |
-| BOX-04 | 19 | M3 | Local helper | pending | |
-| BOX-05 | 19 | M4 | Shutdown and cleanup | pending | |
-| VOX-01 | 20 | M4 | Start a call | pending | |
-| VOX-02 | 20 | M4 | Natural conversation | pending | |
-| VOX-03 | 20 | M4 | Voice handoff | pending | |
-| VOX-04 | 20 | M4 | Confirm consequences | pending | |
-| VOX-05 | 20 | M4 | Drop and reconnect | pending | |
-| SEC-01 | 21 | M1 | Default restrictions | pending | |
-| SEC-02 | 21 | M2 | Protected information | pending | |
-| SEC-03 | 21 | M2 | No surprise charges | pending | |
-| SEC-04 | 21 | M3 | Export and erase | pending | |
-| SEC-05 | 21 | M3 | Owner action history | pending | |
-| QUA-01 | 22 | M1 | Readable and accessible | pending | |
-| QUA-02 | 22 | M1 | Fresh start and response | pending | |
-| QUA-03 | 22 | M3 | Continuity | pending | |
-| QUA-04 | 22 | M4 | Output quality | pending | |
-| QUA-05 | 22 | M5 | Safety and recovery | pending | |
+| ACC-01 | 6 | M1 | Owner sign-in | partly tested, fixture | Pairing and disconnecting a phone: `gateway` tests. No owner identity to recover on a second device |
+| ACC-02 | 6 | M1 | A short working interview | partly tested, fixture | Profile setup and per-channel fields: `v0140_acceptance_test`. Interrupting and resuming setup is not tested |
+| ACC-03 | 6 | M1 | Confirm the working profile | partly tested, fixture | Profile fields can be corrected and show where they came from: `v0140_round2_widget_test`. Default founder and history split not checked |
+| ACC-04 | 6 | M2 | Ask at the point of use | not tested | Drafting works without a connected account by design. No test declines a grant |
+| ACC-05 | 6 | M3 | Connection health | partly tested, fixture | Revoking one account pauses only its queued work: `v0140_round2_test`. An expired real account is not tested |
+| HUB-01 | 7 | M1 | Home and navigation | not tested | Text and scroll position are saved per chat in `lib/main.dart`. No test covers the return |
+| HUB-02 | 7 | M1 | Today sidebar | partly tested, fixture | Attention items link to the exact item: `prd_test`. The strip was not opened on a phone |
+| HUB-03 | 7 | M2 | Ask across projects | passed, fixture | `prd_test` HUB-03. An unclear name asks once. The AI path relies on its instructions |
+| HUB-04 | 7 | M2 | Tasks and calendar | partly tested, fixture | Moving a task clears its old reminder: `v0140_round2_test`. Chat has no tool to change a deadline |
+| HUB-05 | 7 | M3 | Activity and attention | passed, fixture | `prd_test` HUB-05 |
+| PRJ-01 | 8 | M1 | Create and find | passed, fixture | `prd_test` PRJ-01, `v0140_round2_widget_test` R31 R55 |
+| PRJ-02 | 8 | M1 | Progress with evidence | passed, fixture | `prd_test` PRJ-02 |
+| PRJ-03 | 8 | M2 | Role-specific conversations | partly tested, fixture | `release_test` and `run_store_test` cover versions, not both manager chats |
+| PRJ-04 | 8 | M3 | Inspect the work | partly tested, fixture | `v060_agentic_test` timeline. Pause all: `provider_failure_test` JOB-05 |
+| PRJ-05 | 8 | M3 | Finish or reopen | partly tested, fixture | Archiving pauses routines and reopening does not restart them: `intent_and_bridge_test`. Pending releases not covered |
+| ROL-01 | 9 | M2 | Own the plan | not tested | Only in the instructions. Needs real replies to judge |
+| ROL-02 | 9 | M3 | Researcher and analyst | partly tested, fixture | Role limits: `tool_gate_test`. No tool can publish |
+| ROL-03 | 9 | M2 | Social manager | passed, fixture | `tool_gate_test`, and a real Chromium run of `browser_service_test.py` on Linux: Social manager cannot type or click in a shared browser, public buttons are held for every role |
+| ROL-04 | 9 | M4 | Producer and editor | partly tested, fixture | Missing narration blocks readiness: `v080_creator_test` |
+| ROL-05 | 9 | M4 | Designer | partly tested, fixture | Changing the cover ends its approval: `v040_features_test` |
+| MEM-01 | 10 | M2 | Current preferences | partly tested, fixture | Today-only memory expires: `v0140_product_test`. Per-channel: R8. The two are not tested together |
+| MEM-02 | 10 | M2 | Searchable history | passed, fixture | `v0140_acceptance_test` R10 |
+| MEM-03 | 10 | M2 | Private versus publishable | partly tested, fixture | `v0140_acceptance_test` R9 and R13 |
+| MEM-04 | 10 | M2 | Inspect and correct | partly tested, fixture | Inspect, correct and forget: `v0140_round2_widget_test` R12, `erase_restore_test` |
+| MEM-05 | 10 | M3 | Learn from outcomes | not tested |  |
+| BRF-01 | 11 | M3 | Daily entry | partly tested, fixture | `v0140_acceptance_test` R3 and R15 |
+| BRF-02 | 11 | M3 | Per-channel evidence | partly tested, fixture | Missing days and zero are different: `v040_features_test`. No live account data |
+| BRF-03 | 11 | M3 | Fair comparisons | passed, fixture | `v080_creator_test` baselines by age, channel, format and account |
+| BRF-04 | 11 | M3 | Follow-up reviews | partly tested, fixture | `v0140_round2_test` R60 |
+| BRF-05 | 11 | M3 | Sunday and month-end | partly tested, fixture | Month boundary: `v0140_acceptance_test` R16. Seven Sunday days not checked |
+| RES-01 | 12 | M3 | Audience first | passed, fixture | `prd_test` RES-01 |
+| RES-02 | 12 | M3 | Comparable creators | not tested | Needs real research |
+| RES-03 | 12 | M3 | Original experiments | not tested | Needs real replies |
+| RES-04 | 12 | M3 | Capacity and timing | passed, fixture | `v0140_product_test` fourth project |
+| RES-05 | 12 | M3 | Act on an idea | not tested |  |
+| TXT-01 | 13 | M2 | Capture | partly tested, fixture | Private capture: R53. No uncertain-number check |
+| TXT-02 | 13 | M2 | Draft for each channel | partly tested, fixture | Offline: `prd_test`. Real Google: 2 drafting messages on Windows, the second after a fix |
+| TXT-03 | 13 | M2 | Detect repetition | partly tested, fixture | R32 and `v040_features_test`. Paraphrase matching is word overlap only |
+| TXT-04 | 13 | M2 | Edit independently | partly tested, fixture | `first_proof_test` shortens X only, also with real Google on Windows. The restore control has no test |
+| TXT-05 | 13 | M3 | Daily idea prompt | partly tested, fixture | `v0140_acceptance_test` R23 prepares drafts once |
+| VID-01 | 14 | M4 | Choose the deliverable | passed, fixture | `v0140_product_test` research stops before a cut |
+| VID-02 | 14 | M4 | Evidence and scenes | partly tested, fixture | Sources carry verified or disputed state |
+| VID-03 | 14 | M4 | Produce a review package | partly tested, fixture | Real 45 s render test on Windows tools only: `short_render_test`. Not played on a phone |
+| VID-04 | 14 | M4 | Targeted revision | not tested |  |
+| VID-05 | 14 | M4 | Phone-only completion | blocked | Needs a remote render worker |
+| PUB-01 | 15 | M3 | Account registry | partly tested, fixture | Role limits: `tool_gate_test`. No real account |
+| PUB-02 | 15 | M3 | Read and import | partly tested, fixture | `v040_features_test` re-import by day. Undated rows are skipped, screenshots are not read |
+| PUB-03 | 15 | M5 | X and LinkedIn release | blocked | No screen can send a post. Needs developer apps and accounts. Send logic: `release_test` |
+| PUB-04 | 15 | M5 | YouTube release | blocked | Same as PUB-03 |
+| PUB-05 | 15 | M5 | Audience replies | not tested | No timestamped issue from a comment |
+| REL-01 | 16 | M5 | Exact approval | passed, fixture | `prd_test`, `phone_sync_test`, `release_test` |
+| REL-02 | 16 | M5 | Standing rules | not tested | No screen creates standing rules |
+| REL-03 | 16 | M5 | Blocked release | partly tested, fixture | `v0140_acceptance_test` R82. Repair, move and cancel choices not checked |
+| REL-04 | 16 | M5 | Verify and reconcile | passed, fixture | `release_test` lost answer, cut-off send. No real provider |
+| REL-05 | 16 | M5 | Incident response | not tested |  |
+| MOD-01 | 17 | M2 | Connections screen | partly tested, fixture | `engine_test`, `login_probe` |
+| MOD-02 | 17 | M2 | Model selection | passed, fixture | `provider_failure_test` MOD-02. The other model can answer one message or check one reply. Real ChatGPT not run |
+| MOD-03 | 17 | M2 | Provider boundaries | partly tested, fixture | `engine_test` refuses unknown models |
+| MOD-04 | 17 | M3 | Failure and fallback | passed, fixture | `provider_failure_test` MOD-04 |
+| MOD-05 | 17 | M4 | Portable assignments | passed, fixture | `first_proof_test`, `provider_failure_test`. The reviewer gets one text, no tools and no history |
+| JOB-01 | 18 | M3 | Schedule | partly tested, fixture | `prd_test`, `release_test`, `gateway` clock change |
+| JOB-02 | 18 | M3 | Queue and execution | partly tested, fixture | `run_store_test`. No remote worker leases |
+| JOB-03 | 18 | M3 | Offline delivery | partly tested, fixture | `phone_ask_test`, `phone_sync_test`, `gateway`. No hosted gateway |
+| JOB-04 | 18 | M3 | Notification priorities | partly tested, fixture | `prd_test`. Alerts need the phone app to be running. No push service |
+| JOB-05 | 18 | M3 | Pause, cancel and retry | passed, fixture | `provider_failure_test` JOB-05 |
+| BOX-01 | 19 | M3 | Separate workspaces | passed, fixture | `isolation_test`, `browser_service_test.py`. Separate sign-ins are now the default |
+| BOX-02 | 19 | M3 | Remote view | partly tested, fixture | `v0130_browser_test`. No remote viewing link exists |
+| BOX-03 | 19 | M3 | Constrain tools | partly tested, fixture | `isolation_test` with a document. Not tried with a real AI |
+| BOX-04 | 19 | M3 | Local helper | not tested | The app has no folder grants |
+| BOX-05 | 19 | M4 | Shutdown and cleanup | partly tested, fixture | `browser_service_test.py` sleep and shutdown |
+| VOX-01 | 20 | M4 | Start a call | partly tested, fixture | `voice_call_test`. No real microphone |
+| VOX-02 | 20 | M4 | Natural conversation | partly tested, fixture | `voice_call_test`. No real microphone |
+| VOX-03 | 20 | M4 | Voice handoff | partly tested, fixture | One request id: `voice_call_test`, `phone_ask_test`. Not on two devices |
+| VOX-04 | 20 | M4 | Confirm consequences | partly tested, fixture | `voice_call_test`. No real microphone |
+| VOX-05 | 20 | M4 | Drop and reconnect | partly tested, fixture | `voice_call_test`. No real network drop |
+| SEC-01 | 21 | M1 | Default restrictions | partly tested, fixture | `tool_gate_test`, `creator_routing_test` |
+| SEC-02 | 21 | M2 | Protected information | partly tested, fixture | `v0140_acceptance_test` R13, `phone_sync_test`, `provider_failure_test`. Logs and diagnostics not searched |
+| SEC-03 | 21 | M2 | No surprise charges | partly tested, fixture | Paid keys removed and no switching: `provider_failure_test`. No concurrent cost reservations |
+| SEC-04 | 21 | M3 | Export and erase | partly tested, fixture | `phone_sync_test`, `erase_restore_test`. The export was not opened in another program |
+| SEC-05 | 21 | M3 | Owner action history | partly tested, fixture | Actions are recorded. Cost is not part of the record |
+| QUA-01 | 22 | M1 | Readable and accessible | partly tested, fixture | Many screens at 1280x720 and 360 at 125% text. No real phone |
+| QUA-02 | 22 | M1 | Fresh start and response | failed | Windows first screen took 1.9 to 6.4 s, so this is not met. Phone not measured |
+| QUA-03 | 22 | M3 | Continuity | partly tested, fixture | `phone_sync_test` conflicts. No timing on real devices |
+| QUA-04 | 22 | M4 | Output quality | partly tested, fixture | `v080_creator_test`, `v0140_product_test` |
+| QUA-05 | 22 | M5 | Safety and recovery | partly tested, fixture | `release_test`, `run_store_test` |

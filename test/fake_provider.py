@@ -98,7 +98,7 @@ for line in sys.stdin:
             time.sleep(0.1)
     if 'crash' in text:
         sys.exit(3)
-    if 'wait' in text:
+    if text.strip().endswith('wait'):
         time.sleep(60)
     if 'use tool' in text:
         say({'event': 'result', 'result': {'conversation_id': chat, 'status': 'SUCCESS', 'response': use_tool(text)}})
