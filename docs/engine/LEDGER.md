@@ -33,6 +33,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | Hand-offs stop after two levels | pending | Limit is in `agent_controller.dart`; no test yet |
 | Verified backup before the first format change; unreadable or newer data is refused | passed, fixture | `lib/engine/upgrade_backup.dart` |
 | Model text tagged `creator-action` still changes records outside the tool gate | failed | `executeCreatorActions`, next to replace |
+| Tools offered over MCP with a secret key per chat; the key alone decides role and chat | passed, fixture | `lib/tools/tool_server.dart`, `test/tool_server_test.dart`. Not connected to a provider yet |
 | Guided restore, credential migration, crash test at each upgrade phase | pending | |
 
 ## Requirements
