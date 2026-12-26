@@ -118,6 +118,14 @@ test('a paired phone reads the desktop records and a brief built from them', asy
   assert.equal((await call(phone, 'job_list')).jobs.length, 0);
 });
 
+test('disconnecting the PC cancels its unused pairing codes', async () => {
+  const pc = mintInstallToken('cancel-pc');
+  const phone = mintInstallToken('cancel-phone');
+  const { code } = await call(pc, 'pair_start');
+  await call(pc, 'pair_remove');
+  assert.equal((await call(phone, 'pair_complete', { code })).ok, false);
+});
+
 test('a brief without synced data fails instead of inventing one', async () => {
   const token = mintInstallToken('brief-empty');
   await call(token, 'job_enqueue', { kind: 'brief' });

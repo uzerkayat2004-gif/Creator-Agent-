@@ -71,6 +71,9 @@ export function pairRemove(installId) {
     for (const [peer, owner] of Object.entries(store.links)) {
       if (owner === installId) delete store.links[peer];
     }
+    for (const [code, row] of Object.entries(store.pairs)) {
+      if (row.installId === installId) delete store.pairs[code];
+    }
   }
   saveStore(store);
   return { ok: true };
