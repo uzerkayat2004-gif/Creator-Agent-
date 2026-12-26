@@ -30,6 +30,13 @@ enum Connection { missing, checking, signedOut, signedIn, failed }
 class AccountBackend {
   const AccountBackend({this.testHome});
   final String? testHome;
+
+  static final Expando<_AccountJobs> _jobs = Expando<_AccountJobs>();
+
+  _AccountJobs get _jobState => _jobs[this] ??= _AccountJobs();
+
+  /// Stops in-flight CLI status/model probes and cancels their timeout timers.
+  void cancelPending() => _jobState.cancel();
   String get codexHome =>
       testHome ??
       '${Platform.environment["LOCALAPPDATA"]}\\CreatorAgent\\codex-profile';
@@ -95,6 +102,36 @@ class AccountBackend {
     );
   }
 
+  Future<int> _exitWithin(Process process, Duration limit) {
+    final jobs = _jobState;
+    jobs.processes.add(process);
+    final done = Completer<int>();
+    late final Timer timer;
+    timer = Timer(limit, () {
+      jobs.timers.remove(timer);
+      try {
+        process.kill();
+      } catch (_) {}
+      if (!done.isCompleted) done.complete(-1);
+    });
+    jobs.timers.add(timer);
+    process.exitCode.then(
+      (code) {
+        timer.cancel();
+        jobs.timers.remove(timer);
+        jobs.processes.remove(process);
+        if (!done.isCompleted) done.complete(code);
+      },
+      onError: (_) {
+        timer.cancel();
+        jobs.timers.remove(timer);
+        jobs.processes.remove(process);
+        if (!done.isCompleted) done.complete(-1);
+      },
+    );
+    return done.future;
+  }
+
   Future<Connection> status(Account account) async {
     if (locate(account) == null) return Connection.missing;
     try {
@@ -106,13 +143,7 @@ class AccountBackend {
           .transform(const Utf8Decoder(allowMalformed: true))
           .join();
       await p.stdin.close();
-      final exit = await p.exitCode.timeout(
-        const Duration(seconds: 16),
-        onTimeout: () {
-          p.kill();
-          return -1;
-        },
-      );
+      final exit = await _exitWithin(p, const Duration(seconds: 16));
       final text = '${await out}\n${await err}';
       if (exit == 0) {
         if (account == Account.codex &&
@@ -146,13 +177,7 @@ class AccountBackend {
           .join();
       final err = p.stderr.drain<void>();
       await p.stdin.close();
-      final exit = await p.exitCode.timeout(
-        const Duration(seconds: 40),
-        onTimeout: () {
-          p.kill();
-          return -1;
-        },
-      );
+      final exit = await _exitWithin(p, const Duration(seconds: 40));
       await err;
       if (exit != 0) return [];
       return const LineSplitter()
@@ -165,6 +190,24 @@ class AccountBackend {
     } catch (_) {
       return [];
     }
+  }
+}
+
+class _AccountJobs {
+  final processes = <Process>{};
+  final timers = <Timer>{};
+
+  void cancel() {
+    for (final timer in timers.toList()) {
+      timer.cancel();
+    }
+    timers.clear();
+    for (final process in processes.toList()) {
+      try {
+        process.kill();
+      } catch (_) {}
+    }
+    processes.clear();
   }
 }
 

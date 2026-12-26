@@ -229,6 +229,17 @@ internal static class Setup {
         info.Attributes |= FileAttributes.Hidden;
     }
 
+    static void WriteHiddenFile(string path, string contents) {
+        try {
+            if (File.Exists(path) || File.Exists(LongPath(path))) {
+                try { File.SetAttributes(path, FileAttributes.Normal); } catch { }
+                try { File.SetAttributes(LongPath(path), FileAttributes.Normal); } catch { }
+            }
+        } catch { }
+        File.WriteAllText(path, contents ?? "");
+        try { File.SetAttributes(path, FileAttributes.Hidden); } catch { }
+    }
+
     static void DeleteTree(string dir) {
         if (!DirExists(dir)) return;
         string root = LongPath(dir);
@@ -402,10 +413,8 @@ internal static class Setup {
         }
         Directory.Move(StagingDir, PayloadRoot);
         Hide(PayloadRoot);
-        File.WriteAllText(CurrentFile, Version);
-        File.WriteAllText(RuntimeFile, runtimeHash.Trim().ToLowerInvariant());
-        try { File.SetAttributes(CurrentFile, File.GetAttributes(CurrentFile) | FileAttributes.Hidden); } catch { }
-        try { File.SetAttributes(RuntimeFile, File.GetAttributes(RuntimeFile) | FileAttributes.Hidden); } catch { }
+        WriteHiddenFile(CurrentFile, Version);
+        WriteHiddenFile(RuntimeFile, runtimeHash.Trim().ToLowerInvariant());
         var previousPayload = Path.Combine(InstallBase, "app-" + previous);
         if (!String.IsNullOrEmpty(previous) && previous != Version && DirExists(previousPayload)) Hide(previousPayload);
         foreach (var dir in Directory.GetDirectories(InstallBase)) {
@@ -527,8 +536,8 @@ internal static class Setup {
                 if (DirExists(RollbackDir) && !DirExists(PayloadRoot)) Directory.Move(RollbackDir, PayloadRoot);
                 if (DirExists(StagingDir)) DeleteTree(StagingDir);
                 if (DirExists(RuntimeStageDir)) DeleteTree(RuntimeStageDir);
-                if (!String.IsNullOrEmpty(previousCurrent)) File.WriteAllText(CurrentFile, previousCurrent);
-                if (!String.IsNullOrEmpty(previousRuntime)) File.WriteAllText(RuntimeFile, previousRuntime);
+                if (!String.IsNullOrEmpty(previousCurrent)) WriteHiddenFile(CurrentFile, previousCurrent);
+                if (!String.IsNullOrEmpty(previousRuntime)) WriteHiddenFile(RuntimeFile, previousRuntime);
             } catch (Exception rollbackError) { Log("Rollback failed: " + rollbackError.Message); }
             if (!quiet) MessageBox.Show("Close Creator Agent and try again.\n\n" + e.Message, App, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;

@@ -52,6 +52,14 @@ $distMjs = Join-Path $Runtime 'openclaw\node_modules\openclaw\dist\entry.mjs'
 if (-not (Test-Path -LiteralPath $distJs) -and -not (Test-Path -LiteralPath $distMjs)) {
     throw 'Installer payload is missing openclaw\node_modules\openclaw\dist\entry.(m)js'
 }
+$yamlDirectives = Join-Path $Runtime 'openclaw\node_modules\openclaw\node_modules\yaml\dist\doc\directives.js'
+if (-not (Test-Path -LiteralPath $yamlDirectives)) {
+    $found = @(Get-ChildItem -LiteralPath (Join-Path $Runtime 'openclaw') -Recurse -Filter 'directives.js' -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -match '[\\/]yaml[\\/]dist[\\/]doc[\\/]directives\.js$' })
+    if ($found.Count -eq 0) {
+        throw 'Installer payload is missing yaml\dist\doc\directives.js'
+    }
+}
 $node = Join-Path $Runtime 'runtime\node.exe'
 $mjs = Join-Path $Runtime 'openclaw\openclaw.mjs'
 Push-Location $Runtime

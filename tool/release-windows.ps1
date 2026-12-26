@@ -57,10 +57,44 @@ function Remove-StagedDevFiles([string]$Root) {
         if ($dir -notmatch '[\\/]node_modules[\\/]') { continue }
         $leaf = [System.IO.Path]::GetFileName($dir.TrimEnd('\')).ToLowerInvariant()
         if ($devDirs -notcontains $leaf) { continue }
-        $parent = [System.IO.Path]::GetFileName([System.IO.Path]::GetDirectoryName($dir.TrimEnd('\')))
-        if ($parent -eq 'node_modules' -or $parent.StartsWith('@')) { continue }
+        if (-not (Test-TopLevelPackageDevDir $dir)) { continue }
+        if (Test-InsideRuntimeCodeDir $dir) { continue }
+        if (Test-ContainsRuntimeJs $dir) { continue }
         try { [System.IO.Directory]::Delete($dir, $true) } catch { }
     }
+}
+
+function Test-TopLevelPackageDevDir([string]$Dir) {
+    $trimmed = $Dir.TrimEnd('\')
+    $parent = [System.IO.Path]::GetDirectoryName($trimmed)
+    if (-not $parent) { return $false }
+    $grand = [System.IO.Path]::GetDirectoryName($parent)
+    if (-not $grand) { return $false }
+    $grandLeaf = [System.IO.Path]::GetFileName($grand)
+    if ($grandLeaf -eq 'node_modules') { return $true }
+    $great = [System.IO.Path]::GetDirectoryName($grand)
+    if (-not $great) { return $false }
+    return $grandLeaf.StartsWith('@') -and ([System.IO.Path]::GetFileName($great) -eq 'node_modules')
+}
+
+function Test-InsideRuntimeCodeDir([string]$Dir) {
+    $norm = $Dir -replace '/', '\'
+    $marker = '\node_modules\'
+    $idx = $norm.ToLowerInvariant().LastIndexOf($marker)
+    $tail = if ($idx -ge 0) { $norm.Substring($idx + $marker.Length) } else { $norm }
+    foreach ($part in ($tail -split '\\')) {
+        $name = $part.ToLowerInvariant()
+        if ($name -eq 'dist' -or $name -eq 'lib' -or $name -eq 'src' -or $name -eq 'build') { return $true }
+    }
+    return $false
+}
+
+function Test-ContainsRuntimeJs([string]$Dir) {
+    foreach ($file in [System.IO.Directory]::EnumerateFiles($Dir, '*', [System.IO.SearchOption]::AllDirectories)) {
+        $name = [System.IO.Path]::GetFileName($file).ToLowerInvariant()
+        if ($name.EndsWith('.js') -or $name.EndsWith('.mjs') -or $name.EndsWith('.cjs')) { return $true }
+    }
+    return $false
 }
 
 function Get-RuntimeContentHash([string]$Root) {
@@ -119,11 +153,22 @@ $stageDistMjs = Join-Path $stageOpenclaw 'node_modules\openclaw\dist\entry.mjs'
 if (-not (Test-Path -LiteralPath $stageDistJs) -and -not (Test-Path -LiteralPath $stageDistMjs)) {
     throw 'Staged OpenClaw is missing node_modules\openclaw\dist\entry.(m)js'
 }
+$yamlDirectives = @(Get-ChildItem -LiteralPath $stageOpenclaw -Recurse -Filter 'directives.js' -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -match '[\\/]yaml[\\/]dist[\\/]doc[\\/]directives\.js$' })
+if ($yamlDirectives.Count -eq 0) {
+    throw 'Staged OpenClaw is missing yaml\dist\doc\directives.js. Packaging cleanup must keep runtime doc folders.'
+}
 Push-Location $runtimeStage
 try {
     $versionOut = & $stageNode $stageMjs --version 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0 -or $versionOut -notmatch 'OpenClaw') {
         throw "Staged OpenClaw failed --version from the runtime folder: $versionOut"
+    }
+    $entry = if (Test-Path -LiteralPath $stageDistMjs) { $stageDistMjs } else { $stageDistJs }
+    $entryUrl = ([Uri]$entry).AbsoluteUri
+    $loadOut = & $stageNode --input-type=module -e "await import(process.argv[1]); console.log('openclaw-entry-loaded');" $entryUrl 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0 -or $loadOut -notmatch 'openclaw-entry-loaded') {
+        throw "Staged OpenClaw failed to load the gateway entry: $loadOut"
     }
 } finally {
     Pop-Location

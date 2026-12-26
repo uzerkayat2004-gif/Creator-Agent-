@@ -141,7 +141,8 @@ if ($versionOk -and $payload) {
         }
     } | ConvertTo-Json -Depth 5
     Set-Content -LiteralPath $env:OPENCLAW_CONFIG_PATH -Value $cfg -Encoding utf8
-    $proc = Start-Process -FilePath $nodeExe -ArgumentList @($openclawMjs, 'gateway', 'run', '--port', "$healthPort", '--bind', 'loopback', '--auth', 'token', '--compact') -WorkingDirectory (Join-Path $engineHome 'workspace') -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $ReportDir 'engine-stdout.txt') -RedirectStandardError (Join-Path $ReportDir 'engine-stderr.txt')
+    $mjsArg = '"' + $openclawMjs.Replace('"', '\"') + '"'
+    $proc = Start-Process -FilePath $nodeExe -ArgumentList @($mjsArg, 'gateway', 'run', '--port', "$healthPort", '--bind', 'loopback', '--auth', 'token', '--compact') -WorkingDirectory (Join-Path $engineHome 'workspace') -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $ReportDir 'engine-stdout.txt') -RedirectStandardError (Join-Path $ReportDir 'engine-stderr.txt')
     try {
         $deadline = (Get-Date).AddSeconds(90)
         while ((Get-Date) -lt $deadline -and -not $healthOk) {

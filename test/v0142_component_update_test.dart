@@ -229,6 +229,62 @@ void main() {
     expect(types, contains(16), reason: 'RT_VERSION');
   });
 
+  test('release packaging keeps yaml runtime doc folders and loads the OpenClaw entry', () {
+    for (final path in [
+      'tool/release-windows.ps1',
+      'tool/fetch-bundled-runtime.ps1',
+    ]) {
+      final script = File(path).readAsStringSync();
+      expect(script, contains('Test-TopLevelPackageDevDir'));
+      expect(script, contains('Test-InsideRuntimeCodeDir'));
+      expect(script, contains('Test-ContainsRuntimeJs'));
+      expect(script, contains(r'yaml[\\/]dist[\\/]doc[\\/]directives\.js'));
+      expect(script, contains('openclaw-entry-loaded'));
+      expect(
+        script.contains("if (\$parent -eq 'node_modules' -or \$parent.StartsWith('@')) { continue }"),
+        isFalse,
+        reason: '$path must not delete nested runtime doc folders',
+      );
+    }
+    final smoke = File('tool/installer-smoke.ps1').readAsStringSync();
+    expect(smoke, contains(r'yaml[\\/]dist[\\/]doc[\\/]directives\.js'));
+  });
+
+  test('setup and update overwrite hidden current.txt', () {
+    for (final path in ['tool/WindowsSetup.cs', 'tool/WindowsUpdate.cs']) {
+      final source = File(path).readAsStringSync();
+      expect(source, contains('WriteHiddenFile'));
+      expect(source, contains('FileAttributes.Normal'));
+      expect(source, contains('File.SetAttributes(path, FileAttributes.Hidden)'));
+      expect(source.contains('File.WriteAllText(CurrentFile'), isFalse);
+      expect(source.contains('File.WriteAllText(currentFile'), isFalse);
+      expect(source.contains('File.WriteAllText(RuntimeFile'), isFalse);
+      expect(source.contains('File.WriteAllText(runtimeFile'), isFalse);
+    }
+  });
+
+  test('verify-windows quotes the OpenClaw script path for gateway health', () {
+    final script = File('tool/verify-windows.ps1').readAsStringSync();
+    expect(script, contains(r'$mjsArg = '));
+    expect(script, contains(r'$openclawMjs.Replace'));
+    expect(script, contains(r'-ArgumentList @($mjsArg, '));
+    expect(
+      script.contains(r'-ArgumentList @($openclawMjs, '),
+      isFalse,
+    );
+  });
+
+  test('Models dialog cancels provider status timers on dispose', () {
+    final panel = File('lib/google_panel.dart').readAsStringSync();
+    expect(panel, contains('widget.backend.cancelPending()'));
+    final accounts = File('lib/accounts.dart').readAsStringSync();
+    expect(accounts, contains('void cancelPending()'));
+    expect(accounts, contains('_exitWithin'));
+    final dialogTest = File('test/local_engine_dialog_test.dart').readAsStringSync();
+    expect(dialogTest, contains('class _QuietBackend'));
+    expect(dialogTest, contains('await tester.pump();'));
+  });
+
   test('WindowsUpdate refreshes DisplayVersion and copies Uninstall.exe.config', () {
     final source = File('tool/WindowsUpdate.cs').readAsStringSync();
     expect(source, contains('DisplayVersion'));

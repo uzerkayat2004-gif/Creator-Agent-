@@ -41,6 +41,8 @@ class _GooglePanelState extends State<GooglePanel> {
 
   @override
   void dispose() {
+    ++tick;
+    widget.backend.cancelPending();
     task?.dispose();
     code.dispose();
     super.dispose();

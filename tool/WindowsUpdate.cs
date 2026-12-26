@@ -119,6 +119,17 @@ internal static class ComponentUpdate {
         info.Attributes |= FileAttributes.Hidden;
     }
 
+    static void WriteHiddenFile(string path, string contents) {
+        try {
+            if (File.Exists(path) || File.Exists(LongPath(path))) {
+                try { File.SetAttributes(path, FileAttributes.Normal); } catch { }
+                try { File.SetAttributes(LongPath(path), FileAttributes.Normal); } catch { }
+            }
+        } catch { }
+        File.WriteAllText(path, contents ?? "");
+        try { File.SetAttributes(path, FileAttributes.Hidden); } catch { }
+    }
+
     static void CopyDir(string src, string dst) {
         Directory.CreateDirectory(LongPath(dst));
         foreach (var file in Directory.GetFiles(LongPath(src))) {
@@ -253,10 +264,8 @@ internal static class ComponentUpdate {
             }
             Directory.Move(staging, payloadRoot);
             Hide(payloadRoot);
-            File.WriteAllText(currentFile, version);
-            File.WriteAllText(runtimeFile, hash);
-            try { File.SetAttributes(currentFile, File.GetAttributes(currentFile) | FileAttributes.Hidden); } catch { }
-            try { File.SetAttributes(runtimeFile, File.GetAttributes(runtimeFile) | FileAttributes.Hidden); } catch { }
+            WriteHiddenFile(currentFile, version);
+            WriteHiddenFile(runtimeFile, hash);
             var launcherSrc = Path.Combine(payloadRoot, "Launcher.exe");
             var launcher = Path.Combine(installBase, App + ".exe");
             if (FileExists(launcherSrc)) File.Copy(LongPath(launcherSrc), launcher, true);
@@ -281,8 +290,8 @@ internal static class ComponentUpdate {
                 }
                 if (DirExists(staging)) DeleteTree(staging);
                 if (DirExists(runtimeStage)) DeleteTree(runtimeStage);
-                if (!String.IsNullOrEmpty(previousCurrent)) File.WriteAllText(currentFile, previousCurrent);
-                if (!String.IsNullOrEmpty(previousRuntime)) File.WriteAllText(runtimeFile, previousRuntime);
+                if (!String.IsNullOrEmpty(previousCurrent)) WriteHiddenFile(currentFile, previousCurrent);
+                if (!String.IsNullOrEmpty(previousRuntime)) WriteHiddenFile(runtimeFile, previousRuntime);
             } catch (Exception rollbackError) { Log("Rollback failed: " + rollbackError.Message); }
             return 1;
         }

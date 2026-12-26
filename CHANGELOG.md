@@ -8,6 +8,7 @@
 - The release script always writes `Creator-Agent-App-<version>.zip`. It rebuilds the runtime zip only when the runtime hash changes, and reuses the cached zip otherwise. The full installer remains available for fresh installs and can fetch the runtime zip from the release.
 - GitHub Releases publish the app zip, runtime zip, installer, update manifest, APK, and `SHA256SUMS`. Android updates stay an APK.
 - Windows executables take the sparkles icon from `windows-version.res`. The release build no longer passes `/win32res` and `/win32icon` together. In-app updates refresh Apps & features, `Uninstall.exe.config`, and docs, and they remove superseded `runtime-*` folders.
+- Packaging keeps runtime folders such as `yaml/dist/doc` and checks that the OpenClaw entry loads before the zip is written. Upgrades can overwrite hidden `current.txt`. Windows verify quotes the OpenClaw script path. Closing Models cancels provider status timers.
 
 ## 0.14.1+21
 
