@@ -30,6 +30,7 @@ import 'publishing.dart';
 import 'project_outputs.dart';
 import 'openclaw_client.dart';
 import 'render.dart';
+import 'reply_layout.dart';
 import 'rich_text.dart';
 import 'role_capabilities.dart';
 import 'shorts_panel.dart';
@@ -221,13 +222,14 @@ class _DeskState extends State<Desk> {
       } else {
         ws.aimSky();
       }
-      if (widget.autoStart && ws.weatherDue) _loadWeather();
+      if ((widget.autoStart || Platform.isAndroid) && ws.weatherDue) _loadWeather();
     });
     if (widget.autoStart || Platform.isAndroid) {
       _cloudTimer = Timer.periodic(const Duration(milliseconds: 220), (_) {
         final life = WidgetsBinding.instance.lifecycleState;
         if (!mounted || scene == Scene.project) return;
         if (life != null && life != AppLifecycleState.resumed) return;
+        if (!DesktopShell.inFront) return;
         if (MediaQuery.disableAnimationsOf(context)) return;
         liveSky.advance(.22);
       });
@@ -3118,6 +3120,9 @@ class _DeskState extends State<Desk> {
         actionSummary == null && m['steps'] == null && m['sourceCards'] == null &&
         m['artifactPath'] == null;
     final textColor = ink;
+    final laidOut = !me && bodyText.isNotEmpty &&
+        !const ['error', 'streaming', 'sending'].contains(state);
+    final splitBubbles = laidOut && isPlainBubble;
     final sender = me ? null : (m['source'] ?? recipient).toString();
     final sameSender = before != null &&
         (before['me'] == true) == me &&
@@ -3196,10 +3201,12 @@ class _DeskState extends State<Desk> {
               ),
             Container(
               width: isStudioAssistant ? double.infinity : null,
-              padding: isStudioAssistant
+              padding: splitBubbles
+                  ? EdgeInsets.zero
+                  : isStudioAssistant
                   ? const EdgeInsets.only(left: 33, right: 4)
                   : const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-              decoration: isStudioAssistant
+              decoration: isStudioAssistant || splitBubbles
                   ? null
                   : BoxDecoration(
                       color: state == 'error'
@@ -3233,7 +3240,15 @@ class _DeskState extends State<Desk> {
                       toolRound: isLiveMsg ? activeRun.toolRound : null,
                       startedAt: isLiveMsg ? activeRun.startedAt : null,
                     ),
-                  if (bodyText.isNotEmpty)
+                  if (laidOut)
+                    ReplyBody(
+                      bodyText,
+                      bubbles: splitBubbles,
+                      fontSize: compact ? 15.5 : 16,
+                      cache: _messageMarkdownCache,
+                      onOpenUrl: openUrl,
+                    )
+                  else if (bodyText.isNotEmpty)
                     RichMessageBody(
                       bodyText,
                       color: textColor,
@@ -3381,7 +3396,7 @@ class _DeskState extends State<Desk> {
         me: me,
         width: isStudioAssistant ? .9 : (compact ? .88 : .83),
         time: clock(m['at'].toString()),
-        showTime: compact && identical(m, ws.messages(thread).lastOrNull),
+        showTime: compact && !sameSender,
         enter: sentAt != null && DateTime.now().difference(sentAt).inSeconds < 2,
         onCopy: me || bodyText.isEmpty
             ? null

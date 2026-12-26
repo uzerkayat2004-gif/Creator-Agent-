@@ -1,4 +1,7 @@
+import 'dart:ffi';
 import 'dart:io';
+
+import 'package:ffi/ffi.dart';
 
 /// Windows startup, tray, and Help paths. Registry writes stay on this PC.
 class DesktopShell {
@@ -12,6 +15,26 @@ class DesktopShell {
   static Future<void> openExternal(String target) async {
     if (!isWindows) return;
     await Process.run('rundll32.exe', ['url.dll,FileProtocolHandler', target]);
+  }
+
+  static final _user32 = DynamicLibrary.open('user32.dll');
+  static final _foreground =
+      _user32.lookupFunction<IntPtr Function(), int Function()>('GetForegroundWindow');
+  static final _windowPid = _user32.lookupFunction<
+    Uint32 Function(IntPtr, Pointer<Uint32>),
+    int Function(int, Pointer<Uint32>)
+  >('GetWindowThreadProcessId');
+
+  /// Whether this app owns the front window. Background motion stops otherwise.
+  static bool get inFront {
+    if (!isWindows) return true;
+    final owner = calloc<Uint32>();
+    try {
+      _windowPid(_foreground(), owner);
+      return owner.value == pid;
+    } finally {
+      calloc.free(owner);
+    }
   }
 
   static bool get isWindows => Platform.isWindows;

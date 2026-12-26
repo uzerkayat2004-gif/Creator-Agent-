@@ -102,6 +102,9 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
             time.sleep(.25)
         else:
             raise RuntimeError("Timed out waiting for Flutter view")
+        if '--offscreen' in sys.argv:
+            # Keep out of the way of someone using this PC.
+            win32gui.SetWindowPos(hwnd, 0, -5000, 0, 0, 0, win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE | win32con.SWP_NOZORDER)
         time.sleep(3)
         dpi = ctypes.windll.user32.GetDpiForWindow(hwnd) / 96.0
         cw = win32gui.GetClientRect(child)[2]

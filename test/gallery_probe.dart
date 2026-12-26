@@ -70,6 +70,9 @@ void main() {
         'Start at ground level. Let the audience see the marks on the old stones before revealing the road.',
         source: 'Project manager',
       );
+      const plan = 'You’re right, the last three posts looked the same. Here is a better mix for next week.\n\n## New plan for Roman roads\n\n### Each week\n1. **Three short clips.** Real close-ups of the stones, so people can see the wear.\n2. **One question post.** Ask what people think the grooves are.\n3. **One behind the scenes.** Show how you record.\n\n### First clip\n- Open on the stone surface\n- Pull back to show the straight line\n- End on the map\n\n| Day | Post |\n|---|---|\n| Monday | Stone close-up |\n| Thursday | Question |\n\nShall I draft Monday’s post?';
+      ws.add('home', plan, source: 'Creator manager');
+      ws.add('${p["id"]}/0', plan, source: 'Project manager');
       final boundary = GlobalKey();
       await tester.pumpWidget(
         RepaintBoundary(key: boundary, child: CreatorApp(ws)),

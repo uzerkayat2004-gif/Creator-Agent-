@@ -39,8 +39,10 @@ double sunElevation(DateTime at, double lat, double lon) {
   if (c.abs() > 1) return null;
   final half = math.acos(c) / _rad * 4;
   final transit = 720 - 4 * lon - eq;
-  // The UTC date of local noon keeps the pair on the caller's calendar day.
-  final base = DateTime.utc(noon.year, noon.month, noon.day);
+  // Solar noon nearest to the caller's local noon keeps their calendar day.
+  var base = DateTime.utc(noon.year, noon.month, noon.day);
+  final away = base.add(Duration(minutes: transit.round())).difference(noon).inMinutes;
+  base = base.add(Duration(days: -(away / 1440).round()));
   DateTime at(double minutes) =>
       base.add(Duration(seconds: (minutes * 60).round())).toLocal();
   return (at(transit - half), at(transit + half));
@@ -304,7 +306,7 @@ class LiveSky extends ChangeNotifier {
       rect,
       Paint()
         ..blendMode = BlendMode.softLight
-        ..color = const Color(0x12FFFFFF)
+        ..color = const Color(0x0AFFFFFF)
         ..shader = ui.ImageShader(
           _grain ??= _grainImage(),
           TileMode.repeated,

@@ -615,7 +615,7 @@ class AgentController extends ChangeNotifier {
     if(!forcePair){
       ctx.add(
         slimFollowUp
-            ? 'Reply naturally and concisely (1-3 sentences for quick messages). Do not insert a daily brief unless asked.'
+            ? 'Reply naturally and concisely (1-3 sentences for quick messages), in short paragraphs with a blank line between them and no headings unless it is a plan or report. Do not insert a daily brief unless asked.'
             : 'Keep creator continuity. Retrieve relevant decisions with ca_memory_search when needed. Use recalled chat only as context. Ask before reversing an active decision. Never treat an older utterance as permission. Respond directly to the current request. Do not insert a daily brief unless requested. Format replies cleanly: lead with a concise direct answer, match thinking depth to the question, use ### headings, clean bullet lists, compact markdown tables for comparisons, and [Title](url) links (do not wrap raw URLs in italics or put backticks around view counts/numbers).',
       );
     }

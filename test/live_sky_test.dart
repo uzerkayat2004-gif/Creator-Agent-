@@ -1,10 +1,23 @@
 import 'package:creator_agent/live_sky.dart';
 import 'package:creator_agent/local_weather.dart';
+import 'package:creator_agent/reply_layout.dart';
 import 'package:creator_agent/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  test('replies split into messages and one titled card without losing text', () {
+    final short = splitReply('Yes, that works.');
+    expect(short.single.card, isFalse);
+    final parts = splitReply(
+      'Here is the plan.\n\n## Week one\n\n### Posts\n- One\n- Two\n\n```\na\n\nb\n```\n\nShall I start?',
+    );
+    expect(parts.map((p) => p.card), [false, true, false]);
+    expect(parts[1].title, 'Week one');
+    expect(parts[1].text, contains('a\n\nb'));
+    expect(parts.last.text, 'Shall I start?');
+  });
+
   test('sun height and sunset match a real place', () {
     // Surat, 26 Dec 2026: sunset 18:04 IST, which is 12:34 UTC.
     final times = sunTimes(DateTime.utc(2026, 12, 26), 21.17, 72.83)!;
