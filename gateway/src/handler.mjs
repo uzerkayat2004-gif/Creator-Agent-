@@ -14,7 +14,9 @@ import {
   enqueueJob,
   listJobs,
   pairComplete,
+  pairRemove,
   pairStart,
+  pairStatus,
   syncPull,
   syncPush,
   workerTick,
@@ -176,6 +178,10 @@ async function runTool(installId, body) {
       return pairStart(args, installId);
     case 'pair_complete':
       return pairComplete(args, installId);
+    case 'pair_status':
+      return pairStatus(installId);
+    case 'pair_remove':
+      return pairRemove(installId);
     case 'sync_push':
       return syncPush(args, installId);
     case 'sync_pull':
@@ -185,7 +191,7 @@ async function runTool(installId, body) {
     case 'job_list':
       return listJobs(installId);
     case 'worker_tick':
-      return workerTick();
+      return { ok: true, ran: workerTick().ran };
     case 'adapter_render':
       return adapterRender(args);
     default:

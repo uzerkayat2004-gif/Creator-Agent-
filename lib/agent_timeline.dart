@@ -218,7 +218,7 @@ class _WorkingPulseRowState extends State<WorkingPulseRow>
           Flexible(
             child: Text(
               widget.phase.isEmpty ? 'Thinking…' : '${widget.phase}…',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w500,
                 color: muted,
@@ -232,12 +232,12 @@ class _WorkingPulseRowState extends State<WorkingPulseRow>
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
               decoration: BoxDecoration(
-                color: const Color(0x0D18181B),
+                color: studioHover,
                 borderRadius: BorderRadius.circular(99),
               ),
               child: Text(
                 widget.effortLabel!,
-                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: muted),
+                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: muted),
               ),
             ),
           ],
@@ -263,7 +263,7 @@ class _WorkingPulseRowState extends State<WorkingPulseRow>
                   borderRadius: BorderRadius.circular(99),
                   border: Border.all(color: coral.withValues(alpha: 0.25)),
                 ),
-                child: const Text(
+                child: Text(
                   'Stop',
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: coral),
                 ),
@@ -326,12 +326,12 @@ class _AgentStepTimelineState extends State<AgentStepTimeline> {
       0,
       (sum, s) => sum + ((s['durationMs'] as num?)?.toInt() ?? 0),
     );
-    const fg = ink;
-    const sub = muted;
+    final fg = ink;
+    final sub = muted;
     // Crisp neutral surface matching Creator Agent's light Antigravity/Grok studio.
-    const bg = Color(0xFFF6F6F8);
-    const border = Color(0x1618181B);
-    const railColor = Color(0x1F18181B);
+    final bg = studioCard;
+    final border = line;
+    final railColor = line;
 
     final summaryText = running > 0
         ? '${widget.phaseLabel?.isNotEmpty == true ? widget.phaseLabel! : "Working on ${widget.steps.length} step${widget.steps.length == 1 ? "" : "s"}"}…'
@@ -360,7 +360,7 @@ class _AgentStepTimelineState extends State<AgentStepTimeline> {
               child: Row(
                 children: [
                   if (running > 0)
-                    const SizedBox(
+                    SizedBox(
                       width: 13,
                       height: 13,
                       child: CircularProgressIndicator(
@@ -378,7 +378,7 @@ class _AgentStepTimelineState extends State<AgentStepTimeline> {
                   Expanded(
                     child: Text(
                       summaryText,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
                         color: fg,
@@ -392,12 +392,12 @@ class _AgentStepTimelineState extends State<AgentStepTimeline> {
                       margin: const EdgeInsets.only(right: 6),
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
-                        color: const Color(0x0E18181B),
+                        color: studioHover,
                         borderRadius: BorderRadius.circular(99),
                       ),
                       child: Text(
                         'R${widget.toolRound}/3',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w700,
                           color: sub,
@@ -408,7 +408,7 @@ class _AgentStepTimelineState extends State<AgentStepTimeline> {
                   if (running > 0 && widget.startedAt != null) ...[
                     AgentElapsedLabel(
                       start: widget.startedAt!,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
                         color: mint,
@@ -427,7 +427,7 @@ class _AgentStepTimelineState extends State<AgentStepTimeline> {
             ),
           ),
           if (_expanded) ...[
-            const Divider(height: 1, color: border),
+            Divider(height: 1, color: border),
             Padding(
               padding: const EdgeInsets.fromLTRB(11, 8, 11, 8),
               child: Column(
@@ -529,7 +529,7 @@ class _StepRowState extends State<_StepRow> {
                         Expanded(
                           child: Text(
                             humanLabel,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12.6,
                               fontWeight: FontWeight.w500,
                               color: ink,
@@ -541,7 +541,7 @@ class _StepRowState extends State<_StepRow> {
                         if (ms != null && ms > 0)
                           Text(
                             '${(ms / 1000).toStringAsFixed(1)}s',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11,
                               color: dim,
                               fontFeatures: [FontFeature.tabularFigures()],
@@ -563,7 +563,7 @@ class _StepRowState extends State<_StepRow> {
                       padding: const EdgeInsets.only(top: 1),
                       child: Text(
                         preview,
-                        style: const TextStyle(fontSize: 11.5, color: muted),
+                        style: TextStyle(fontSize: 11.5, color: muted),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -574,16 +574,16 @@ class _StepRowState extends State<_StepRow> {
                       margin: const EdgeInsets.only(top: 5),
                       padding: const EdgeInsets.all(9),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: shade,
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(color: widget.border),
                       ),
                       child: SelectableText(
                         raw,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 11,
                           fontFamily: 'Consolas',
-                          color: Color(0xFF334155),
+                          color: ink,
                         ),
                       ),
                     ),
@@ -645,7 +645,7 @@ class _ExpandableSourceStripState extends State<_ExpandableSourceStrip> {
             children: [
               for (final c in visible)
                 Material(
-                  color: widget.lightSurface ? const Color(0xF0FFFFFF) : const Color(0xFFFAFAFA),
+                  color: widget.lightSurface ? glassStrong : studioCard,
                   borderRadius: BorderRadius.circular(12),
                   child: InkWell(
                     onTap: () {
@@ -659,7 +659,7 @@ class _ExpandableSourceStripState extends State<_ExpandableSourceStrip> {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                          color: widget.lightSurface ? const Color(0x1D141824) : line,
+                          color: line,
                         ),
                       ),
                       child: Column(
@@ -682,7 +682,7 @@ class _ExpandableSourceStripState extends State<_ExpandableSourceStrip> {
                               Flexible(
                                 child: Text(
                                   c['meta']?.toString() ?? c['kind']?.toString() ?? 'Source',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 10.8,
                                     color: muted,
                                     fontWeight: FontWeight.w600,
@@ -696,7 +696,7 @@ class _ExpandableSourceStripState extends State<_ExpandableSourceStrip> {
                           const SizedBox(height: 2),
                           Text(
                             c['title']?.toString() ?? 'Link',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12.2,
                               fontWeight: FontWeight.w600,
                               color: ink,
@@ -721,7 +721,7 @@ class _ExpandableSourceStripState extends State<_ExpandableSourceStrip> {
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                   child: Text(
                     _showAll ? 'Show fewer sources' : '+$remaining more sources',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11.8,
                       fontWeight: FontWeight.w600,
                       color: muted,
@@ -751,18 +751,18 @@ Widget inlineMediaCard({
   final isImage = RegExp(r'\.(png|jpg|jpeg|webp)$').hasMatch(lower);
   final isVideo = RegExp(r'\.(mp4|mov|m4v|webm|mkv)$').hasMatch(lower);
   final isAudio = RegExp(r'\.(mp3|wav|m4a)$').hasMatch(lower);
-  const fg = ink;
-  final sub = lightSurface ? const Color(0xFF4F5970) : muted;
+  final fg = ink;
+  final sub = muted;
 
   return Padding(
     padding: const EdgeInsets.only(top: 8),
     child: Container(
       constraints: const BoxConstraints(maxWidth: 320),
       decoration: BoxDecoration(
-        color: lightSurface ? const Color(0xF0FFFFFF) : const Color(0xFFFAFAFA),
+        color: lightSurface ? glassStrong : studioCard,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: lightSurface ? const Color(0x1D141824) : line,
+          color: line,
         ),
       ),
       clipBehavior: Clip.antiAlias,
@@ -807,7 +807,7 @@ Widget inlineMediaCard({
                     children: [
                       Text(
                         name,
-                        style: const TextStyle(fontSize: 12.8, fontWeight: FontWeight.w600, color: fg),
+                        style: TextStyle(fontSize: 12.8, fontWeight: FontWeight.w600, color: fg),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -916,7 +916,7 @@ Widget goalProgressCard({
       children: [
         Row(
           children: [
-            const Icon(Icons.flag_rounded, size: 16, color: mint),
+            Icon(Icons.flag_rounded, size: 16, color: mint),
             const SizedBox(width: 6),
             Expanded(
               child: Text(
@@ -939,7 +939,7 @@ Widget goalProgressCard({
             value: pct,
             minHeight: 4.5,
             color: mint,
-            backgroundColor: const Color(0x18000000),
+            backgroundColor: tone(0x18000000, 0x24FFFFFF),
           ),
         ),
         const SizedBox(height: 6),

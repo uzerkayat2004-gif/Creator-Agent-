@@ -11,6 +11,7 @@ import 'agent_controller.dart';
 import 'agent_timeline.dart';
 import 'attachments.dart';
 import 'browser_panel.dart';
+import 'browser_service.dart';
 import 'channel_panel.dart';
 import 'chat_finish.dart';
 import 'connect.dart';
@@ -20,6 +21,8 @@ import 'app_version.dart';
 import 'desktop_shell.dart';
 import 'device_bridge.dart';
 import 'intent.dart';
+import 'live_sky.dart';
+import 'local_weather.dart';
 import 'onboarding.dart';
 import 'operations.dart';
 import 'proactive.dart';
@@ -27,6 +30,7 @@ import 'publishing.dart';
 import 'project_outputs.dart';
 import 'openclaw_client.dart';
 import 'render.dart';
+import 'reply_layout.dart';
 import 'rich_text.dart';
 import 'role_capabilities.dart';
 import 'shorts_panel.dart';
@@ -41,6 +45,7 @@ part 'dialogs.dart';
 part 'studio.dart';
 part 'manager_panel.dart';
 part 'round2_ui.dart';
+part 'home_look.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -55,7 +60,7 @@ Future<void> main() async {
     runApp(CreatorApp(ws, controller: ctrl, autoStart: Platform.isWindows));
   } catch (e) {
     runApp(
-      const MaterialApp(
+      MaterialApp(
         home: Scaffold(
           backgroundColor: night,
           body: Center(
@@ -89,12 +94,15 @@ class CreatorApp extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'Creator Agent',
-    debugShowCheckedModeBanner: false,
-    theme: creatorTheme(),
-    home: Desk(store, controller: controller, autoStart: autoStart, fileReader: fileReader),
-  );
+  Widget build(BuildContext context) {
+    darkMode = store.resolveSkyPhase() == 'night';
+    return MaterialApp(
+      title: 'Creator Agent',
+      debugShowCheckedModeBanner: false,
+      theme: creatorTheme(),
+      home: Desk(store, controller: controller, autoStart: autoStart, fileReader: fileReader),
+    );
+  }
 }
 
 enum Scene { chat, list, activity, project }
@@ -126,6 +134,15 @@ class _DeskState extends State<Desk> {
   Data? project;
   int agent = 0;
   int _inspectorTab = 0;
+  bool _browserOpen = false;
+  bool _browserExpanded = false;
+  bool _dismissedBrowser = false;
+  String? _homeBrowserProject;
+  BrowserLink? _browserLink;
+  StreamSubscription<BrowserActivity>? _browserEvents;
+  String get _browserRole => project == null ? 'creator-manager' :
+    roleAgentIds[agent.clamp(0,roleAgentIds.length-1)];
+  String get _browserProject => project?['id']?.toString() ?? _homeBrowserProject ?? 'home';
   String get thread => project == null ? 'home' : '${project!["id"]}/$agent';
   bool roster = false;
   bool details = true;
@@ -136,7 +153,6 @@ class _DeskState extends State<Desk> {
   final input = TextEditingController();
   final focus = FocusNode();
   final Map<String, ScrollController> _scrolls = {};
-  final _mainChatSkyKey = GlobalKey();
   final _messageMarkdownCache = MainChatMarkdownCache();
   Future<List<ProjectOutputFile>>? _projectFiles;
   String? _projectFilesDir;
@@ -149,6 +165,7 @@ class _DeskState extends State<Desk> {
   bool _listening = false;
   Timer? pending;
   Timer? _skyTimer;
+  Timer? _cloudTimer;
   Timer? _updateTimer;
   LocalCut? cut;
   String _lastSkyPhase = '';
@@ -188,14 +205,36 @@ class _DeskState extends State<Desk> {
       _ownsController = true;
     }
     ctrl.addListener(_onAgentUpdate);
-    _lastSkyPhase = ws.resolveSkyPhase();
-    _skyTimer = Timer.periodic(const Duration(minutes: 2), (_) {
-      final next = ws.resolveSkyPhase();
-      if (next != _lastSkyPhase && mounted) {
-        _lastSkyPhase = next;
-        setState(() {});
-      }
+    _browserEvents = ctrl.bridge?.browser.activity.listen((event) {
+      if (!mounted || !event.busy || event.role != _browserRole ||
+          (!isHome && scene != Scene.project) ||
+          (!isHome && event.project != _browserProject) ||
+          event.action == 'tabs' || event.action == 'status' ||
+          _dismissedBrowser || !wide) return;
+      if (!_browserOpen) _showBrowser(projectId:event.project);
     });
+    ws.aimSky();
+    _lastSkyPhase = ws.resolveSkyPhase();
+    _skyTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (!mounted) return;
+      if (ws.resolveSkyPhase() != _lastSkyPhase) {
+        applySky();
+      } else {
+        ws.aimSky();
+      }
+      if ((widget.autoStart || Platform.isAndroid) && ws.weatherDue) _loadWeather();
+    });
+    if (widget.autoStart || Platform.isAndroid) {
+      _cloudTimer = Timer.periodic(const Duration(milliseconds: 220), (_) {
+        final life = WidgetsBinding.instance.lifecycleState;
+        if (!mounted || scene == Scene.project) return;
+        if (life != null && life != AppLifecycleState.resumed) return;
+        if (!DesktopShell.inFront) return;
+        if (MediaQuery.disableAnimationsOf(context)) return;
+        liveSky.advance(.22);
+      });
+      if (ws.weatherDue) _loadWeather();
+    }
     input.text = (ws.data['drafts'] as Map)['home']?.toString() ?? '';
     input.addListener(() {
       (ws.data['drafts'] as Map)[thread] = input.text;
@@ -226,14 +265,20 @@ class _DeskState extends State<Desk> {
     }
   }
 
+  void _loadWeather() => unawaited(ws.refreshWeather().then((_) {
+    if (mounted) applySky();
+  }));
+
   @override
   void dispose() {
     pending?.cancel();
+    _cloudTimer?.cancel();
     _skyTimer?.cancel();
     _updateTimer?.cancel();
     _projectHover?.cancel();
     _mic.stop();
     cut?.cancel();
+    _browserEvents?.cancel();
     ctrl.removeListener(_onAgentUpdate);
     if (_ownsController) ctrl.dispose();
     for (final sc in _scrolls.values) {
@@ -247,6 +292,7 @@ class _DeskState extends State<Desk> {
 
   void _onAgentUpdate() {
     if (!mounted) return;
+    if (!ctrl.isBusy(thread)) _dismissedBrowser=false;
     final runCount = ctrl.activeRunCount;
     final lastArtifact = ws.artifacts.firstOrNull?['id'];
     if (lastArtifact != _lastArtifactId ||
@@ -271,7 +317,11 @@ class _DeskState extends State<Desk> {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          SnackBar(content: Text(t), duration: const Duration(seconds: 3)),
+          SnackBar(
+            content: Text(t),
+            width: compact ? null : 440,
+            duration: const Duration(seconds: 4),
+          ),
         );
     }
   }
@@ -282,6 +332,9 @@ class _DeskState extends State<Desk> {
     final sameProject = scene == Scene.project &&
         where == Scene.project && project?['id'] == item?['id'];
     setState(() {
+      _browserOpen = _browserExpanded = _dismissedBrowser = false;
+      _homeBrowserProject = null;
+      _browserLink = null;
       scene = where;
       project = item;
       agent = role;
@@ -302,6 +355,7 @@ class _DeskState extends State<Desk> {
   }
 
   void back() {
+    if (_browserOpen) { _hideBrowser(); return; }
     if (scene == Scene.project) {
       if (!wide && details) {
         setState(() => details = false);
@@ -330,7 +384,7 @@ class _DeskState extends State<Desk> {
       return;
     }
     if (!Platform.isWindows) return;
-    unawaited(Process.run('cmd.exe', ['/c', 'start', '', rawPath]));
+    unawaited(DesktopShell.openExternal(rawPath));
   }
 
   void _openThreadKey(String threadKey) {
@@ -391,7 +445,7 @@ class _DeskState extends State<Desk> {
           ),
           child: SelectableText(
             clipped,
-            style: const TextStyle(fontFamily: 'Consolas', fontSize: 12.2, color: ink),
+            style: TextStyle(fontFamily: 'Consolas', fontSize: 12.2, color: ink),
           ),
         ),
         gap,
@@ -542,7 +596,7 @@ class _DeskState extends State<Desk> {
             toolRound: active.toolRound,
             startedAt: active.startedAt,
           ),
-          if (entries.isNotEmpty) const Divider(color: studioLine),
+          if (entries.isNotEmpty) Divider(color: studioLine),
           for (final e in entries.take(20))
             _compactTraceTile(e),
         ],
@@ -550,7 +604,7 @@ class _DeskState extends State<Desk> {
     }
     if (entries.isEmpty) {
       return pane(
-        const Text(
+        Text(
           'No tool steps logged in this project yet. Ask Researcher to search trends, Producer for voiceover, Editor for HyperFrames MP4, or Designer for a cover.',
           style: small,
         ),
@@ -620,11 +674,72 @@ class _DeskState extends State<Desk> {
     );
   }
 
+  void _showBrowser({String? url, String? projectId}) {
+    if (!Platform.isWindows) {
+      tell('The interactive browser runs on Windows desktop.');
+      return;
+    }
+    focus.unfocus();
+    setState(() {
+      if (isHome && !_browserOpen) _homeBrowserProject = projectId;
+      _browserOpen = true;
+      _dismissedBrowser = false;
+      _browserLink = url==null ? null : BrowserLink(url);
+    });
+  }
+
+  void _hideBrowser() {
+    setState(() {
+      _browserOpen = _browserExpanded = false;
+      _dismissedBrowser = ctrl.isBusy(thread);
+      _browserLink = null;
+    });
+  }
+
   void openUrl(String url) {
-    if (!Platform.isWindows) return;
-    final parsed = Uri.tryParse(url);
-    if (parsed == null || (parsed.scheme != 'http' && parsed.scheme != 'https')) return;
-    unawaited(Process.run('cmd.exe', ['/c', 'start', '', parsed.toString()]));
+    final parsed = Uri.tryParse(url.trim());
+    if (parsed == null || !parsed.hasAuthority || parsed.host.isEmpty ||
+        parsed.userInfo.isNotEmpty || !['http','https'].contains(parsed.scheme)) {
+      tell('Only public web links can open here.');
+      return;
+    }
+    _showBrowser(url:parsed.toString());
+  }
+
+  Widget _browserSide() {
+    final display = isHome && _browserProject != 'home'
+      ? '${ws.find(_browserProject)?["name"] ?? "Project"} · $recipient' : recipient;
+    return Material(color:studioRail,child:SafeArea(child:Container(
+      decoration:BoxDecoration(border:Border(left:BorderSide(color:studioLine))),
+      child:SingleChildScrollView(primary:false,
+        padding:const EdgeInsets.fromLTRB(14,14,14,18),
+        child:AgentBrowserPanel(
+          key:ValueKey('browser/$_browserProject/$_browserRole'),
+          browser:ctrl.bridge?.browser,projectId:_browserProject,
+          roleAgentId:_browserRole,roleName:display,
+          accentColor:isHome?mint:Color(accents[agent.clamp(0,accents.length-1)]),
+          isAgentBusy:ctrl.isBusy(thread),link:_browserLink,
+          expanded:_browserExpanded,
+          onExpand:compact?null:()=>setState(()=>_browserExpanded=!_browserExpanded),
+          onClose:_hideBrowser,
+          onDetails:isHome?null:(){
+            _hideBrowser();
+            setState(()=>details=true);
+          },
+        )),
+    )));
+  }
+
+  Widget _deskBody() {
+    final width=MediaQuery.sizeOf(context).width;
+    final full=_browserOpen && (_browserExpanded || width<900);
+    return Row(children:[
+      if(!full)Expanded(child:scene==Scene.project?workspace():global()),
+      if(_browserOpen)SizedBox(
+        key:const ValueKey('browser-side'),
+        width:full?width:(width*0.45).clamp(388.0,760.0),
+        child:_browserSide()),
+    ]);
   }
 
   Future<void> _afterLaunch() async {
@@ -646,7 +761,7 @@ class _DeskState extends State<Desk> {
     final saved = await panel<bool>(
       'Quick capture',
       (c, u) => [
-        const Text(
+        Text(
           'Save a private note from Windows or Android. Dictation fills this box. Nothing is published.',
           style: small,
         ),
@@ -954,7 +1069,7 @@ class _DeskState extends State<Desk> {
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: const Color(0xFFF6F6F7),
+            color: night,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: line),
           ),
@@ -967,7 +1082,7 @@ class _DeskState extends State<Desk> {
           dense: true,
           value: switchToDirect,
           title: const Text('Send normal chat directly on Enter'),
-          subtitle: const Text(
+          subtitle: Text(
             'Optional one-time opt-in. Publishing, outreach, deletes, and spending still ask separately.',
             style: caption,
           ),
@@ -1008,7 +1123,7 @@ class _DeskState extends State<Desk> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: isHome,
+      canPop: isHome && !_browserOpen,
       onPopInvokedWithResult: (popped, result) {
         if (!popped) back();
       },
@@ -1018,6 +1133,9 @@ class _DeskState extends State<Desk> {
             const SingleActivator(LogicalKeyboardKey.keyM, control: true):
                 modelSettings,
             const SingleActivator(LogicalKeyboardKey.escape): back,
+            if (Platform.isWindows && (isHome || scene==Scene.project))
+              const SingleActivator(LogicalKeyboardKey.keyB,control:true,shift:true):
+                () => _browserOpen?_hideBrowser():_showBrowser(),
             const SingleActivator(LogicalKeyboardKey.comma, control: true):
                 settings,
             const SingleActivator(LogicalKeyboardKey.keyN, control: true):
@@ -1027,356 +1145,316 @@ class _DeskState extends State<Desk> {
           },
           child: Focus(
             autofocus: true,
-            child: scene == Scene.project ? workspace() : global(),
+            child: _deskBody(),
           ),
         ),
       ),
     );
   }
 
-  Widget global() {
-    final listedProjects = scene == Scene.list ? matches : const <Data>[];
-    final open = ws.tasks.where((t) => t['done'] != true).length;
-    final approvalsCount = ws.pendingApprovals.length;
-    final tab = DecoratedBox(
-      decoration: BoxDecoration(
-        color: const Color(0xADF0F3F6),
-        borderRadius: BorderRadius.circular(32),
-        border: Border.all(color: line),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(3),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final s in [Scene.chat, Scene.list, Scene.activity])
-              TextButton(
-                onPressed: () => go(s),
-                style: TextButton.styleFrom(
-                  minimumSize: Size(compact ? 58 : 88, compact ? 39 : 44),
-                  padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 18),
-                  foregroundColor: scene == s ? Colors.white : muted,
-                  backgroundColor: scene == s ? ink : Colors.transparent,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(28),
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      switch (s) {
-                        Scene.chat => 'Chat',
-                        Scene.list => 'Projects',
-                        _ => 'Activity',
-                      },
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14.5,
-                      ),
-                    ),
-                    if (s == Scene.activity && ctrl.activeRunCount > 0) ...[
-                      const SizedBox(width: 5),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: scene == s ? const Color(0xFF0A7F5A) : mint,
-                          borderRadius: BorderRadius.circular(99),
-                        ),
-                        child: Text(
-                          '${ctrl.activeRunCount}',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
+  double get _headerSpace => compact ? 118 : 78;
 
-    final avatar = IconButton(
-      onPressed: settings,
-      tooltip: 'Settings (Ctrl+,)',
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 38, height: 38),
-      icon: CircleAvatar(
-        radius: 16,
-        backgroundColor: const Color(0xFFE9690B),
-        child: Text(
-          (ws.profile['name'] as String? ?? '').trim().isEmpty
-              ? 'U'
-              : ws.profile['name'].toString().characters.first.toUpperCase(),
-          style: const TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.w700,
-            fontSize: 14,
-          ),
-        ),
-      ),
-    );
-
-    final skyPhase = ws.resolveSkyPhase();
-    return RepaintBoundary(
-      child: Stack(fit: StackFit.expand, children: [
-        Positioned.fill(
-          child: RepaintBoundary(
-            child: CustomPaint(
-              key: isHome ? _mainChatSkyKey : null,
-              painter: isHome ? MainChatSky(skyPhase) : AmbientSky(skyPhase),
-              isComplex: true,
-            ),
-          ),
-        ),
-        SafeArea(
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 10 : 20,
-              vertical: compact ? 8 : 16,
+  Widget _switcher() => Frosted(
+    radius: 32,
+    color: glassStrong,
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final s in [Scene.chat, Scene.list, Scene.activity])
+          TextButton(
+            onPressed: () => go(s),
+            style: TextButton.styleFrom(
+              minimumSize: Size(compact ? 62 : 86, compact ? 42 : 46),
+              padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 22),
+              foregroundColor: scene == s ? Colors.white : muted,
+              backgroundColor: scene == s ? tone(0xFF1A1A1C, 0xFF07080A) : Colors.transparent,
+              shape: const StadiumBorder(),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                if (!compact) ...[
-                  SizedBox(
-                    width: (MediaQuery.sizeOf(context).width * 0.26).clamp(
-                      268.0,
-                      364.0,
+                Text(
+                  switch (s) {
+                    Scene.chat => 'Chat',
+                    Scene.list => 'Projects',
+                    _ => 'Activity',
+                  },
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w500,
+                    fontSize: 15.5,
+                    letterSpacing: -.3,
+                  ),
+                ),
+                if (s == Scene.activity && ctrl.activeRunCount > 0) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0A7F5A),
+                      borderRadius: BorderRadius.circular(99),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    child: Text(
+                      '${ctrl.activeRunCount}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Widget _avatar() => IconButton(
+    onPressed: settings,
+    tooltip: 'Settings (Ctrl+,)',
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+    icon: CircleAvatar(
+      radius: 21,
+      backgroundColor: const Color(0xFFE9690B),
+      child: Text(
+        (ws.profile['name'] as String? ?? '').trim().isEmpty
+            ? 'U'
+            : ws.profile['name'].toString().characters.first.toUpperCase(),
+        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500, fontSize: 18),
+      ),
+    ),
+  );
+
+  Widget _header() {
+    if (compact) {
+      final open = ws.tasks.where((t) => t['done'] != true).length;
+      final waiting = ws.pendingApprovals.length;
+      return Column(
+        children: [
+          Row(
+            children: [
+              roundButton(Icons.search_rounded, 'Search', search, size: 42),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: _switcher())),
+              ),
+              const SizedBox(width: 6),
+              if (isHome && Platform.isWindows)
+                roundButton(Icons.language_rounded, 'Open browser', () => _showBrowser(), size: 38),
+              _avatar(),
+            ],
+          ),
+          if (isHome) ...[
+            const SizedBox(height: 8),
+            Frosted(
+              radius: 18,
+              color: glassStrong,
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: todayDialog,
+                  borderRadius: BorderRadius.circular(18),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    child: Row(
                       children: [
-                        Row(
-                          children: [
-                            action(
-                              Icons.home_outlined,
-                              'Today summary',
-                              todayDialog,
-                              fill: true,
-                              color: ink,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                'Creator Agent',
-                                style: label.copyWith(
-                                  color: skyText(skyPhase),
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
-                        gap,
                         Expanded(
+                          child: Text(
+                            'Today · ${waiting > 0 ? "$waiting ${waiting == 1 ? 'approval' : 'approvals'} · " : ""}$open ${open == 1 ? "task" : "tasks"} · ${ws.active.length} ${ws.active.length == 1 ? "project" : "projects"}',
+                            style: small.copyWith(color: ink),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        Icon(Icons.expand_more_rounded, size: 20, color: ink),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      );
+    }
+    final w = _browserOpen ? 820.0 : MediaQuery.sizeOf(context).width;
+    final controls = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (w >= 1090 && w < 1280 && isHome && !ctrl.isConnected) ...[
+          roundButton(Icons.sync_problem_rounded, _gatewayShortLabel(), modelSettings),
+          const SizedBox(width: 8),
+        ] else if (w >= 1090 && !ctrl.isConnected) ...[
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 168),
+            child: InkWell(
+              onTap: modelSettings,
+              borderRadius: BorderRadius.circular(99),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: glassStrong,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: statusBadge(_gatewayShortLabel(), color: _gatewayColor()),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+        if (isHome && Platform.isWindows && !_browserOpen) ...[
+          roundButton(Icons.language_rounded, 'Open browser', () => _showBrowser()),
+          const SizedBox(width: 8),
+        ],
+        roundButton(
+          switch (_lastSkyPhase) {
+            'dawn' || 'dusk' => Icons.wb_twilight_rounded,
+            'night' => Icons.dark_mode_outlined,
+            _ => Icons.light_mode_outlined,
+          },
+          'Sky: ${ws.skyMode == "auto" ? "Auto ($_lastSkyPhase)" : _lastSkyPhase} — click to change',
+          cycleSky,
+        ),
+        const SizedBox(width: 8),
+        roundButton(Icons.search_rounded, 'Search (Ctrl+K)', search),
+        const SizedBox(width: 8),
+        _avatar(),
+      ],
+    );
+    if (w < 1090) {
+      return Row(
+        children: [
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FittedBox(fit: BoxFit.scaleDown, child: _switcher()),
+            ),
+          ),
+          const SizedBox(width: 8),
+          controls,
+        ],
+      );
+    }
+    return Row(
+      children: [
+        const Expanded(child: SizedBox.shrink()),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: FittedBox(fit: BoxFit.scaleDown, child: _switcher()),
+        ),
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: controls),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget global() {
+    final listedProjects = scene == Scene.list ? matches : const <Data>[];
+    final railWidth = (MediaQuery.sizeOf(context).width * 0.27).clamp(300.0, 420.0);
+    final page = isHome
+        ? conversation()
+        : Padding(
+            padding: EdgeInsets.only(top: compact ? 58 : 66),
+            child: scene == Scene.activity
+                ? EdgeFade(
+                    top: 16,
+                    child: ActivityPanel(
+                      workspace: ws,
+                      controller: ctrl,
+                      onOpenThread: _openThreadKey,
+                      onOpenTools: tools,
+                      onOpenModels: modelSettings,
+                      onOpenApprovals: approvalsDialog,
+                      onChanged: refresh,
+                    ),
+                  )
+                : compact
+                ? projectList(listedProjects)
+                : overview(listedProjects),
+          );
+    return RepaintBoundary(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            child: RepaintBoundary(
+              child: CustomPaint(painter: LiveSkyPainter(), isComplex: true),
+            ),
+          ),
+          SafeArea(
+            child: Row(
+              children: [
+                if (!compact && !_browserOpen)
+                  Container(
+                    width: railWidth,
+                    color: tone(0x14304050, 0x2E05080E),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: isHome || scene == Scene.activity
-                              ? today()
-                              : pane(
-                                  projectList(listedProjects),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 10,
+                              ? EdgeFade(top: 58, topInset: 18, bottom: 26, child: today())
+                              : Padding(
+                                  padding: const EdgeInsets.only(top: 78, bottom: 16),
+                                  child: pane(
+                                    projectList(listedProjects),
+                                    radius: 28,
+                                    padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
                                   ),
                                 ),
+                        ),
+                        Positioned(
+                          left: 16,
+                          top: 16,
+                          child: roundButton(
+                            Icons.home_outlined,
+                            'Today summary',
+                            todayDialog,
+                            solid: true,
+                            size: 46,
+                          ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(width: 22),
-                ],
                 Expanded(
-                  child: Column(
-                    children: [
-                      Builder(builder: (context) {
-                        final w = MediaQuery.sizeOf(context).width;
-                        final rightControls = Row(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            if (w >= 1090) ...[
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 168),
-                                child: InkWell(
-                                  onTap: modelSettings,
-                                  borderRadius: BorderRadius.circular(99),
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                            color: const Color(0xC9FFFFFF),
-                                            borderRadius: BorderRadius.circular(99),
-                                          ),
-                                    child: statusBadge(
-                                      _gatewayShortLabel(),
-                                      color: _gatewayColor() == muted && ws.isDayTheme
-                                          ? const Color(0xFF475569)
-                                          : _gatewayColor() == mint && ws.isDayTheme
-                                          ? const Color(0xFF0A7F5A)
-                                          : _gatewayColor() == amber && ws.isDayTheme
-                                          ? const Color(0xFF9A5A00)
-                                          : _gatewayColor(),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                            ],
-                            if (!compact) ...[
-                              action(
-                                switch (skyPhase) {
-                                  'dawn' => Icons.wb_twilight_rounded,
-                                  'morning' => Icons.wb_sunny_outlined,
-                                  'afternoon' => Icons.light_mode_outlined,
-                                  'dusk' => Icons.nights_stay_outlined,
-                                  _ => Icons.dark_mode_outlined,
-                                },
-                                'Sky: ${ws.skyMode == "auto" ? "Auto ($skyPhase)" : skyPhase} — click to cycle',
-                                () {
-                                  const modes = ['auto', 'dawn', 'morning', 'afternoon', 'dusk', 'night'];
-                                  final cur = modes.indexOf(ws.skyMode);
-                                  ws.skyMode = modes[(cur + 1) % modes.length];
-                                  _lastSkyPhase = ws.resolveSkyPhase();
-                                  refresh();
-                                  tell(ws.skyMode == 'auto'
-                                      ? 'Sky set to Auto (follows local clock: $_lastSkyPhase).'
-                                      : 'Sky pinned to ${ws.skyMode}.');
-                                },
-                                fill: true,
-                                size: 36,
-                                color: ink,
-                              ),
-                              const SizedBox(width: 2),
-                              action(
-                                Icons.search,
-                                'Search (Ctrl+K)',
-                                search,
-                                fill: true,
-                                size: 36,
-                                color: ink,
-                              ),
-                            ],
-                            const SizedBox(width: 2),
-                            avatar,
-                          ],
-                        );
-                        if (compact) {
-                          return Row(
-                            children: [
-                              action(
-                                Icons.search,
-                                'Search',
-                                search,
-                                fill: true,
-                                color: ink,
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Center(
-                                  child: FittedBox(fit: BoxFit.scaleDown, child: tab),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              avatar,
-                            ],
-                          );
-                        }
-                        if (w < 1090) {
-                          return Row(
-                            children: [
-                              Expanded(
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: FittedBox(fit: BoxFit.scaleDown, child: tab),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              rightControls,
-                            ],
-                          );
-                        }
-                        return Row(
-                          children: [
-                            Expanded(
-                              child: const SizedBox.shrink(),
-                            ),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 340),
-                              child: FittedBox(fit: BoxFit.scaleDown, child: tab),
-                            ),
-                            Expanded(
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerRight,
-                                  child: rightControls,
-                                ),
-                              ),
-                            ),
-                          ],
-                        );
-                      }),
-                      if (isHome && compact)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Material(
-                            color: glass,
-                            borderRadius: BorderRadius.circular(16),
-                            child: InkWell(
-                              onTap: todayDialog,
-                              borderRadius: BorderRadius.circular(16),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 10,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        'Today · ${approvalsCount > 0 ? "$approvalsCount ${approvalsCount==1?'approval':'approvals'} · " : ""}$open ${open==1?"task":"tasks"} · ${ws.active.length} ${ws.active.length==1?"project":"projects"}',
-                                        style: small.copyWith(color: ink),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                    const Icon(Icons.expand_more, size: 18),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 20),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        page,
+                        Positioned(
+                          top: compact ? 8 : 16,
+                          left: 0,
+                          right: 0,
+                          child: _header(),
                         ),
-                      Expanded(
-                        child: isHome
-                            ? conversation()
-                            : scene == Scene.activity
-                            ? ActivityPanel(
-                                workspace: ws,
-                                controller: ctrl,
-                                onOpenThread: _openThreadKey,
-                                onOpenTools: tools,
-                                onOpenModels: modelSettings,
-                                onOpenApprovals: approvalsDialog,
-                                onChanged: refresh,
-                              )
-                            : compact
-                            ? projectList(listedProjects)
-                            : overview(listedProjects),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-        ),
-      ]),
+        ],
+      ),
     );
+  }
+
+  String get _routineSummary {
+    final saved = ws.memoryItems.where((m) => m['status'] == 'active').length;
+    final on = ws.routines.where((r) => r['enabled'] == true).length +
+        ctrl.schedules.where((r) => r['enabled'] == true).length +
+        (ws.dailyEnabled ? 1 : 0);
+    return '$saved saved · $on ${on == 1 ? "routine" : "routines"}';
   }
 
   Widget today() {
@@ -1384,213 +1462,191 @@ class _DeskState extends State<Desk> {
       ..sort(
         (a, b) => (a['due'] ?? '9999').toString().compareTo(b['due'] ?? '9999'),
       );
-    final pendingAppr = ws.pendingApprovals;
+    final waiting = ws.pendingApprovals;
+    final reviews = ws.dueChecks(DateTime.now()).length;
+    final posts = ws.releases.length;
+    final entries = ws.rows('metrics').length;
+    final stories = ws.rows('posts').length;
     return ListView(
+      padding: const EdgeInsets.only(top: 78, bottom: 22),
       children: [
-        if (pendingAppr.isNotEmpty) ...[
-          pane(
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.shield_outlined, color: amber, size: 18),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '${pendingAppr.length} Decision${pendingAppr.length == 1 ? "" : "s"} Waiting',
-                        style: label.copyWith(fontSize: 14.5),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '${pendingAppr.first["action"]} · ${pendingAppr.first["destination"]}',
-                  style: small,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 6),
-                TextButton(
-                  onPressed: approvalsDialog,
-                  child: const Text('Review approvals  →'),
-                ),
-              ],
+        if (waiting.isNotEmpty) ...[
+          railCard([
+            cardTitle(
+              Icons.shield_outlined,
+              '${waiting.length} decision${waiting.length == 1 ? "" : "s"} waiting',
             ),
-            color: const Color(0xFFFFF6E8),
-            borderColor: amber.withValues(alpha: 0.35),
-          ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+              child: Text(
+                '${waiting.first["action"]} · ${waiting.first["destination"]}',
+                style: small,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            _wideButton('Review approvals', approvalsDialog),
+          ]),
           gap,
         ],
-        pane(
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        weatherCard(),
+        gap,
+        railCard([
+          cardTitle(
+            Icons.wb_twilight_rounded,
+            dateLabel(DateTime.now()),
+            trailing: action(Icons.add_rounded, 'New task', () => addTask(), size: 32),
+          ),
+          if (open.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
+              child: Text('No tasks due. Add a recording deadline or reminder.', style: small),
+            ),
+          for (final t in open.take(3))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: innerTile(padding: const EdgeInsets.symmetric(horizontal: 6), child: checkTask(t)),
+            ),
+          managerCard(),
+          const SizedBox(height: 6),
+          Row(
             children: [
-              Row(
-                children: [
-                  const Icon(Icons.wb_twilight_rounded, color: amber, size: 19),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(dateLabel(DateTime.now()), style: label),
-                  ),
-                  action(Icons.add, 'New task', () => addTask(), size: 34),
-                ],
-              ),
-              const SizedBox(height: 6),
-              if (open.isEmpty)
-                const Text(
-                  'No tasks due. Add a recording deadline or reminder.',
-                  style: small,
-                ),
-              for (final t in open.take(3)) checkTask(t),
-              managerCard(),
-              Wrap(
-                spacing: 4,
-                runSpacing: 2,
-                alignment: WrapAlignment.spaceBetween,
-                children: [
-                  TextButton(
-                    onPressed: tasksDialog,
-                    child: Text('Tasks (${ws.tasks.length})'),
-                  ),
-                  TextButton(
-                    onPressed: () {
-                      go(Scene.chat);
-                      unawaited(send('/brief'));
-                    },
-                    child: const Text('My brief'),
-                  ),
-                ],
+              Expanded(child: _wideButton('Tasks (${open.length})', tasksDialog)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _wideButton('My brief', () {
+                  go(Scene.chat);
+                  unawaited(send('/brief'));
+                }),
               ),
             ],
           ),
-        ),
+        ]),
         gap,
-        pane(
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Expanded(child: Text('Projects', style: label)),
-                  action(Icons.add, 'New project', newProject, size: 34),
-                ],
-              ),
-              if (ws.active.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 4),
-                  child: Text(
-                    'No active projects yet. Create one in Chat or here.',
-                    style: small,
-                  ),
-                ),
-              for (final p in ws.active.take(4))
-                InkWell(
-                  onTap: () => enter(p),
-                  borderRadius: BorderRadius.circular(12),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+        railCard([
+          cardTitle(
+            Icons.folder_outlined,
+            'Projects',
+            trailing: action(Icons.add_rounded, 'New project', newProject, size: 32),
+          ),
+          if (ws.active.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+              child: Text('No active projects yet. Create one in Chat or here.', style: small),
+            ),
+          for (final p in ws.active.take(4))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: innerTile(
+                onTap: () => enter(p),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                p['name'],
-                                style: label.copyWith(fontSize: 14.5),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            if (Workspace.progress(p) != null) ...[
-                              const SizedBox(width: 8),
-                              Text(
-                                '${Workspace.progress(p)}%',
-                                style: caption.copyWith(
-                                  color: iris,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ],
+                        Expanded(
+                          child: Text(
+                            p['name'],
+                            style: label.copyWith(fontSize: 14.5, fontWeight: FontWeight.w500),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                        bar(p),
+                        if (Workspace.progress(p) != null) ...[
+                          const SizedBox(width: 8),
+                          Text('${Workspace.progress(p)}%', style: caption),
+                        ],
                       ],
                     ),
-                  ),
+                    bar(p),
+                  ],
                 ),
-              TextButton(
-                onPressed: () => go(Scene.list),
-                child: const Text('View projects  →'),
               ),
-            ],
-          ),
-        ),
+            ),
+          _wideButton('View projects', () => go(Scene.list)),
+        ]),
         gap,
-        pane(
-          Column(
-            children: [
-              tile(
-                'Channel review',
-                ws.dueChecks(DateTime.now()).isNotEmpty?'${ws.dueChecks(DateTime.now()).length} post reviews due':'${ws.releases.length} posts · ${ws.rows("metrics").length} daily entries',
-                Icons.insights_rounded,
-                metrics,
-              ),
-              tile(
-                'Private drafts',
-                '${ws.rows("posts").length} stories',
-                Icons.edit_note_rounded,
-                draftLibrary,
-              ),
-              tile(
-                'Memory & routines',
-                '${ws.memoryItems.where((m) => m["status"] == "active").length} saved · ${ws.routines.where((r) => r["enabled"] == true).length+ctrl.schedules.where((r)=>r["enabled"]==true).length+(ws.dailyEnabled?1:0)} routines',
-                Icons.auto_awesome_motion_outlined,
-                memoryAndRoutines,
-              ),
-              if (Platform.isWindows)
-                tile(
-                  'Local video',
-                  cut == null ? 'Assemble a Short' : 'Rendering…',
-                  Icons.movie_creation_outlined,
-                  cuts,
-                ),
-              if (ctrl.activeRunCount > 0)
-                tile(
-                  '${ctrl.activeRunCount} active reply${ctrl.activeRunCount == 1 ? "" : "s"}',
-                  'Running via OpenClaw',
-                  Icons.hourglass_top_rounded,
-                  null,
-                  iconColor: mint,
-                ),
-            ],
+        railCard([
+          cardTitle(Icons.auto_awesome_outlined, 'Your work'),
+          linkTile(
+            'Channel review',
+            reviews > 0
+                ? '$reviews post ${reviews == 1 ? "review" : "reviews"} due'
+                : '$posts ${posts == 1 ? "post" : "posts"} · $entries daily ${entries == 1 ? "entry" : "entries"}',
+            Icons.insights_rounded,
+            metrics,
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        ),
+          linkTile(
+            'Private drafts',
+            '$stories ${stories == 1 ? "story" : "stories"}',
+            Icons.edit_note_rounded,
+            draftLibrary,
+          ),
+          linkTile(
+            'Memory & routines',
+            _routineSummary,
+            Icons.auto_awesome_motion_outlined,
+            memoryAndRoutines,
+          ),
+          if (Platform.isWindows)
+            linkTile(
+              'Local video',
+              cut == null ? 'Assemble a Short' : 'Rendering…',
+              Icons.movie_creation_outlined,
+              cuts,
+            ),
+          if (ctrl.activeRunCount > 0)
+            linkTile(
+              '${ctrl.activeRunCount} active ${ctrl.activeRunCount == 1 ? "reply" : "replies"}',
+              'Working now',
+              Icons.hourglass_top_rounded,
+              null,
+            ),
+        ]),
       ],
     );
   }
 
-  Widget checkTask(Data t, {VoidCallback? update}) => CheckboxListTile(
-    contentPadding: EdgeInsets.zero,
-    controlAffinity: ListTileControlAffinity.leading,
-    dense: true,
-    title: Text(
-      t['text'],
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(fontSize: 13.5),
-    ),
-    subtitle: t['due'] == null ? null : Text(t['due'], style: caption),
-    value: t['done'] == true,
-    onChanged: (v) {
+  Widget checkTask(Data t, {VoidCallback? update}) {
+    void toggle(bool? v) {
       t['done'] = v == true;
       refresh();
       update?.call();
-    },
-  );
+    }
+
+    return InkWell(
+      onTap: () => toggle(t['done'] != true),
+      borderRadius: BorderRadius.circular(12),
+      child: Row(
+        children: [
+          Checkbox(
+            value: t['done'] == true,
+            onChanged: toggle,
+            shape: const CircleBorder(),
+            visualDensity: VisualDensity.compact,
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 9),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    t['text'],
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 14.5, letterSpacing: -.2, color: ink),
+                  ),
+                  if (t['due'] != null) Text(t['due'], style: caption),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   List<Data> get matches {
     final query = filter.toLowerCase();
@@ -1616,7 +1672,7 @@ class _DeskState extends State<Desk> {
           Expanded(
             child: FilledButton.tonalIcon(
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0x8CFFFFFF),
+                backgroundColor: glassTile,
                 foregroundColor: ink,
               ),
               onPressed: newProject,
@@ -1649,7 +1705,7 @@ class _DeskState extends State<Desk> {
             padding: const EdgeInsets.all(14),
             child: Text(
               archive ? 'No archived projects.' : 'No matching projects.',
-              style: small.copyWith(color: compact ? skyText(ws.resolveSkyPhase()) : muted),
+              style: small.copyWith(color: compact ? ink : muted),
             ),
           );
         }
@@ -1670,7 +1726,7 @@ class _DeskState extends State<Desk> {
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(15),
             ),
-            tileColor: peek == p['id'] ? const Color(0x91FFFFFF) : compact ? const Color(0xBEFFFFFF) : null,
+            tileColor: peek == p['id'] ? glassTile : compact ? glass : null,
             title: Text(
               p['name'],
               style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600),
@@ -1723,7 +1779,7 @@ class _DeskState extends State<Desk> {
                     if (p != null && Workspace.progress(p) != null)
                       Text(
                         '${Workspace.progress(p)}%',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w700,
                           color: iris,
@@ -1733,7 +1789,7 @@ class _DeskState extends State<Desk> {
                 ),
                 gap,
                 if (p == null) ...[
-                  const Text(
+                  Text(
                     'Start with a video, post or stream. Your brief, drafts and team conversations will stay together here.',
                     style: small,
                   ),
@@ -1781,7 +1837,7 @@ class _DeskState extends State<Desk> {
     final rail = Material(
       color: studioRail,
       child: Container(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           border: Border(right: BorderSide(color: studioLine)),
         ),
         padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
@@ -1812,15 +1868,15 @@ class _DeskState extends State<Desk> {
                 contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(14),
-                  borderSide: const BorderSide(color: studioLine),
+                  borderSide: BorderSide(color: studioLine),
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(14),
-                  borderSide: const BorderSide(color: studioLine),
+                  borderSide: BorderSide(color: studioLine),
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(14),
-                  borderSide: const BorderSide(color: ink),
+                  borderSide: BorderSide(color: ink),
                 ),
               ),
             ),
@@ -1853,7 +1909,7 @@ class _DeskState extends State<Desk> {
                           ),
                       ],
                     ),
-                    const Divider(color: studioLine, height: 22),
+                    Divider(color: studioLine, height: 22),
                   ],
                   for (final int i in p['team'])
                     if (roles[i].toLowerCase().contains(filter.toLowerCase()))
@@ -1861,7 +1917,7 @@ class _DeskState extends State<Desk> {
                 ],
               ),
             ),
-            const Divider(color: studioLine, height: 18),
+            Divider(color: studioLine, height: 18),
             if (Platform.isWindows && (p['team'] as List).contains(5))
               tile(
                 'Local video',
@@ -1883,7 +1939,7 @@ class _DeskState extends State<Desk> {
         children: [
           Container(
             padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: studioRaised,
               border: Border(bottom: BorderSide(color: studioLine)),
             ),
@@ -1952,16 +2008,20 @@ class _DeskState extends State<Desk> {
                 action(
                   Icons.language_rounded,
                   '$recipient browser',
-                  () => setState(() {
-                    details = true;
-                    _inspectorTab = 4;
-                  }),
-                  color: details && _inspectorTab == 4 ? iris : dim,
+                  () => _browserOpen ? _hideBrowser() : _showBrowser(),
+                  color: _browserOpen ? iris : dim,
                 ),
                 action(
                   Icons.desktop_windows_outlined,
                   'Work details',
-                  () => setState(() => details = !details),
+                  () {
+                    if (_browserOpen) {
+                      _hideBrowser();
+                      setState(()=>details=true);
+                    } else {
+                      setState(()=>details = !details);
+                    }
+                  },
                   color: details ? ink : dim,
                 ),
               ],
@@ -1982,10 +2042,10 @@ class _DeskState extends State<Desk> {
       child: SafeArea(
         child: Row(
           children: [
-            if (!compact || roster) expandedOrSized(compact, rail),
+            if (!_browserOpen && (!compact || roster)) expandedOrSized(compact, rail),
             if (!compact || !roster)
-              Expanded(child: !wide && details ? inspection() : talk),
-            if (wide && details) SizedBox(width: 316, child: inspection()),
+              Expanded(child: !_browserOpen && !wide && details ? inspection() : talk),
+            if (!_browserOpen && wide && details) SizedBox(width: 316, child: inspection()),
           ],
         ),
       ),
@@ -2076,7 +2136,7 @@ class _DeskState extends State<Desk> {
         return;
       }
       final allowed=await panel<bool>('Generate voiceover?',(c,u)=>[
-        const Text('The speech service may receive this narration. Review the text first.',style:small),
+        Text('The speech service may receive this narration. Review the text first.',style:small),
         gap,Text(narration,style:small),gap,
         FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Generate voiceover')),
       ]);
@@ -2153,7 +2213,7 @@ class _DeskState extends State<Desk> {
     return Material(
       color: studioRail,
       child: Container(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           border: Border(left: BorderSide(color: studioLine)),
         ),
         child: ListView(
@@ -2187,9 +2247,7 @@ class _DeskState extends State<Desk> {
             ),
             const SizedBox(height: 10),
             // Tabbed studio right pane: Preview | Browser | Steps | Files | Plan
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
+            Row(
               children: [
                 for (final t in const [
                   (0, 'Preview'),
@@ -2198,28 +2256,45 @@ class _DeskState extends State<Desk> {
                   (2, 'Files'),
                   (3, 'Plan'),
                 ])
-                  ChoiceChip(
-                    visualDensity: VisualDensity.compact,
-                    selected: _inspectorTab == t.$1,
-                    onSelected: (_) => setState(() {
-                      if (t.$1 == 2 && _inspectorTab != 2) _projectFiles = null;
-                      _inspectorTab = t.$1;
-                    }),
-                    label: Text(t.$2, style: const TextStyle(fontSize: 12)),
+                  Expanded(
+                    child: Semantics(
+                      selected: _inspectorTab == t.$1,
+                      button: true,
+                      child: InkWell(
+                        onTap: () => t.$1 == 4 ? _showBrowser() : setState(() {
+                          if (t.$1 == 2 && _inspectorTab != 2) _projectFiles = null;
+                          _inspectorTab = t.$1;
+                        }),
+                        borderRadius: BorderRadius.circular(99),
+                        child: Container(
+                          height: 34,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: _inspectorTab == t.$1 ? studioCard : null,
+                            borderRadius: BorderRadius.circular(99),
+                            border: Border.all(
+                              color: _inspectorTab == t.$1 ? const Color(0x24191B1F) : Colors.transparent,
+                            ),
+                          ),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              t.$2,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: _inspectorTab == t.$1 ? iris : muted,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
               ],
             ),
             gap,
-            if (_inspectorTab == 4)
-              AgentBrowserPanel(
-                browser: ctrl.bridge?.browser,
-                projectId: pid,
-                roleAgentId: currentAgentId,
-                roleName: recipient,
-                accentColor: Color(accents[agent.clamp(0, accents.length - 1)]),
-                isAgentBusy: ctrl.isBusy(thread),
-              )
-            else if (_inspectorTab == 1)
+            if (_inspectorTab == 1)
               _buildProjectStepsTrace(pid, p)
             else if (_inspectorTab == 2)
               _buildProjectFilesList(pid)
@@ -2252,7 +2327,7 @@ class _DeskState extends State<Desk> {
                           children: [
                             Row(
                               children: [
-                                const SizedBox(
+                                SizedBox(
                                   width: 13,
                                   height: 13,
                                   child: CircularProgressIndicator(strokeWidth: 2, color: mint),
@@ -2322,7 +2397,7 @@ class _DeskState extends State<Desk> {
                                   children: [
                                     Row(
                                       children: [
-                                        const Icon(Icons.layers_outlined, size: 18, color: iris),
+                                        Icon(Icons.layers_outlined, size: 18, color: iris),
                                         const SizedBox(width: 7),
                                         Expanded(
                                           child: Text(
@@ -2330,7 +2405,7 @@ class _DeskState extends State<Desk> {
                                             style: label.copyWith(fontSize: 13.5),
                                           ),
                                         ),
-                                        const Icon(Icons.chevron_right_rounded, size: 18, color: muted),
+                                        Icon(Icons.chevron_right_rounded, size: 18, color: muted),
                                       ],
                                     ),
                                     const SizedBox(height: 8),
@@ -2412,14 +2487,14 @@ class _DeskState extends State<Desk> {
                                     tooltip: 'Play MP4',
                                     visualDensity: VisualDensity.compact,
                                     onPressed: () => openFileDirect(latestVideo['path'].toString()),
-                                    icon: const Icon(Icons.play_arrow_rounded, size: 18, color: mint),
+                                    icon: Icon(Icons.play_arrow_rounded, size: 18, color: mint),
                                   ),
                                 if (latestImg != null)
                                   IconButton(
                                     tooltip: 'Show in folder',
                                     visualDensity: VisualDensity.compact,
                                     onPressed: () => openOutputPath(latestImg['path'].toString()),
-                                    icon: const Icon(Icons.folder_open_rounded, size: 16, color: muted),
+                                    icon: Icon(Icons.folder_open_rounded, size: 16, color: muted),
                                   ),
                               ],
                             ),
@@ -2454,7 +2529,7 @@ class _DeskState extends State<Desk> {
                       const SizedBox(height: 8),
                       OutlinedButton.icon(
                         onPressed: () => unawaited(startGoalPrompt(p)),
-                        icon: const Icon(Icons.flag_outlined, size: 16, color: mint),
+                        icon: Icon(Icons.flag_outlined, size: 16, color: mint),
                         label: const Text('Run full Goal pipeline'),
                       ),
                     ],
@@ -2470,7 +2545,7 @@ class _DeskState extends State<Desk> {
                 children: [
                   Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text('Current work', style: label),
                       ),
                       if (Workspace.progress(p) != null)
@@ -2524,12 +2599,12 @@ class _DeskState extends State<Desk> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(
-                        'Assigned tools (${roleTools.length})',
+                        'Can use ${roleTools.length} tools',
                         style: label.copyWith(fontSize: 13.5),
                       ),
                       TextButton(
                         onPressed: tools,
-                        child: const Text('Built-in tools'),
+                        child: const Text('View all'),
                       ),
                     ],
                   ),
@@ -2538,7 +2613,7 @@ class _DeskState extends State<Desk> {
                     runSpacing: 5,
                     children: [
                       for (final tn in roleTools.take(8))
-                        statusBadge(tn.replaceFirst('ca_', ''), color: iris),
+                        statusBadge(humanizeToolName(tn), color: iris),
                       if (roleTools.length > 8)
                         statusBadge('+${roleTools.length - 8} more', color: muted),
                     ],
@@ -2575,7 +2650,7 @@ class _DeskState extends State<Desk> {
             gap,
             Row(
               children: [
-                const Expanded(child: Text('Milestones', style: label)),
+                Expanded(child: Text('Milestones', style: label)),
                 action(Icons.add, 'Add milestone', addStep, size: 34),
               ],
             ),
@@ -2591,13 +2666,13 @@ class _DeskState extends State<Desk> {
                   refresh();
                 },
               ),
-            const Divider(color: studioLine),
+            Divider(color: studioLine),
             tile('Add a task', 'Linked to this project', Icons.add_task, () => addTask(p)),
             for (final t in ws.tasks.where((t) => t['project'] == pid))
               checkTask(t),
             if (projArtifacts.isNotEmpty) ...[
-              const Divider(color: studioLine),
-              const Text('Artifacts & cuts', style: label),
+              Divider(color: studioLine),
+              Text('Artifacts & cuts', style: label),
               const SizedBox(height: 6),
               for (final a in projArtifacts.take(8))
                 Builder(builder: (_) {
@@ -2656,15 +2731,15 @@ class _DeskState extends State<Desk> {
                   );
                 }),
             ],
-            const Divider(color: studioLine),
+            Divider(color: studioLine),
             Row(
               children: [
-                const Expanded(child: Text('Routines', style: label)),
+                Expanded(child: Text('Routines', style: label)),
                 action(Icons.schedule, 'Manage routines', memoryAndRoutines, size: 34),
               ],
             ),
             if (roleRoutines.isEmpty)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.symmetric(vertical: 4),
                 child: Text('No project routines scheduled.', style: caption),
               )
@@ -2678,7 +2753,7 @@ class _DeskState extends State<Desk> {
                   value: r['enabled'] == true,
                   onChanged: (v) => unawaited(ctrl.toggleRoutine(r, v)),
                 ),
-            const Divider(color: studioLine),
+            Divider(color: studioLine),
             tile('Built-in tools', 'Engines and roles', Icons.extension_outlined, tools),
             ],
           ],
@@ -2699,29 +2774,42 @@ class _DeskState extends State<Desk> {
       child: ListView.builder(
         key: PageStorageKey(k),
         controller: sc,
-        padding: EdgeInsets.symmetric(vertical: isHome ? 13 : 16),
+        padding: EdgeInsets.only(top: isHome ? _headerSpace : 12, bottom: isHome ? 14 : 18),
         reverse: true,
         itemCount: m.length,
-        itemBuilder: (ctx, index) => ScrollConfiguration(
-          behavior: surroundingScroll,
-          child: bubble(m[m.length - 1 - index]),
-        ),
+        itemBuilder: (ctx, index) {
+          final i = m.length - 1 - index;
+          final before = i == 0 ? null : m[i - 1];
+          final at = DateTime.tryParse(m[i]['at'].toString());
+          final last = DateTime.tryParse(before?['at']?.toString() ?? '');
+          final newDay = at != null && (last == null || day(at) != day(last));
+          final row = bubble(m[i], before: newDay ? null : before);
+          return ScrollConfiguration(
+            key: ValueKey(m[i]['id'] ?? i),
+            behavior: surroundingScroll,
+            child: newDay
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [DayLine(longDate(at), first: before == null), row],
+                  )
+                : row,
+          );
+        },
       ),
     );
 
     return Center(
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: isHome ? (compact ? 620 : 520) : 800),
+        constraints: BoxConstraints(maxWidth: isHome ? 640 : 780),
         child: Column(
           children: [
             Expanded(
               child: m.isEmpty
-                  ? welcome()
+                  ? Padding(padding: EdgeInsets.only(top: isHome ? _headerSpace : 0), child: welcome())
                   : isHome
                   ? MainChatHistory(
                       controller: sc,
-                      backdropKey: _mainChatSkyKey,
-                      skyPhase: ws.resolveSkyPhase(),
+                      topInset: _headerSpace,
                       child: history,
                     )
                   : history,
@@ -2739,15 +2827,6 @@ class _DeskState extends State<Desk> {
                   ),
                 ),
               ),
-            if (!isHome)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: addStep,
-                  icon: const Icon(Icons.add, size: 16),
-                  label: const Text('Milestone'),
-                ),
-              ),
             // Autocomplete strip for `/` commands & `@` specialist mentions.
             Builder(builder: (ctx) {
               final cur = input.text;
@@ -2761,7 +2840,7 @@ class _DeskState extends State<Desk> {
                   ('/render', 'HyperFrames 9:16 MP4'),
                   ('/cover', 'Pillow cover PNG'),
                   ('/tools', 'Tools health check'),
-                  ('/models', 'Models & OpenClaw'),
+                  ('/models', 'Models'),
                   ('/note ', 'Save private local note'),
                 ];
                 suggestions.addAll(cmds.where((c) => c.$1.startsWith(cur.toLowerCase())));
@@ -2808,8 +2887,6 @@ class _DeskState extends State<Desk> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  action(Icons.add, 'Create or quick actions', quickMenu),
-                  action(Icons.attach_file, 'Attach a file', () => unawaited(attachFile())),
                   Expanded(
                     child: Focus(
                       onKeyEvent: (node, event) {
@@ -2828,18 +2905,19 @@ class _DeskState extends State<Desk> {
                         minLines: 1,
                         maxLines: 6,
                         keyboardType: TextInputType.multiline,
-                        style: const TextStyle(fontSize: 15.5, color: ink),
+                        cursorColor: ink,
+                        style: TextStyle(fontSize: 16, letterSpacing: -.3, color: ink),
                         decoration: InputDecoration(
-                          hintText: compact ? 'Message…' : isHome
+                          hintText: compact
+                              ? 'Message…'
+                              : isHome
                               ? 'Message Creator Agent'
                               : 'Message $recipient',
                           hintMaxLines: 1,
-                          hintStyle: small.copyWith(color: dim,fontSize:16),
+                          hintStyle: small.copyWith(color: muted, fontSize: 16),
                           filled: false,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 10,
-                          ),
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(vertical: 11),
                           border: InputBorder.none,
                           enabledBorder: InputBorder.none,
                           focusedBorder: InputBorder.none,
@@ -2847,12 +2925,8 @@ class _DeskState extends State<Desk> {
                       ),
                     ),
                   ),
-                  if ((Platform.isWindows || Platform.isAndroid) && !compact)
-                    action(
-                      Icons.edit_note_outlined,
-                      'Quick capture',
-                      () => unawaited(quickCapture()),
-                    ),
+                  const SizedBox(width: 6),
+                  action(Icons.add_rounded, 'Create or quick actions', quickMenu, color: muted),
                   if (Platform.isWindows || Platform.isAndroid)
                     action(
                       _listening ? Icons.mic_rounded : Icons.mic_none_rounded,
@@ -2860,59 +2934,36 @@ class _DeskState extends State<Desk> {
                       () => unawaited(toggleMic()),
                       color: _listening ? coral : muted,
                     ),
-                  action(
-                    Icons.bolt_outlined,
-                    'Send via OpenClaw',
-                    busy ? null : () => unawaited(send(null, true)),
-                    color: iris,
-                  ),
+                  const SizedBox(width: 2),
                   busy
                       ? IconButton.filled(
                           style: IconButton.styleFrom(
                             backgroundColor: coral,
-                            foregroundColor: Colors.white,
+                            foregroundColor: onInk,
                           ),
                           tooltip: 'Stop reply',
                           onPressed: () => unawaited(ctrl.cancelRun(k)),
                           icon: const Icon(Icons.stop_rounded),
                         )
-                      : IconButton.filled(
-                          style: IconButton.styleFrom(
-                            backgroundColor: ink,
-                            foregroundColor: Colors.white,
-                          ),
-                          tooltip: 'Send message',
-                          onPressed: () => unawaited(send()),
-                          icon: const Icon(Icons.arrow_upward_rounded),
+                      : ValueListenableBuilder(
+                          valueListenable: input,
+                          builder: (context, value, _) {
+                            final ready = value.text.trim().isNotEmpty;
+                            return IconButton.filled(
+                              style: IconButton.styleFrom(
+                                backgroundColor: ready ? ink : ink.withValues(alpha: .12),
+                                foregroundColor: ready ? onInk : muted,
+                              ),
+                              tooltip: 'Send message',
+                              onPressed: () => unawaited(send()),
+                              icon: const Icon(Icons.arrow_upward_rounded),
+                            );
+                          },
                         ),
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: InkWell(
-                onTap: contextPanel,
-                borderRadius: BorderRadius.circular(10),
-                child: Container(
-                  padding: isHome
-                      ? const EdgeInsets.symmetric(horizontal: 10, vertical: 3)
-                      : EdgeInsets.zero,
-                  decoration: isHome
-                      ? BoxDecoration(
-                          color: const Color(0x66FFFFFF),
-                          borderRadius: BorderRadius.circular(10),
-                        )
-                      : null,
-                  child: Text(
-                    '${ws.chatMode == chatModeDirect ? "Direct send" : "Review before send"}  ·  ${ws.recallEnabled?"What I remember":"Memory settings"}  ↗',
-                    textAlign: TextAlign.center,
-                    style: caption.copyWith(
-                      color: ink.withValues(alpha:0.78),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            SizedBox(height: compact ? 10 : 18),
           ],
         ),
       ),
@@ -2923,10 +2974,10 @@ class _DeskState extends State<Desk> {
       ? MainChatComposer(focus: focus, child: child)
       : pane(
           child,
-          radius: 26,
+          radius: 28,
           color: studioRaised,
           borderColor: studioLine,
-          padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+          padding: const EdgeInsets.fromLTRB(20, 6, 7, 6),
         );
 
   Widget welcome() {
@@ -2953,11 +3004,11 @@ class _DeskState extends State<Desk> {
               isHome ? '$hello${name.isEmpty ? "" : ", $name"}.' : recipient,
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: compact ? 32 : 42,
-                fontWeight: FontWeight.w500,
+                fontSize: compact ? 32 : 40,
+                fontWeight: FontWeight.w400,
                 letterSpacing: -1.55,
                 height: 1.18,
-                color: isHome?skyText(ws.resolveSkyPhase()):ink,
+                color: isHome?ink:ink,
               ),
             ),
             const SizedBox(height: 8),
@@ -2967,7 +3018,7 @@ class _DeskState extends State<Desk> {
                   : duties[agent],
               style: TextStyle(
                 fontSize: 15.5,
-                color: isHome?skyText(ws.resolveSkyPhase()).withValues(alpha:.78):muted,
+                color: isHome?ink.withValues(alpha:.78):muted,
               ),
               textAlign: TextAlign.center,
             ),
@@ -2980,7 +3031,7 @@ class _DeskState extends State<Desk> {
                 children: [
                   statusBadge(
                     'Local engine is offline',
-                    color: lightHero ? const Color(0xFFB42336) : coral,
+                    color: lightHero ? coral : coral,
                   ),
                   TextButton(
                     onPressed: () => unawaited(ctrl.restartEngine()),
@@ -3019,9 +3070,9 @@ class _DeskState extends State<Desk> {
 
   Widget chip(IconData i, String text, VoidCallback tap) => FilledButton.tonalIcon(
     style: FilledButton.styleFrom(
-      backgroundColor: const Color(0xBBFFFFFF),
+      backgroundColor: glassStrong,
       foregroundColor: ink,
-      side: const BorderSide(color: Color(0x48FFFFFF)),
+      side: BorderSide(color: glassEdge),
       padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
     ),
     onPressed: tap,
@@ -3029,7 +3080,27 @@ class _DeskState extends State<Desk> {
     label: Text(text),
   );
 
-  Widget bubble(Data m) {
+  Widget _logLine(Data m) => Padding(
+    padding: const EdgeInsets.fromLTRB(5, 7, 4, 7),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: EdgeInsets.only(top: 1),
+          child: Icon(Icons.history_rounded, size: 15, color: dim),
+        ),
+        const SizedBox(width: 13),
+        Expanded(
+          child: Text(m['body']?.toString() ?? '', style: small.copyWith(fontSize: 13)),
+        ),
+        const SizedBox(width: 10),
+        Text(clock(m['at'].toString()), style: caption.copyWith(fontSize: 12)),
+      ],
+    ),
+  );
+
+  Widget bubble(Data m, {Data? before}) {
+    if (!isHome && m['source'] == 'Project log') return _logLine(m);
     final me = m['me'] == true;
     final p = ws.find(m['project']);
     final post = ws.rows('posts').where((x) => x['id'] == m['post']).firstOrNull;
@@ -3046,14 +3117,20 @@ class _DeskState extends State<Desk> {
     final errDetail = m['errorDetail']?.toString();
     final bodyText = m['body']?.toString() ?? '';
     final isStudioAssistant = !isHome && !me && state != 'error';
-    final isPlainHomeBubble = isHome &&
+    final isPlainBubble = (isHome || me) &&
         state != 'error' &&
         p == null && post == null && appr == null && specThread == null &&
         actionSummary == null && m['steps'] == null && m['sourceCards'] == null &&
         m['artifactPath'] == null;
-    final isLightBubble = isHome || !me || state == 'error';
-    final textColor = isLightBubble ? ink : Colors.white;
-    final metaColor = isHome ? skyText(ws.resolveSkyPhase()).withValues(alpha:.74) : dim;
+    final textColor = ink;
+    final laidOut = !me && bodyText.isNotEmpty &&
+        !const ['error', 'streaming', 'sending'].contains(state);
+    final splitBubbles = laidOut && isPlainBubble;
+    final sender = me ? null : (m['source'] ?? recipient).toString();
+    final sameSender = before != null &&
+        (before['me'] == true) == me &&
+        (before['source'] ?? recipient).toString() == (m['source'] ?? recipient).toString();
+    final sentAt = DateTime.tryParse(m['at'].toString());
     final activeRun = ctrl.activeRunFor(thread);
     final isLiveMsg = activeRun != null &&
         activeRun.assistantMessageId == m['id']?.toString();
@@ -3064,58 +3141,94 @@ class _DeskState extends State<Desk> {
     if (state == 'aborted') metaTag = 'Stopped';
     if (state == 'recovered') metaTag = 'Recovered';
     if (state == 'error') metaTag = 'Error';
-    if (m['origin'] == 'local') metaTag = 'Local';
 
-    return Align(
-      alignment: me ? Alignment.centerRight : Alignment.centerLeft,
-      child: FractionallySizedBox(
-        widthFactor: isStudioAssistant
-            ? (compact ? 0.99 : 0.96)
-            : (isHome ? (compact ? 0.94 : 0.86) : (compact ? 0.93 : 0.84)),
-        alignment: me ? Alignment.centerRight : Alignment.centerLeft,
-        child: Column(
-          crossAxisAlignment: me ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: EdgeInsets.fromLTRB(isStudioAssistant ? 2 : 6, 14, 6, 6),
-              child: Row(mainAxisSize:MainAxisSize.min,children:[
-                if (isStudioAssistant) ...[
-                  symbol(agent, size: 20),
-                  const SizedBox(width: 7),
-                ],
-                Flexible(child:Text(
-                  '${me ? "" : "${m['source'] ?? recipient} · "}${clock(m["at"].toString())}${metaTag != null ? " · $metaTag" : ""}',
-                  style: caption.copyWith(
-                    color: state=='error'?coral:metaColor,
-                    fontWeight: isStudioAssistant ? FontWeight.w600 : FontWeight.w400,
+    final body = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: me ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      children: [
+            if (isStudioAssistant && !sameSender)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    symbol(agent, size: 24),
+                    const SizedBox(width: 9),
+                    Flexible(
+                      child: Text(
+                        sender!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: label.copyWith(fontSize: 14),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else if (isHome && sender != null && sender != recipient && !sameSender)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8, left: 10),
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(10, 7, 13, 7),
+                  decoration: BoxDecoration(
+                    color: tone(0xF01A1A1C, 0xF007080A),
+                    borderRadius: BorderRadius.circular(99),
                   ),
-                  maxLines:2,overflow:TextOverflow.ellipsis,
-                )),
-                if(!me && bodyText.isNotEmpty)...[
-                  const SizedBox(width:7),
-                  IconButton(
-                    onPressed:() async {await Clipboard.setData(ClipboardData(text:bodyText));tell('Copied reply.');},
-                    icon:Icon(Icons.copy_rounded,size:14,color:metaColor),tooltip:'Copy reply',
-                    padding:EdgeInsets.zero,constraints:const BoxConstraints.tightFor(width:25,height:24),
-                    style:IconButton.styleFrom(tapTargetSize:MaterialTapTargetSize.shrinkWrap,minimumSize:Size.zero),
-                  )
-                ]
-              ]),
-            ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        sender == 'Scheduled brief'
+                            ? Icons.schedule_rounded
+                            : Icons.auto_awesome_rounded,
+                        size: 14,
+                        color: Colors.white,
+                      ),
+                      const SizedBox(width: 7),
+                      Flexible(
+                        child: Text(
+                          sender,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            letterSpacing: -.2,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             Container(
               width: isStudioAssistant ? double.infinity : null,
-              padding: isStudioAssistant
-                  ? const EdgeInsets.fromLTRB(2, 2, 4, 4)
-                  : EdgeInsets.symmetric(horizontal: 15, vertical: isHome ? 10 : 11),
-              decoration: isStudioAssistant
+              padding: splitBubbles
+                  ? EdgeInsets.zero
+                  : isStudioAssistant
+                  ? const EdgeInsets.only(left: 33, right: 4)
+                  : const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+              decoration: isStudioAssistant || splitBubbles
                   ? null
                   : BoxDecoration(
-                      color: state=='error'?const Color(0xFFFFF2F2):isHome
-                          ? (me ? const Color(0xACDFEAF5) : const Color(0xFAFFFFFF))
-                          : const Color(0xFF18181B),
-                      borderRadius: BorderRadius.circular(isHome ? 19 : 18),
+                      color: state == 'error'
+                          ? tone(0xFFFFF2F2, 0xFF3A2025)
+                          : isHome
+                          ? (me ? tone(0xA6CBD8E6, 0x2EFFFFFF) : tone(0xFCFFFFFF, 0xEB1D212B))
+                          : studioCard,
+                      borderRadius: BorderRadius.circular(24),
                       border: state == 'error'
                           ? Border.all(color: coral.withValues(alpha: 0.45))
+                          : null,
+                      boxShadow: isHome && !me
+                          ? [
+                              BoxShadow(
+                                color: tone(0x0F16283C, 0x33000000),
+                                blurRadius: 18,
+                                offset: const Offset(0, 5),
+                              ),
+                            ]
                           : null,
                     ),
               child: Column(
@@ -3125,17 +3238,25 @@ class _DeskState extends State<Desk> {
                   if (m['steps'] is List && (m['steps'] as List).isNotEmpty)
                     AgentStepTimeline(
                       steps: (m['steps'] as List).cast<Data>(),
-                      lightSurface: isLightBubble,
+                      lightSurface: true,
                       phaseLabel: isLiveMsg ? activeRun.currentPhase : null,
                       toolRound: isLiveMsg ? activeRun.toolRound : null,
                       startedAt: isLiveMsg ? activeRun.startedAt : null,
                     ),
-                  if (bodyText.isNotEmpty)
+                  if (laidOut)
+                    ReplyBody(
+                      bodyText,
+                      bubbles: splitBubbles,
+                      fontSize: compact ? 15.5 : 16,
+                      cache: _messageMarkdownCache,
+                      onOpenUrl: openUrl,
+                    )
+                  else if (bodyText.isNotEmpty)
                     RichMessageBody(
                       bodyText,
                       color: textColor,
-                      fontSize: compact ? 14.8 : (isHome ? 15.4 : 14.8),
-                      fitParagraphWidth: isPlainHomeBubble,
+                      fontSize: compact ? 15.5 : 16,
+                      fitParagraphWidth: isPlainBubble,
                       parseCache: state != 'streaming' && state != 'sending'
                           ? _messageMarkdownCache
                           : null,
@@ -3217,6 +3338,14 @@ class _DeskState extends State<Desk> {
                 ],
               ),
             ),
+            if (metaTag != null && bodyText.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 5, 8, 0),
+                child: Text(
+                  metaTag,
+                  style: caption.copyWith(color: state == 'error' ? coral : muted),
+                ),
+              ),
             if (actionSummary != null && actionSummary.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 5),
@@ -3229,7 +3358,7 @@ class _DeskState extends State<Desk> {
                 subtitle: 'Open specialist thread',
                 accent: Color(accents[specRole]),
                 onTap: () => enter(specProject, role: specRole),
-                lightSurface: ws.isDayTheme && isHome,
+                lightSurface: isHome,
               ),
             if (p != null && specProject == null)
               inlineActionCard(
@@ -3237,7 +3366,7 @@ class _DeskState extends State<Desk> {
                 title: p['name'].toString(),
                 subtitle: Workspace.status(p),
                 onTap: () => enter(p),
-                lightSurface: ws.isDayTheme && isHome,
+                lightSurface: isHome,
               ),
             if (post != null)
               inlineActionCard(
@@ -3246,13 +3375,13 @@ class _DeskState extends State<Desk> {
                 subtitle: '${post["origin"]} · Private · Review versions',
                 accent: amber,
                 onTap: () => editPost(post),
-                lightSurface: ws.isDayTheme && isHome,
+                lightSurface: isHome,
               ),
             if (m['sourceCards'] is List && (m['sourceCards'] as List).isNotEmpty)
               richSourceStrip(
                 cards: (m['sourceCards'] as List).cast<Data>(),
                 onOpenUrl: openUrl,
-                lightSurface: ws.isDayTheme && isHome,
+                lightSurface: isHome,
               ),
             if (m['artifactPath'] != null && m['artifactPath'].toString().isNotEmpty)
               inlineMediaCard(
@@ -3260,10 +3389,25 @@ class _DeskState extends State<Desk> {
                 filePath: m['artifactPath'].toString(),
                 onPlay: () => openFileDirect(m['artifactPath'].toString()),
                 onReveal: () => openOutputPath(m['artifactPath'].toString()),
-                lightSurface: ws.isDayTheme && isHome,
+                lightSurface: isHome,
               ),
-          ],
-        ),
+      ],
+    );
+    return Padding(
+      padding: EdgeInsets.only(top: sameSender ? 5 : 14),
+      child: MessageRow(
+        me: me,
+        width: isStudioAssistant ? .9 : (compact ? .88 : .83),
+        time: clock(m['at'].toString()),
+        showTime: compact && !sameSender,
+        enter: sentAt != null && DateTime.now().difference(sentAt).inSeconds < 2,
+        onCopy: me || bodyText.isEmpty
+            ? null
+            : () async {
+                await Clipboard.setData(ClipboardData(text: bodyText));
+                tell('Copied reply.');
+              },
+        child: body,
       ),
     );
   }

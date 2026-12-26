@@ -57,7 +57,7 @@ extension _ManagerPanel on _DeskState {
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Material(
-        color: const Color(0xA6FFFFFF),
+        color: glassTile,
         borderRadius: BorderRadius.circular(13),
         child: InkWell(
           borderRadius: BorderRadius.circular(13),
@@ -69,7 +69,7 @@ extension _ManagerPanel on _DeskState {
               children: [
                 Row(
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.schedule_rounded,
                       size: 15,
                       color: iris,
@@ -81,7 +81,7 @@ extension _ManagerPanel on _DeskState {
                         style: label.copyWith(fontSize: 13.5),
                       ),
                     ),
-                    const Icon(Icons.tune_rounded, size: 16, color: muted),
+                    Icon(Icons.tune_rounded, size: 16, color: muted),
                   ],
                 ),
                 if (!duplicatesTopTask && focus.isNotEmpty) ...[
@@ -130,7 +130,7 @@ extension _ManagerPanel on _DeskState {
           style: label,
         ),
         gap,
-        const Text(
+        Text(
           'Selected for your current draft. Messages can also use your creator profile, project details and the provider’s own session.',
           style: small,
         ),
@@ -164,7 +164,7 @@ extension _ManagerPanel on _DeskState {
         ),
         gap,
         if (memories.isEmpty && hits.isEmpty)
-          const Text(
+          Text(
             'Use /remember to save a preference. Shared conversation excerpts appear after a successful send.',
             style: small,
           ),
@@ -204,7 +204,7 @@ extension _ManagerPanel on _DeskState {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Deadline and post reminders'),
-          subtitle: const Text(
+          subtitle: Text(
             'Flag due work in Main Chat without calling a model.',
             style: small,
           ),
@@ -218,7 +218,7 @@ extension _ManagerPanel on _DeskState {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Daily brief in Main Chat'),
-          subtitle: const Text(
+          subtitle: Text(
             'Local data only. Includes a Sunday review and a monthly review on the first.',
             style: small,
           ),
@@ -242,7 +242,7 @@ extension _ManagerPanel on _DeskState {
           },
         ),
         gap,
-        const Text(
+        Text(
           'Checks run while the app is open or in the Windows tray. If you miss the time, the app checks again later that day.',
           style: caption,
         ),
@@ -250,7 +250,7 @@ extension _ManagerPanel on _DeskState {
         const Divider(),
         gap,
         if (Platform.isWindows) ...[
-          const Text('Scheduled AI work', style: label),
+          Text('Scheduled AI work', style: label),
           gap,
           FilledButton.icon(
             onPressed: () {
@@ -368,7 +368,7 @@ extension _ManagerPanel on _DeskState {
           child: Text('${_time(minute)} · local time'),
         ),
         gap,
-        const Text(
+        Text(
           'Starts at the next selected time. The result appears in this chat. The app must be running. A model change pauses scheduled work.',
           style: small,
         ),
@@ -376,11 +376,11 @@ extension _ManagerPanel on _DeskState {
           contentPadding: EdgeInsets.zero,
           value: approved,
           onChanged: (v) => u(() => approved = v == true),
-          title: const Text(
+          title: Text(
             'Allow automatic sends for this task',
             style: label,
           ),
-          subtitle: const Text(
+          subtitle: Text(
             'Includes the usual conversation context and allowed tools. Uses your model quota without another send prompt.',
             style: small,
           ),

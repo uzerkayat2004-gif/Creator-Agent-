@@ -226,7 +226,7 @@ class _ChannelReviewPanelState extends State<ChannelReviewPanel> {
       insetPadding: const EdgeInsets.all(14),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(22),
-        side: const BorderSide(color: line),
+        side: BorderSide(color: line),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 660, maxHeight: 780),
@@ -238,7 +238,7 @@ class _ChannelReviewPanelState extends State<ChannelReviewPanel> {
             children: [
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -345,7 +345,7 @@ class _ChannelReviewPanelState extends State<ChannelReviewPanel> {
                         ],
                         FilledButton(onPressed: _saveManual, child: const Text('Save day results')),
                       ] else if (tab == 1) ...[
-                        const Text(
+                        Text(
                           'Paste CSV lines (`YYYY-MM-DD,channel,count` or `YYYY-MM-DD,count`). Existing entries for the same date and channel are replaced cleanly.',
                           style: small,
                         ),
@@ -387,9 +387,9 @@ class _ChannelReviewPanelState extends State<ChannelReviewPanel> {
                           label: const Text('Import CSV rows'),
                         ),
                       ] else if (tab == 2) ...[
-                        const Text('Duplicate comments are automatically collapsed to avoid double-counting.', style: caption),
+                        Text('Duplicate comments are automatically collapsed to avoid double-counting.', style: caption),
                         gap,
-                        if (ws.feedbackItems.isEmpty) const Text('No audience feedback logged yet.', style: small),
+                        if (ws.feedbackItems.isEmpty) Text('No audience feedback logged yet.', style: small),
                         for (final f in ws.feedbackItems)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),
@@ -428,9 +428,9 @@ class _ChannelReviewPanelState extends State<ChannelReviewPanel> {
                           label: const Text('Add feedback'),
                         ),
                       ] else if(tab==3) ...[
-                        const Text('Separate verified observation, hypothesis, and one testable experiment.', style: caption),
+                        Text('Separate verified observation, hypothesis, and one testable experiment.', style: caption),
                         gap,
-                        if (ws.experiments.isEmpty) const Text('No experiments logged yet.', style: small),
+                        if (ws.experiments.isEmpty) Text('No experiments logged yet.', style: small),
                         for (final e in ws.experiments)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),

@@ -458,7 +458,7 @@ extension Continuity on Workspace {
     data['lastBriefAt'] = time.toIso8601String();
     add(
       'home',
-      '${summary.join('\n\n')}\n\nLast brief run · ${data["lastBriefAt"]}',
+      '${summary.join('\n\n')}\n\nLast brief run · ${day(time)} ${time.hour.toString().padLeft(2, "0")}:${time.minute.toString().padLeft(2, "0")}',
       source: 'Scheduled brief',
       origin: 'local',
       state: 'local',

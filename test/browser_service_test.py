@@ -1,4 +1,5 @@
 """Run with python test/browser_service_test.py -v. No live accounts or network required."""
+import base64
 import concurrent.futures
 import http.client
 import json
@@ -83,7 +84,12 @@ class BrowserSessions(unittest.TestCase):
     def intercept(worker, context):
         def serve(route):
             route.fulfill(status=200, content_type="text/html", body="""
-                <title>Fixture</title><body><p id="state"></p><script>
+                <title>Fixture</title><body><a href="/next" target="_blank">Inspect next</a>
+                <p id="state"></p><script>
+                if (location.pathname === '/logout') {
+                  document.cookie='fixture=; Max-Age=0; Path=/; Secure';
+                  localStorage.removeItem('fixture');
+                }
                 if (location.pathname === '/start') {
                   document.cookie = 'fixture=yes; Max-Age=3600; Path=/; Secure';
                   localStorage.setItem('fixture','yes');
@@ -124,6 +130,31 @@ class BrowserSessions(unittest.TestCase):
         self.assertTrue(response.get("ok"), response.get("error"))
         return response
 
+    def test_shared_popout_resume_and_preview(self):
+        launch = b._ProfileWorker._launch
+        # Exercise the visible-to-background transition in headless CI.
+        with patch.object(b._ProfileWorker, "_launch",
+                          lambda w, storage, exe, visible: launch(w, storage, exe, False)):
+            page = self.run_action("pop_out", shared=True, url=self.origin + "/start")
+            self.assertTrue(page["pausedByUser"])
+            denied = self.manager.dispatch(dict(action="snapshot", projectId="other",
+                                                role="producer", fromAgent=True, shared=True))
+            self.assertTrue(denied["pausedByUser"])
+            self.run_action("set_paused", shared=True, paused=False)
+        result = self.run_action("open", "producer", "other", shared=True,
+                                 newTab=True, url=self.origin + "/read")
+        self.assertIn("Signed in", result["text"])
+        self.assertEqual(len(result["tabs"]), 1)
+        preview = self.run_action("screenshot", "producer", "other", shared=True, onlyIfAwake=True)
+        self.assertTrue(base64.b64decode(preview["imageBase64"]).startswith(b"\xff\xd8"))
+        self.run_action("click", "producer", "other", shared=True,
+                        xNorm=21/b.VIEWPORT_W, yNorm=16/b.VIEWPORT_H,
+                        expectedUrl=self.origin + "/read")
+        tabs = self.run_action("status", "producer", "other", shared=True)["tabs"]
+        self.assertEqual(len(tabs), 2)
+        self.assertEqual(tabs[-1]["url"], self.origin + "/next")
+        self.assertEqual(len(self.run_action("status", shared=True)["tabs"]), 1)
+
     def test_storage_restart_isolation_pause_and_reset(self):
         self.assertIn("Signed in", self.run_action("open", url=self.origin+"/start")["text"])
         self.run_action("open", url=self.origin+"/read")
@@ -147,6 +178,33 @@ class BrowserSessions(unittest.TestCase):
         self.assertFalse(self.run_action("reset_profile")["hasSavedProfile"])
         self.assertIn("Guest", self.run_action("open", url=self.origin+"/read")["text"])
         self.assertTrue(self.run_action("status", project="other")["hasSavedProfile"])
+
+    def test_shared_login_across_ten_projects_with_separate_tabs(self):
+        def open_at(path, project, role="editor"):
+            return self.run_action("open", role, project, shared=True, url=self.origin+path, fromAgent=True)
+        open_at("/start", "home", "creator-manager")
+        self.assertIn("Signed in", open_at("/main", "home", "creator-manager")["text"])
+        for i in range(10):
+            res = open_at(f"/read-{i}", f"p{i}", "producer")
+            self.assertIn("Signed in", res["text"])
+            self.assertEqual([tab["url"] for tab in res["tabs"]], [self.origin+f"/read-{i}"])
+        self.assertIn("Guest", self.run_action("open","producer","p9",url=self.origin+"/read",fromAgent=True)["text"])
+        self.run_action("set_paused",shared=True,paused=True)
+        blocked = self.manager.dispatch(dict(action="snapshot",projectId="p9",role="producer",shared=True,fromAgent=True))
+        self.assertTrue(blocked["pausedByUser"])
+        self.restart()
+        self.assertTrue(self.run_action("status","producer","p9",shared=True)["pausedByUser"])
+        self.run_action("set_paused",shared=True,paused=False)
+        for project in ("p9","p0"):
+            restored = self.run_action("snapshot","producer",project,shared=True,screenshot=False)
+            self.assertIn("Signed in",restored["text"])
+            self.assertEqual(restored["url"],self.origin+"/read-"+project[1:])
+        open_at("/logout","p0")
+        self.assertIn("Guest",open_at("/read","p9","producer")["text"])
+        self.assertFalse(self.manager.dispatch(dict(action="reset_profile",shared=True))["ok"])
+        self.run_action("reset_profile",shared=True,confirmSharedReset=True)
+        self.assertFalse(self.run_action("status","producer","p9",shared=True)["hasSavedProfile"])
+        self.assertTrue(self.run_action("status","producer","p9")["hasSavedProfile"])
 
     def test_warm_parallel_and_sleep(self):
         roles = ["editor", "producer"]

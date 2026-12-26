@@ -147,9 +147,9 @@ class _GooglePanelState extends State<GooglePanel> {
         children: [
           Row(
             children: [
-              const Icon(Icons.auto_awesome_rounded, color: iris, size: 19),
+              Icon(Icons.auto_awesome_rounded, color: iris, size: 19),
               const SizedBox(width: 9),
-              const Expanded(child: Text('Google Antigravity', style: label)),
+              Expanded(child: Text('Google Antigravity', style: label)),
               if (s == null)
                 IconButton(
                   onPressed: refresh,
@@ -187,7 +187,7 @@ class _GooglePanelState extends State<GooglePanel> {
               ),
             ],
             if (waiting) ...[
-              const Text(
+              Text(
                 '1. Open Google and choose your account.',
                 style: small,
               ),
@@ -221,7 +221,7 @@ class _GooglePanelState extends State<GooglePanel> {
                 ],
               ),
               gap,
-              const Text(
+              Text(
                 '2. Paste the code or callback URL from that page here. Keep it out of chat.',
                 style: small,
               ),
@@ -259,7 +259,7 @@ class _GooglePanelState extends State<GooglePanel> {
             ),
           ] else if (status != Connection.checking) ...[
             if (signed) ...[
-              const Text(
+              Text(
                 'Uses the official Google CLI through OpenClaw with Creator Agent tools. Choose a Low model (or keep Auto thinking speed) for fast everyday replies; Google plan limits apply.',
                 style: caption,
               ),
@@ -267,7 +267,7 @@ class _GooglePanelState extends State<GooglePanel> {
               if (loading)
                 const LinearProgressIndicator()
               else if (options.isEmpty)
-                const Text(
+                Text(
                   'No models returned. Check connectivity and refresh.',
                   style: small,
                 )
@@ -302,7 +302,7 @@ class _GooglePanelState extends State<GooglePanel> {
                         },
                 ),
               if (current != null && !loading && !options.contains(current))
-                const Text(
+                Text(
                   'Selected model unavailable. Choose another before sending.',
                   style: small,
                 ),
@@ -339,7 +339,7 @@ class _GooglePanelState extends State<GooglePanel> {
           if (note != null) Text(note!, style: small.copyWith(color: iris)),
         ],
       ),
-      color: const Color(0xFFF5F5F6),
+      color: studioCard,
     );
   }
 }

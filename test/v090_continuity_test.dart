@@ -250,7 +250,10 @@ void main() {
       turn('home', 'My series is Star trail');
       await tester.pumpWidget(CreatorApp(ws, controller: ctrl));
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Create or quick actions'));
+      await tester.pumpAndSettle();
       final memory = find.textContaining('What I remember');
+      await tester.ensureVisible(memory.first);
       await tester.tap(memory.first);
       await tester.pumpAndSettle();
       expect(find.text('Manage memory'), findsOneWidget);

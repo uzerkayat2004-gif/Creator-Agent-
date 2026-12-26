@@ -42,7 +42,7 @@ extension _Studio on _DeskState {
       final previous = ws.repeated(source);
       final secret = ctrl.isBlockedContent('$source $lesson $angle');
       return [
-        const Text(
+        Text(
           'Use real facts you are comfortable sharing. Drafts stay private — publishing is off.',
           style: small,
         ),
@@ -65,12 +65,12 @@ extension _Studio on _DeskState {
         if (previous != null) ...[
           Text(
             'Similar to a recent story · $previous\nPick a fresh example or angle to avoid repeating yourself.',
-            style: const TextStyle(color: amber),
+            style: TextStyle(color: amber),
           ),
           gap,
         ],
         if (secret) ...[
-          const Text(
+          Text(
             'Remove protected words or possible credentials.',
             style: TextStyle(color: amber),
           ),
@@ -97,7 +97,7 @@ extension _Studio on _DeskState {
             ),
           ),
         gap,
-        const Text(
+        Text(
           'Local drafts combine only your exact words into two starting templates. OpenClaw drafting uses your active Gateway model with zero hidden fallback.',
           style: caption,
         ),
@@ -161,7 +161,7 @@ extension _Studio on _DeskState {
             insetPadding: const EdgeInsets.all(14),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(22),
-              side: const BorderSide(color: line),
+              side: BorderSide(color: line),
             ),
             child: ConstrainedBox(
               constraints: BoxConstraints(
@@ -217,7 +217,7 @@ extension _Studio on _DeskState {
                                         children: [
                                           Row(
                                             children: [
-                                              const Text('X', style: label),
+                                              Text('X', style: label),
                                               const Spacer(),
                                               Text('v${xVersions.length} · ${xVersions.last.toString().characters.length}/280', style: caption),
                                             ],
@@ -227,7 +227,7 @@ extension _Studio on _DeskState {
                                         ],
                                       ),
                                       color: platform == 'X'
-                                          ? const Color(0xFFF1F3F6)
+                                          ? studioCard
                                           : studioCard,
                                       borderColor: platform == 'X' ? iris : line,
                                       padding: const EdgeInsets.all(12),
@@ -241,7 +241,7 @@ extension _Studio on _DeskState {
                                         children: [
                                           Row(
                                             children: [
-                                              const Text('LinkedIn', style: label),
+                                              Text('LinkedIn', style: label),
                                               const Spacer(),
                                               Text('v${liVersions.length} · ${liVersions.last.toString().characters.length} chars', style: caption),
                                             ],
@@ -251,7 +251,7 @@ extension _Studio on _DeskState {
                                         ],
                                       ),
                                       color: platform == 'LinkedIn'
-                                          ? const Color(0xFFF1F3F6)
+                                          ? studioCard
                                           : studioCard,
                                       borderColor: platform == 'LinkedIn' ? iris : line,
                                       padding: const EdgeInsets.all(12),
@@ -278,7 +278,7 @@ extension _Studio on _DeskState {
                                   ),
                                 if (ctrl.isConnected)
                                   ActionChip(
-                                    avatar: const Icon(Icons.auto_awesome, size: 15, color: iris),
+                                    avatar: Icon(Icons.auto_awesome, size: 15, color: iris),
                                     label: Text(platform == 'X' ? 'Shorten X only' : 'Tighten LinkedIn only'),
                                     onPressed: () {
                                       Navigator.pop(ctx);
@@ -307,7 +307,7 @@ extension _Studio on _DeskState {
                               style: caption,
                             ),
                             if (secret)
-                              const Text(
+                              Text(
                                 'Contains a private word or possible credential.',
                                 style: TextStyle(color: amber),
                               ),
@@ -379,7 +379,7 @@ extension _Studio on _DeskState {
                             ),
                             if (versions.length > 1) ...[
                               gap,
-                              const Text('Previous versions', style: caption),
+                              Text('Previous versions', style: caption),
                               for (int i = versions.length - 2; i >= 0; i--)
                                 tile(
                                   'Version ${i + 1}',

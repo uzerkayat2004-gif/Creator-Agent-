@@ -18,6 +18,9 @@ Deploy this folder to Vercel. The Flutter app never receives vendor keys.
 | `X_CLIENT_ID` / `X_CLIENT_SECRET` | For X OAuth | Confidential secret stays here. |
 | `OAUTH_REDIRECT_URL` | Yes for connect | Exact redirect URI, usually `https://YOUR-HOST/oauth/callback`. |
 | `GATEWAY_DATA_DIR` | For pairing, sync, OAuth poll | Writable folder on the always-on host. |
+| `HOST` | For a phone on your network | Address to listen on. Defaults to `127.0.0.1`; use `0.0.0.0` to accept other devices. Needs `GATEWAY_INSTALL_SECRET`. |
+
+Pairing, sync and the PC-off brief need a host that keeps running and has a writable `GATEWAY_DATA_DIR`. Vercel functions keep neither, so use a small always-on server for those.
 
 Optional quota overrides: `QUOTA_SEARCH`, `QUOTA_EXTRACT`, `QUOTA_YOUTUBE`, `QUOTA_IMAGE`, `QUOTA_TTS_CHARS`, `QUOTA_CHAT`.
 
@@ -29,6 +32,14 @@ GATEWAY_INSTALL_SECRET=dev node src/server.mjs
 node src/worker.mjs
 node --test test/*.test.mjs
 ```
+
+## Connect a phone
+
+1. Run the gateway on an always-on machine, with HTTPS in front of it when it is reachable from the internet.
+2. On the PC: Settings > Connect a phone, enter the gateway address, then create a code.
+3. On the phone: same screen, same address, then enter the code.
+
+The PC syncs titles only: open tasks, project names and progress, and counts. Profile text, chats, drafts and private topics stay on the PC.
 
 ## Cost sketch (planning figures)
 

@@ -51,9 +51,8 @@ class _ActivityPanelState extends State<ActivityPanel> {
     final delegations = widget.workspace.delegations;
     final approvals = widget.workspace.pendingApprovals;
     final audit = widget.workspace.auditLog;
-    final isDay = widget.workspace.isDayTheme;
-    final headingColor = widget.workspace.resolveSkyPhase()=='night'?Colors.white:ink;
-    final subColor = widget.workspace.resolveSkyPhase()=='night'?Colors.white70:muted;
+    final headingColor = ink;
+    final subColor = muted;
 
     return ListView(
       padding: const EdgeInsets.only(top: 12, bottom: 28),
@@ -77,7 +76,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
                   ),
                 ),
                 Text(
-                  'Watch active OpenClaw runs, tools, goals, delegations, and approvals in real time.',
+                  'See what your agents are doing, what they finished and what needs your approval.',
                   style: small.copyWith(color: subColor),
                 ),
               ],
@@ -88,9 +87,9 @@ class _ActivityPanelState extends State<ActivityPanel> {
               children: [
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    backgroundColor: isDay ? const Color(0xD9FFFFFF) : glass,
+                    backgroundColor: glassStrong,
                     foregroundColor: ink,
-                    side: BorderSide(color: isDay ? const Color(0x22141824) : line),
+                    side: BorderSide(color: line),
                   ),
                   onPressed: widget.onOpenTools,
                   icon: const Icon(Icons.extension_outlined, size: 17),
@@ -98,9 +97,9 @@ class _ActivityPanelState extends State<ActivityPanel> {
                 ),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    backgroundColor: isDay ? const Color(0xD9FFFFFF) : glass,
+                    backgroundColor: glassStrong,
                     foregroundColor: ink,
-                    side: BorderSide(color: isDay ? const Color(0x22141824) : line),
+                    side: BorderSide(color: line),
                   ),
                   onPressed: widget.onOpenModels,
                   icon: const Icon(Icons.hub_outlined, size: 17),
@@ -178,15 +177,15 @@ class _ActivityPanelState extends State<ActivityPanel> {
                     ],
                   ),
                   statusBadge(
-                    widget.controller.isConnected ? 'OpenClaw connected' : 'Gateway offline',
+                    widget.controller.isConnected ? 'Engine ready' : 'Engine offline',
                     color: widget.controller.isConnected ? mint : muted,
                   ),
                 ],
               ),
               const SizedBox(height: 8),
               if (runs.isEmpty)
-                const Text(
-                  'Agents are standing by. Ask a question in Main Chat, mention @Researcher / @Producer / @Editor / @Designer, or run /goal <topic> to watch every step live here.',
+                Text(
+                  'Ask something in Chat, mention a specialist such as @Researcher, or type /goal and a topic. Each step will show here.',
                   style: small,
                 )
               else
@@ -204,7 +203,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
                       children: [
                         Row(
                           children: [
-                            const SizedBox(
+                            SizedBox(
                               width: 14,
                               height: 14,
                               child: CircularProgressIndicator(strokeWidth: 2, color: mint),
@@ -280,7 +279,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Waiting for your decision', style: label),
+                Text('Waiting for your decision', style: label),
                 const SizedBox(height: 8),
                 for (final a in approvals.take(5))
                   Padding(
@@ -288,7 +287,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
                     child: Container(
                       padding: const EdgeInsets.all(11),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFFF6E8),
+                        color: tone(0xFFFFF6E8, 0xFF3A2E1C),
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(color: amber.withValues(alpha: 0.35)),
                       ),
@@ -335,7 +334,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Goal pipelines', style: label),
+                Text('Goal pipelines', style: label),
                 const SizedBox(height: 8),
                 for (final g in goals.take(4))
                   Padding(
@@ -358,7 +357,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
               Text('Specialist handoffs (${delegations.length})', style: label),
               const SizedBox(height: 6),
               if (delegations.isEmpty)
-                const Text('No agent-to-agent delegations recorded yet.', style: small)
+                Text('No work has been handed to a specialist yet.', style: small)
               else
                 for (final d in delegations.take(8))
                   tile(
@@ -380,10 +379,10 @@ class _ActivityPanelState extends State<ActivityPanel> {
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Recent tool & action audit (${audit.length})', style: label),
+              Text('Recent actions', style: label),
               const SizedBox(height: 6),
               if (audit.isEmpty)
-                const Text('No tool executions logged yet.', style: small)
+                Text('No tool executions logged yet.', style: small)
               else
                 for (final a in audit.take(20))
                   Padding(

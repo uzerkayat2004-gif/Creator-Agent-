@@ -6,6 +6,10 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'design.dart' show tone, studioHover, mint;
+
+import 'desktop_shell.dart';
+
 /// Strip markdown syntax for compact single-line previews (sidebar agent rows,
 /// notifications, tooltips, search snippets) so raw `**`, `` ` ``, `#`, `|`,
 /// or link brackets never leak into UI chrome.
@@ -13,7 +17,7 @@ String stripMarkdown(String input) {
   var s = input.replaceAll('\r\n', '\n');
   s = s.replaceAll(RegExp(r'```[\s\S]*?```'), ' [code] ');
   s = s.replaceAllMapped(
-    RegExp(r'\[([^\]]+)\]\((https?://[^)\s]+)\)'),
+    RegExp(r'\[([^\]]+)\]\((https?://(?:[^()\s]|\([^()\s]*\))+)\)'),
     (m) => m.group(1) ?? '',
   );
   s = s.replaceAll(RegExp(r'^#{1,6}\s+', multiLine: true), '');
@@ -78,6 +82,7 @@ class RichMessageBody extends StatelessWidget {
     this.fitParagraphWidth = false,
     this.parseCache,
     this.onOpenUrl,
+    this.headingStyle,
   });
 
   final String text;
@@ -87,11 +92,14 @@ class RichMessageBody extends StatelessWidget {
   final MainChatMarkdownCache? parseCache;
   final ValueChanged<String>? onOpenUrl;
 
+  /// Replaces the default heading look, for card titles.
+  final TextStyle? headingStyle;
+
   void _defaultOpenUrl(String raw) {
     final uri = Uri.tryParse(raw);
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return;
     if (Platform.isWindows) {
-      unawaited(Process.run('cmd.exe', ['/c', 'start', '', uri.toString()]));
+      unawaited(DesktopShell.openExternal(uri.toString()));
     }
   }
 
@@ -103,9 +111,9 @@ class RichMessageBody extends StatelessWidget {
       isLight: isLight,
       fg: color,
       muted: isLight ? const Color(0xFF5A5F69) : color.withValues(alpha: 0.72),
-      link: isLight ? const Color(0xFF1D4ED8) : const Color(0xFF8AB4FF),
-      codeBg: isLight ? const Color(0x0E18181B) : const Color(0x2E000000),
-      codeFg: isLight ? const Color(0xFF1E293B) : color,
+      link: isLight ? tone(0xFF1D4ED8, 0xFF8AB4FF) : const Color(0xFF8AB4FF),
+      codeBg: isLight ? studioHover : const Color(0x2E000000),
+      codeFg: color,
       border: isLight ? const Color(0x1C18181B) : const Color(0x24FFFFFF),
       headerBg: isLight ? const Color(0x0918181B) : const Color(0x18FFFFFF),
       altRowBg: isLight ? const Color(0x0418181B) : const Color(0x0BFFFFFF),
@@ -131,14 +139,14 @@ class RichMessageBody extends StatelessWidget {
   }
 
   double _gapBefore(_Block prev, _Block cur) {
-    if (cur.kind == _BlockKind.heading) return 14;
+    if (cur.kind == _BlockKind.heading) return 20;
     if (cur.kind == _BlockKind.rule) return 12;
     if (prev.kind == _BlockKind.rule) return 12;
     if (cur.kind == _BlockKind.table || prev.kind == _BlockKind.table) return 12;
     if (cur.kind == _BlockKind.code || prev.kind == _BlockKind.code) return 10;
-    if (prev.kind == _BlockKind.heading) return 6;
-    if (prev.kind == _BlockKind.bullet && cur.kind == _BlockKind.bullet) return 5;
-    return 9;
+    if (prev.kind == _BlockKind.heading) return 7;
+    if (prev.kind == _BlockKind.bullet && cur.kind == _BlockKind.bullet) return 7;
+    return 11;
   }
 
   Widget _buildBlock(
@@ -149,8 +157,8 @@ class RichMessageBody extends StatelessWidget {
   ) {
     final baseStyle = TextStyle(
       fontSize: fontSize,
-      height: 1.5,
-      letterSpacing: -0.1,
+      height: 1.45,
+      letterSpacing: -0.25,
       color: pal.fg,
     );
 
@@ -168,10 +176,10 @@ class RichMessageBody extends StatelessWidget {
 
       case _BlockKind.heading:
         final delta = switch (block.level) {
-          1 => 5.0,
-          2 => 3.0,
-          3 => 1.5,
-          _ => 0.4,
+          1 => 4.0,
+          2 => 2.5,
+          3 => 1.0,
+          _ => 0.0,
         };
         return Text.rich(
           TextSpan(
@@ -179,10 +187,10 @@ class RichMessageBody extends StatelessWidget {
               block.text,
               baseStyle.copyWith(
                 fontSize: fontSize + delta,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.25,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.35,
                 height: 1.32,
-              ),
+              ).merge(headingStyle),
               pal,
               opener,
             ),
@@ -220,13 +228,13 @@ class RichMessageBody extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SizedBox(
-                width: isOrdered ? 22 : 14,
+                width: isOrdered ? 25 : 18,
                 child: Padding(
                   padding: EdgeInsets.only(top: isOrdered ? 0 : 1),
                   child: Text(
                     block.prefix,
                     style: baseStyle.copyWith(
-                      fontWeight: isOrdered ? FontWeight.w600 : FontWeight.w700,
+                      fontWeight: FontWeight.w500,
                       color: pal.muted,
                     ),
                   ),
@@ -359,7 +367,7 @@ class _CodeBlockViewState extends State<_CodeBlockView> {
                         Icon(
                           _copied ? Icons.check_rounded : Icons.copy_rounded,
                           size: 13,
-                          color: _copied ? const Color(0xFF00785B) : pal.muted,
+                          color: _copied ? mint : pal.muted,
                         ),
                         const SizedBox(width: 4),
                         Text(
@@ -417,7 +425,7 @@ class _TableBlockView extends StatelessWidget {
         final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : 640.0;
         // Give each column a comfortable minimum width so dense text wraps
         // neatly instead of squeezing into 1-char vertical stacks.
-        final minColW = colCount <= 2 ? 180.0 : (colCount <= 3 ? 160.0 : 148.0);
+        final minColW = colCount <= 2 ? 110.0 : (colCount <= 3 ? 90.0 : 132.0);
         final desiredW = (colCount * minColW).clamp(0.0, 1400.0);
         final needsScroll = desiredW > maxW + 1;
         final tableMinW = needsScroll ? desiredW : maxW;
@@ -546,9 +554,9 @@ List<InlineSpan> _buildInlineSpans(
   }
   final spans = <InlineSpan>[];
   final tokenRe = RegExp(
-    r'\[([^\]]+)\]\((https?://[^)\s]+)\)'
+    r'\[([^\]]+)\]\((https?://(?:[^()\s]|\([^()\s]*\))+)\)'
     r'|`([^`\n]+)`'
-    r'|(https?://[^\s<>\]\)]+)'
+    r'|(https?://(?:\([^()\s<>]*\)|[^\s<>\]\)])+)'
     r'|\*\*\*([^\n]+?)\*\*\*'
     r'|\*\*([^\n]+?)\*\*'
     r'|\*([^\s*\n](?:[^\n]*?[^\s*\n])?)\*'
@@ -598,7 +606,7 @@ List<InlineSpan> _buildInlineSpans(
       var cleanUrl = bareUrl;
       var trailing = '';
       while (cleanUrl.isNotEmpty &&
-          RegExp(r'[.,;:!?)]').hasMatch(cleanUrl[cleanUrl.length - 1])) {
+          RegExp(r'[.,;:!?]').hasMatch(cleanUrl[cleanUrl.length - 1])) {
         trailing = cleanUrl[cleanUrl.length - 1] + trailing;
         cleanUrl = cleanUrl.substring(0, cleanUrl.length - 1);
       }
@@ -626,7 +634,7 @@ List<InlineSpan> _buildInlineSpans(
     } else if (bold != null) {
       spans.addAll(_buildInlineSpans(
         bold,
-        style.copyWith(fontWeight: FontWeight.w700),
+        style.copyWith(fontWeight: FontWeight.w600),
         pal,
         opener,
         depth: depth + 1,
