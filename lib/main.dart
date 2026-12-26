@@ -928,7 +928,7 @@ class _DeskState extends State<Desk> {
   }
 
   /// Unified conversation pipeline used by Enter, Send, Ask AI, /commands, and @mentions.
-  Future<void> send([String? given, bool forceAi = false]) async {
+  Future<void> send([String? given, bool forceAi = false, String? retryId]) async {
     final s = (given ?? input.text).trim();
     if (s.isEmpty) return;
     final k = thread;
@@ -1069,6 +1069,7 @@ class _DeskState extends State<Desk> {
       project: currentProject,
       roleIdx: currentRole,
       forceAi: forceAi,
+      retryUserMessageId: retryId,
     );
 
     if (!mounted) return;
@@ -3336,12 +3337,13 @@ class _DeskState extends State<Desk> {
                       final idx = threadList.indexWhere(
                         (x) => identical(x, m) || (m['id'] != null && x['id'] == m['id']),
                       );
-                      String? prevUserBody;
+                      String? prevUserBody, prevUserId;
                       if (idx > 0) {
                         for (var i = idx - 1; i >= 0; i--) {
                           if (threadList[i]['me'] == true &&
                               (threadList[i]['body']?.toString().trim().isNotEmpty ?? false)) {
                             prevUserBody = threadList[i]['body'].toString();
+                            prevUserId = threadList[i]['id']?.toString();
                             break;
                           }
                         }
@@ -3354,7 +3356,7 @@ class _DeskState extends State<Desk> {
                             TextButton.icon(
                               onPressed: ctrl.isBusy(thread)
                                   ? null
-                                  : () => unawaited(send(prevUserBody!, true)),
+                                  : () => unawaited(send(prevUserBody!, true, prevUserId)),
                               icon: const Icon(Icons.replay_rounded, size: 16),
                               label: const Text('Retry'),
                             ),

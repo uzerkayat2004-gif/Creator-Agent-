@@ -9,6 +9,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'intent.dart';
 import 'live_sky.dart' show sunElevation;
+import 'engine/upgrade_backup.dart';
 
 part 'post_reviews.dart';
 part 'continuity.dart';
@@ -142,7 +143,15 @@ class Workspace {
       );
     }
     final path = '$dir/creator.sqlite';
-    return Workspace(sqlite3.open(path), dbPath: path);
+    final db = sqlite3.open(path);
+    try {
+      db.execute('PRAGMA busy_timeout=5000');
+      backUpBeforeUpgrade(db, dir);
+      return Workspace(db, dbPath: path);
+    } catch (_) {
+      db.dispose();
+      rethrow;
+    }
   }
 
   Workspace(this.db, {this.dbPath}) {

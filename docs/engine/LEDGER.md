@@ -27,8 +27,13 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | Nested file paths kept inside the project (`scenes[].path` escaped before) | passed, fixture | `test/tool_gate_test.dart` |
 | Browser and computer tools still listed for all eight roles | pending | Needs the reviewed target policy, see ROL-03 and BOX-01 |
 | Google Antigravity drives the app's text tool loop | failed | Google's FAQ forbids it. Replace with the unmodified program using our tools over MCP, or one bounded job |
-| Durable requests, runs, steps and events | pending | |
-| Profile migration with backup and rollback | pending | |
+| Requests, runs, steps and events saved before work starts, in their own tables | passed, fixture | `lib/engine/run_store.dart`, `test/run_store_test.dart` |
+| Retry reuses finished changes; an interrupted change is never repeated on its own | passed, fixture | `test/run_store_test.dart` |
+| Replies cut off by closing the app become retryable instead of showing Working | passed, fixture | `test/run_store_test.dart` |
+| Hand-offs stop after two levels | pending | Limit is in `agent_controller.dart`; no test yet |
+| Verified backup before the first format change; unreadable or newer data is refused | passed, fixture | `lib/engine/upgrade_backup.dart` |
+| Model text tagged `creator-action` still changes records outside the tool gate | failed | `executeCreatorActions`, next to replace |
+| Guided restore, credential migration, crash test at each upgrade phase | pending | |
 
 ## Requirements
 

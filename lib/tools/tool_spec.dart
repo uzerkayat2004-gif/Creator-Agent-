@@ -20,8 +20,13 @@ class ToolSpec {
   /// JSON Schema for the arguments.
   final Map<String, Object?> input;
 
-  /// Safe to repeat after an interruption because nothing changes.
-  bool get repeatable => effect == ToolEffect.read || effect == ToolEffect.network;
+  /// Repeating it could duplicate or undo something, so it runs at most once.
+  bool get changes => switch (effect) {
+    ToolEffect.write || ToolEffect.delegate => true,
+    ToolEffect.browser => id == 'ca_browser_act',
+    ToolEffect.desktop => id == 'ca_computer_act',
+    _ => false,
+  };
 
   String get signature {
     final required = (input['required'] as List? ?? const []).toSet();

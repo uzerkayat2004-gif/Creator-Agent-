@@ -4,9 +4,11 @@ import 'dart:io';
 import 'browser_service.dart';
 import 'computer_use.dart';
 import 'creator_toolkit.dart';
+import 'engine/run_store.dart';
 import 'role_capabilities.dart';
 import 'tools/tool_caller.dart';
 import 'tools/tool_catalog.g.dart';
+import 'tools/tool_spec.dart';
 import 'workspace.dart';
 
 typedef DelegateHandler = Future<Map<String, dynamic>> Function({
@@ -30,6 +32,7 @@ class CreatorBridgeServer {
     required String dataDir,
     this.onSave,
     this.onDelegate,
+    this.runs,
   }) : computer = computer ?? ComputerUse(),
        toolkit = toolkit ??
             CreatorToolkit(
@@ -52,6 +55,9 @@ class CreatorBridgeServer {
   final bool Function(String thread)? allowTools;
   final void Function()? onSave;
   final DelegateHandler? onDelegate;
+
+  /// Where steps are recorded. Null only for callers without a saved run.
+  final RunStore? runs;
 
   Future<void> stop() async {
     computer.stop();
@@ -93,13 +99,14 @@ class CreatorBridgeServer {
     return true;
   }
 
-  Future<Map<String, dynamic>> dispatch(
+  /// Checks the caller, role, arguments and project before anything runs.
+  ({ToolCaller? who, Map<String, dynamic>? refusal}) _gate(
     String tool,
     Map<String, dynamic> args,
     Map<String, dynamic> caller,
-  ) async {
+  ) {
     final who = ToolCaller.resolve(workspace, caller);
-    Map<String, dynamic> refuse(String why, String detail) {
+    ({ToolCaller? who, Map<String, dynamic>? refusal}) refuse(String why, String detail) {
       workspace.recordAudit(
         actor: who?.agentId ?? 'unknown',
         projectId: who?.projectId,
@@ -107,50 +114,99 @@ class CreatorBridgeServer {
         outcome: 'denied',
         detail: detail,
       );
-      return {'ok': false, 'error': why};
+      return (who: who, refusal: {'ok': false, 'error': why});
     }
 
     if (who == null) {
       return refuse('This chat could not be verified, so no tool was run.', 'Unverified caller for $tool');
     }
-    final callerThread = who.thread;
-    final callerRoleIdx = who.role;
-    final inferredAgentId = who.agentId;
-    final isGlobalManager = who.isManager;
-    final scopedProjectId = who.projectId;
-
-    if (allowTools?.call(callerThread) == false) {
-      return ComputerUse.blocked('Tools are disabled for this turn.');
+    if (allowTools?.call(who.thread) == false) {
+      return (who: who, refusal: ComputerUse.blocked('Tools are disabled for this turn.'));
     }
     final spec = toolCatalog[tool];
     if (spec == null) return refuse('Unknown tool: $tool', 'Unknown tool $tool');
-    if (!canRoleUseTool(inferredAgentId, tool)) {
+    if (!canRoleUseTool(who.agentId, tool)) {
       return refuse(
-        'Role "$inferredAgentId" does not have permission for "$tool".',
-        '$inferredAgentId cannot invoke $tool',
+        'Role "${who.agentId}" does not have permission for "$tool".',
+        '${who.agentId} cannot invoke $tool',
       );
     }
     final problem = spec.problem(args);
     if (problem != null) return refuse(problem, 'Invalid arguments for $tool');
-
-    bool canAccessProject(String projectId) =>
-        isGlobalManager || scopedProjectId == projectId;
-
-    // Apply the same project boundary before every tool, including media and files.
-    final requestedId = args['projectId']?.toString().trim() ?? '';
-    if (requestedId.isNotEmpty && !canAccessProject(requestedId)) {
-      workspace.recordAudit(actor: inferredAgentId, projectId: scopedProjectId,
-        action: 'tool_denied', outcome: 'denied', detail: 'Project scope mismatch for $tool');
-      return {'ok': false, 'error': 'Access denied outside project scope.'};
+    final project = args['projectId']?.toString().trim() ?? '';
+    if (!who.isManager && project.isNotEmpty && project != who.projectId) {
+      return refuse('Access denied outside project scope.', 'Project scope mismatch for $tool');
     }
-
     // Local inputs for a project specialist must resolve within its own folder.
-    if (scopedProjectId != null && !_pathsInside(scopedProjectId, args)) {
+    if (!who.isManager && !_pathsInside(who.projectId!, args)) {
       return refuse(
         'Add this file to the current project folder in Files first.',
         'File outside the project for $tool',
       );
     }
+    return (who: who, refusal: null);
+  }
+
+  /// The only way to run a tool. Passing the caller's saved run records the step
+  /// first, so a retry reuses finished changes instead of repeating them.
+  Future<Map<String, dynamic>> dispatch(
+    String tool,
+    Map<String, dynamic> args,
+    Map<String, dynamic> caller,
+  ) async {
+    final (:who, :refusal) = _gate(tool, args, caller);
+    if (refusal != null) return refusal;
+    final store = runs, run = caller['run'];
+    if (store == null || run is! String) return _run(tool, args, caller, who!);
+
+    if (store.find(run)?.thread != who!.thread) {
+      return {'ok': false, 'stop': true, 'error': 'This run belongs to another chat.'};
+    }
+    final spec = toolCatalog[tool]!;
+    final StepStart step;
+    try {
+      step = store.beginStep(run: run, tool: tool, args: args, changes: spec.changes);
+    } on StateError {
+      return {'ok': false, 'stop': true, 'error': 'This run was stopped.'};
+    }
+    switch (step) {
+      case StepReuse(:final result):
+        return {...result, 'alreadyDone': true};
+      case StepUncertain():
+        return {
+          'ok': false,
+          'outcomeUnknown': true,
+          'error': 'This may already have happened before the app closed. Check it before trying again.',
+        };
+      case StepRun():
+        var result = <String, dynamic>{
+          'ok': false,
+          'outcomeUnknown': spec.changes,
+          'error': 'Tool interrupted. Check its state before retrying.',
+        };
+        try {
+          return result = await _run(tool, args, caller, who);
+        } finally {
+          final screen = spec.effect == ToolEffect.browser || spec.effect == ToolEffect.desktop;
+          store.endStep(step.stepId, result, keep: !screen);
+        }
+    }
+  }
+
+  Future<Map<String, dynamic>> _run(
+    String tool,
+    Map<String, dynamic> args,
+    Map<String, dynamic> caller,
+    ToolCaller who,
+  ) async {
+    final callerThread = who.thread;
+    final callerRoleIdx = who.role;
+    final inferredAgentId = who.agentId;
+    final isGlobalManager = who.isManager;
+    final scopedProjectId = who.projectId;
+    final requestedId = args['projectId']?.toString().trim() ?? '';
+    bool canAccessProject(String projectId) =>
+        isGlobalManager || scopedProjectId == projectId;
 
     Data? resolveProjectArg() {
       final pid = args['projectId']?.toString().trim() ?? scopedProjectId ?? '';

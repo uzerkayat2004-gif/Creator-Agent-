@@ -23,6 +23,7 @@ import 'update_service.dart';
 import 'role_capabilities.dart';
 import 'tool_routing.dart';
 import 'workspace.dart';
+import 'engine/run_store.dart';
 
 part 'creator_schedule.dart';
 
@@ -46,6 +47,9 @@ class ActiveThreadRun {
   final String userMessageId;
   final String assistantMessageId;
   final String idempotencyKey;
+
+  /// The saved run this reply belongs to.
+  String? record;
   String route = 'ChatGPT default';
   String? story;
   String? projectId;
@@ -107,7 +111,10 @@ class AgentController extends ChangeNotifier {
       vault: vault,
       gateway: gateway,
     );
+    runs = RunStore(workspace.db);
+    _recoverRuns();
     bridge = CreatorBridgeServer(
+      runs: runs,
       workspace: workspace,
       dataDir: dataDir,
       toolkit: toolkit,
@@ -130,6 +137,7 @@ class AgentController extends ChangeNotifier {
   late final PhoneLink phoneLink;
   late final CreatorToolkit toolkit;
   late final PublishingService publishing;
+  late final RunStore runs;
   final UpdateService updates = UpdateService();
   final bool autoStart;
 
@@ -482,6 +490,7 @@ class AgentController extends ChangeNotifier {
     bool isPairDraft = false,
     bool automated = false,
     String? retryUserMessageId,
+    String? parentRun,
   }) async {
     final text = rawText.trim();
     if (text.isEmpty) {
@@ -609,6 +618,29 @@ class AgentController extends ChangeNotifier {
       if (existingUser != null) existingUser['state'] = 'sending';
     }
 
+    final RunInfo saved;
+    try {
+      final earlierRun = runs.latest(clientMsgId);
+      if (retryUserMessageId != null && earlierRun?.state == RunState.needsConfirmation) {
+        runs.allowRepeat(earlierRun!.id);
+      }
+      saved = runs.accept(
+        requestId: clientMsgId,
+        thread: threadKey,
+        role: route.agentId,
+        source: automated ? 'automation' : 'chat',
+        project: project?['id']?.toString(),
+        route: modelRef,
+        parentRun: parentRun,
+      );
+    } on StateError catch (e) {
+      return SendResult(SendOutcome.failed, message: e.message);
+    }
+    if (!runs.move(saved.id, RunState.running)) {
+      workspace.findMessageById(threadKey, clientMsgId)?['state'] = 'sent';
+      return const SendResult(SendOutcome.failed, message: 'This message was already answered.');
+    }
+
     final placeholder = workspace.add(
       threadKey,
       '',
@@ -636,6 +668,8 @@ class AgentController extends ChangeNotifier {
     run.toolsDisabled = !plan.needsTools && plan.instruction.isNotEmpty;
     run.desktopRequested = !automated && !isPairDraft && plan.tools.contains('ca_computer_observe');
     bridge?.computer.end(threadKey);
+    run.record = saved.id;
+    placeholder['record'] = saved.id;
     run.route = modelRef.isEmpty ? 'ChatGPT default' : modelRef;
     run.effort = effort;
     run.currentPhase = effort == 'low' ? 'Thinking' : (effort == 'high' ? 'Planning' : 'Thinking');
@@ -649,7 +683,7 @@ class AgentController extends ChangeNotifier {
         run.currentPhase = humanizeToolName(first.tool, status:'running');
         notifyListeners();
         final sw = Stopwatch()..start();
-        final res = await bridge!.dispatch(first.tool,first.args,{'sessionKey':sessionKey,'agentId':route.agentId});
+        final res = await bridge!.dispatch(first.tool,first.args,{'sessionKey':sessionKey,'agentId':route.agentId,'run':saved.id});
         if (_disposed || run.cancelled || _activeRuns[threadKey] != run) {
           return const SendResult(SendOutcome.failed, message:'Stopped.');
         }
@@ -700,6 +734,7 @@ class AgentController extends ChangeNotifier {
       placeholder['errorDetail'] = SecretVault.redact(errText);
       final userMsg = workspace.findMessageById(threadKey, clientMsgId);
       if (userMsg != null) userMsg['state'] = 'error';
+      _settle(run);
       workspace.save();
       notifyListeners();
       return SendResult(SendOutcome.failed, message: errText);
@@ -722,11 +757,55 @@ class AgentController extends ChangeNotifier {
     await engine.chatAbort(run.sessionKey);
     unawaited(warmThread(threadKey));
     _activeRuns.remove(threadKey);
+    _settle(run);
     workspace.save();
     notifyListeners();
   }
 
+  /// Saves how a reply ended, once it is no longer active.
+  void _settle(ActiveThreadRun run) {
+    final record = run.record;
+    if (record == null || _activeRuns[run.threadKey] == run) return;
+    final msg = workspace.findMessageById(run.threadKey, run.assistantMessageId);
+    runs.move(
+      record,
+      switch (msg?['state']) {
+        'complete' => RunState.completed,
+        'aborted' => RunState.cancelled,
+        _ => RunState.failed,
+      },
+      error: msg?['errorDetail']?.toString(),
+    );
+  }
+
+  /// Runs cut off by a shutdown become retryable, and say so in their chat.
+  void _recoverRuns() {
+    final cut = runs.recover();
+    for (final run in cut) {
+      final messages = workspace.messages(run.thread);
+      final reply = messages.where((m) => m['record'] == run.id && m['me'] != true).firstOrNull;
+      if (reply != null) {
+        reply['state'] = 'error';
+        reply['errorDetail'] = run.state == RunState.needsConfirmation
+            ? 'Creator Agent closed while it was changing something. Check whether that happened. Retry will do it again.'
+            : 'Creator Agent closed before this reply finished. Press retry.';
+      }
+      final asked = workspace.findMessageById(run.thread, run.requestId);
+      if (asked != null && asked['state'] == 'sending') asked['state'] = 'error';
+    }
+    if (cut.isNotEmpty) workspace.save();
+  }
+
   void _onChatEvent(EngineChatEvent event) {
+    final active = _activeRuns.values.where((r) => r.sessionKey == event.sessionKey).firstOrNull;
+    try {
+      _applyChatEvent(event);
+    } finally {
+      if (active != null) _settle(active);
+    }
+  }
+
+  void _applyChatEvent(EngineChatEvent event) {
     // Match strictly by sessionKey AND runId so late or mismatched events never cross threads.
     ActiveThreadRun? run;
     for (final candidate in _activeRuns.values) {
@@ -925,6 +1004,8 @@ class AgentController extends ChangeNotifier {
     }
   }
 
+  static const maxDelegationDepth = 2;
+
   /// Delegate a scoped task from Creator manager or Project manager to a
   /// persistent specialist session.
   Future<Map<String, dynamic>> _handleDelegation({
@@ -944,6 +1025,13 @@ class AgentController extends ChangeNotifier {
     }
     final p = workspace.find(projectId);
     if (p == null) return {'ok': false, 'error': 'Project not found.'};
+    final parent = _activeRuns[fromThread]?.record;
+    if (parent != null && runs.depth(parent) >= maxDelegationDepth) {
+      return {
+        'ok': false,
+        'error': 'This work was already handed on twice. Finish it here or report what is missing.',
+      };
+    }
 
     final del = workspace.createDelegation(
       fromThread: fromThread,
@@ -976,6 +1064,7 @@ class AgentController extends ChangeNotifier {
       final result = await sendMessage(
         rawText: instruction,
         automated:true,
+        parentRun: parent,
         threadKey: toThread,
         project: p,
         roleIdx: roleIndex,
@@ -1120,11 +1209,13 @@ class AgentController extends ChangeNotifier {
     final caller = <String, dynamic>{
       'sessionKey': run.sessionKey,
       'agentId': run.agentId,
+      'run': ?run.record,
     };
     final activeBridge = bridge ??
         CreatorBridgeServer(
           workspace: workspace,
           dataDir: dataDir,
+          runs: runs,
           onDelegate: _handleDelegation,
         );
     final results = <Map<String, dynamic>>[];
@@ -1236,6 +1327,7 @@ class AgentController extends ChangeNotifier {
       _activeRuns.remove(run.threadKey);
       msg['state'] = 'error';
       msg['errorDetail'] = 'Connection lost while running tools.';
+      _settle(run);
       workspace.save();
       notifyListeners();
       return;
@@ -1273,6 +1365,7 @@ ${run.toolsDisabled ? 'Stop using tools. Explain the blocker and what the owner 
       _activeRuns.remove(run.threadKey);
       msg['state'] = 'error';
       msg['errorDetail'] = SecretVault.redact('Follow-up after tools failed: $e');
+      _settle(run);
       workspace.save();
       notifyListeners();
     }
@@ -1307,6 +1400,7 @@ ${run.toolsDisabled ? 'Stop using tools. Explain the blocker and what the owner 
         CreatorBridgeServer(
           workspace: workspace,
           dataDir: dataDir,
+          runs: runs,
           onDelegate: _handleDelegation,
         );
     final res = await activeBridge.dispatch(tool, args, {
