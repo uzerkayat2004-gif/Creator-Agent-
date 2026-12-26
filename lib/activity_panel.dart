@@ -51,8 +51,9 @@ class _ActivityPanelState extends State<ActivityPanel> {
     final delegations = widget.workspace.delegations;
     final approvals = widget.workspace.pendingApprovals;
     final audit = widget.workspace.auditLog;
-    final headingColor = ink;
-    final subColor = muted;
+    final isDay = widget.workspace.isDayTheme;
+    final headingColor = widget.workspace.resolveSkyPhase()=='night'?Colors.white:ink;
+    final subColor = widget.workspace.resolveSkyPhase()=='night'?Colors.white70:muted;
 
     return ListView(
       padding: const EdgeInsets.only(top: 12, bottom: 28),
@@ -87,9 +88,9 @@ class _ActivityPanelState extends State<ActivityPanel> {
               children: [
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    backgroundColor: glass,
+                    backgroundColor: isDay ? const Color(0xD9FFFFFF) : glass,
                     foregroundColor: ink,
-                    side: BorderSide(color: line),
+                    side: BorderSide(color: isDay ? const Color(0x22141824) : line),
                   ),
                   onPressed: widget.onOpenTools,
                   icon: const Icon(Icons.extension_outlined, size: 17),
@@ -97,9 +98,9 @@ class _ActivityPanelState extends State<ActivityPanel> {
                 ),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    backgroundColor: glass,
+                    backgroundColor: isDay ? const Color(0xD9FFFFFF) : glass,
                     foregroundColor: ink,
-                    side: BorderSide(color: line),
+                    side: BorderSide(color: isDay ? const Color(0x22141824) : line),
                   ),
                   onPressed: widget.onOpenModels,
                   icon: const Icon(Icons.hub_outlined, size: 17),

@@ -73,7 +73,7 @@ void main() {
 
       await check('home');
       expect(find.byType(Scrollbar), findsWidgets);
-      await t.tap(find.byKey(const ValueKey('nav-list')));
+      await t.tap(find.widgetWithText(TextButton, 'Projects'));
       await t.pumpAndSettle();
       final projects = find.byKey(const PageStorageKey('projects-list'));
       expect(

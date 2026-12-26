@@ -57,7 +57,7 @@ extension _ManagerPanel on _DeskState {
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Material(
-        color: studioCard,
+        color: const Color(0xA6FFFFFF),
         borderRadius: BorderRadius.circular(13),
         child: InkWell(
           borderRadius: BorderRadius.circular(13),

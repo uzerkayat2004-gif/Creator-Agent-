@@ -222,10 +222,10 @@ void main() {
         await t.pumpAndSettle();
 
         // Top bar has Chat | Projects | Activity cleanly with no overflow.
-        expect(find.byKey(const ValueKey('nav-chat')), findsOneWidget);
-        expect(find.byKey(const ValueKey('nav-list')), findsOneWidget);
-        expect(find.byKey(const ValueKey('nav-activity')), findsOneWidget);
-        await t.tap(find.byKey(const ValueKey('nav-activity')));
+        expect(find.widgetWithText(TextButton, 'Chat'), findsOneWidget);
+        expect(find.widgetWithText(TextButton, 'Projects'), findsOneWidget);
+        expect(find.widgetWithText(TextButton, 'Activity'), findsOneWidget);
+        await t.tap(find.widgetWithText(TextButton, 'Activity'));
         await t.pumpAndSettle();
         expect(find.byType(ActivityPanel), findsOneWidget);
         expect(find.text('Live activity'), findsOneWidget);
@@ -239,7 +239,7 @@ void main() {
         expect(t.takeException(), isNull);
 
         // Open project via Projects list and verify tabbed Preview | Steps | Files | Plan pane.
-        await t.tap(find.byKey(const ValueKey('nav-list')));
+        await t.tap(find.widgetWithText(TextButton, 'Projects'));
         await t.pumpAndSettle();
         await t.tap(find.text('Creator Short').first);
         await t.pumpAndSettle();

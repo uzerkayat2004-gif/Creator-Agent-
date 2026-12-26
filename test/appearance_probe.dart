@@ -88,7 +88,15 @@ void main() {
       }
 
       await snap('chat');
-      await tester.tap(find.byKey(const ValueKey('nav-list')));
+      await tester.tap(
+        find
+            .text('Projects')
+            .evaluate()
+            .map((e) => find.byWidget(e.widget))
+            .reduce(
+              (a, b) => tester.getCenter(a).dy < tester.getCenter(b).dy ? a : b,
+            ),
+      );
       await tester.pumpAndSettle();
       expect(find.text('New project'), findsOneWidget);
       await snap('projects');

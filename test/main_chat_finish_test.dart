@@ -20,9 +20,9 @@ void main() {
     final shortBody = find.widgetWithText(RichMessageBody, 'Hi');
     expect(shortBody, findsOneWidget);
     expect(tester.getSize(shortBody).width, lessThan(100));
-    expect(tester.getSize(find.byType(MainChatComposer)).width, lessThanOrEqualTo(760));
-    expect(find.byKey(const ValueKey('nav-list')), findsOneWidget);
-    expect(find.byKey(const ValueKey('nav-activity')), findsOneWidget);
+    expect(tester.getSize(find.byType(MainChatComposer)).width, 520);
+    expect(find.widgetWithText(TextButton, 'Projects'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, 'Activity'), findsOneWidget);
     expect(find.byTooltip('Jump to latest message'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());

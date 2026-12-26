@@ -8,7 +8,7 @@ class AmbientSky extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) =>
-      canvas.drawRect(Offset.zero & size, Paint()..color = studioBg);
+      canvas.drawRect(Offset.zero & size, Paint()..color = night);
 
   @override
   bool shouldRepaint(AmbientSky old) => false;

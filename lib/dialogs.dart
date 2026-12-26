@@ -834,6 +834,44 @@ extension _AppDialogs on _DeskState {
                     },
                   ),
                 ),
+              const Divider(height: 22, color: studioLine),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text('Sky appearance', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ink)),
+                  ),
+                  Text(
+                    ws.skyMode == 'auto' ? 'Now: ${ws.resolveSkyPhase()}' : 'Pinned',
+                    style: caption,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final phase in const [
+                    ('auto', 'Auto'),
+                    ('dawn', 'Dawn'),
+                    ('morning', 'Morning'),
+                    ('afternoon', 'Afternoon'),
+                    ('dusk', 'Dusk'),
+                    ('night', 'Night'),
+                  ])
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      selected: ws.skyMode == phase.$1,
+                      label: Text(phase.$2),
+                      onSelected: (_) {
+                        ws.skyMode = phase.$1;
+                        _lastSkyPhase = ws.resolveSkyPhase();
+                        refresh();
+                        u(() {});
+                      },
+                    ),
+                ],
+              ),
             ],
           ),
           ),
