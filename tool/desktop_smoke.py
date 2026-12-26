@@ -134,6 +134,13 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
             press_escape()
             capture(hwnd, root / 'build/chat-smoke.png')
 
+        # --tap=<name>:<x>:<y> clicks a place and captures the result; repeatable.
+        for step in [a[6:] for a in sys.argv if a.startswith('--tap=')]:
+            name, x, y = step.split(':')
+            click(float(x) if float(x) >= 0 else logical_w + float(x), float(y))
+            time.sleep(2)
+            capture(hwnd, root / f'build/{name}-smoke.png')
+
         if want_projects:
             click(switcher, 42)
             capture(hwnd, root / 'build/projects-smoke.png')
