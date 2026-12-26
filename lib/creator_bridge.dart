@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
 
@@ -133,6 +134,9 @@ class CreatorBridgeServer {
     }
     final problem = spec.problem(args);
     if (problem != null) return refuse(problem, 'Invalid arguments for $tool');
+    if (workspace.containsProtectedContent(jsonEncode(args))) {
+      return refuse('A private word or possible secret blocked this tool call.', 'Private content in $tool');
+    }
     final project = args['projectId']?.toString().trim() ?? '';
     if (!who.isManager && project.isNotEmpty && project != who.projectId) {
       return refuse('Access denied outside project scope.', 'Project scope mismatch for $tool');

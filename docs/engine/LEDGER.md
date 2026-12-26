@@ -26,14 +26,16 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | Nested arguments validated at the gate, not only for text-only models | passed, fixture | `test/tool_gate_test.dart` |
 | Nested file paths kept inside the project (`scenes[].path` escaped before) | passed, fixture | `test/tool_gate_test.dart` |
 | Browser and computer tools still listed for all eight roles | pending | Needs the reviewed target policy, see ROL-03 and BOX-01 |
-| Google Antigravity drives the app's text tool loop | failed | Google's FAQ forbids it. Replace with the unmodified program using our tools over MCP, or one bounded job |
+| Google Antigravity no longer drives an app-side tool loop; its own program calls our tools over MCP | passed, fixture | `test/engine_test.dart` with a fake program. Not tried with the real `agy`: permission rules, folder trust and the user's own global MCP servers are unverified |
 | Requests, runs, steps and events saved before work starts, in their own tables | passed, fixture | `lib/engine/run_store.dart`, `test/run_store_test.dart` |
 | Retry reuses finished changes; an interrupted change is never repeated on its own | passed, fixture | `test/run_store_test.dart` |
 | Replies cut off by closing the app become retryable instead of showing Working | passed, fixture | `test/run_store_test.dart` |
-| Hand-offs stop after two levels | pending | Limit is in `agent_controller.dart`; no test yet |
+| Hand-offs stop after two levels | partly tested, fixture | Depth counting is tested in `test/run_store_test.dart`; the refusal in `agent_controller.dart` is not |
 | Verified backup before the first format change; unreadable or newer data is refused | passed, fixture | `lib/engine/upgrade_backup.dart` |
-| Model text tagged `creator-action` still changes records outside the tool gate | failed | `executeCreatorActions`, next to replace |
-| Tools offered over MCP with a secret key per chat; the key alone decides role and chat | passed, fixture | `lib/tools/tool_server.dart`, `test/tool_server_test.dart`. Not connected to a provider yet |
+| Reply text never runs a tool or changes a record | passed, fixture | Text parsers and pre-dispatch deleted; `test/v050_tools_test.dart` |
+| Private words and likely secrets are refused in every tool's arguments | passed, fixture | `test/v040_features_test.dart` |
+| Tool calls in one reply run in order, at most 24, and stop after two identical results | passed, fixture (the 24 limit is untested) | `runProviderTool`, `test/run_store_test.dart` |
+| Tools offered over MCP with a secret key per chat; the key alone decides role and chat | passed, fixture | `lib/tools/tool_server.dart`, `test/tool_server_test.dart`. Used by the fake providers in `test/engine_test.dart` |
 | Guided restore, credential migration, crash test at each upgrade phase | pending | |
 
 ## Requirements

@@ -190,12 +190,6 @@ void main() {
     expect(settings['deny'], containsAll(['command(*)', 'write_file(*)']));
   });
 
-  test('tool requests stay hidden while they stream', () {
-    expect(visibleWhileStreaming('Checking.\n```creator-tool\n[{"tool"'), 'Checking.');
-    expect(visibleWhileStreaming('Checking.\n```crea'), 'Checking.');
-    expect(visibleWhileStreaming('Use ```dart\ncode'), 'Use ```dart\ncode');
-  });
-
   test('routine schedules match the right minutes', () {
     final weekdays = CronTime.parse('30 9 * * 1-5')!;
     expect(weekdays.matches(DateTime(2026, 12, 25, 9, 30)), isTrue);

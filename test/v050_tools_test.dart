@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:creator_agent/action_protocol.dart';
 import 'package:creator_agent/agent_controller.dart';
 import 'package:creator_agent/creator_bridge.dart';
 import 'package:creator_agent/role_capabilities.dart';
@@ -14,24 +13,6 @@ import 'package:sqlite3/sqlite3.dart';
 import 'fake_engine.dart';
 
 void main() {
-  test('parseCreatorTools parses arrays, skips malformed blocks, and strips prose', () {
-    const raw = '''
-Checking YouTube now.
-
-```creator-tool
-[{"tool":"ca_youtube_search","args":{"query":"shorts hooks","shortsOnly":true}},{"tool":"ca_web_search","args":{"query":"retention hooks"}}]
-```
-
-```creator-tool
-{broken
-```
-''';
-    final parsed = parseCreatorTools(raw);
-    expect(parsed.visibleText, 'Checking YouTube now.');
-    expect(parsed.calls.length, 2);
-    expect(parsed.calls[0].tool, 'ca_youtube_search');
-    expect(parsed.calls[1].args['query'], 'retention hooks');
-  });
 
   test('CreatorBridgeServer enforces strict per-role tool allowlists and cross-thread reads', () async {
     final dir = Directory.systemTemp.createTempSync('ca-v050-bridge-');
@@ -100,16 +81,14 @@ Checking YouTube now.
     expect(teams[5], [0, 1, 4, 5, 6]);
   });
 
-  test('a new conversation starts with the role briefing and only its own tools', () {
+  test('a new conversation starts with the role briefing', () {
     final briefing = roleBriefing('researcher');
     expect(briefing, contains('Researcher'));
     expect(briefing, contains('ca_request_approval'));
-    final guide = buildToolLoopGuide('researcher');
-    expect(guide, contains('ca_youtube_search'));
-    expect(guide, isNot(contains('ca_render_hyperframes')));
+    expect(briefing, isNot(contains('```')));
   });
 
-  test('AgentController runs creator-tool ReAct loop and closes delegation with specialist report back', () async {
+  test('AgentController never runs a tool written in reply text, and marks stale delegations interrupted', () async {
     final sock = FakeLink();
     final client = buildFakeEngine(sock);
     final dir = Directory.systemTemp.createTempSync('ca-v050-react-');
@@ -134,8 +113,9 @@ Checking YouTube now.
           sock.push({'type': 'res', 'id': frame['id'], 'ok': true, 'payload': {'runId': runId, 'status': 'started'}});
           scheduleMicrotask(() {
             final text = switch (sendCount) {
-              1 => '```creator-tool\n[{"tool":"ca_add_source","args":{"title":"Hook Study","url":"https://example.com/hooks","status":"verified"}}]\n```',
-              _ => 'Saved Hook Study (https://example.com/hooks) to the project sources.',
+              1 => '```creator-tool\n[{"tool":"ca_add_source","args":{"title":"Hook Study"}}]\n```\n'
+                  '```creator-action\n{"type":"add_source","title":"Hook Study"}\n```',
+              _ => 'Unexpected second turn',
             };
             sock.push({
               'type': 'event',
@@ -159,13 +139,11 @@ Checking YouTube now.
         roleIdx: 1,
       );
       await Future<void>.delayed(const Duration(milliseconds: 120));
-      expect(sendCount, 2);
-      expect(ws.projectSources(p).single['title'], 'Hook Study');
+      expect(sendCount, 1);
+      expect(ws.projectSources(p), isEmpty);
       final lastMsg = ws.messages('${p["id"]}/1').last;
       expect(lastMsg['state'], 'complete');
-      expect(lastMsg['body'], contains('Saved Hook Study'));
-      expect(lastMsg['body'], isNot(contains('creator-tool')));
-      expect(lastMsg['actionSummary'], contains('ca_add_source'));
+      expect(lastMsg['actionSummary'], isNull);
 
       // Startup reconciliation marks stale running delegations as interrupted.
       ws.delegations.add({

@@ -1,15 +1,10 @@
 import 'role_capabilities.dart';
-import 'tools/tool_catalog.g.dart';
 
-typedef CreatorCall = ({String tool, Map<String, dynamic> args});
-
-/// Routes are recommendations scoped to the active role. Only a narrow set of
-/// unambiguous read requests qualifies for automatic first-step execution.
+/// Advice for the model, scoped to the active role. It never runs a tool.
 class ToolRoute {
-  const ToolRoute(this.tools, this.instruction, [this.first]);
+  const ToolRoute(this.tools, this.instruction);
   final List<String> tools;
   final String instruction;
-  final CreatorCall? first;
   bool get needsTools => tools.isNotEmpty;
   String get guidance => tools.isEmpty
       ? instruction
@@ -30,7 +25,7 @@ ToolRoute routeCreatorTurn(
   final text = input.trim().toLowerCase();
   bool has(String pattern) => RegExp(pattern).hasMatch(text);
   bool allowed(String tool) => canRoleUseTool(agent, tool);
-  ToolRoute plan(String names, String why, {CreatorCall? first}) {
+  ToolRoute plan(String names, String why) {
     final usable = names.split(' ').where(allowed).toList();
     if (usable.isEmpty) {
       return ToolRoute(
@@ -41,7 +36,6 @@ ToolRoute routeCreatorTurn(
     return ToolRoute(
       usable.toSet().toList(),
       why,
-      first != null && allowed(first.tool) ? first : null,
     );
   }
 
@@ -70,7 +64,6 @@ ToolRoute routeCreatorTurn(
     return plan(
       '$tool ca_web_fetch ca_browser_open',
       'Check primary sources and cite the URLs actually returned.',
-      first: (tool: tool, args: {'query': query.group(2)!.trim()}),
     );
   }
   if (desktopIntent(text) &&
@@ -106,7 +99,6 @@ ToolRoute routeCreatorTurn(
     return plan(
       'ca_browser_open',
       'Open the exact address and report the actual page.',
-      first: (tool: 'ca_browser_open', args: {'url': url}),
     );
   }
   if (has(r'\b(transcript|transcribe|subtitles?|captions?)\b') &&
@@ -151,7 +143,6 @@ ToolRoute routeCreatorTurn(
       return plan(
         read.key,
         'Use workspace data. Distinguish missing records from zero.',
-        first: (tool: read.key, args: <String, dynamic>{}),
       );
     }
   }
@@ -259,70 +250,4 @@ ToolRoute routeCreatorTurn(
     );
   }
   return const ToolRoute([], '');
-}
-
-/// Independent reads may overlap. Any stateful step is an ordering barrier.
-/// Never run a following mutation after a failed dependency or takeover.
-Future<List<Map<String, dynamic>>> executeToolBatch(
-  List<CreatorCall> calls,
-  Set<String> reads,
-  Future<Map<String, dynamic>> Function(CreatorCall) invoke,
-  bool Function() cancelled,
-) async {
-  final results = <Map<String, dynamic>>[];
-  int next = 0;
-  bool interacted = false;
-  while (next < calls.length && !cancelled()) {
-    final start = next++;
-    final name = calls[start].tool;
-    final interactive =
-        name.startsWith('ca_browser_') || name.startsWith('ca_computer_');
-    if (interactive && interacted) {
-      results.add({
-        'tool': name,
-        'result': {
-          'ok': false,
-          'error': 'Not executed. Review the previous interaction before selecting another control.',
-        },
-      });
-      break;
-    }
-    interacted = interacted || interactive;
-    if (reads.contains(name)) {
-      while (next < calls.length && reads.contains(calls[next].tool)) {
-        next++;
-      }
-    }
-    final group = await Future.wait(calls.sublist(start, next).map(invoke));
-    results.addAll(group);
-    if (name == 'ca_request_approval' ||
-        group.any((item) {
-          final res = item['result'];
-          return res is! Map ||
-              res['ok'] != true ||
-              res['stop'] == true ||
-              res['needsUser'] == true ||
-              res['pausedByUser'] == true ||
-              res['outcomeUnknown'] == true;
-        })) {
-      if (next < calls.length) {
-        results.add({
-          'skipped': calls.skip(next).map((c) => c.tool).toList(),
-          'reason': 'Waiting for a successful dependency or owner review.',
-        });
-      }
-      break;
-    }
-  }
-  return results;
-}
-
-/// A repair hint when a call does not match its contract. Never echoes content.
-String? validateToolCall(CreatorCall call, String role) {
-  final spec = toolCatalog[call.tool];
-  if (spec == null || !canRoleUseTool(role, call.tool)) {
-    return 'Unavailable tool for this role. Choose an allowed tool.';
-  }
-  final problem = spec.problem(call.args);
-  return problem == null ? null : '$problem Use ${call.tool}(${spec.signature}).';
 }

@@ -55,6 +55,13 @@ void main() {
       expect(step(two.id, args: {'text': 'Film the outro'}), isA<StepRun>());
     });
 
+    test('Each hand-off is counted from the first request', () {
+      RunInfo child(String request, String parent) => store.accept(
+        requestId: request, thread: 'p/$request', role: 'researcher', source: 'delegation', parentRun: parent);
+      final top = accept(), one = child('1', top.id), two = child('2', one.id);
+      expect([top, one, two].map((r) => store.depth(r.id)), [0, 1, 2]);
+    });
+
     test('A crash during a change needs a check, a crash while reading does not', () {
       final write = accept('w'), read = accept('q');
       store.move(write.id, RunState.running);

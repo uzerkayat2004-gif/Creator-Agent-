@@ -270,7 +270,7 @@ void main() {
     }
   });
 
-  test('Autonomous browser rules activate on URLs/site tasks even on follow-up turns, and run 4+ rounds', () async {
+  test('A site request offers the browser, and a multi-step browser visit runs as its own role', () async {
     final sock = FakeLink();
     final client = buildFakeEngine(sock);
     final dir = Directory.systemTemp.createTempSync('ca-v0131-auto-');
@@ -292,54 +292,43 @@ void main() {
       browser: stub,
     );
     try {
-      // Casual follow-up stays slim.
-      final casual = ctrl.buildScopedPrompt('thanks!', p, 1, isFollowUp: true);
-      expect(casual, isNot(contains('Autonomous browser use')));
-
-      // Follow-up containing a URL or site check automatically includes browser tool rules!
+      // Follow-up containing a URL or site check points at the browser.
       final urlFollow = ctrl.buildScopedPrompt(
         'what is shown on https://example.com right now?',
         p,
         1,
         isFollowUp: true,
       );
-      expect(urlFollow, contains('Autonomous browser use'));
       expect(urlFollow, contains('ca_browser_open'));
       expect(urlFollow, contains('ca_browser_act'));
+      expect(roleBriefing('researcher'), contains('private browser'));
 
-      // Verify a 4-round browser workflow completes without hitting the old 3-round cutoff!
       await client.connect();
-      var turn = 0;
-      final sent = <String>[];
-      final replies = [
-        '```creator-tool\n[{"tool":"ca_browser_open","args":{"url":"https://example.com"}}]\n```',
-        '```creator-tool\n[{"tool":"ca_browser_act","args":{"action":"click","ref":"e1"}}]\n```',
-        '```creator-tool\n[{"tool":"ca_browser_act","args":{"action":"back"}}]\n```',
-        '```creator-tool\n[{"tool":"ca_browser_tabs","args":{}}]\n```',
-        'Done! Checked the page, clicked the link, returned, and listed open tabs.',
-        'The page is open.',
-      ];
-      sock.onFrame = (frame) {
-        if (frame['method'] == 'chat.send') {
-          sent.add(frame['params']['message'].toString());
-          final sKey = frame['params']['sessionKey'];
-          final runId = 'auto-r-$turn';
-          final text = replies[turn++];
-          sock.push({'type': 'res', 'id': frame['id'], 'ok': true, 'payload': {'runId': runId, 'status': 'started'}});
-          Future.microtask(() => sock.push({
-            'type': 'event',
-            'event': 'chat',
-            'payload': {
-              'runId': runId,
-              'sessionKey': sKey,
-              'seq': 1,
-              'state': 'final',
-              'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': text}]},
-            },
-          }));
+      final session = ws.sessionKeyFor('$pid/1');
+      sock.onFrame = (frame) async {
+        if (frame['method'] != 'chat.send') return;
+        sock.push({'type': 'res', 'id': frame['id'], 'ok': true, 'payload': {'runId': 'auto-r', 'status': 'started'}});
+        for (final (tool, args) in [
+          ('ca_browser_open', {'url': 'https://example.com', 'role': 'editor'}),
+          ('ca_browser_open', {'url': 'https://example.com'}),
+          ('ca_browser_act', {'action': 'click', 'ref': 'e1'}),
+          ('ca_browser_act', {'action': 'back'}),
+          ('ca_browser_tabs', <String, dynamic>{}),
+        ]) {
+          await ctrl.runProviderTool(session, tool, args);
         }
+        sock.push({
+          'type': 'event',
+          'event': 'chat',
+          'payload': {
+            'runId': 'auto-r',
+            'sessionKey': session,
+            'seq': 1,
+            'state': 'final',
+            'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': 'Done! Checked the page.'}]},
+          },
+        });
       };
-
       await ctrl.sendMessage(
         rawText: 'check what is on https://example.com',
         threadKey: '$pid/1',
@@ -348,18 +337,12 @@ void main() {
         forceAi: true,
       );
       await Future<void>.delayed(const Duration(milliseconds: 250));
-      expect(stub.calls.length, 4, reason: 'Expected all 4 sequential browser rounds to execute');
       expect(stub.calls.map((c) => c['action']).toList(), ['open', 'click', 'back', 'tabs']);
+      expect(stub.calls.every((c) => c['role'] == 'researcher'), isTrue);
       final lastMsg = ws.messages('$pid/1').last;
       expect(lastMsg['state'], 'complete');
       expect(lastMsg['body'], contains('Done! Checked the page'));
-      await ctrl.sendMessage(rawText:'Open https://example.com/sample',
-        threadKey:'$pid/1', project:p, roleIdx:1, forceAi:true);
-      await Future<void>.delayed(const Duration(milliseconds:200));
-      expect(stub.calls.last['url'],'https://example.com/sample');
-      expect(stub.calls.last['role'],'researcher');
-      expect(sent.last, contains('Already executed: ca_browser_open'));
-      expect(stub.calls.length,5);
+      expect(lastMsg['steps'], hasLength(5));
     } finally {
       ctrl.dispose();
       ws.dispose();

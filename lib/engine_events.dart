@@ -93,17 +93,3 @@ String applyChatEventBuffer(String current, EngineChatEvent event) {
   }
   return current;
 }
-
-/// Hides tool and action blocks, including one that is only partly written, so
-/// raw JSON never flashes in the chat while a reply streams.
-String visibleWhileStreaming(String text) {
-  final block = RegExp(r'```creator-(?:tool|action)', caseSensitive: false).firstMatch(text);
-  if (block != null) return text.substring(0, block.start).trimRight();
-  const marker = '```creator-';
-  for (var n = marker.length; n > 0; n--) {
-    if (text.endsWith(marker.substring(0, n))) {
-      return text.substring(0, text.length - n).trimRight();
-    }
-  }
-  return text;
-}
