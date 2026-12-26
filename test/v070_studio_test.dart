@@ -19,7 +19,7 @@ import 'openclaw_test.dart' show FakeGatewaySocket, buildFakeClient;
 
 void main() {
   test('Updated contract assigns all 54 ca_* tools with strict role isolation', () {
-    expect(creatorContractVersion, '0.14.2-tools.1');
+    expect(creatorContractVersion, '0.14.2-tools.2');
     final allAssigned = roleToolAllowlist.values.expand((e) => e).toSet();
     expect(allAssigned.length, 54);
     for (final t in const [
@@ -250,7 +250,7 @@ void main() {
           await t.pumpAndSettle();
         }
         for (final tabName in const ['Preview', 'Steps', 'Files', 'Plan']) {
-          final chipFinder = find.widgetWithText(ChoiceChip, tabName);
+          final chipFinder = find.widgetWithText(InkWell, tabName);
           await t.ensureVisible(chipFinder);
           await t.pumpAndSettle();
           await t.tap(chipFinder);
@@ -280,7 +280,7 @@ void main() {
         await t.pumpAndSettle();
         expect(find.text('Built-in tools'), findsOneWidget);
         expect(find.text('Safe one-click OpenClaw MCP recipes'), findsNothing);
-        final permTab = find.widgetWithText(ChoiceChip, 'Role Permissions');
+        final permTab = find.widgetWithText(ChoiceChip, 'Who can use what');
         await t.ensureVisible(permTab);
         await t.pumpAndSettle();
         await t.tap(permTab);

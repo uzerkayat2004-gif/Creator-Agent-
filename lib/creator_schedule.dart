@@ -81,7 +81,8 @@ extension CreatorSchedule on AgentController {
     try {
       final time = at ?? DateTime.now();
       if (!isBusy('home')) {
-        final brief = workspace.checkIn(time);
+        // A linked phone gets its brief from the PC's records instead.
+        final brief = !phoneLink.isReader && workspace.checkIn(time);
         final alert = workspace.alertIfDue(time);
         final idea = _ideaPromptIfDue(time);
         if (brief || alert || idea) _scheduleChanged();
@@ -174,7 +175,7 @@ extension CreatorSchedule on AgentController {
       if (idea == null) return false;
       workspace.add(
         'home',
-        'Idea for today · ${idea["title"]}\n${idea["reason"]}\nReview only. No post was created. Say skip or pause to stop this check-in.',
+        '**Idea for today:** ${idea["title"]}\n\n${idea["reason"]}\n\nNothing was posted. Say skip or pause to stop these ideas.',
         source: 'Creator manager',
         origin: 'local',
         state: 'local',
@@ -186,7 +187,7 @@ extension CreatorSchedule on AgentController {
       );
       workspace.add(
         'home',
-        'Private drafts for today. Nothing was posted.\n\nX\n${(post["X"] as List).last}\n\nLinkedIn\n${(post["LinkedIn"] as List).last}\n\nEdit either draft, or say skip or pause.',
+        'Private drafts for today. Nothing was posted.\n\n### X\n${(post["X"] as List).last}\n\n### LinkedIn\n${(post["LinkedIn"] as List).last}\n\nEdit either draft, or say skip or pause.',
         source: 'Creator manager',
         origin: 'local',
         state: 'local',
@@ -200,9 +201,13 @@ extension CreatorSchedule on AgentController {
   void startChecks() {
     if (_disposed || _checkTimer != null) return;
     unawaited(runChecks());
+    unawaited(phoneLink.sync());
     _checkTimer = Timer.periodic(
       const Duration(seconds: 30),
-      (_) => unawaited(runChecks()),
+      (_) {
+        unawaited(runChecks());
+        unawaited(phoneLink.sync());
+      },
     );
   }
 

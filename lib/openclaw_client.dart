@@ -308,6 +308,9 @@ class OpenClawClient extends ChangeNotifier {
   int _backoffMs = 1000;
   bool _disposed = false;
   bool _wantConnected = false;
+  /// The engine can block its event loop for ~30s while warming providers.
+  static const handshakeLimit = Duration(seconds: 45);
+
   bool _handshakeSent = false;
 
   bool get isConnected => phase == GatewayPhase.connected && _socket != null;
@@ -387,7 +390,7 @@ class OpenClawClient extends ChangeNotifier {
           );
     _socket = socket;
     final helloCompleter = Completer<Map<String, dynamic>>();
-    final challengeTimer = Timer(const Duration(seconds: 15), () {
+    final challengeTimer = Timer(handshakeLimit, () {
       if (!helloCompleter.isCompleted) {
         helloCompleter.completeError(
           const GatewayException('Gateway handshake timed out.'),
@@ -497,7 +500,7 @@ class OpenClawClient extends ChangeNotifier {
             'userAgent': 'creator-agent/$clientVersion',
           },
         };
-        final timer = Timer(const Duration(seconds: 15), () {
+        final timer = Timer(handshakeLimit, () {
           final p = _pending.remove(id);
           if (p != null && !p.completer.isCompleted) {
             p.completer.completeError(
@@ -672,6 +675,18 @@ class OpenClawClient extends ChangeNotifier {
   }
 
   Future<Map<String, dynamic>> health() => call('health', {});
+
+  /// Providers with a saved sign-in, as reported by the running Gateway.
+  Future<List<String>> signedInProviders({bool refresh = false}) async {
+    final res = await call('models.authStatus', {'refresh': refresh});
+    final list = res['providers'];
+    if (list is! List) throw StateError('Gateway returned no auth status.');
+    return [
+      for (final p in list.whereType<Map>())
+        if (p['profiles'] is List && (p['profiles'] as List).isNotEmpty)
+          p['provider'].toString(),
+    ];
+  }
 
   Future<List<GatewayModelEntry>> modelsList({String view = 'configured'}) async {
     final res = await call('models.list', {'view': view});

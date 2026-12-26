@@ -1,4 +1,7 @@
+import 'dart:ffi';
 import 'dart:io';
+
+import 'package:ffi/ffi.dart';
 
 /// Windows startup, tray, and Help paths. Registry writes stay on this PC.
 class DesktopShell {
@@ -6,6 +9,33 @@ class DesktopShell {
       r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run';
   static const runValue = 'CreatorAgent';
   static const appUserModelId = 'UzerKayat.CreatorAgent';
+
+  /// Opens a link or file with its default app. Never goes through cmd.exe,
+  /// which would run anything after an `&` in the address.
+  static Future<void> openExternal(String target) async {
+    if (!isWindows) return;
+    await Process.run('rundll32.exe', ['url.dll,FileProtocolHandler', target]);
+  }
+
+  static final _user32 = DynamicLibrary.open('user32.dll');
+  static final _foreground =
+      _user32.lookupFunction<IntPtr Function(), int Function()>('GetForegroundWindow');
+  static final _windowPid = _user32.lookupFunction<
+    Uint32 Function(IntPtr, Pointer<Uint32>),
+    int Function(int, Pointer<Uint32>)
+  >('GetWindowThreadProcessId');
+
+  /// Whether this app owns the front window. Background motion stops otherwise.
+  static bool get inFront {
+    if (!isWindows) return true;
+    final owner = calloc<Uint32>();
+    try {
+      _windowPid(_foreground(), owner);
+      return owner.value == pid;
+    } finally {
+      calloc.free(owner);
+    }
+  }
 
   static bool get isWindows => Platform.isWindows;
 
@@ -76,7 +106,7 @@ class DesktopShell {
     final path = dir ?? docsFile('QUICKSTART.md');
     if (path == null) return;
     if (Platform.isWindows) {
-      await Process.run('cmd.exe', ['/c', 'start', '', path]);
+      await openExternal(path);
     }
   }
 }

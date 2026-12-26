@@ -105,9 +105,9 @@ void main() {
         expect(find.text('1 · OpenClaw Gateway'), findsNothing);
         expect(find.text('Models & OpenClaw Gateway'), findsNothing);
         expect(find.text('Advanced / Diagnostics'), findsOneWidget);
-        expect(find.text('2 · ChatGPT / Codex'), findsOneWidget);
-        expect(find.text('3 · Model Selection'), findsOneWidget);
-        expect(find.text('4 · Last Successful Request'), findsOneWidget);
+        expect(find.text('ChatGPT / Codex'), findsOneWidget);
+        expect(find.text('Model'), findsOneWidget);
+        expect(find.text('Last reply'), findsOneWidget);
         expect(find.text('Review every message'), findsOneWidget);
         expect(find.text('Send directly on Enter'), findsOneWidget);
         expect(find.text('Google Antigravity'), findsOneWidget);

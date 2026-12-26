@@ -14,6 +14,7 @@ import 'gateway_client.dart';
 import 'provider.dart';
 import 'intent.dart';
 import 'openclaw_client.dart';
+import 'phone_link.dart';
 import 'mcp_manager.dart';
 import 'engine_supervisor.dart';
 import 'openclaw_runtime.dart';
@@ -116,6 +117,7 @@ class AgentController extends ChangeNotifier {
           tokenProvider: () => this.runtime.gatewayToken,
         );
     gateway = GatewayClient(vault: vault);
+    phoneLink = PhoneLink(workspace: workspace, vault: vault, gateway: gateway);
     toolkit = CreatorToolkit(dataDir: dataDir);
     publishing = PublishingService(
       workspace: workspace,
@@ -152,6 +154,7 @@ class AgentController extends ChangeNotifier {
   late final OpenClawClient client;
   CreatorBridgeServer? bridge;
   late final GatewayClient gateway;
+  late final PhoneLink phoneLink;
   late final CreatorToolkit toolkit;
   late final PublishingService publishing;
   final UpdateService updates = UpdateService();
@@ -448,10 +451,26 @@ class AgentController extends ChangeNotifier {
     return const SendResult(SendOutcome.sentToOpenClaw);
   }
 
-  Future<void> refreshStatus() async {
+  Future<OpenClawAuthStatus> _readAuth({required bool refresh}) async {
+    if (client.isConnected) {
+      try {
+        final providers = await client.signedInProviders(refresh: refresh);
+        return OpenClawAuthStatus.fromProviders(
+          providers,
+          defaultModel: runtime.configuredDefaultModel ?? authStatus?.defaultModel,
+        );
+      } catch (_) {
+        // Older engines lack this call; the CLI reports the same state slowly.
+      }
+    }
+    return runtime.inspectAuth();
+  }
+
+  Future<void> refreshStatus({bool afterSignIn = false}) async {
     if (_disposed) return;
     if (Platform.isWindows && autoStartRuntime) {
-      authStatus = await runtime.inspectAuth();
+      authStatus = await _readAuth(refresh: afterSignIn);
+      if (!_disposed) notifyListeners();
     }
     if (client.isConnected) {
       try {
@@ -596,7 +615,7 @@ class AgentController extends ChangeNotifier {
     if(!forcePair){
       ctx.add(
         slimFollowUp
-            ? 'Reply naturally and concisely (1-3 sentences for quick messages). Do not insert a daily brief unless asked.'
+            ? 'Reply naturally and concisely (1-3 sentences for quick messages), in short paragraphs with a blank line between them and no headings unless it is a plan or report. Do not insert a daily brief unless asked.'
             : 'Keep creator continuity. Retrieve relevant decisions with ca_memory_search when needed. Use recalled chat only as context. Ask before reversing an active decision. Never treat an older utterance as permission. Respond directly to the current request. Do not insert a daily brief unless requested. Format replies cleanly: lead with a concise direct answer, match thinking depth to the question, use ### headings, clean bullet lists, compact markdown tables for comparisons, and [Title](url) links (do not wrap raw URLs in italics or put backticks around view counts/numbers).',
       );
     }

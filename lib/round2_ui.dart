@@ -1,12 +1,18 @@
 part of 'main.dart';
 
+const _provenance = {
+  'creator-confirmed': 'Confirmed',
+  'imported': 'Imported',
+  'inferred': 'Inferred',
+};
+
 extension _Round2Ui on _DeskState {
   Future<void> profileEditor() async {
     await panel<void>(
       'Creator profile',
       (c, u) => [
-        const Text(
-          'Each field keeps its own channel. Confirmed, imported, and inferred stay labeled. Changing LinkedIn tone leaves X voice and history narration unchanged.',
+        Text(
+          'Your manager uses these when it plans and writes. Each channel keeps its own voice.',
           style: small,
         ),
         gap,
@@ -16,43 +22,55 @@ extension _Round2Ui on _DeskState {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '${field.$2}${field.$3.isEmpty ? "" : " · ${field.$3}"} · ${ws.profileProvenance(field.$1)}',
-                  style: caption,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${field.$2}${field.$3.isEmpty || field.$2.contains(field.$3) ? "" : " · ${field.$3}"}',
+                        style: label.copyWith(fontSize: 13.5),
+                      ),
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: 'Where this came from',
+                      onSelected: (kind) {
+                        ws.setProfileField(
+                          field.$1,
+                          ws.profile[field.$1]?.toString() ?? '',
+                          provenanceKind: kind,
+                        );
+                        ws.save();
+                        u(() {});
+                      },
+                      itemBuilder: (_) => [
+                        for (final kind in _provenance.entries)
+                          PopupMenuItem(value: kind.key, child: Text(kind.value)),
+                      ],
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _provenance[ws.profileProvenance(field.$1)] ?? 'Inferred',
+                              style: caption,
+                            ),
+                            Icon(Icons.expand_more_rounded, size: 16, color: dim),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 TextFormField(
                   key: ValueKey('profile-${field.$1}'),
                   initialValue: ws.profile[field.$1]?.toString() ?? '',
                   minLines: 1,
                   maxLines: 3,
-                  decoration: InputDecoration(labelText: field.$2),
+                  decoration: const InputDecoration(hintText: 'Not set'),
                   onChanged: (value) {
                     ws.setProfileField(field.$1, value, provenanceKind: 'creator-confirmed');
                     ws.save();
                   },
-                ),
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    for (final kind in const [
-                      ('creator-confirmed', 'Confirmed'),
-                      ('imported', 'Imported'),
-                      ('inferred', 'Inferred'),
-                    ])
-                      ChoiceChip(
-                        label: Text(kind.$2),
-                        selected: ws.profileProvenance(field.$1) == kind.$1,
-                        onSelected: (_) {
-                          ws.setProfileField(
-                            field.$1,
-                            ws.profile[field.$1]?.toString() ?? '',
-                            provenanceKind: kind.$1,
-                          );
-                          ws.save();
-                          u(() {});
-                        },
-                      ),
-                  ],
                 ),
               ],
             ),
@@ -73,16 +91,57 @@ extension _Round2Ui on _DeskState {
     panel<void>(
       'Studio workflows',
       (c, u) => [
-        const Text(
-          'Local-first streaming, sponsors, collaborators, and connectors. Live voice and cloud computers stay later.',
+        Text(
+          'Everything here stays on this device. Nothing is sent to anyone.',
           style: small,
         ),
         gap,
-        choose(c, 'Streaming', 'Plan, simulate a low-audio incident, after-stream report', Icons.videocam_outlined, streamingDialog),
-        choose(c, 'Sponsors', 'Shortlist, dry-run outreach, deliverable package', Icons.handshake_outlined, sponsorsDialog),
-        choose(c, 'Collaborators', 'Invite to specific projects, expiry, revoke', Icons.group_outlined, collaboratorsDialog),
+        choose(c, 'Streaming', 'Plan streams, log problems, get a report', Icons.videocam_outlined, streamingDialog),
+        choose(c, 'Sponsors', 'Shortlist, outreach previews, deliverables', Icons.handshake_outlined, sponsorsDialog),
+        choose(c, 'Collaborators', 'Who helps on which project, for 14 days', Icons.group_outlined, collaboratorsDialog),
         choose(c, 'External connectors', 'Scoped workspace access with revoke', Icons.hub_outlined, connectorsDialog),
-        choose(c, 'Live test notes', 'Record R65, R88, R89, and R90 results', Icons.fact_check_outlined, acceptanceDialog),
+        choose(c, 'Live test notes', 'Record how the app worked in real use', Icons.fact_check_outlined, acceptanceDialog),
+      ],
+    );
+  }
+
+  /// Asks for a few lines of text. The first field is required.
+  Future<List<String>?> _form(String title, List<String> labels, String save) async {
+    final values = List.filled(labels.length, '');
+    final ok = await panel<bool>(
+      title,
+      (c, u) => [
+        for (var i = 0; i < labels.length; i++)
+          field(labels[i], (s) => u(() => values[i] = s.trim())),
+        FilledButton(
+          onPressed: values[0].isEmpty ? null : () => Navigator.pop(c, true),
+          child: Text(save),
+        ),
+      ],
+    );
+    return ok == true ? values : null;
+  }
+
+  Future<List<String>?> _pickProjects(String name) {
+    final picked = <String>{};
+    return panel<List<String>>(
+      'What can $name see?',
+      (c, u) => [
+        if (ws.active.isEmpty) Text('Create a project first.', style: small),
+        for (final p in ws.active)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(p['name'].toString()),
+            value: picked.contains(p['id']),
+            onChanged: (on) => u(
+              () => on == true ? picked.add(p['id'].toString()) : picked.remove(p['id']),
+            ),
+          ),
+        gap,
+        FilledButton(
+          onPressed: picked.isEmpty ? null : () => Navigator.pop(c, picked.toList()),
+          child: const Text('Add'),
+        ),
       ],
     );
   }
@@ -92,11 +151,13 @@ extension _Round2Ui on _DeskState {
       'Streaming',
       (c, u) => [
         FilledButton(
-          onPressed: () {
+          onPressed: () async {
+            final v = await _form('Plan a stream', const ['Title', 'Platform', 'Run of show'], 'Save plan');
+            if (v == null) return;
             ws.planStream(
-              title: 'Evening stream',
-              platform: 'YouTube',
-              runOfShow: 'Open, demo, questions, close',
+              title: v[0],
+              platform: v[1].isEmpty ? 'YouTube' : v[1],
+              runOfShow: v[2],
             );
             ws.save();
             u(() {});
@@ -115,29 +176,18 @@ extension _Round2Ui on _DeskState {
                   spacing: 6,
                   children: [
                     OutlinedButton(
-                      onPressed: () {
+                      onPressed: () async {
+                        final v = await _form('Log a problem', const ['What happened'], 'Log problem');
+                        if (v == null) return;
                         ws.recordStreamIncident(
                           stream['id'].toString(),
-                          kind: 'low_audio',
-                          evidence: 'Input meter stayed below -24 dB for 12 seconds.',
+                          kind: 'note',
+                          evidence: v[0],
                         );
                         ws.save();
                         u(() {});
                       },
-                      child: const Text('Simulate low audio'),
-                    ),
-                    OutlinedButton(
-                      onPressed: () {
-                        ws.recordStreamIncident(
-                          stream['id'].toString(),
-                          kind: 'low_audio',
-                          evidence: 'Input meter stayed below -24 dB for 12 seconds.',
-                          grantFix: true,
-                        );
-                        ws.save();
-                        u(() {});
-                      },
-                      child: const Text('Fix under granted control'),
+                      child: const Text('Log a problem'),
                     ),
                     TextButton(
                       onPressed: () {
@@ -150,7 +200,7 @@ extension _Round2Ui on _DeskState {
                 ),
                 for (final incident in (stream['incidents'] as List? ?? const []))
                   Text(
-                    '${incident["kind"]}: ${incident["evidence"]} · ${incident["action"] ?? "logged"}',
+                    '• ${incident["evidence"]}',
                     style: caption,
                   ),
               ],
@@ -165,15 +215,14 @@ extension _Round2Ui on _DeskState {
       'Sponsors',
       (c, u) => [
         FilledButton(
-          onPressed: () {
-            ws.addSponsor(
-              name: 'Football boots sample',
-              projectFit: 'History Short about early football kits',
-            );
+          onPressed: () async {
+            final v = await _form('Add a sponsor', const ['Name', 'Why they fit'], 'Add sponsor');
+            if (v == null) return;
+            ws.addSponsor(name: v[0], projectFit: v[1]);
             ws.save();
             u(() {});
           },
-          child: const Text('Add sample football sponsor'),
+          child: const Text('Add a sponsor'),
         ),
         gap,
         for (final sponsor in ws.sponsors)
@@ -190,10 +239,10 @@ extension _Round2Ui on _DeskState {
                       onPressed: () {
                         ws.dryRunSponsorOutreach(sponsor['id'].toString());
                         ws.save();
-                        tell('Dry run held for approval. Nothing was sent.');
+                        tell('Outreach preview is waiting in Approvals. Nothing was sent.');
                         u(() {});
                       },
-                      child: const Text('Dry-run outreach'),
+                      child: const Text('Preview outreach'),
                     ),
                     OutlinedButton(
                       onPressed: () {
@@ -217,17 +266,20 @@ extension _Round2Ui on _DeskState {
       'Collaborators',
       (c, u) => [
         FilledButton(
-          onPressed: () {
-            final ids = ws.active.take(2).map((p) => p['id'].toString()).toList();
+          onPressed: () async {
+            final v = await _form('Add a collaborator', const ['Name'], 'Continue');
+            if (v == null) return;
+            final ids = await _pickProjects(v[0]);
+            if (ids == null || ids.isEmpty) return;
             ws.inviteCollaborator(
-              name: 'Contract editor',
+              name: v[0],
               projectIds: ids,
               expiresAt: DateTime.now().add(const Duration(days: 14)),
             );
             ws.save();
             u(() {});
           },
-          child: const Text('Invite editor to two projects'),
+          child: const Text('Add a collaborator'),
         ),
         gap,
         for (final person in ws.collaborators)
@@ -299,7 +351,7 @@ extension _Round2Ui on _DeskState {
     panel<void>(
       'Live test notes',
       (c, u) => [
-        const Text(
+        Text(
           'Record founder timing, three real mornings, and the operational matrix here. These notes stay on this device.',
           style: small,
         ),
@@ -451,18 +503,128 @@ extension _Round2Ui on _DeskState {
   }
 
   Future<void> pairPhone() async {
-    final client = ctrl.gateway;
-    if (!client.configured) {
-      tell('Owner gateway is not configured. Pairing stays off until it is.');
-      return;
-    }
-    final started = await client.tool('pair_start', {
-      'device': Platform.isAndroid ? 'android' : 'windows',
+    final link = ctrl.phoneLink;
+    var address = ctrl.gateway.url ?? '';
+    var code = '';
+    String? shownCode;
+    String? note;
+    var busy = false;
+    var disconnectFailed = false;
+    await panel<void>(Platform.isAndroid ? 'Connect to your PC' : 'Connect a phone', (c, u) {
+      Future<void> run(Future<String?> Function() work) async {
+        u(() {
+          busy = true;
+          note = null;
+        });
+        final problem = await work();
+        if (!c.mounted) return;
+        u(() {
+          busy = false;
+          note = problem;
+        });
+      }
+
+      final connected = ctrl.gateway.configured;
+      return [
+        Text(
+          'Your phone and PC meet at your gateway, a small server you run. It also signs in your channels and writes your brief when the PC is off.',
+          style: small,
+        ),
+        gapLg,
+        if (!connected) ...[
+          field('Gateway address', (s) => address = s, initial: address),
+          FilledButton(
+            onPressed: busy
+                ? null
+                : () => run(() async {
+                    final problem = await link.connect(address);
+                    if (problem == null) unawaited(ctrl.start());
+                    return problem;
+                  }),
+            child: Text(busy ? 'Checking…' : 'Connect'),
+          ),
+        ] else ...[
+          tile(
+            Uri.tryParse(ctrl.gateway.url!)?.host ?? 'Gateway',
+            link.lastSync == null ? 'Connected' : 'Last sync ${clock(link.lastSync!)}',
+            Icons.cloud_done_outlined,
+            null,
+            trailing: TextButton(
+              onPressed: busy
+                  ? null
+                  : () => run(() async {
+                      final problem = await link.disconnect(force: disconnectFailed);
+                      disconnectFailed = problem != null;
+                      if (problem == null) shownCode = null;
+                      return problem;
+                    }),
+              child: Text(disconnectFailed ? 'Remove here only' : 'Disconnect'),
+            ),
+          ),
+          const Divider(height: 28),
+          if (Platform.isAndroid && !link.isReader) ...[
+            Text('Enter the code from your PC', style: label),
+            gap,
+            field('Pairing code', (s) => code = s),
+            FilledButton(
+              onPressed: busy ? null : () => run(() => link.enterCode(code)),
+              child: const Text('Connect to PC'),
+            ),
+          ] else if (link.isReader) ...[
+            Text('Connected to your PC', style: label),
+            const SizedBox(height: 4),
+            Text('Your daily brief arrives in Chat, even when the PC is off.', style: small),
+            gap,
+            OutlinedButton(
+              onPressed: busy ? null : () => run(() => link.sync(force: true)),
+              child: const Text('Check now'),
+            ),
+          ] else ...[
+            Text('Pair your phone', style: label),
+            const SizedBox(height: 4),
+            Text('Open Creator Agent on your phone, go to Settings, then Connect a phone, and enter this code.', style: small),
+            gap,
+            if (shownCode != null) ...[
+              Center(
+                child: SelectableText(
+                  shownCode!,
+                  style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700, letterSpacing: 5),
+                ),
+              ),
+              Center(child: Text('Works for 10 minutes', style: caption)),
+              gap,
+            ],
+            OutlinedButton(
+              onPressed: busy
+                  ? null
+                  : () => run(() async {
+                      final res = await link.createCode();
+                      if (res['ok'] != true) {
+                        return res['error']?.toString() ?? 'Could not create a code.';
+                      }
+                      shownCode = res['code'].toString();
+                      return null;
+                    }),
+              child: Text(shownCode == null ? 'Create code' : 'New code'),
+            ),
+            const Divider(height: 28),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Brief when this PC is off'),
+              subtitle: const Text(
+                'Sends task and project titles, dates, progress and counts to your gateway. Chats, drafts and private topics stay here.',
+              ),
+              value: link.briefEnabled,
+              onChanged: busy ? null : (on) => run(() => link.setBrief(on)),
+            ),
+          ],
+        ],
+        if (note != null) ...[
+          gap,
+          Text(note!, style: small.copyWith(color: coral)),
+        ],
+      ];
     });
-    if (started['ok'] != true) {
-      tell(started['error']?.toString() ?? 'Could not start pairing.');
-      return;
-    }
-    tell('Pairing code ${started["code"]}. Enter it on the other device.');
+    refresh();
   }
 }

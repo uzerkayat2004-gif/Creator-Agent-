@@ -8,6 +8,7 @@ import 'package:sqlite3/open.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'intent.dart';
+import 'live_sky.dart' show sunElevation;
 
 part 'post_reviews.dart';
 part 'continuity.dart';
@@ -84,6 +85,15 @@ String day(DateTime d) =>
 String dateLabel(DateTime d) =>
     '${const ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][d.weekday - 1]}, ${const ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.month - 1]} ${d.day}';
 String now() => DateTime.now().toIso8601String();
+String longDate(DateTime d) {
+  const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const months = [
+    'January', 'February', 'March', 'April', 'May', 'June', 'July',
+    'August', 'September', 'October', 'November', 'December',
+  ];
+  return '${days[d.weekday - 1]}, ${months[d.month - 1]} ${d.day}';
+}
+
 String clock(String s) {
   final d = DateTime.tryParse(s);
   if (d == null) return '';
@@ -387,7 +397,17 @@ class Workspace {
     if (mode == 'dawn' || mode == 'afternoon' || mode == 'dusk' || mode == 'night') {
       return mode;
     }
-    final h = (when ?? DateTime.now()).hour;
+    final time = when ?? DateTime.now();
+    final place = data['skyPlace'];
+    if (place is Map && place['lat'] is num && place['lon'] is num) {
+      final lat = (place['lat'] as num).toDouble(), lon = (place['lon'] as num).toDouble();
+      final height = sunElevation(time, lat, lon);
+      final rising = sunElevation(time.add(const Duration(minutes: 5)), lat, lon) > height;
+      if (height < -5) return 'night';
+      if (height < 7) return rising ? 'dawn' : 'dusk';
+      return rising ? 'morning' : 'afternoon';
+    }
+    final h = time.hour;
     if (h >= 5 && h < 7) return 'dawn';
     if (h >= 7 && h < 12) return 'morning';
     if (h >= 12 && h < 17) return 'afternoon';
@@ -1218,15 +1238,16 @@ class Workspace {
       final firstThisMonth = DateTime(today.year, today.month, 1);
       end = firstThisMonth.subtract(const Duration(days: 1));
       start = DateTime(end.year, end.month, 1);
-      heading = 'Monthly review · ${start.year}-${start.month.toString().padLeft(2, "0")}';
+      heading = '## Monthly review · ${start.year}-${start.month.toString().padLeft(2, "0")}';
     } else {
       end = today.subtract(const Duration(days: 1));
       start = end.subtract(const Duration(days: 6));
-      heading = 'Weekly review · ${day(start)} to ${day(end)}';
+      heading = '## Weekly review · ${day(start)} to ${day(end)}';
     }
     final lines = [heading];
     final results = rows('metrics');
-    for (final ch in channels) {
+    if (results.isEmpty) lines.add('No data recorded in this period.');
+    for (final ch in results.isEmpty ? const <String>[] : channels) {
       int sum = 0;
       int daysRecorded = 0;
       for (var d = start; !d.isAfter(end); d = d.add(const Duration(days: 1))) {
@@ -1239,27 +1260,27 @@ class Workspace {
       final unit = ch == 'YouTube' ? 'views' : 'impressions';
       final totalDays = end.difference(start).inDays + 1;
       if (daysRecorded == 0) {
-        lines.add('$ch · No data recorded ($totalDays days missing)');
+        lines.add('- $ch · No data recorded ($totalDays days missing)');
       } else {
-        lines.add('$ch · $sum $unit ($daysRecorded/$totalDays days recorded)');
+        lines.add('- $ch · $sum $unit ($daysRecorded/$totalDays days recorded)');
       }
     }
     final openFeedback = feedbackItems.where((f) => f['status'] == 'open').toList();
     if (openFeedback.isNotEmpty) {
-      lines.add('\nAudience feedback (${openFeedback.length} open)');
+      lines.add('\n### Audience feedback (${openFeedback.length} open)');
       for (final f in openFeedback.take(3)) {
         lines.add('• [${f["channel"]} ${f["kind"]}] ${clip(f["text"].toString(), 90)}');
       }
     }
     final activeExp = experiments.where((e) => e['status'] != 'dismissed').toList();
     if (activeExp.isNotEmpty) {
-      lines.add('\nExperiments (${activeExp.length})');
+      lines.add('\n### Experiments (${activeExp.length})');
       for (final e in activeExp.take(2)) {
         lines.add('• [${e["channel"]}] ${clip(e["experiment"].toString(), 90)} (${e["status"]})');
       }
     }
     final samples=evidenceSummary(asOf:DateTime(end.year,end.month,end.day+1).subtract(const Duration(microseconds:1)),from:start);
-    if(samples.isNotEmpty)lines.add('\nPost checks · manual observations\n$samples');
+    if(samples.isNotEmpty)lines.add('\n### Post checks · manual observations\n$samples');
     return lines.join('\n');
   }
 
@@ -1321,28 +1342,34 @@ class Workspace {
   String brief([DateTime? when]) {
     final today = when ?? DateTime.now();
     final yesterday = day(DateTime(today.year, today.month, today.day - 1));
-    final out = ['${dateLabel(today)} · Your brief'];
+    final out = ['# Your brief · ${dateLabel(today)}'];
     final open = tasks.where((t) => t['done'] != true).toList();
     final approvalsCount = pendingApprovals.length;
     out.add(
-      '${active.length} active projects · ${open.length} open tasks'
+      '${active.length} active project${active.length == 1 ? '' : 's'} · ${open.length} open task${open.length == 1 ? '' : 's'}'
       '${approvalsCount > 0 ? ' · $approvalsCount approval${approvalsCount == 1 ? '' : 's'} waiting' : ''}',
     );
+    if (active.isNotEmpty) out.add('\n### Projects');
     for (final p in active.take(5)) {
-      out.add('${p["name"]} — ${status(p)}');
+      out.add('- **${p["name"]}** · ${status(p)}');
     }
+    if (open.isNotEmpty) out.add('\n### Tasks');
     for (final t in open.take(3)) {
-      out.add('• ${t["text"]}${t["due"] == null ? "" : " · ${t["due"]}"}');
+      out.add('- ${t["text"]}${t["due"] == null ? "" : " · ${t["due"]}"}');
     }
     final results = rows('metrics');
-    out.add('\nYesterday ($yesterday) · Channel totals');
-    for (final c in channels) {
+    if (results.isEmpty) {
+      out.add('\n### Yesterday ($yesterday) · Channel totals\nNo data recorded yet. Add your numbers in Channel review.');
+    } else {
+      out.add('\n### Yesterday ($yesterday) · Channel totals');
+    }
+    for (final c in results.isEmpty ? const <String>[] : channels) {
       final r = results
           .where((r) => r['day'] == yesterday && r['channel'] == c)
           .firstOrNull;
       if (r == null) {
         final earlier=results.where((v)=>v['channel']==c&&v['day'].toString().compareTo(yesterday)<0).map((v)=>v['day'].toString()).toList()..sort();
-        out.add('$c · No data${earlier.isEmpty?" recorded":" for yesterday · last entry ${earlier.last}"}');
+        out.add('- $c · No data${earlier.isEmpty?" recorded":" for yesterday · last entry ${earlier.last}"}');
         continue;
       }
       final prior = results
@@ -1355,19 +1382,19 @@ class Workspace {
           .firstOrNull;
       final delta = prior == null ? null : (r['count'] as num) - (prior['count'] as num);
       out.add(
-        '$c · ${r['count']} ${c == "YouTube" ? "views" : "impressions"}${delta == null ? "" : " (${delta >= 0 ? '+' : ''}$delta vs previous day)"} · ${r["source"]=="csv_import"?"CSV import":"manual"}',
+        '- $c · ${r['count']} ${c == "YouTube" ? "views" : "impressions"}${delta == null ? "" : " (${delta >= 0 ? '+' : ''}$delta vs previous day)"} · ${r["source"]=="csv_import"?"CSV import":"manual"}',
       );
     }
     final reviews=dueChecks(today);
     if(reviews.isNotEmpty){
-      out.add('\nPost reviews due · ${reviews.length}');
+      out.add('\n### Post reviews due · ${reviews.length}');
       for(final item in reviews.take(3)){
-        out.add('${item["channel"]} · ${nextCheck(item,today).label} · ${clip(item["title"],60)}');
+        out.add('- ${item["channel"]} · ${nextCheck(item,today).label} · ${clip(item["title"],60)}');
       }
     }
     final samples=evidenceSummary(asOf:today,from:DateTime(today.year,today.month,today.day-1),limit:3);
-    if(samples.isNotEmpty)out.add('\nRecent post checks · manual\n$samples');
-    out.add('\nNext action\n${nextAction(today)}');
+    if(samples.isNotEmpty)out.add('\n### Recent post checks · manual\n$samples');
+    out.add('\n### Next action\n${nextAction(today)}');
     return out.join('\n');
   }
 

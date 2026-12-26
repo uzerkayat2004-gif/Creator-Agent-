@@ -62,9 +62,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('1 · OpenClaw Gateway'), findsNothing);
-      expect(find.text('2 · ChatGPT / Codex'), findsOneWidget);
+      expect(find.text('ChatGPT / Codex'), findsOneWidget);
       expect(find.text('Google Antigravity'), findsOneWidget);
-      expect(find.text('3 · Model Selection'), findsOneWidget);
+      expect(find.text('Model'), findsOneWidget);
       expect(find.text('Local engine'), findsNothing);
       expect(find.text('Restart'), findsNothing);
       expect(find.text('Copy logs'), findsNothing);

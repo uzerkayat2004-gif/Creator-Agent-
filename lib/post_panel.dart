@@ -62,7 +62,7 @@ class _PostPanelState extends State<PostPanel> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (isPost) ...[
-                      const Text(
+                      Text(
                         'Private tracking only. No account connection or publishing.',
                         style: small,
                       ),
@@ -192,7 +192,7 @@ class _PostPanelState extends State<PostPanel> {
                       ],
                     ),
                     if (!isPost)
-                      const Text(
+                      Text(
                         'Use the totals visible at this time. Another reading for the same minute replaces the previous one.',
                         style: caption,
                       ),
@@ -284,13 +284,13 @@ class _PostPanelState extends State<PostPanel> {
           ],
         ),
         gap,
-        const Text(
+        Text(
           'Check posts after 24 hours and 7 days. Comparisons use up to ten earlier posts on the same account, platform and format, at ages of 18–30 hours or 6–8 days. These manual snapshots stay separate from daily totals.',
           style: small,
         ),
         gap,
         if (list.isEmpty)
-          const Text(
+          Text(
             'Start with your latest post. Its next review will appear here and in your brief.',
             style: small,
           ),

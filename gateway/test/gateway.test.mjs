@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handle, mintInstallToken, verifyInstallToken } from '../src/handler.mjs';
 import { consume, remaining, resetForTests } from '../src/quota.mjs';
+import { workerTick } from '../src/sync.mjs';
 import { assertPublicHttpUrl } from '../src/ssrf.mjs';
 
 function req(method, url, { token, body } = {}) {
@@ -83,6 +84,76 @@ test('sync keeps the newer version and reports a conflict', async () => {
   const conflict = JSON.parse((await handle(req('POST', '/v1/tool', { token, body: { tool: 'sync_push', args: { records: { note: { version: 1, hash: 'b', text: 'night' } } } } }))).body);
   assert.equal(conflict.conflicts.length, 1);
   assert.equal(conflict.records.note.text, 'morning');
+});
+
+const call = async (token, tool, args = {}) =>
+  JSON.parse((await handle(req('POST', '/v1/tool', { token, body: { tool, args } }))).body);
+
+test('a paired phone reads the desktop records and a brief built from them', async () => {
+  const pc = mintInstallToken('brief-pc');
+  const phone = mintInstallToken('brief-phone');
+  const stranger = mintInstallToken('brief-stranger');
+  const { code } = await call(pc, 'pair_start');
+  assert.equal((await call(pc, 'pair_complete', { code })).ok, false);
+  assert.equal((await call(phone, 'pair_complete', { code })).ok, true);
+  assert.equal((await call(stranger, 'pair_complete', { code })).ok, false);
+  const now = Date.parse('2030-05-02T04:00:00Z');
+  await call(pc, 'sync_push', { records: { 'brief/snapshot': { version: 1, hash: 'a', data: {
+    enabled: true, dailyMinute: 540, utcOffsetMinutes: 330, syncedAt: '2030-05-01T16:30:00Z',
+    counts: { projects: 1, tasks: 2, approvals: 1 },
+    tasks: [{ text: 'Record opening', due: '2030-05-02' }, { text: 'Send invoice', due: '2030-05-01' }],
+    projects: [{ name: 'Roads of Rome', status: '33% complete' }],
+  } } } });
+  assert.equal(workerTick({ now: Date.parse('2030-05-02T03:00:00Z') }).ran, 0);
+  assert.equal(workerTick({ now }).ran, 1);
+  assert.equal(workerTick({ now: now + 60000 }).ran, 0);
+  const [job] = (await call(phone, 'job_list')).jobs;
+  assert.equal(job.installId, undefined);
+  assert.match(job.result.body, /Overdue\n• Send invoice/);
+  assert.match(job.result.body, /Due today\n• Record opening/);
+  assert.match(job.result.body, /Roads of Rome — 33% complete/);
+  assert.match(job.result.body, /last sync · 2030-05-01 22:00/);
+  assert.equal((await call(stranger, 'job_list')).jobs.length, 0);
+  await call(phone, 'pair_remove');
+  assert.equal((await call(phone, 'job_list')).jobs.length, 0);
+});
+
+test('disconnecting the PC cancels its unused pairing codes', async () => {
+  const pc = mintInstallToken('cancel-pc');
+  const phone = mintInstallToken('cancel-phone');
+  const { code } = await call(pc, 'pair_start');
+  await call(pc, 'pair_remove');
+  assert.equal((await call(phone, 'pair_complete', { code })).ok, false);
+});
+
+test('a malformed snapshot does not stop briefs for other devices', async () => {
+  const bad = mintInstallToken('bad-snapshot');
+  const good = mintInstallToken('good-snapshot');
+  const now = Date.parse('2031-05-02T12:00:00Z');
+  const push = (token, data) => call(token, 'sync_push', {
+    records: { 'brief/snapshot': { version: 1, hash: 'a', data: { enabled: true, dailyMinute: 540, ...data } } },
+  });
+  await push(bad, { utcOffsetMinutes: 'soon', syncedAt: '+275760-09-13T00:00:00Z', tasks: [null], projects: 'x' });
+  await push(good, { utcOffsetMinutes: 0, syncedAt: '2031-05-02T08:00:00Z' });
+  workerTick({ now });
+  assert.equal((await call(good, 'job_list')).jobs[0].status, 'completed');
+});
+
+test('a brief without synced data fails instead of inventing one', async () => {
+  const token = mintInstallToken('brief-empty');
+  await call(token, 'job_enqueue', { kind: 'brief' });
+  workerTick();
+  const [job] = (await call(token, 'job_list')).jobs;
+  assert.equal(job.status, 'failed');
+  assert.match(job.result.error, /not synced/);
+});
+
+test('pairing stops guesses after ten wrong codes', async () => {
+  const pc = mintInstallToken('guess-pc');
+  const guesser = mintInstallToken('guess-phone');
+  const { code } = await call(pc, 'pair_start');
+  for (let i = 0; i < 10; i += 1) await call(guesser, 'pair_complete', { code: 'nope' });
+  assert.match((await call(guesser, 'pair_complete', { code })).error, /Too many/);
 });
 
 test('quota refuses after the cap', () => {

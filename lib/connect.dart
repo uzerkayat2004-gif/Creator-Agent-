@@ -57,7 +57,9 @@ class _ModelPanelState extends State<ModelPanel> {
     super.initState();
     _modelField = TextEditingController(text: ctrl.activeModel);
     ctrl.addListener(_onCtrlUpdate);
-    unawaited(_refreshAll());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_refreshAll());
+    });
   }
 
   @override
@@ -74,10 +76,10 @@ class _ModelPanelState extends State<ModelPanel> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _refreshAll() async {
+  Future<void> _refreshAll({bool afterSignIn = false}) async {
     setState(() => loadingRefresh = true);
     try {
-      await ctrl.refreshStatus();
+      await ctrl.refreshStatus(afterSignIn: afterSignIn);
     } finally {
       if (mounted) setState(() => loadingRefresh = false);
     }
@@ -113,7 +115,7 @@ class _ModelPanelState extends State<ModelPanel> {
       openAiLoginActive = true;
       _loginUrl = null;
       _deviceCode = null;
-      _loginNotice = 'Starting official OpenClaw ChatGPT/Codex device sign-in (isolated profile)…';
+      _loginNotice = 'Getting your sign-in code. This can take a minute or two.';
     });
     try {
       final p = await ctrl.runtime.startIsolatedOpenAiDeviceLogin();
@@ -164,10 +166,10 @@ class _ModelPanelState extends State<ModelPanel> {
       setState(() {
         openAiLoginActive = false;
         _loginNotice = exit == 0
-            ? 'Login finished. Check the verified account and select an OpenAI model below.'
+            ? 'Signed in. Choose Use ChatGPT to answer with it.'
             : 'Device sign-in did not complete (exit $exit). Your regular Codex CLI was not modified.';
       });
-      await _refreshAll();
+      await _refreshAll(afterSignIn: true);
     } catch (e) {
       if (!mounted || epoch != _loginEpoch) return;
       setState(() {
@@ -227,7 +229,7 @@ class _ModelPanelState extends State<ModelPanel> {
       insetPadding: const EdgeInsets.all(14),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(24),
-        side: const BorderSide(color: line),
+        side: BorderSide(color: line),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 620, maxHeight: 820),
@@ -239,7 +241,7 @@ class _ModelPanelState extends State<ModelPanel> {
             children: [
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -253,7 +255,7 @@ class _ModelPanelState extends State<ModelPanel> {
                         ),
                         SizedBox(height: 2),
                         Text(
-                          'Local engine · approved messages go to your provider',
+                          'Choose which AI answers in chat',
                           style: small,
                         ),
                       ],
@@ -281,9 +283,9 @@ class _ModelPanelState extends State<ModelPanel> {
                           children: [
                             Row(
                               children: [
-                                const Expanded(
+                                Expanded(
                                   child: Text(
-                                    '2 · ChatGPT / Codex',
+                                    'ChatGPT / Codex',
                                     style: label,
                                   ),
                                 ),
@@ -301,12 +303,12 @@ class _ModelPanelState extends State<ModelPanel> {
                             Text(
                               hasAnyAuth
                                   ? 'OpenAI account connected to this workspace.'
-                                  : auth?.rawSummary ?? 'Checking Creator Agent’s isolated OpenClaw profile…',
+                                  : auth?.rawSummary ?? 'Checking your sign-in…',
                               style: small,
                             ),
                             const SizedBox(height: 6),
-                            const Text(
-                              'Uses an isolated OpenClaw profile — never modifies your regular ~/.openclaw or terminal Codex login.',
+                            Text(
+                              'This sign-in is separate from Codex in your terminal.',
                               style: caption,
                             ),
                             if (_loginNotice != null) ...[
@@ -404,7 +406,7 @@ class _ModelPanelState extends State<ModelPanel> {
                             ],
                           ],
                         ),
-                        color: const Color(0xFFF5F5F6),
+                        color: studioCard,
                       ),
                       gap,
 
@@ -428,9 +430,9 @@ class _ModelPanelState extends State<ModelPanel> {
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('Thinking speed', style: label),
+                            Text('Thinking speed', style: label),
                             const SizedBox(height: 4),
-                            const Text(
+                            Text(
                               'Auto matches reasoning effort to your message: Fast for quick replies and greetings, Balanced for scripts/drafts, Deep for research and strategy.',
                               style: caption,
                             ),
@@ -458,7 +460,7 @@ class _ModelPanelState extends State<ModelPanel> {
                             ),
                           ],
                         ),
-                        color: const Color(0xFFF5F5F6),
+                        color: studioCard,
                       ),
                       gap,
                       // 3. Model availability & selection
@@ -468,15 +470,15 @@ class _ModelPanelState extends State<ModelPanel> {
                           children: [
                             Row(
                               children: [
-                                const Expanded(
+                                Expanded(
                                   child: Text(
-                                    '3 · Model Selection',
+                                    'Model',
                                     style: label,
                                   ),
                                 ),
                                 statusBadge(
                                   !ctrl.isConnected
-                                      ? 'Gateway offline'
+                                      ? 'Engine offline'
                                       : models.isEmpty
                                       ? (googleActive
                                             ? 'Antigravity'
@@ -492,7 +494,7 @@ class _ModelPanelState extends State<ModelPanel> {
                             ),
                             const SizedBox(height: 6),
                             if (googleActive)
-                              const Text(
+                              Text(
                                 'Using the Google model selected above. Choose a different route to switch away from Antigravity.',
                                 style: small,
                               )
@@ -504,8 +506,8 @@ class _ModelPanelState extends State<ModelPanel> {
                                 style: small.copyWith(color: amber),
                               )
                             else
-                              const Text(
-                                'Leave blank for the Gateway default model, or pick an exact provider/model ID. No silent paid fallback.',
+                              Text(
+                                'Leave this blank for the default, or enter a provider/model name. It never switches to a paid model on its own.',
                                 style: small,
                               ),
                             const SizedBox(height: 10),
@@ -526,7 +528,7 @@ class _ModelPanelState extends State<ModelPanel> {
                               autocorrect: false,
                               enableSuggestions: false,
                               decoration: InputDecoration(
-                                labelText: 'Model ref (optional)',
+                                labelText: 'Model name (optional)',
                                 hintText:
                                     auth?.defaultModel ?? 'Gateway default',
                                 suffixIcon: models.isNotEmpty
@@ -562,7 +564,7 @@ class _ModelPanelState extends State<ModelPanel> {
                             ),
                           ],
                         ),
-                        color: const Color(0xFFF5F5F6),
+                        color: studioCard,
                       ),
                       gap,
 
@@ -573,9 +575,9 @@ class _ModelPanelState extends State<ModelPanel> {
                           children: [
                             Row(
                               children: [
-                                const Expanded(
+                                Expanded(
                                   child: Text(
-                                    '4 · Last Successful Request',
+                                    'Last reply',
                                     style: label,
                                   ),
                                 ),
@@ -589,12 +591,12 @@ class _ModelPanelState extends State<ModelPanel> {
                             Text(
                               lastOk != null
                                   ? '${lastRoute ?? 'OpenClaw'} · ${lastOk.substring(0, lastOk.length > 19 ? 19 : lastOk.length).replaceFirst('T', ' ')}'
-                                  : 'Send a prompt in Chat to verify end-to-end OpenClaw inference.',
+                                  : 'Send a message in Chat to check that replies work.',
                               style: small,
                             ),
                           ],
                         ),
-                        color: const Color(0xFFF5F5F6),
+                        color: studioCard,
                       ),
                       gap,
 
@@ -603,9 +605,9 @@ class _ModelPanelState extends State<ModelPanel> {
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('Chat sending preference', style: label),
+                            Text('Chat sending preference', style: label),
                             const SizedBox(height: 4),
-                            const Text(
+                            Text(
                               'Consent to send chat to your selected provider is separate from permission to publish, delete, or spend.',
                               style: caption,
                             ),
@@ -638,12 +640,12 @@ class _ModelPanelState extends State<ModelPanel> {
                             ),
                           ],
                         ),
-                        color: const Color(0xFFF5F5F6),
+                        color: studioCard,
                       ),
                       gap,
 
                       Material(
-                        color: const Color(0xFFF5F5F6),
+                        color: studioCard,
                         borderRadius: BorderRadius.circular(16),
                         child: ExpansionTile(
                           title: const Text('Advanced / Diagnostics'),
@@ -651,7 +653,7 @@ class _ModelPanelState extends State<ModelPanel> {
                           children: [
                             Row(
                               children: [
-                                const Expanded(
+                                Expanded(
                                   child: Text('Local engine', style: label),
                                 ),
                                 statusBadge(

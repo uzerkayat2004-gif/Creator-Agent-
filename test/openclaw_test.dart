@@ -78,6 +78,18 @@ OpenClawClient buildFakeClient(FakeGatewaySocket sock, {List<Map<String, dynamic
           },
         });
       }
+    } else if (method == 'models.authStatus') {
+      sock.push({
+        'type': 'res',
+        'id': id,
+        'ok': true,
+        'payload': {
+          'providers': [
+            {'provider': 'openai', 'status': 'ok', 'profiles': [{'profileId': 'openai:me'}]},
+            {'provider': 'google', 'status': 'missing', 'profiles': []},
+          ],
+        },
+      });
     } else if (method == 'models.list') {
       sock.push({
         'type': 'res',
@@ -291,6 +303,13 @@ void main() {
       ws.dispose();
       dir.deleteSync(recursive: true);
     }
+  });
+
+  test('sign-in status comes from the running gateway and skips providers without a profile', () async {
+    final client = buildFakeClient(FakeGatewaySocket());
+    await client.connect();
+    expect(await client.signedInProviders(), ['openai']);
+    await client.disconnect();
   });
 
   test('parallel threads keep separate busy/cancel states and recover after disconnect', () async {

@@ -50,6 +50,8 @@ sealed class CreatorWindow : Form {
     IntPtr controller, child;
     NotifyIcon tray;
     readonly bool startMinimized;
+    // Lets desktop_smoke.py run a copy with its own data beside the installed app.
+    static readonly string Instance = Environment.GetEnvironmentVariable("CREATOR_AGENT_INSTANCE") ?? "";
     EventWaitHandle showSignal;
     EventWaitHandle quitSignal;
     readonly string browserExit = @"Local\CreatorAgent_Browser_" + Guid.NewGuid().ToString("N");
@@ -78,8 +80,8 @@ sealed class CreatorWindow : Form {
             Visible = true
         };
         tray.DoubleClick += (s, e) => RestoreFromTray();
-        showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\CreatorAgent_Show");
-        quitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\CreatorAgent_Quit");
+        showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\CreatorAgent_Show" + Instance);
+        quitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\CreatorAgent_Quit" + Instance);
         var waiter = new Thread(() => {
             while (true) {
                 showSignal.WaitOne();
@@ -191,10 +193,10 @@ sealed class CreatorWindow : Form {
     static void Main(string[] args) {
         SetCurrentProcessExplicitAppUserModelID("UzerKayat.CreatorAgent");
         bool first;
-        using (var mutex = new Mutex(true, "Local\\CreatorAgent_Desktop_v1", out first)) {
+        using (var mutex = new Mutex(true, "Local\\CreatorAgent_Desktop_v1" + Instance, out first)) {
             if (!first) {
                 try {
-                    using (var show = EventWaitHandle.OpenExisting("Local\\CreatorAgent_Show")) show.Set();
+                    using (var show = EventWaitHandle.OpenExisting("Local\\CreatorAgent_Show" + Instance)) show.Set();
                 } catch {
                     MessageBox.Show("Creator Agent is already open.", "Creator Agent");
                 }

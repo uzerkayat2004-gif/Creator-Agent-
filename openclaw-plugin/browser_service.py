@@ -338,9 +338,11 @@ class _ProfileSession:
         self.role = role
         self.profile_dir = profile_dir
         self.context = context
+        self._owned = []
         self.closed = False
         self._checkpoint = None
-        context.on("close", lambda *_: setattr(self, "closed", True))
+        self._mark_closed = lambda *_: setattr(self, "closed", True)
+        context.on("close", self._mark_closed)
         self.visible = visible
         self.active_index = 0
         self.last_used = time.monotonic()
@@ -353,12 +355,25 @@ class _ProfileSession:
         self.last_png_at: float | None = None
 
     def pages(self) -> list[Any]:
-        return [p for p in self.context.pages if not p.is_closed()]
+        self._owned = [p for p in self._owned if not p.is_closed()]
+        return self._owned
+
+    def claim(self, pg, *, activate=True):
+        if pg not in self._owned:
+            self._owned.append(pg)
+            self._attach_listeners(pg)
+            pg.on("popup", lambda popup: self.claim(popup))
+        if activate:
+            self.active_index = self._owned.index(pg)
+        return pg
+
+    def new_page(self):
+        return self.claim(self.context.new_page(), activate=False)
 
     def active_page(self) -> Any:
         pgs = self.pages()
         if not pgs:
-            pg = self.context.new_page()
+            pg = self.new_page()
             self.active_index = 0
             return pg
         if self.active_index >= len(pgs) or self.active_index < 0:
@@ -385,10 +400,6 @@ class _ProfileSession:
 
         pg.on("console", on_console)
         pg.on("pageerror", on_pageerror)
-
-    def attach_all(self) -> None:
-        for pg in self.pages():
-            self._attach_listeners(pg)
 
     def save_tabs_meta(self) -> None:
         if self.closed:
@@ -419,8 +430,17 @@ class _ProfileSession:
         except OSError:
             pass
 
-    def close(self) -> None:
+    def close(self, *, tabs_only=False) -> None:
         self.save_tabs_meta()
+        if tabs_only:
+            self.context.remove_listener("close", self._mark_closed)
+            for pg in list(self.pages()):
+                try:
+                    pg.close()
+                except Exception:
+                    pass
+            self.closed = True
+            return
         try:
             self.context.close()
         except Exception:
@@ -500,6 +520,10 @@ class BrowserManager:
             return {"ok": False, "error": "Invalid browser profile identity."}
         identity = (os.path.normcase(project), os.path.normcase(role))
         req = {**req, "projectId": identity[0], "role": identity[1]}
+        if req.get("shared") is True:
+            # A single persistent Chromium context owns account storage.
+            # Project/role identifies only its tab group, never a cookie export.
+            identity = ("@shared", "@shared")
         with self._changed:
             while True:
                 if self._stop.is_set() or self._draining:
@@ -563,8 +587,11 @@ class BrowserManager:
 class _ProfileWorker:
     def __init__(self, data_dir: Path, identity: tuple[str, str]) -> None:
         self.identity = identity
+        self.shared = identity == ("@shared", "@shared")
+        self.shared_root = data_dir / "shared-browser"
         self.data_dir = data_dir
-        self.profiles_root = (data_dir / "browser-profiles").resolve()
+        self.profiles_root = ((self.shared_root / "tabs") if self.shared else
+                              (data_dir / "browser-profiles")).resolve()
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="browser")
         self.pending = 0
         self.closing = False
@@ -596,13 +623,14 @@ class _ProfileWorker:
             for key, session in list(self._sessions.items()):
                 if session.closed:
                     del self._sessions[key]
-            if req.get("onlyIfAwake") and not self._sessions:
+            key = _profile_key(req["projectId"], req["role"])
+            if req.get("onlyIfAwake") and key not in self._sessions:
                 req = {**req, "action": "status"}
             result = self._handle(req)
-            if result.get("ok") and self._sessions:
-                sess = next(iter(self._sessions.values()))
+            if result.get("ok") and key in self._sessions:
+                sess = self._sessions[key]
                 result.update(awake=True, hasSavedProfile=True, lastAction=sess.last_action,
-                              pausedByUser=(sess.profile_dir / "ca_paused").is_file())
+                              pausedByUser=self._pause_file(sess.profile_dir).is_file())
             return result
         except Exception as exc:
             # Never repeat a click, upload or submission after a disconnected browser.
@@ -612,6 +640,20 @@ class _ProfileWorker:
                     self._sessions.pop(key)
                     session.close()
             return {"ok": False, "error": f"Browser error: {str(exc)[:300]}"}
+
+    def _pause_file(self, directory):
+        return (self.shared_root if self.shared else directory) / "ca_paused"
+
+    def _sleep(self, key):
+        sess = self._sessions.pop(key, None)
+        if sess is not None:
+            sess.close(tabs_only=bool(self._sessions))
+        return sess
+
+    def _close_context(self):
+        # Checkpoint every tab group before closing the shared context once.
+        for key in list(self._sessions):
+            self._sleep(key)
 
     def _profile_dir(self, project_id: str, role: str) -> Path:
         p_seg = _safe_segment(project_id, "home")
@@ -629,9 +671,7 @@ class _ProfileWorker:
         return self._playwright
 
     def _close_all(self) -> None:
-        for sess in list(self._sessions.values()):
-            sess.close()
-        self._sessions.clear()
+        self._close_context()
         if self._playwright is not None:
             try:
                 self._playwright.stop()
@@ -663,6 +703,11 @@ class _ProfileWorker:
                         replacing_active: bool = False) -> _ProfileSession:
         key = _profile_key(project_id, role)
         existing = self._sessions.get(key)
+        other = next(iter(self._sessions.values()), None)
+        if other and (visible is True and (not other.visible or existing is None)
+                      or other.visible and visible is False):
+            self._close_context()
+            existing = other = None
         if existing is not None:
             if visible is not None and existing.visible != visible:
                 # Relaunch the EXACT same persistent profile in the requested mode.
@@ -680,6 +725,28 @@ class _ProfileWorker:
             )
         profile_dir = self._profile_dir(project_id, role)
         profile_dir.mkdir(parents=True, exist_ok=True)
+        if self.shared and other:
+            if other.visible:
+                raise RuntimeError("Finish the shared sign-in window before opening another browser.")
+            if len(self._sessions) >= 6:
+                oldest = min(self._sessions.values(), key=lambda s: s.last_used)
+                self._sleep(oldest.key)
+            context = other.context
+            initial = context.new_page()
+        else:
+            storage = self.shared_root / "site-data" if self.shared else profile_dir
+            context = self._launch(storage, exe, want_visible)
+            initial = context.pages[0] if context.pages else context.new_page()
+        sess = _ProfileSession(key, project_id, role, profile_dir, context, visible=want_visible)
+        sess.claim(initial)
+        if want_visible:
+            # A visible window holds one session, so tabs opened from its toolbar belong to it.
+            context.on("page", lambda pg: sess.claim(pg, activate=False))
+        self._restore(sess, replacing_active)
+        self._set_action(key, sess, "Visible window open" if want_visible else "Browser ready")
+        return sess
+
+    def _launch(self, storage, exe, want_visible):
         pw = self._ensure_pw()
         args = [
             "--disable-blink-features=AutomationControlled",
@@ -688,7 +755,7 @@ class _ProfileWorker:
         if not want_visible:
             args.append("--disable-dev-shm-usage")
         context = pw.chromium.launch_persistent_context(
-            user_data_dir=str(profile_dir),
+            user_data_dir=str(storage),
             executable_path=exe,
             headless=not want_visible,
             viewport={"width": VIEWPORT_W, "height": VIEWPORT_H},
@@ -697,15 +764,15 @@ class _ProfileWorker:
             ignore_https_errors=False,
         )
         self._install_route_guard(context)
-        sess = _ProfileSession(key, project_id, role, profile_dir, context, visible=want_visible)
-        sess.attach_all()
-        context.on("page", lambda pg: sess._attach_listeners(pg))
+        return context
 
-        self._sessions[key] = sess
+    def _restore(self, sess, replacing_active):
+        self._sessions[sess.key] = sess
+        profile_dir = sess.profile_dir
         # Commit background navigations without serial waits for every page to render.
         urls, active = saved_tabs(profile_dir)
         for index, url in enumerate(urls):
-            pg = sess.active_page() if index == 0 else context.new_page()
+            pg = sess.active_page() if index == 0 else sess.new_page()
             if index == active and replacing_active:
                 continue
             if is_safe_public_url(url)[0]:
@@ -719,8 +786,6 @@ class _ProfileWorker:
             pg.bring_to_front()
             if not replacing_active:
                 wait_for_content(pg)
-        self._set_action(key, sess, "Visible window open" if want_visible else "Browser ready")
-        return sess
 
     def _set_action(self, key: str, sess: _ProfileSession | None, msg: str) -> None:
         ts = time.time()
@@ -775,7 +840,7 @@ class _ProfileWorker:
         # for the human viewport or an explicitly requested snapshot.
         if req.get("fromAgent") and req.get("action") != "snapshot":
             return {}
-        if not req.get("screenshot", True) or (sess.profile_dir / "ca_paused").exists():
+        if not req.get("screenshot", True) or self._pause_file(sess.profile_dir).exists():
             return {}
         try:
             return self._capture_png(sess, output_dir,
@@ -820,7 +885,7 @@ class _ProfileWorker:
                 "role": role,
                 "awake": False,
                 "visible": False,
-                "pausedByUser": (profile_dir / "ca_paused").is_file(),
+                "pausedByUser": self._pause_file(profile_dir).is_file(),
                 "hasSavedProfile": has_saved,
                 "url": urls[active_index] if urls else "",
                 "title": "",
@@ -836,11 +901,12 @@ class _ProfileWorker:
         return {
             "ok": True,
             "profileKey": key,
+            "shared": self.shared,
             "projectId": project_id,
             "role": role,
             "awake": True,
             "visible": sess.visible,
-            "pausedByUser": (profile_dir / "ca_paused").is_file(),
+            "pausedByUser": self._pause_file(profile_dir).is_file(),
             "hasSavedProfile": has_saved,
             "url": active["url"],
             "title": active["title"],
@@ -871,14 +937,21 @@ class _ProfileWorker:
         output_dir = req.get("outputDir")
         key = _profile_key(project_id, role)
 
-        pause_file = self._profile_dir(project_id, role) / "ca_paused"
+        pause_file = self._pause_file(self._profile_dir(project_id, role))
         if from_agent and action in ("set_paused", "reset_profile", "sleep", "sleep_all", "pop_out", "dock"):
             return {
                 "ok": False,
                 "error": f"Action '{action}' requires direct user control in the Browser tab.",
             }
+        visible_owner = next((s for s in self._sessions.values() if s.visible), None)
+        if (self.shared and visible_owner and visible_owner.key != key and not from_agent
+                and action not in ("status", "tabs", "screenshot", "reset_profile")):
+            return {"ok": False, "pausedByUser": True,
+                    "error": f"Finish signing in via {visible_owner.role} or close the Chromium window first."}
         if action == "set_paused":
             paused = bool(req.get("paused", False))
+            if not paused and visible_owner:
+                self._ensure_session(project_id, role, visible=False)
             if paused:
                 pause_file.parent.mkdir(parents=True, exist_ok=True)
                 pause_file.touch()
@@ -891,10 +964,10 @@ class _ProfileWorker:
                 payload.update(self._preview(sess, req, output_dir))
             return payload
         if action == "reset_profile":
-            sess = self._sessions.pop(key, None)
-            if sess is not None:
-                sess.close()
-            pdir = self._profile_dir(project_id, role)
+            if self.shared and req.get("confirmSharedReset") is not True:
+                return {"ok": False, "error": "Confirm clearing sign-ins for all projects first."}
+            self._close_context()
+            pdir = self.shared_root if self.shared else self._profile_dir(project_id, role)
             if pdir.exists():
                 # Windows can keep Chromium databases locked briefly after close.
                 for attempt in range(7):
@@ -908,9 +981,8 @@ class _ProfileWorker:
             self._set_action(key, None, "Profile reset — cookies & tabs cleared")
             return self._status_payload(key, project_id, role)
         if action == "sleep":
-            sess = self._sessions.pop(key, None)
+            sess = self._sleep(key)
             if sess is not None:
-                sess.close()
                 self._set_action(key, None, "Sleeping (tabs & cookies saved)")
             return self._status_payload(key, project_id, role)
 
@@ -926,8 +998,20 @@ class _ProfileWorker:
             return self._status_payload(key, project_id, role)
 
         if action == "pop_out":
-            sess = self._ensure_session(project_id, role, visible=True)
+            url = str(req.get("url") or "").strip()
+            if url:
+                ok, url = is_safe_public_url(url)
+                if not ok:
+                    return {"ok": False, "error": url}
+            sess = self._ensure_session(project_id, role, visible=True, replacing_active=bool(url))
             pause_file.touch()
+            if url:
+                try:
+                    sess.active_page().goto(url, wait_until="commit", timeout=20000)
+                except Exception:
+                    # Keep the visible window and manual control on a failed load.
+                    self._set_action(key, sess, "Check the address in the sign-in window")
+                    return self._status_payload(key, project_id, role)
             pg = sess.active_page()
             try:
                 pg.bring_to_front()
@@ -956,8 +1040,8 @@ class _ProfileWorker:
             if not ok:
                 return {"ok": False, "error": safe_url}
             sess = self._ensure_session(project_id, role, replacing_active=not req.get("newTab"))
-            if req.get("newTab"):
-                pg = sess.context.new_page()
+            if req.get("newTab") and (len(sess.pages()) > 1 or sess.active_page().url != "about:blank"):
+                pg = sess.new_page()
                 sess.active_index = len(sess.pages()) - 1
             else:
                 pg = sess.active_page()
@@ -1004,13 +1088,21 @@ class _ProfileWorker:
 
         if action == "screenshot":
             sess = self._ensure_session(project_id, role)
+            if req.get("onlyIfAwake") and not from_agent:
+                status = self._status_payload(key, project_id, role)
+                if sess.visible:
+                    return status
+                pg = sess.active_page()
+                raw = pg.screenshot(type="jpeg", quality=76, timeout=3500,
+                                    mask=[pg.locator('input[type="password"],input[autocomplete="one-time-code"]')])
+                return {**status, "imageBase64":base64.b64encode(raw).decode("ascii")}
             shot = self._capture_png(sess, output_dir, include_base64=bool(req.get("includeBase64", True)))
             status = self._status_payload(key, project_id, role)
             return {**status, **shot}
 
         if action == "new_tab":
             sess = self._ensure_session(project_id, role)
-            pg = sess.context.new_page()
+            pg = sess.new_page()
             sess.active_index = len(sess.pages()) - 1
             raw_url = str(req.get("url") or "").strip()
             if raw_url:
@@ -1062,6 +1154,8 @@ class _ProfileWorker:
         pg = sess.active_page()
 
         if action == "click":
+            if not from_agent and req.get("expectedUrl") and pg.url != req["expectedUrl"]:
+                return {"ok": False, "error": "The page changed. Refresh the preview before clicking."}
             ref = str(req.get("ref") or "").strip()
             if ref:
                 loc = self._locate_ref(pg, ref)
@@ -1080,7 +1174,8 @@ class _ProfileWorker:
                     return {"ok": False, "error": "click requires ref (e.g. e2), text, or normalized coordinates."}
                 pg.get_by_text(text, exact=False).first.click(timeout=10000)
                 self._set_action(key, sess, f'Clicked "{text[:32]}"')
-            pg.wait_for_timeout(450)
+            pg.wait_for_timeout(250)
+            pg = sess.active_page()
         elif action == "type":
             ref = str(req.get("ref") or "").strip()
             text = str(req.get("text") or "")

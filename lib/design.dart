@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -7,25 +5,33 @@ import 'workspace.dart';
 
 part 'atmosphere.dart';
 
-const ink = Color(0xFF1C1C1E);
-const muted = Color(0xFF555961);
-const dim = Color(0xFF666B73);
-const iris = Color(0xFF303237);
-const mint = Color(0xFF00785B);
-const amber = Color(0xFF965109);
-const coral = Color(0xFFB72C3D);
-const night = Color(0xFFF6F6F7);
-const shade = Color(0xFFFFFFFF);
-const glass = Color(0xBDFDFDFE);
-const glassStrong = Color(0xD8FFFFFF);
-const line = Color(0x20171B22);
-const studioBg = Color(0xFFFFFFFF);
-const studioRail = Color(0xFFF9F9FA);
-const studioCard = Color(0xFFF2F2F4);
-const studioLine = Color(0x17191B1F);
-const studioRaised = Color(0xFFFFFFFF);
-const studioSelected = Color(0xFFFFFFFF);
-const studioHover = Color(0x0F191B1F);
+/// Follows the sky: false by day, true after dark. Every color below reads it.
+bool darkMode = false;
+
+Color tone(int light, int dark) => Color(darkMode ? dark : light);
+
+Color get ink => tone(0xFF1A1A1C, 0xFFF3F3F5);
+Color get onInk => tone(0xFFFFFFFF, 0xFF141416);
+Color get muted => tone(0xFF555961, 0xFFB4B8C2);
+Color get dim => tone(0xFF666B73, 0xFF9298A4);
+Color get iris => tone(0xFF303237, 0xFFDCDEE4);
+Color get mint => tone(0xFF00785B, 0xFF5FD3AC);
+Color get amber => tone(0xFF965109, 0xFFF0B36B);
+Color get coral => tone(0xFFB72C3D, 0xFFFF8A94);
+Color get night => tone(0xFFF6F6F7, 0xFF111214);
+Color get shade => tone(0xFFFFFFFF, 0xFF1B1C20);
+Color get glass => tone(0xB3F4F6F8, 0x8A1A2130);
+Color get glassStrong => tone(0xE0FAFBFC, 0xB81E2533);
+Color get glassTile => tone(0x94FFFFFF, 0x17FFFFFF);
+Color get glassEdge => tone(0x66FFFFFF, 0x1FFFFFFF);
+Color get line => tone(0x18171B22, 0x1FFFFFFF);
+Color get studioBg => tone(0xFFFFFFFF, 0xFF121316);
+Color get studioRail => tone(0xFFF8F8F9, 0xFF17181B);
+Color get studioCard => tone(0xFFF2F2F4, 0xFF232428);
+Color get studioLine => tone(0x12191B1F, 0x17FFFFFF);
+Color get studioRaised => tone(0xFFFFFFFF, 0xFF1F2024);
+Color get studioSelected => tone(0xFFFFFFFF, 0xFF292B30);
+Color get studioHover => tone(0x0F191B1F, 0x14FFFFFF);
 const accents = [
   0xFF8861EC,
   0xFF3099FB,
@@ -36,19 +42,19 @@ const accents = [
   0xFF5F6BEB,
 ];
 
-const small = TextStyle(
+TextStyle get small => TextStyle(
   fontSize: 14,
   letterSpacing: -0.25,
   color: muted,
   height: 1.36,
 );
-const caption = TextStyle(
+TextStyle get caption => TextStyle(
   fontSize: 12.5,
   letterSpacing: -0.15,
   color: dim,
   height: 1.3,
 );
-const label = TextStyle(
+TextStyle get label => TextStyle(
   fontSize: 15.5,
   fontWeight: FontWeight.w600,
   letterSpacing: -0.25,
@@ -62,25 +68,26 @@ Widget symbol(int i, {double size = 40}) => CustomPaint(
   painter: _AgentMark(i.clamp(0, accents.length - 1)),
 );
 
-Widget statusBadge(String text, {Color color = muted, IconData? icon}) =>
-    Container(
+Widget statusBadge(String text, {Color? color, IconData? icon}) {
+  final tint = color ?? muted;
+  return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
+        color: tint.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(99),
-        border: Border.all(color: color.withValues(alpha: 0.12)),
+        border: Border.all(color: tint.withValues(alpha: 0.12)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 12, color: color),
+            Icon(icon, size: 12, color: tint),
             const SizedBox(width: 5),
           ] else ...[
             Container(
               width: 6,
               height: 6,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              decoration: BoxDecoration(color: tint, shape: BoxShape.circle),
             ),
             const SizedBox(width: 5),
           ],
@@ -92,7 +99,7 @@ Widget statusBadge(String text, {Color color = muted, IconData? icon}) =>
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
-                color: color,
+                color: tint,
                 height: 1.1,
               ),
             ),
@@ -100,6 +107,7 @@ Widget statusBadge(String text, {Color color = muted, IconData? icon}) =>
         ],
       ),
     );
+}
 
 Widget action(
   IconData icon,
@@ -112,7 +120,7 @@ Widget action(
   tooltip: hint,
   onPressed: tap,
   style: IconButton.styleFrom(
-    backgroundColor: fill ? const Color(0xB3FFFFFF) : null,
+    backgroundColor: fill ? glassTile : null,
     foregroundColor: color ?? ink,
     minimumSize: Size(size, size),
   ),
@@ -152,28 +160,28 @@ Widget tile(
         trailing ??
         (tap == null
             ? null
-            : const Icon(Icons.chevron_right_rounded, size: 18, color: dim)),
+            : Icon(Icons.chevron_right_rounded, size: 18, color: dim)),
   ),
 );
 
 Widget pane(
   Widget child, {
   EdgeInsets? padding,
-  Color color = glass,
+  Color? color,
   double radius = 24,
-  Color borderColor = line,
+  Color? borderColor,
 }) => Container(
   padding: padding ?? const EdgeInsets.all(16),
   decoration: BoxDecoration(
-    color: color,
+    color: color ?? glass,
     borderRadius: BorderRadius.circular(radius),
     border: Border.all(
-      color: color == glass || color == glassStrong
-          ? const Color(0x5AFFFFFF)
-          : borderColor,
+      color: color == null || color == glass || color == glassStrong
+          ? glassEdge
+          : borderColor ?? line,
     ),
     boxShadow: const [
-      BoxShadow(color: Color(0x06000000), blurRadius: 20, offset: Offset(0, 8)),
+      BoxShadow(color: Color(0x12142537), blurRadius: 24, offset: Offset(0, 8)),
     ],
   ),
   child: Material(type: MaterialType.transparency, child: child),
@@ -191,7 +199,7 @@ Widget bar(Data p) {
           child: LinearProgressIndicator(
             value: n / 100,
             color: iris,
-            backgroundColor: const Color(0x16000000),
+            backgroundColor: tone(0x16000000, 0x24FFFFFF),
             minHeight: 5,
           ),
         ),
@@ -207,22 +215,6 @@ Widget bar(Data p) {
   );
 }
 
-class Sky extends CustomPainter {
-  const Sky();
-  @override
-  void paint(Canvas c, Size size) => const AmbientSky('night').paint(c, size);
-  @override
-  bool shouldRepaint(Sky oldDelegate) => false;
-}
-
-class DaySky extends CustomPainter {
-  const DaySky();
-  @override
-  void paint(Canvas c, Size size) => const AmbientSky('morning').paint(c, size);
-  @override
-  bool shouldRepaint(DaySky oldDelegate) => false;
-}
-
 /// Clickable dark/frosted inline card matching `ref-1280-chat.png` and
 /// `ref-1280-project.png` (for projects, drafts, specialist handoffs, and files).
 Widget inlineActionCard({
@@ -235,7 +227,7 @@ Widget inlineActionCard({
 }) => Padding(
   padding: const EdgeInsets.only(top: 7),
   child: Material(
-    color: lightSurface ? const Color(0xEAFFFFFF) : const Color(0xFFF7F7F8),
+    color: lightSurface ? glassStrong : studioCard,
     borderRadius: BorderRadius.circular(16),
     child: InkWell(
       onTap: onTap,
@@ -246,7 +238,7 @@ Widget inlineActionCard({
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: lightSurface ? const Color(0x1F141824) : line,
+            color: line,
           ),
         ),
         child: Row(
@@ -313,7 +305,7 @@ class AgentBadge extends StatelessWidget {
   final String preview;
   final String? time;
   final String? stateLabel;
-  final Color stateColor;
+  final Color? stateColor;
   final bool active;
   final VoidCallback tap;
 
@@ -325,7 +317,7 @@ class AgentBadge extends StatelessWidget {
     required this.tap,
     this.time,
     this.stateLabel,
-    this.stateColor = muted,
+    this.stateColor,
   });
 
   @override
@@ -354,7 +346,7 @@ class AgentBadge extends StatelessWidget {
                 color: active ? studioSelected : Colors.transparent,
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
-                  color: active ? const Color(0x1F191B1F) : Colors.transparent,
+                  color: active ? line : Colors.transparent,
                 ),
                 boxShadow: active
                     ? const [

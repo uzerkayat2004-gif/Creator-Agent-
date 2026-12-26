@@ -2,24 +2,22 @@ import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
 
-Color skyText(String phase) => phase == 'night' ? Colors.white : ink;
-
 ThemeData creatorTheme() {
   final colors =
       ColorScheme.fromSeed(
         seedColor: ink,
-        brightness: Brightness.light,
-        surface: Colors.white,
+        brightness: darkMode ? Brightness.dark : Brightness.light,
+        surface: shade,
       ).copyWith(
         primary: ink,
-        onPrimary: Colors.white,
+        onPrimary: onInk,
         primaryContainer: studioCard,
         onPrimaryContainer: ink,
         secondary: ink,
-        onSecondary: Colors.white,
-        secondaryContainer: const Color(0xFFECEDEF),
+        onSecondary: onInk,
+        secondaryContainer: studioCard,
         onSecondaryContainer: ink,
-        outline: const Color(0xFFAAAEB4),
+        outline: tone(0xFFAAAEB4, 0xFF5A5E68),
         outlineVariant: line,
         surfaceTint: Colors.transparent,
         onSurface: ink,
@@ -35,30 +33,30 @@ ThemeData creatorTheme() {
   final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(16));
   final inputShape = OutlineInputBorder(
     borderRadius: BorderRadius.circular(15),
-    borderSide: const BorderSide(color: line),
+    borderSide: BorderSide(color: line),
   );
   return base.copyWith(
     scaffoldBackgroundColor: studioBg,
     canvasColor: studioBg,
     cardColor: shade,
-    iconTheme: const IconThemeData(color: ink, size: 21),
-    dividerTheme: const DividerThemeData(color: line, thickness: 1),
+    iconTheme: IconThemeData(color: ink, size: 21),
+    dividerTheme: DividerThemeData(color: line, thickness: 1),
     textTheme: base.textTheme.copyWith(
-      bodyLarge: const TextStyle(
+      bodyLarge: TextStyle(
         fontFamily: 'Inter',
         fontSize: 16,
         letterSpacing: -.28,
         height: 1.36,
         color: ink,
       ),
-      bodyMedium: const TextStyle(
+      bodyMedium: TextStyle(
         fontFamily: 'Inter',
         fontSize: 14.5,
         letterSpacing: -.22,
         height: 1.4,
         color: ink,
       ),
-      labelLarge: const TextStyle(
+      labelLarge: TextStyle(
         fontFamily: 'Inter',
         fontSize: 14.5,
         fontWeight: FontWeight.w500,
@@ -68,8 +66,8 @@ ThemeData creatorTheme() {
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: const Color(0xFFF5F5F6),
-      hintStyle: const TextStyle(
+      fillColor: studioCard,
+      hintStyle: TextStyle(
         color: dim,
         fontSize: 14.5,
         letterSpacing: -.2,
@@ -77,13 +75,13 @@ ThemeData creatorTheme() {
       border: inputShape,
       enabledBorder: inputShape,
       focusedBorder: inputShape.copyWith(
-        borderSide: const BorderSide(color: ink),
+        borderSide: BorderSide(color: ink),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         backgroundColor: ink,
-        foregroundColor: Colors.white,
+        foregroundColor: onInk,
         minimumSize: const Size(68, 43),
         shape: const StadiumBorder(),
         padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 11),
@@ -92,7 +90,7 @@ ThemeData creatorTheme() {
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         foregroundColor: ink,
-        side: const BorderSide(color: Color(0x33191A1C)),
+        side: BorderSide(color: tone(0x33191A1C, 0x3DFFFFFF)),
         minimumSize: const Size(64, 41),
         shape: const StadiumBorder(),
       ),
@@ -106,11 +104,11 @@ ThemeData creatorTheme() {
     ),
     chipTheme: base.chipTheme.copyWith(
       shape: const StadiumBorder(),
-      side: const BorderSide(color: line),
+      side: BorderSide(color: line),
       backgroundColor: studioBg,
-      selectedColor: const Color(0xFFE3E5E8),
+      selectedColor: tone(0xFFE3E5E8, 0xFF3A3C43),
       showCheckmark: false,
-      labelStyle: const TextStyle(
+      labelStyle: TextStyle(
         fontFamily: 'Inter',
         fontSize: 13.5,
         color: ink,
@@ -120,12 +118,12 @@ ThemeData creatorTheme() {
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       backgroundColor: ink,
-      contentTextStyle: const TextStyle(
+      contentTextStyle: TextStyle(
         fontFamily: 'Inter',
         fontSize: 14,
-        color: Colors.white,
+        color: onInk,
       ),
-      shape: shape,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
     ),
   );
 }

@@ -3,7 +3,7 @@ import 'tool_signatures.dart';
 /// Canonical per-agent capability matrix & PRD role rules (ROL-01..05, VID-01..04).
 /// Shared across OpenClaw config generation, workspace AGENTS.md/TOOLS.md/SKILL.md,
 /// CreatorBridgeServer enforcement, creator-tool ReAct prompt injection, and UI.
-const String creatorContractVersion = '0.14.2-tools.1';
+const String creatorContractVersion = '0.14.2-tools.2';
 
 /// Exact tool allowlist per OpenClaw agent ID.
 /// Keeps every specialist strictly scoped to the real tools its job requires.

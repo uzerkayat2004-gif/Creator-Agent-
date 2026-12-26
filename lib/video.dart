@@ -28,7 +28,7 @@ extension _Video on _DeskState {
       final ok = await panel<bool>(
         'Assemble a Short',
         (c, u) => [
-          const Text(
+          Text(
             'Assembles approved local clips into a vertical 720×1280 MP4. Each clip contributes its opening section up to an equal share of the duration.',
             style: small,
           ),
@@ -70,7 +70,7 @@ extension _Video on _DeskState {
             value: seconds.toDouble(),
             onChanged: (v) => u(() => seconds = v.toInt()),
           ),
-          const Text(
+          Text(
             'Originals stay untouched. Keep Creator Agent open during export.',
             style: caption,
           ),
