@@ -9,7 +9,8 @@ import 'engine_events.dart';
 import 'role_capabilities.dart';
 import 'secret_vault.dart';
 import 'windows_job.dart';
-import 'workspace.dart' show clip;
+import 'tools/tool_server.dart';
+import 'workspace.dart' show clip, contentHash;
 
 export 'engine_events.dart';
 
@@ -48,6 +49,10 @@ class CreatorEngine extends ChangeNotifier {
     this.backend = const AccountBackend(),
     this.turnSilenceLimit = const Duration(minutes: 4),
   });
+
+  /// Set by the app. Without it, providers can only answer in text.
+  ToolServer? tools;
+  static const _toolServer = 'creator', _toolKey = 'CREATOR_TOOLS_KEY';
 
   final String dataDir;
   final AccountBackend backend;
@@ -265,17 +270,25 @@ class CreatorEngine extends ChangeNotifier {
     }
   }
 
-  /// Plan mode with every permission denied: the model can only write text.
-  static List<String> googleArguments(String model, {String? conversation}) {
+  /// Every permission is denied except the app's own tools, when offered.
+  static List<String> googleArguments(String model, {String? conversation, bool tools = false}) {
     final id = model.startsWith(googlePrefix) ? model.substring(googlePrefix.length) : model;
     if (!RegExp(r'^\w[\w.-]{1,99}$').hasMatch(id)) {
       throw const EngineException('That Google model name is not valid. Choose one in Models.');
     }
-    const denied = ['command', 'unsandboxed', 'read_file', 'write_file', 'mcp', 'read_url', 'execute_url'];
+    final denied = [
+      'command', 'unsandboxed', 'read_file', 'write_file', 'read_url', 'execute_url',
+      if (!tools) 'mcp',
+    ];
     return [
       '--mode', 'plan',
       '--disable-slash-commands',
-      '--settings', jsonEncode({'permissions': {'deny': [for (final d in denied) '$d(*)']}}),
+      '--settings', jsonEncode({
+        'permissions': {
+          if (tools) 'allow': ['mcp($_toolServer/*)'],
+          'deny': [for (final d in denied) '$d(*)'],
+        },
+      }),
       '--input-format', 'stream-json',
       '--output-format', 'stream-json',
       '--model', id,
@@ -286,10 +299,12 @@ class CreatorEngine extends ChangeNotifier {
   Future<_GoogleChat> _openGoogle(String sessionKey, String agentId, String model) async {
     final conversation = _sessions[sessionKey]?[Account.google.name];
     final watch = Stopwatch()..start();
+    final directory = _workDir(sessionKey);
+    _writeGoogleTools(directory, sessionKey, agentId);
     final process = await backend.start(
       Account.google,
-      googleArguments(model, conversation: conversation),
-      directory: _workDir(agentId),
+      googleArguments(model, conversation: conversation, tools: tools?.address != null),
+      directory: directory,
     );
     final chat = _GoogleChat(process, model);
     chat.job.attach(process);
@@ -312,6 +327,33 @@ class CreatorEngine extends ChangeNotifier {
     unawaited(process.exitCode.then((code) => _onGoogleExit(sessionKey, chat, code)));
     _closeIdle();
     return chat;
+  }
+
+  /// The program reads its tool servers from this folder. The key changes each
+  /// time and stops working when the chat closes.
+  void _writeGoogleTools(String directory, String sessionKey, String agentId) {
+    final file = File([directory, '.agents', 'mcp_config.json'].join(Platform.pathSeparator));
+    final server = tools, address = server?.address;
+    if (server == null || address == null) {
+      if (file.existsSync()) file.deleteSync();
+      return;
+    }
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync(
+      jsonEncode({
+        'mcpServers': {
+          _toolServer: {
+            'serverUrl': '$address',
+            'headers': {'Authorization': 'Bearer ${server.open(sessionKey, agentId)}'},
+            'timeoutSeconds': 240,
+            'tools': {
+              for (final t in roleToolAllowlist[agentId] ?? const <String>[]) t: {'eager': true},
+            },
+          },
+        },
+      }),
+      flush: true,
+    );
   }
 
   void _onGoogle(String sessionKey, _GoogleChat chat, Map<String, dynamic> item) {
@@ -362,6 +404,7 @@ class CreatorEngine extends ChangeNotifier {
   Future<void> _closeGoogle(String sessionKey) async {
     final open = _google.remove(sessionKey);
     if (open == null) return;
+    tools?.close(sessionKey);
     try {
       await (await open).close();
     } catch (_) {}
@@ -393,6 +436,8 @@ class CreatorEngine extends ChangeNotifier {
     String directory, {
     String? conversation,
     String? effort,
+    Uri? toolAddress,
+    List<String> toolNames = const [],
   }) {
     final id = model.contains('/') ? model.split('/').last : model;
     if (id.isNotEmpty && !RegExp(r'^\w[\w.-]{1,99}$').hasMatch(id)) {
@@ -405,6 +450,13 @@ class CreatorEngine extends ChangeNotifier {
       '-C', directory,
       if (id.isNotEmpty && id != 'default') ...['-m', id],
       if (const {'low', 'medium', 'high'}.contains(effort)) ...['-c', 'model_reasoning_effort="$effort"'],
+      if (toolAddress != null) ...[
+        '-c', 'mcp_servers.$_toolServer.url="$toolAddress"',
+        '-c', 'mcp_servers.$_toolServer.bearer_token_env_var="$_toolKey"',
+        '-c', 'mcp_servers.$_toolServer.enabled_tools=${jsonEncode(toolNames)}',
+        '-c', 'mcp_servers.$_toolServer.tool_timeout_sec=240',
+        '-c', 'mcp_servers.$_toolServer.default_tools_approval_mode="approve"',
+      ],
       if (conversation != null) ...['resume', conversation],
       '-',
     ];
@@ -417,7 +469,9 @@ class CreatorEngine extends ChangeNotifier {
     String prompt,
     String? effort,
   ) async {
-    final directory = _workDir(agentId);
+    final directory = _workDir(turn.sessionKey);
+    final toolAddress = tools?.address;
+    final key = toolAddress == null ? null : tools!.open(turn.sessionKey, agentId);
     final process = await backend.start(
       Account.codex,
       codexArguments(
@@ -425,8 +479,11 @@ class CreatorEngine extends ChangeNotifier {
         directory,
         conversation: _sessions[turn.sessionKey]?[Account.codex.name],
         effort: effort,
+        toolAddress: toolAddress,
+        toolNames: roleToolAllowlist[agentId] ?? const [],
       ),
       directory: directory,
+      extra: {_toolKey: ?key},
     );
     final job = WindowsJob()..attach(process);
     turn.process = process;
@@ -470,6 +527,10 @@ class CreatorEngine extends ChangeNotifier {
       final code = await process.exitCode;
       await Future.wait([output, problems]).catchError((_) => const <void>[]);
       job.close();
+      // Another provider may have reopened this chat with its own key.
+      if (_turns[turn.sessionKey] == turn || !_turns.containsKey(turn.sessionKey)) {
+        if (!_google.containsKey(turn.sessionKey)) tools?.close(turn.sessionKey);
+      }
       if (turn.done) return;
       if (code == 0 && failure == null && turn.text.trim().isNotEmpty) {
         _complete(turn, turn.text.trim());
@@ -570,11 +631,12 @@ class CreatorEngine extends ChangeNotifier {
     return 'The reply did not finish. Press retry, or check your sign-in in Models.';
   }
 
-  /// An empty folder per role, so a provider never reads the creator's own files.
-  String _workDir(String agentId) {
-    final safe = agentId.replaceAll(RegExp(r'[^a-z0-9-]'), '');
-    final dir = Directory('$rootDir${Platform.pathSeparator}work${Platform.pathSeparator}$safe')
-      ..createSync(recursive: true);
+  /// A private folder per chat, so a provider never reads the creator's own
+  /// files or another chat's tool key.
+  String _workDir(String sessionKey) {
+    final dir = Directory(
+      [rootDir, 'work', contentHash(sessionKey)].join(Platform.pathSeparator),
+    )..createSync(recursive: true);
     return dir.path;
   }
 

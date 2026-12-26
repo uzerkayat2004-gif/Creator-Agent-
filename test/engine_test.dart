@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:creator_agent/accounts.dart';
 import 'package:creator_agent/agent_controller.dart';
 import 'package:creator_agent/engine.dart';
+import 'package:creator_agent/tools/tool_server.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
 
 const google = 'antigravity-cli/gemini-helium-high';
@@ -19,11 +20,16 @@ class _FakePrograms extends AccountBackend {
   File? locate(Account account) => installed ? File('provider') : null;
 
   @override
-  Future<Process> start(Account account, List<String> args, {String? directory}) => Process.start(
+  Future<Process> start(
+    Account account,
+    List<String> args, {
+    String? directory,
+    Map<String, String> extra = const {},
+  }) => Process.start(
     Platform.isWindows ? 'python' : 'python3',
     ['${Directory.current.path}/test/fake_provider.py', ...args],
     workingDirectory: directory,
-    environment: {'FAKE_PROVIDER_LOG': log},
+    environment: {'FAKE_PROVIDER_LOG': log, ...extra},
   );
 }
 
@@ -162,6 +168,26 @@ void main() {
     );
     expect(() => CreatorEngine.googleArguments('antigravity-cli/--mode'), throwsA(isA<EngineException>()));
     expect(() => CreatorEngine.codexArguments('openai/-c', '/tmp'), throwsA(isA<EngineException>()));
+  });
+
+  test('both providers use the app tools as their own chat, and the key dies with it', () async {
+    final ran = <(String, String)>[];
+    final server = ToolServer((session, tool, args) async {
+      ran.add((session, tool));
+      return {'ok': true, 'tasks': ['Film the intro']};
+    });
+    await server.start();
+    addTearDown(server.stop);
+    engine.tools = server;
+    expect((await ask('use tool ca_list_tasks')).last.messageText, contains('Film the intro'));
+    expect((await ask('use tool ca_list_tasks', model: 'openai/default')).last.messageText, contains('Film the intro'));
+    expect(ran, [(home, 'ca_list_tasks'), (home, 'ca_list_tasks')]);
+
+    final settings = jsonDecode(
+      CreatorEngine.googleArguments(google, tools: true)[4],
+    )['permissions'] as Map;
+    expect(settings['allow'], ['mcp(creator/*)']);
+    expect(settings['deny'], containsAll(['command(*)', 'write_file(*)']));
   });
 
   test('tool requests stay hidden while they stream', () {

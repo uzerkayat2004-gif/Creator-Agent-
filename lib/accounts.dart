@@ -83,10 +83,11 @@ class AccountBackend {
     Account account,
     List<String> args, {
     String? directory,
+    Map<String, String> extra = const {},
   }) {
     final exe = locate(account);
     if (exe == null) throw StateError('Provider CLI is missing.');
-    final env = environment;
+    final env = environment..addAll(extra);
     if (account == Account.codex) {
       // Starting device auth may clear a prior login even when cancelled.
       // Never run device login, status or inference against the global profile.
