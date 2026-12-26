@@ -156,6 +156,7 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
             click(logical_w - 215, 42)
             time.sleep(12)
             capture(hwnd, root / 'build/models-smoke.png')
+            click(logical_w - 420, 8)
             press_escape()
 
         if want_settings:

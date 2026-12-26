@@ -451,10 +451,26 @@ class AgentController extends ChangeNotifier {
     return const SendResult(SendOutcome.sentToOpenClaw);
   }
 
-  Future<void> refreshStatus() async {
+  Future<OpenClawAuthStatus> _readAuth({required bool refresh}) async {
+    if (client.isConnected) {
+      try {
+        final providers = await client.signedInProviders(refresh: refresh);
+        return OpenClawAuthStatus.fromProviders(
+          providers,
+          defaultModel: authStatus?.defaultModel,
+        );
+      } catch (_) {
+        // Older engines lack this call; the CLI reports the same state slowly.
+      }
+    }
+    return runtime.inspectAuth();
+  }
+
+  Future<void> refreshStatus({bool afterSignIn = false}) async {
     if (_disposed) return;
     if (Platform.isWindows && autoStartRuntime) {
-      authStatus = await runtime.inspectAuth();
+      authStatus = await _readAuth(refresh: afterSignIn);
+      if (!_disposed) notifyListeners();
     }
     if (client.isConnected) {
       try {

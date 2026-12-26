@@ -30,6 +30,18 @@ class OpenClawAuthStatus {
     this.error,
   });
 
+  factory OpenClawAuthStatus.fromProviders(
+    List<String> providers, {
+    String? defaultModel,
+  }) => OpenClawAuthStatus(
+    checked: true,
+    configuredProviders: providers,
+    defaultModel: defaultModel,
+    rawSummary: providers.isEmpty
+        ? 'Not signed in yet. Connect to use ChatGPT here.'
+        : 'Signed in: ${providers.join(", ")}',
+  );
+
   final bool checked;
   final List<String> configuredProviders;
   final String? defaultModel;
@@ -742,7 +754,7 @@ Direct OS shell (`exec`/`bash`), file edits (`write`/`edit`), raw browser cookie
         workingDirectory: workspaceDir,
         environment: buildEnv(includeBridge: false),
         includeParentEnvironment: false,
-      ).timeout(const Duration(seconds: 42));
+      ).timeout(const Duration(seconds: 150));
       final out = (result.stdout ?? '').toString().trim();
       final err = (result.stderr ?? '').toString().trim();
       if (result.exitCode != 0 || out.isEmpty) {
@@ -783,13 +795,9 @@ Direct OS shell (`exec`/`bash`), file edits (`write`/`edit`), raw browser cookie
           final def =
               decoded['defaultModel']?.toString() ??
               decoded['resolvedDefault']?.toString();
-          return OpenClawAuthStatus(
-            checked: true,
-            configuredProviders: providers.toList(),
+          return OpenClawAuthStatus.fromProviders(
+            providers.toList(),
             defaultModel: def,
-            rawSummary: providers.isEmpty
-                ? 'No provider sign-in configured yet inside Creator Agent’s isolated OpenClaw profile.'
-                : 'Configured in OpenClaw: ${providers.join(", ")}',
           );
         }
       }

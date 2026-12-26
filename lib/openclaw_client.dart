@@ -676,6 +676,18 @@ class OpenClawClient extends ChangeNotifier {
 
   Future<Map<String, dynamic>> health() => call('health', {});
 
+  /// Providers with a saved sign-in, as reported by the running Gateway.
+  Future<List<String>> signedInProviders({bool refresh = false}) async {
+    final res = await call('models.authStatus', {'refresh': refresh});
+    final list = res['providers'];
+    if (list is! List) throw StateError('Gateway returned no auth status.');
+    return [
+      for (final p in list.whereType<Map>())
+        if (p['profiles'] is List && (p['profiles'] as List).isNotEmpty)
+          p['provider'].toString(),
+    ];
+  }
+
   Future<List<GatewayModelEntry>> modelsList({String view = 'configured'}) async {
     final res = await call('models.list', {'view': view});
     final list = res['models'];

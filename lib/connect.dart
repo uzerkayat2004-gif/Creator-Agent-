@@ -76,10 +76,10 @@ class _ModelPanelState extends State<ModelPanel> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _refreshAll() async {
+  Future<void> _refreshAll({bool afterSignIn = false}) async {
     setState(() => loadingRefresh = true);
     try {
-      await ctrl.refreshStatus();
+      await ctrl.refreshStatus(afterSignIn: afterSignIn);
     } finally {
       if (mounted) setState(() => loadingRefresh = false);
     }
@@ -115,7 +115,7 @@ class _ModelPanelState extends State<ModelPanel> {
       openAiLoginActive = true;
       _loginUrl = null;
       _deviceCode = null;
-      _loginNotice = 'Starting official OpenClaw ChatGPT/Codex device sign-in (isolated profile)…';
+      _loginNotice = 'Getting your sign-in code. This can take a minute or two.';
     });
     try {
       final p = await ctrl.runtime.startIsolatedOpenAiDeviceLogin();
@@ -166,10 +166,10 @@ class _ModelPanelState extends State<ModelPanel> {
       setState(() {
         openAiLoginActive = false;
         _loginNotice = exit == 0
-            ? 'Login finished. Check the verified account and select an OpenAI model below.'
+            ? 'Signed in. Choose Use ChatGPT to answer with it.'
             : 'Device sign-in did not complete (exit $exit). Your regular Codex CLI was not modified.';
       });
-      await _refreshAll();
+      await _refreshAll(afterSignIn: true);
     } catch (e) {
       if (!mounted || epoch != _loginEpoch) return;
       setState(() {

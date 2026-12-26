@@ -1226,7 +1226,8 @@ class Workspace {
     }
     final lines = [heading];
     final results = rows('metrics');
-    for (final ch in channels) {
+    if (results.isEmpty) lines.add('No data recorded in this period.');
+    for (final ch in results.isEmpty ? const <String>[] : channels) {
       int sum = 0;
       int daysRecorded = 0;
       for (var d = start; !d.isAfter(end); d = d.add(const Duration(days: 1))) {
@@ -1325,7 +1326,7 @@ class Workspace {
     final open = tasks.where((t) => t['done'] != true).toList();
     final approvalsCount = pendingApprovals.length;
     out.add(
-      '${active.length} active projects · ${open.length} open tasks'
+      '${active.length} active project${active.length == 1 ? '' : 's'} · ${open.length} open task${open.length == 1 ? '' : 's'}'
       '${approvalsCount > 0 ? ' · $approvalsCount approval${approvalsCount == 1 ? '' : 's'} waiting' : ''}',
     );
     for (final p in active.take(5)) {
@@ -1335,8 +1336,12 @@ class Workspace {
       out.add('• ${t["text"]}${t["due"] == null ? "" : " · ${t["due"]}"}');
     }
     final results = rows('metrics');
-    out.add('\nYesterday ($yesterday) · Channel totals');
-    for (final c in channels) {
+    if (results.isEmpty) {
+      out.add('\nYesterday ($yesterday) · Channel totals\nNo data recorded yet. Add your numbers in Channel review.');
+    } else {
+      out.add('\nYesterday ($yesterday) · Channel totals');
+    }
+    for (final c in results.isEmpty ? const <String>[] : channels) {
       final r = results
           .where((r) => r['day'] == yesterday && r['channel'] == c)
           .firstOrNull;
