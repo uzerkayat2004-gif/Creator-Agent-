@@ -10,7 +10,7 @@ const skillCatalog = <Skill>[
     tools: ['ca_memory_search', 'ca_list_recent_drafts', 'ca_revise_draft'],
     blocks: [],
     trigger: '\\b(keep .{0,40}(private|confidential|anonymous)|confidential|anonymi[sz]e|don.t (mention|name|share)|do not (mention|name|share)|under nda)\\b',
-    instructions: '1. Leave out the detail itself and anything that would identify it, such as a city, date or product name.\n2. Never put the private detail in a search, a file name or a hand-off to another role.\n3. Check titles, captions and alt text too.\n\nReturn: The text without the private detail, and a note that something was left out, without repeating it.\n\nLimits: If the story no longer works without the private detail, ask the creator what they are willing to share.',
+    instructions: '1. Leave out the detail itself and anything that would identify it, such as a city, date or product name.\n2. Never put the private detail in a search, a file name or a hand-off to another role.\n3. Check titles, captions and alt text too.\n\nReturn: The text without the private detail, and one short line that something was left out, without repeating it.\n\nLimits: If the story no longer works without the private detail, ask the creator what they are willing to share.',
   ),
   Skill(
     id: 'incident-recovery',
@@ -130,7 +130,7 @@ const skillCatalog = <Skill>[
     tools: ['ca_list_recent_drafts', 'ca_memory_search', 'ca_record_draft', 'ca_revise_draft'],
     blocks: [],
     trigger: '\\b(promot(e|ion|ing)|announce(ment)?|launch post|draft (an? )?(x|linkedin|post)|(x|twitter|linkedin) (and|or) (x|linkedin) (posts?|drafts?))\\b|\\bdraft x and linkedin\\b',
-    instructions: '1. Read the last drafts in full before writing.\n2. Pick a new opening and a new reason to care. A reworded old pitch is a repeat.\n3. Give X one concise moment. Give LinkedIn the decision and the lesson.\n\nReturn: Two drafts with different openings, and one line on how they differ from the last promotion.\n\nLimits: Use only the facts supplied. With nothing new to say, say so and suggest waiting.',
+    instructions: '1. Read the last drafts in full before writing.\n2. Pick a new opening and a new reason to care. A reworded old pitch is a repeat.\n3. Give X one concise moment. Give LinkedIn a different way in. Tell a decision, reason, feeling or lesson only if the creator stated it.\n4. Before saving, take out every sentence about the creator that their words do not support. A shorter post is better than a made-up reason.\n\nReturn: Two drafts with different openings, and at most one line on how they differ. If a missing reason would make the post stronger, ask for it in one question.\n\nLimits: Use only the facts supplied. With nothing new to say, say so and suggest waiting.',
   ),
   Skill(
     id: 'analytics-review',

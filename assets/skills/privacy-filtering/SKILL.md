@@ -7,6 +7,6 @@ description: Keep private names, numbers and secrets out of everything that coul
 2. Never put the private detail in a search, a file name or a hand-off to another role.
 3. Check titles, captions and alt text too.
 
-Return: The text without the private detail, and a note that something was left out, without repeating it.
+Return: The text without the private detail, and one short line that something was left out, without repeating it.
 
 Limits: If the story no longer works without the private detail, ask the creator what they are willing to share.
