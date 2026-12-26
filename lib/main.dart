@@ -729,7 +729,7 @@ class _DeskState extends State<Desk> {
     focus.unfocus();
     _pauseLive(true);
     setState(() {
-      if (isHome && !_browserOpen) _homeBrowserProject = projectId;
+      if (isHome && (!_browserOpen || projectId != null)) _homeBrowserProject = projectId;
       _browserOpen = true;
       _browserLink = url==null ? null : BrowserLink(url);
     });
