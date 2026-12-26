@@ -126,6 +126,19 @@ test('disconnecting the PC cancels its unused pairing codes', async () => {
   assert.equal((await call(phone, 'pair_complete', { code })).ok, false);
 });
 
+test('a malformed snapshot does not stop briefs for other devices', async () => {
+  const bad = mintInstallToken('bad-snapshot');
+  const good = mintInstallToken('good-snapshot');
+  const now = Date.parse('2031-05-02T12:00:00Z');
+  const push = (token, data) => call(token, 'sync_push', {
+    records: { 'brief/snapshot': { version: 1, hash: 'a', data: { enabled: true, dailyMinute: 540, ...data } } },
+  });
+  await push(bad, { utcOffsetMinutes: 'soon', syncedAt: '+275760-09-13T00:00:00Z', tasks: [null], projects: 'x' });
+  await push(good, { utcOffsetMinutes: 0, syncedAt: '2031-05-02T08:00:00Z' });
+  workerTick({ now });
+  assert.equal((await call(good, 'job_list')).jobs[0].status, 'completed');
+});
+
 test('a brief without synced data fails instead of inventing one', async () => {
   const token = mintInstallToken('brief-empty');
   await call(token, 'job_enqueue', { kind: 'brief' });

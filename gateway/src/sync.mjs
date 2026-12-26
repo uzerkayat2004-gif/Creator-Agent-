@@ -130,7 +130,9 @@ export function enqueueJob(args, deviceId) {
 
 /** Local calendar day and minute for a snapshot that carries its UTC offset. */
 function localClock(now, offsetMinutes) {
-  const iso = new Date(now + Number(offsetMinutes || 0) * 60000).toISOString();
+  const given = Number(offsetMinutes);
+  const offset = Math.abs(given) <= 840 ? given : 0;
+  const iso = new Date(now + offset * 60000).toISOString();
   return { day: iso.slice(0, 10), minute: Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16)) };
 }
 
@@ -142,7 +144,7 @@ export function composeBrief(snapshot, now) {
   const today = localClock(now, snapshot.utcOffsetMinutes).day;
   const synced = localClock(Date.parse(snapshot.syncedAt) || now, snapshot.utcOffsetMinutes);
   const syncedTime = `${String(Math.floor(synced.minute / 60)).padStart(2, '0')}:${String(synced.minute % 60).padStart(2, '0')}`;
-  const list = (value) => (Array.isArray(value) ? value : []);
+  const list = (value) => (Array.isArray(value) ? value.filter((x) => x && typeof x === 'object') : []);
   const tasks = list(snapshot.tasks);
   const overdue = tasks.filter((t) => t.due && t.due < today);
   const dueToday = tasks.filter((t) => t.due === today);
@@ -196,9 +198,15 @@ export function workerTick({ now = Date.now() } = {}) {
   for (const job of store.jobs) {
     if (job.status !== 'queued') continue;
     if (job.kind === 'brief') {
-      const brief = composeBrief(store.sync[job.installId]?.records?.['brief/snapshot']?.data, now);
+      let brief = null;
+      let error = 'Your PC has not synced any work yet.';
+      try {
+        brief = composeBrief(store.sync[job.installId]?.records?.['brief/snapshot']?.data, now);
+      } catch {
+        error = 'The synced work could not be read.';
+      }
       job.status = brief ? 'completed' : 'failed';
-      job.result = brief || { error: 'Your PC has not synced any work yet.', at: now };
+      job.result = brief || { error, at: now };
     } else {
       job.status = 'failed';
       job.result = { error: `The gateway cannot run "${job.kind}" jobs.`, at: now };
