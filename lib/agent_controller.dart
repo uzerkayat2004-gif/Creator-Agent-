@@ -1168,6 +1168,7 @@ class AgentController extends ChangeNotifier {
       run.toolsDisabled = true;
     }
     final ok = result['ok'] == true;
+    if (ok) engine.toolWorked(sessionKey);
     step
       ..['status'] = ok ? 'done' : 'error'
       ..['durationMs'] = watch.elapsedMilliseconds

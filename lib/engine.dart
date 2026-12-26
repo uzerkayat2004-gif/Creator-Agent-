@@ -9,6 +9,7 @@ import 'engine_events.dart';
 import 'role_capabilities.dart';
 import 'secret_vault.dart';
 import 'windows_job.dart';
+import 'engine/model_record.dart';
 import 'tools/tool_server.dart';
 import 'workspace.dart' show clip, contentHash;
 
@@ -58,6 +59,7 @@ class CreatorEngine extends ChangeNotifier {
   final AccountBackend backend;
   final Duration turnSilenceLimit;
 
+  static const _stopped = 'The engine was stopped.';
   static const maxIdleChats = 3;
   static const idleLimit = Duration(minutes: 15);
   static const homeSession = 'agent:creator-manager:main';
@@ -78,6 +80,7 @@ class CreatorEngine extends ChangeNotifier {
 
   String get rootDir => '$dataDir${Platform.pathSeparator}engine';
   File get _sessionFile => File('$rootDir${Platform.pathSeparator}sessions.json');
+  late final records = ModelRecords(File('$rootDir${Platform.pathSeparator}models.json'));
   File get logFile => File('$rootDir${Platform.pathSeparator}engine.log');
 
   bool get isReady => phase == EnginePhase.ready;
@@ -108,7 +111,7 @@ class CreatorEngine extends ChangeNotifier {
     _reaper?.cancel();
     _reaper = null;
     for (final key in _turns.keys.toList()) {
-      _fail(key, 'The engine was stopped.');
+      _fail(key, _stopped);
     }
     final open = _google.values.toList();
     _google.clear();
@@ -216,7 +219,7 @@ class CreatorEngine extends ChangeNotifier {
     if (backend.locate(provider) == null) {
       throw EngineException('${provider.owner} is not set up on this PC. Open Models to set it up.');
     }
-    final turn = _Turn('run-${++_runCounter}-${DateTime.now().millisecondsSinceEpoch}', sessionKey);
+    final turn = _Turn('run-${++_runCounter}-${DateTime.now().millisecondsSinceEpoch}', sessionKey, model);
     _turns[sessionKey] = turn;
     final prompt = remembers(sessionKey, model) ? message : '${roleBriefing(agentId)}\n\n$message';
     try {
@@ -568,6 +571,7 @@ class CreatorEngine extends ChangeNotifier {
   void _complete(_Turn turn, String text) {
     if (turn.done) return;
     _finish(turn);
+    records.replied(turn.model);
     _emit(turn, 'final', message: text);
   }
 
@@ -581,6 +585,8 @@ class CreatorEngine extends ChangeNotifier {
     }
     if (raw.trim().isNotEmpty) log('Reply failed: ${clip(raw.trim(), 300)}');
     _finish(turn);
+    // A lost chat or the app closing says nothing about the model.
+    if (!_lostConversation(raw) && raw != _stopped) records.failed(turn.model, _problem(raw));
     _emit(turn, 'error', error: friendlyError(raw));
   }
 
@@ -610,19 +616,37 @@ class CreatorEngine extends ChangeNotifier {
     caseSensitive: false,
   ).hasMatch(raw);
 
+  /// Notes that the model in this chat completed one of the app's tools.
+  void toolWorked(String sessionKey) {
+    final turn = _turns[sessionKey];
+    if (turn != null) records.usedTool(turn.model);
+  }
+
+  static ModelProof _problem(String raw) => switch (friendlyError(raw)) {
+    _signedOut => ModelProof.signedOut,
+    _limited => ModelProof.limited,
+    _notOnPlan => ModelProof.unavailable,
+    _ => ModelProof.failing,
+  };
+
+  static const _signedOut = 'Your AI account is signed out. Open Models and sign in again.';
+  static const _limited =
+      'Your plan limit is used up for now. Try again later or choose another model in Models.';
+  static const _notOnPlan = 'That model is not available on your plan. Choose another one in Models.';
+
   static String friendlyError(String raw) {
     bool has(String pattern) => RegExp(pattern, caseSensitive: false).hasMatch(raw);
     if (_lostConversation(raw)) {
       return 'This chat could not be reopened with your AI. Press retry and it continues from your recent messages.';
     }
     if (has(r'not (?:logged|signed) in|unauthori[sz]ed|\b401\b|sign.?in required|login required')) {
-      return 'Your AI account is signed out. Open Models and sign in again.';
+      return _signedOut;
     }
     if (has(r'quota|rate.?limit|usage limit|resource.?exhausted|\b429\b')) {
-      return 'Your plan limit is used up for now. Try again later or choose another model in Models.';
+      return _limited;
     }
     if (has(r'invalid model|unknown model|model[^\n]{0,60}(?:not found|not supported|not available)')) {
-      return 'That model is not available on your plan. Choose another one in Models.';
+      return _notOnPlan;
     }
     if (has(r'timed out|timeout')) return 'The AI stopped responding. Press retry.';
     if (has(r'network|connection|dns|offline|unreachable|ENOTFOUND')) {
@@ -716,10 +740,11 @@ class _GoogleChat {
 }
 
 class _Turn {
-  _Turn(this.id, this.sessionKey);
+  _Turn(this.id, this.sessionKey, this.model);
 
   final String id;
   final String sessionKey;
+  final String model;
   Process? process;
   Timer? silence;
   Timer? pending;

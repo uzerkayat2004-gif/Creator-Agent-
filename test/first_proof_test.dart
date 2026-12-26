@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:creator_agent/accounts.dart';
 import 'package:creator_agent/agent_controller.dart';
 import 'package:creator_agent/engine.dart';
+import 'package:creator_agent/engine/model_record.dart';
 import 'package:creator_agent/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -85,6 +86,8 @@ void main() {
     expect(after, allOf(contains('X was: $firstX'), contains('X is now: Eight setup steps. Now three.')));
     expect(after, contains('LinkedIn versions: 1'));
 
+    expect(app.engine.records.proof(google), ModelProof.usedTools);
+    expect(app.engine.records.proof('openai/default'), ModelProof.usedTools);
     final post = ws.rows('posts').single;
     expect(post['X'], [firstX, 'Eight setup steps. Now three.']);
     expect(post['LinkedIn'], linkedIn);

@@ -9,6 +9,7 @@ import 'accounts.dart';
 import 'google_panel.dart';
 import 'agent_controller.dart';
 import 'design.dart';
+import 'engine/model_record.dart';
 import 'engine.dart';
 import 'workspace.dart';
 
@@ -130,14 +131,11 @@ class _ModelPanelState extends State<ModelPanel> {
     final openAiLoginActive = login != null && !login.finished;
     final models = ctrl.availableModels;
     const openAiRef = openAiDefaultModel;
-    final lastOk = ws.data['lastSuccessfulModelAt'] as String?;
-    final lastRoute = ws.data['lastSuccessfulRoute'] as String?;
     final hasAnyAuth = auth?.hasOpenAi == true;
     final googleActive = ctrl.activeModel.startsWith(googlePrefix);
-    final verified =
-        lastOk != null &&
-        lastRoute ==
-            (ctrl.activeModel.isEmpty ? 'ChatGPT default' : ctrl.activeModel);
+    final verified = const {ModelProof.answered, ModelProof.usedTools}.contains(
+      ctrl.engine.records.proof(ctrl.activeModel),
+    );
 
     return Dialog(
       backgroundColor: shade,
@@ -502,9 +500,7 @@ class _ModelPanelState extends State<ModelPanel> {
                             ),
                             const SizedBox(height: 5),
                             Text(
-                              lastOk != null
-                                  ? '${lastRoute ?? 'AI'} · ${lastOk.substring(0, lastOk.length > 19 ? 19 : lastOk.length).replaceFirst('T', ' ')}'
-                                  : 'Send a message in Chat to check that replies work.',
+                              modelProofText(ctrl.engine.records, ctrl.activeModel),
                               style: small,
                             ),
                           ],
@@ -640,4 +636,24 @@ class _ModelPanelState extends State<ModelPanel> {
       ),
     );
   }
+}
+
+/// Where the selected model runs, what it costs, where messages go, and what it
+/// has really done here.
+String modelProofText(ModelRecords records, String model) {
+  final google = model.startsWith(googlePrefix);
+  final owner = google ? 'Google' : 'OpenAI';
+  final at = records.lastReply(model)?.toLocal().toString().substring(0, 16);
+  final last = at == null ? '' : ' Last reply: $at.';
+  final proof = switch (records.proof(model)) {
+    ModelProof.untried => 'Not tried yet. Send a message in Chat to check it.',
+    ModelProof.answered => 'Replies work. It has not used an app tool yet.$last',
+    ModelProof.usedTools => 'Replies and app tools work.$last',
+    ModelProof.signedOut => 'Signed out. Sign in again above.$last',
+    ModelProof.limited => 'Your plan limit was reached the last time you used it.$last',
+    ModelProof.unavailable => 'Your plan does not include this model.$last',
+    ModelProof.failing => 'The last reply failed.$last',
+  };
+  return '$proof\nRuns through ${google ? 'Google Antigravity' : 'OpenAI Codex'} on this PC, uses your '
+      '${google ? 'Google' : 'ChatGPT'} plan, and sends your messages to $owner.';
 }

@@ -4,7 +4,9 @@ import 'dart:io';
 
 import 'package:creator_agent/accounts.dart';
 import 'package:creator_agent/agent_controller.dart';
+import 'package:creator_agent/connect.dart';
 import 'package:creator_agent/engine.dart';
+import 'package:creator_agent/engine/model_record.dart';
 import 'package:creator_agent/tools/tool_server.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
 
@@ -117,6 +119,23 @@ void main() {
     expect(records('start').last['args'], containsAllInOrder(['--conversation', 'google-chat-1']));
     await next.stop();
     next.dispose();
+  });
+
+  test('a model is only trusted for what it has really done here', () async {
+    ModelProof proof(String m) => engine.records.proof(m);
+    expect(proof(google), ModelProof.untried);
+    await ask('hello');
+    expect(proof(google), ModelProof.answered);
+    expect(proof('${googlePrefix}other-model'), ModelProof.untried);
+    await ask('quota');
+    expect(proof(google), ModelProof.limited);
+    await ask('signed out', model: openAiDefaultModel);
+    expect(proof(openAiDefaultModel), ModelProof.signedOut);
+    await ask('again');
+    final reopened = ModelRecords(File('${engine.rootDir}/models.json'));
+    expect(reopened.proof(google), ModelProof.answered);
+    expect(reopened.lastReply(google), isNotNull);
+    expect(modelProofText(reopened, google), contains('sends your messages to Google'));
   });
 
   test('stopping a reply frees the chat for the next message', () async {
