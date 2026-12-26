@@ -346,55 +346,87 @@ extension _Round2Ui on _DeskState {
     if (!mounted) return;
     await panel<void>(
       'Updates',
-      (c, u) => [
-        Text('Creator Agent $creatorAgentVersionLabel', style: label),
-        Text(
-          updates.updateAvailable
-              ? 'Update available · ${updates.availableVersion}'
-              : (updates.error ?? 'You are on the latest checked release.'),
-          style: small,
-        ),
-        if ((updates.notes ?? '').trim().isNotEmpty) ...[
-          gap,
-          Text(updates.notes!, style: caption),
-        ],
-        gap,
-        Wrap(
-          spacing: 8,
-          children: [
-            OutlinedButton(
-              onPressed: () async {
-                await updates.check(manual: true);
-                u(() {});
-              },
-              child: const Text('Check for updates'),
-            ),
-            if (updates.updateAvailable)
-              FilledButton(
-                onPressed: () async {
-                  await updates.download();
-                  u(() {});
-                  if (updates.phase != UpdatePhase.ready) {
-                    tell(updates.error ?? 'Download failed.');
-                    return;
-                  }
-                  final yes = await confirm(
-                    'Install ${updates.availableVersion}?',
-                    'Creator Agent will close, install the verified setup, and reopen. Your projects stay on this PC.',
-                    'Install and relaunch',
-                  );
-                  if (!yes) return;
-                  await updates.installAfterConfirm(userClicked: true);
-                  if (updates.phase == UpdatePhase.installing) {
-                    exit(0);
-                  }
-                  tell(updates.error ?? 'Install did not start.');
-                },
-                child: const Text('Download and install'),
-              ),
+      (c, u) {
+        final plan = updates.selection;
+        final sizeLine = plan == null
+            ? null
+            : plan.downloadRuntime
+                ? 'Download ${formatByteSize(plan.appBytes)} app + ${formatByteSize(plan.runtimeBytes)} runtime.'
+                : 'Download ${formatByteSize(plan.appBytes)} app update. Runtime ${plan.requiredRuntimeHash.isEmpty ? "stays in place" : ComponentLayout.shortHash(plan.requiredRuntimeHash)} is already installed.';
+        final progress = updates.downloadTotal > 0
+            ? (updates.downloadReceived / updates.downloadTotal).clamp(0.0, 1.0)
+            : null;
+        return [
+          Text('Creator Agent $creatorAgentVersionLabel', style: label),
+          Text(
+            updates.updateAvailable
+                ? 'Update available · ${updates.availableVersion}'
+                : (updates.error ?? 'You are on the latest checked release.'),
+            style: small,
+          ),
+          if (sizeLine != null) ...[
+            gap,
+            Text(sizeLine, style: caption),
           ],
-        ),
-      ],
+          if (updates.phase == UpdatePhase.downloading) ...[
+            gap,
+            Text(
+              'Downloading ${updates.downloadLabel} · ${formatByteSize(updates.downloadReceived)}'
+              '${updates.downloadTotal > 0 ? " / ${formatByteSize(updates.downloadTotal)}" : ""}',
+              style: caption,
+            ),
+            const SizedBox(height: 8),
+            LinearProgressIndicator(value: progress),
+          ],
+          if ((updates.notes ?? '').trim().isNotEmpty) ...[
+            gap,
+            Text(updates.notes!, style: caption),
+          ],
+          gap,
+          Wrap(
+            spacing: 8,
+            children: [
+              OutlinedButton(
+                onPressed: () async {
+                  await updates.check(manual: true);
+                  u(() {});
+                },
+                child: const Text('Check for updates'),
+              ),
+              if (updates.updateAvailable)
+                FilledButton(
+                  onPressed: updates.phase == UpdatePhase.downloading
+                      ? null
+                      : () async {
+                          updates.onProgress = () => u(() {});
+                          await updates.download();
+                          updates.onProgress = null;
+                          u(() {});
+                          if (updates.phase != UpdatePhase.ready) {
+                            tell(updates.error ?? 'Download failed.');
+                            return;
+                          }
+                          final runtimeNote = updates.selection?.downloadRuntime == true
+                              ? ' The runtime engines will be replaced because their hash changed.'
+                              : ' Installed engines stay in place.';
+                          final yes = await confirm(
+                            'Install ${updates.availableVersion}?',
+                            'Creator Agent will close, apply the verified update, and reopen.$runtimeNote Your projects stay on this PC.',
+                            'Install and relaunch',
+                          );
+                          if (!yes) return;
+                          await updates.installAfterConfirm(userClicked: true);
+                          if (updates.phase == UpdatePhase.installing) {
+                            exit(0);
+                          }
+                          tell(updates.error ?? 'Install did not start.');
+                        },
+                  child: const Text('Download and install'),
+                ),
+            ],
+          ),
+        ];
+      },
     );
   }
 

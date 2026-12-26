@@ -68,6 +68,39 @@ function Test-InsideNodeModules([string]$Path) {
     return $Path -match '[\\/]node_modules[\\/]'
 }
 
+function Test-TopLevelPackageDevDir([string]$Dir) {
+    $trimmed = $Dir.TrimEnd('\')
+    $parent = [System.IO.Path]::GetDirectoryName($trimmed)
+    if (-not $parent) { return $false }
+    $grand = [System.IO.Path]::GetDirectoryName($parent)
+    if (-not $grand) { return $false }
+    $grandLeaf = [System.IO.Path]::GetFileName($grand)
+    if ($grandLeaf -eq 'node_modules') { return $true }
+    $great = [System.IO.Path]::GetDirectoryName($grand)
+    if (-not $great) { return $false }
+    return $grandLeaf.StartsWith('@') -and ([System.IO.Path]::GetFileName($great) -eq 'node_modules')
+}
+
+function Test-InsideRuntimeCodeDir([string]$Dir) {
+    $norm = $Dir -replace '/', '\'
+    $marker = '\node_modules\'
+    $idx = $norm.ToLowerInvariant().LastIndexOf($marker)
+    $tail = if ($idx -ge 0) { $norm.Substring($idx + $marker.Length) } else { $norm }
+    foreach ($part in ($tail -split '\\')) {
+        $name = $part.ToLowerInvariant()
+        if ($name -eq 'dist' -or $name -eq 'lib' -or $name -eq 'src' -or $name -eq 'build') { return $true }
+    }
+    return $false
+}
+
+function Test-ContainsRuntimeJs([string]$Dir) {
+    foreach ($file in [System.IO.Directory]::EnumerateFiles($Dir, '*', [System.IO.SearchOption]::AllDirectories)) {
+        $name = [System.IO.Path]::GetFileName($file).ToLowerInvariant()
+        if ($name.EndsWith('.js') -or $name.EndsWith('.mjs') -or $name.EndsWith('.cjs')) { return $true }
+    }
+    return $false
+}
+
 function Remove-BundledDevFiles([string]$Root) {
     if (-not (Test-Path -LiteralPath $Root)) { return }
     $longRoot = Get-LongFsPath $Root
@@ -97,14 +130,26 @@ function Remove-BundledDevFiles([string]$Root) {
         if (-not (Test-InsideNodeModules $dir)) { continue }
         $leaf = [System.IO.Path]::GetFileName($dir.TrimEnd('\')).ToLowerInvariant()
         if ($devDirs -notcontains $leaf) { continue }
-        $parent = [System.IO.Path]::GetFileName([System.IO.Path]::GetDirectoryName($dir.TrimEnd('\')))
-        if ($parent -eq 'node_modules' -or $parent.StartsWith('@')) { continue }
+        if (-not (Test-TopLevelPackageDevDir $dir)) { continue }
+        if (Test-InsideRuntimeCodeDir $dir) { continue }
+        if (Test-ContainsRuntimeJs $dir) { continue }
         try { [System.IO.Directory]::Delete($dir, $true) } catch { }
     }
     Write-Host "Pruned bundled node_modules dev files ($afterDrop of $before files removed)."
 }
 
 Remove-BundledDevFiles $openclawDir
+$yamlDirectives = @(Get-ChildItem -LiteralPath $openclawDir -Recurse -Filter 'directives.js' -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -match '[\\/]yaml[\\/]dist[\\/]doc[\\/]directives\.js$' })
+if ($yamlDirectives.Count -eq 0) {
+    throw 'Bundled OpenClaw is missing yaml\dist\doc\directives.js after pruning dev folders.'
+}
+$entry = if (Test-Path -LiteralPath $distMjs) { $distMjs } else { $distJs }
+$entryUrl = ([Uri]$entry).AbsoluteUri
+$loadOut = & $nodeExe --input-type=module -e "await import(process.argv[1]); console.log('openclaw-entry-loaded');" $entryUrl 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0 -or $loadOut -notmatch 'openclaw-entry-loaded') {
+    throw "Bundled OpenClaw failed to load the gateway entry after pruning: $loadOut"
+}
 
 # Embeddable CPython
 $pyZip = Join-Path $cache "python-$PythonVersion-embed-amd64.zip"

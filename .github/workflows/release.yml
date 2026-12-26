@@ -22,13 +22,20 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: android-actions/setup-android@v3
+      - name: Restore runtime component cache
+        uses: actions/cache@v4
+        with:
+          path: build/component-cache
+          key: windows-runtime-${{ hashFiles('tool/fetch-bundled-runtime.ps1') }}
+          restore-keys: |
+            windows-runtime-
       - name: Fetch bundled Windows runtime
         shell: pwsh
         run: .\tool\fetch-bundled-runtime.ps1
       - name: Build desktop payload
         shell: pwsh
         run: .\tool\build-desktop.ps1
-      - name: Build installer
+      - name: Build component release
         shell: pwsh
         run: .\tool\release-windows.ps1
       - name: Build Android APK
@@ -40,18 +47,31 @@ jobs:
           $out = Join-Path (Resolve-Path '..\output') "release-$version"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item (Join-Path $out 'Creator-Agent-Setup.exe') dist\
+          Copy-Item (Join-Path $out "Creator-Agent-App-$version.zip") dist\
+          Copy-Item (Join-Path $out 'Creator-Agent-Update.json') dist\
+          $runtimeZip = Get-ChildItem -LiteralPath $out -Filter 'Creator-Agent-Runtime-*.zip' | Select-Object -First 1
+          if (-not $runtimeZip) { throw 'Runtime component zip is missing.' }
+          Copy-Item $runtimeZip.FullName dist\
           Copy-Item build\app\outputs\flutter-apk\app-release.apk dist\Creator-Agent.apk
-          $setup = Get-FileHash dist\Creator-Agent-Setup.exe -Algorithm SHA256
-          $apk = Get-FileHash dist\Creator-Agent.apk -Algorithm SHA256
-          @(
-            ($setup.Hash.ToLower() + '  Creator-Agent-Setup.exe')
-            ($apk.Hash.ToLower() + '  Creator-Agent.apk')
-          ) | Set-Content dist\SHA256SUMS
+          $files = @(
+            'Creator-Agent-Setup.exe',
+            "Creator-Agent-App-$version.zip",
+            $runtimeZip.Name,
+            'Creator-Agent-Update.json',
+            'Creator-Agent.apk'
+          )
+          $files | ForEach-Object {
+            $hash = Get-FileHash (Join-Path dist $_) -Algorithm SHA256
+            $hash.Hash.ToLower() + '  ' + $_
+          } | Set-Content dist\SHA256SUMS
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/Creator-Agent-Setup.exe
+            dist/Creator-Agent-App-*.zip
+            dist/Creator-Agent-Runtime-*.zip
+            dist/Creator-Agent-Update.json
             dist/Creator-Agent.apk
             dist/SHA256SUMS
           generate_release_notes: true

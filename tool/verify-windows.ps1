@@ -61,24 +61,49 @@ Add-Result 'docs-folder' (Test-Path -LiteralPath $docs) $docs $docs
 $looseDocs = @('QUICKSTART.md', 'README.md', 'CREATOR-WORKFLOW-AUDIT.md', 'THIRD_PARTY_NOTICES.md') | Where-Object { Test-Path -LiteralPath (Join-Path $install $_) }
 Add-Result 'docs-not-beside-exe' ($looseDocs.Count -eq 0) ("Loose docs: " + ($looseDocs -join ', '))
 
-$engines = if ($payload) { Join-Path $payload 'data\engines' } else { '' }
+function Read-RuntimeRoot([string]$Install, [string]$Payload) {
+    $runtimeFile = Join-Path $Install 'runtime.txt'
+    $hash = ''
+    if (Test-Path -LiteralPath $runtimeFile) {
+        $hash = ((Get-Content -LiteralPath $runtimeFile -Raw) -replace '^\uFEFF', '').Trim()
+    }
+    if (-not $hash -and $Payload) {
+        $ref = Join-Path $Payload 'data\runtime-ref.json'
+        if (Test-Path -LiteralPath $ref) {
+            try { $hash = (Get-Content -LiteralPath $ref -Raw | ConvertFrom-Json).hash } catch { }
+        }
+    }
+    if ($hash) {
+        $short = if ($hash.Length -gt 12) { $hash.Substring(0, 12) } else { $hash }
+        $shared = Join-Path $Install "runtime-$short"
+        if (Test-Path -LiteralPath (Join-Path $shared 'runtime\node.exe')) { return $shared }
+    }
+    if ($Payload -and (Test-Path -LiteralPath (Join-Path $Payload 'data\runtime\node.exe'))) {
+        return (Join-Path $Payload 'data')
+    }
+    return ''
+}
+
+$runtimeRoot = Read-RuntimeRoot $install $payload
+$engines = if ($runtimeRoot) { Join-Path $runtimeRoot 'engines' } else { '' }
 $ffmpeg = if ($engines) { Join-Path $engines 'ffmpeg.exe' } else { '' }
 $ffprobe = if ($engines) { Join-Path $engines 'ffprobe.exe' } else { '' }
-Add-Result 'engine-ffmpeg' ($ffmpeg -and (Test-Path -LiteralPath $ffmpeg)) $(if ($ffmpeg) { $ffmpeg } else { 'current.txt did not name an app-<ver> payload' }) $ffmpeg
-Add-Result 'engine-ffprobe' ($ffprobe -and (Test-Path -LiteralPath $ffprobe)) $(if ($ffprobe) { $ffprobe } else { 'current.txt did not name an app-<ver> payload' }) $ffprobe
-Add-Result 'engine-node' ($payload -and (Test-Path -LiteralPath (Join-Path $payload 'data\runtime\node.exe'))) $(if ($payload) { "Bundled Node under app-$version" } else { 'current.txt did not name an app-<ver> payload' })
-Add-Result 'engine-python' ($payload -and (Test-Path -LiteralPath (Join-Path $payload 'data\python\python.exe'))) $(if ($payload) { "Bundled Python under app-$version" } else { 'current.txt did not name an app-<ver> payload' })
+Add-Result 'engine-ffmpeg' ($ffmpeg -and (Test-Path -LiteralPath $ffmpeg)) $(if ($ffmpeg) { $ffmpeg } else { 'runtime folder was not found' }) $ffmpeg
+Add-Result 'engine-ffprobe' ($ffprobe -and (Test-Path -LiteralPath $ffprobe)) $(if ($ffprobe) { $ffprobe } else { 'runtime folder was not found' }) $ffprobe
+Add-Result 'engine-node' ($runtimeRoot -and (Test-Path -LiteralPath (Join-Path $runtimeRoot 'runtime\node.exe'))) $(if ($runtimeRoot) { "Bundled Node under $runtimeRoot" } else { 'runtime folder was not found' })
+Add-Result 'engine-python' ($runtimeRoot -and (Test-Path -LiteralPath (Join-Path $runtimeRoot 'python\python.exe'))) $(if ($runtimeRoot) { "Bundled Python under $runtimeRoot" } else { 'runtime folder was not found' })
+Add-Result 'runtime-shared' ($runtimeRoot -and ($runtimeRoot -notlike '*\app-*')) $(if ($runtimeRoot) { $runtimeRoot } else { 'shared runtime-<hash> folder missing' }) $runtimeRoot
 
-$nodeExe = if ($payload) { Join-Path $payload 'data\runtime\node.exe' } else { '' }
-$openclawMjs = if ($payload) { Join-Path $payload 'data\openclaw\openclaw.mjs' } else { '' }
-$distJs = if ($payload) { Join-Path $payload 'data\openclaw\node_modules\openclaw\dist\entry.js' } else { '' }
-$distMjs = if ($payload) { Join-Path $payload 'data\openclaw\node_modules\openclaw\dist\entry.mjs' } else { '' }
+$nodeExe = if ($runtimeRoot) { Join-Path $runtimeRoot 'runtime\node.exe' } else { '' }
+$openclawMjs = if ($runtimeRoot) { Join-Path $runtimeRoot 'openclaw\openclaw.mjs' } else { '' }
+$distJs = if ($runtimeRoot) { Join-Path $runtimeRoot 'openclaw\node_modules\openclaw\dist\entry.js' } else { '' }
+$distMjs = if ($runtimeRoot) { Join-Path $runtimeRoot 'openclaw\node_modules\openclaw\dist\entry.mjs' } else { '' }
 $distOk = ($distJs -and (Test-Path -LiteralPath $distJs)) -or ($distMjs -and (Test-Path -LiteralPath $distMjs))
 Add-Result 'engine-openclaw-dist' $distOk $(if ($distOk) { 'node_modules\openclaw\dist\entry.(m)js' } else { 'OpenClaw dist/entry.(m)js is missing' })
 $versionOk = $false
 $versionDetail = 'OpenClaw --version did not run'
 if ($nodeExe -and $openclawMjs -and (Test-Path -LiteralPath $nodeExe) -and (Test-Path -LiteralPath $openclawMjs)) {
-    Push-Location $payload
+    Push-Location $runtimeRoot
     try {
         $versionOut = & $nodeExe $openclawMjs --version 2>&1 | Out-String
         $versionOk = ($LASTEXITCODE -eq 0 -and $versionOut -match 'OpenClaw')
@@ -116,7 +141,8 @@ if ($versionOk -and $payload) {
         }
     } | ConvertTo-Json -Depth 5
     Set-Content -LiteralPath $env:OPENCLAW_CONFIG_PATH -Value $cfg -Encoding utf8
-    $proc = Start-Process -FilePath $nodeExe -ArgumentList @($openclawMjs, 'gateway', 'run', '--port', "$healthPort", '--bind', 'loopback', '--auth', 'token', '--compact') -WorkingDirectory (Join-Path $engineHome 'workspace') -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $ReportDir 'engine-stdout.txt') -RedirectStandardError (Join-Path $ReportDir 'engine-stderr.txt')
+    $mjsArg = '"' + $openclawMjs.Replace('"', '\"') + '"'
+    $proc = Start-Process -FilePath $nodeExe -ArgumentList @($mjsArg, 'gateway', 'run', '--port', "$healthPort", '--bind', 'loopback', '--auth', 'token', '--compact') -WorkingDirectory (Join-Path $engineHome 'workspace') -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $ReportDir 'engine-stdout.txt') -RedirectStandardError (Join-Path $ReportDir 'engine-stderr.txt')
     try {
         $deadline = (Get-Date).AddSeconds(90)
         while ((Get-Date) -lt $deadline -and -not $healthOk) {

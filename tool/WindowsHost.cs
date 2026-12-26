@@ -13,9 +13,9 @@ using System.Linq;
 [assembly: AssemblyProduct("Creator Agent")]
 [assembly: AssemblyCompany("Uzer Kayat")]
 [assembly: AssemblyDescription("Creator Agent")]
-[assembly: AssemblyVersion("0.14.1.0")]
-[assembly: AssemblyFileVersion("0.14.1.21")]
-[assembly: AssemblyInformationalVersion("0.14.1")]
+[assembly: AssemblyVersion("0.14.2.0")]
+[assembly: AssemblyFileVersion("0.14.2.22")]
+[assembly: AssemblyInformationalVersion("0.14.2")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 Uzer Kayat")]
 
 sealed class CreatorWindow : Form {

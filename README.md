@@ -1,4 +1,4 @@
-# Creator Agent 0.14.1
+# Creator Agent 0.14.2
 
 Creator Agent is a proactive content-creator manager. One Main Chat plans the whole operation, suggests ideas and next moves, tracks goals, runs briefs, and delegates to pre-built specialists. Users never create agents. Chat and Projects keep the Hark style. An opened project keeps the 0.13.5 studio.
 
@@ -15,7 +15,7 @@ This Linux environment cannot produce the Windows installer. On the Windows mach
 .\tool\release-windows.ps1
 ```
 
-Install with `Creator-Agent-Setup.exe`. The app lives at `%LOCALAPPDATA%\Programs\Creator Agent\Creator Agent.exe`. Shortcuts stay on that launcher. Docs open from **Settings → Help**. Updates appear in **Settings → Updates** and install only after you click **Download and install**. First launch opens the working interview. Direct send and the 9 AM brief are on by default.
+Install with `Creator-Agent-Setup.exe`. The app lives at `%LOCALAPPDATA%\Programs\Creator Agent\Creator Agent.exe`. Shortcuts stay on that launcher. Docs open from **Settings → Help**. Updates appear in **Settings → Updates**, download the small app zip, and install only after you click **Download and install**. Engines stay in a shared runtime folder unless that runtime hash changed. Android updates stay an APK. First launch opens the working interview. Direct send and the 9 AM brief are on by default.
 
 The product contract is `docs/PRODUCT-SPEC.md`. `docs/FEATURE-CHECKLIST.md` records R1–R91 status. Owner OAuth setup is `docs/OWNER-SETUP.md`. Release tags are `docs/RELEASING.md`. Gateway environment variables are in `gateway/README.md`. A greeting is a check-in. The daily brief arrives on its schedule or when you ask for it.
 

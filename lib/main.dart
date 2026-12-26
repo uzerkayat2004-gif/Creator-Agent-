@@ -31,6 +31,7 @@ import 'rich_text.dart';
 import 'role_capabilities.dart';
 import 'shorts_panel.dart';
 import 'tools_panel.dart';
+import 'component_update.dart';
 import 'update_service.dart';
 import 'voice_input.dart';
 import 'workspace.dart';

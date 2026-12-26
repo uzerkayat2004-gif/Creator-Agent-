@@ -16,6 +16,16 @@ class _OfflineRuntime extends OpenClawRuntime {
   OpenClawPaths? locate() => null;
 }
 
+class _QuietBackend extends AccountBackend {
+  const _QuietBackend();
+
+  @override
+  Future<Connection> status(Account account) async => Connection.missing;
+
+  @override
+  Future<List<String>> googleModels() async => const [];
+}
+
 void main() {
   testWidgets('Models dialog keeps providers and hides the local engine until Advanced', (
     tester,
@@ -43,7 +53,7 @@ void main() {
           home: Scaffold(
             body: ModelPanel(
               controller: ctrl,
-              backend: const AccountBackend(),
+              backend: const _QuietBackend(),
               onChanged: () {},
             ),
           ),
@@ -69,6 +79,7 @@ void main() {
       expect(tester.takeException(), isNull);
     } finally {
       await tester.pumpWidget(const SizedBox());
+      await tester.pump();
       ctrl.dispose();
       ws.dispose();
       dir.deleteSync(recursive: true);

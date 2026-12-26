@@ -902,7 +902,7 @@ extension _AppDialogs on _DeskState {
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Text('Creator Agent 0.14.1', style: caption),
+            const Text('Creator Agent 0.14.2', style: caption),
             TextButton.icon(
               onPressed: () async {
                 await Clipboard.setData(

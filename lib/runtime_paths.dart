@@ -1,20 +1,29 @@
 import 'dart:io';
 
-/// Portable lookup for bundled engines. Windows install layout:
-/// `$exeDir/data/runtime`, `$exeDir/data/openclaw`, `$exeDir/data/engines`.
+import 'component_update.dart';
+
+/// Portable lookup for bundled engines.
+/// Windows install layout keeps the Flutter app in `app-<version>` and the
+/// shared engines in `runtime-<hash>`. Older installs still keep engines under
+/// `$exeDir/data`.
 class RuntimePaths {
   RuntimePaths._();
 
   static String get exeDir => File(Platform.resolvedExecutable).parent.path;
 
   static List<String> get searchRoots {
-    final roots = <String>[
-      exeDir,
-      Directory.current.path,
-    ];
+    final roots = <String>[];
     final envRoot = Platform.environment['CREATOR_AGENT_RUNTIME'];
     if (envRoot != null && envRoot.trim().isNotEmpty) {
-      roots.insert(0, envRoot.trim());
+      roots.add(envRoot.trim());
+    }
+    final shared = ComponentLayout.sharedRuntimeDir();
+    if (shared != null && shared.isNotEmpty && !roots.contains(shared)) {
+      roots.add(shared);
+    }
+    roots.add(exeDir);
+    if (!roots.contains(Directory.current.path)) {
+      roots.add(Directory.current.path);
     }
     return roots;
   }
@@ -71,7 +80,7 @@ class RuntimePaths {
 
   static String? pluginDir() {
     return firstExistingDir([
-      for (final root in searchRoots) ...[
+      for (final root in [exeDir, Directory.current.path, ...searchRoots]) ...[
         join(join(root, 'data'), 'openclaw-plugin'),
         join(root, 'openclaw-plugin'),
       ],
@@ -118,7 +127,7 @@ class RuntimePaths {
 
   static String? toolkitScript() {
     return firstExisting([
-      for (final root in searchRoots) ...[
+      for (final root in [exeDir, Directory.current.path, ...searchRoots]) ...[
         join(join(join(root, 'data'), 'openclaw-plugin'), 'creator_toolkit.py'),
         join(join(root, 'openclaw-plugin'), 'creator_toolkit.py'),
       ],
@@ -145,8 +154,10 @@ class RuntimePaths {
       for (final root in searchRoots) join(root, 'ms-playwright'),
     ]);
     if (browsers != null) env['PLAYWRIGHT_BROWSERS_PATH'] = browsers;
+    final runtime = ComponentLayout.sharedRuntimeDir();
+    if (runtime != null) env['CREATOR_AGENT_RUNTIME'] = runtime;
     return env;
   }
 
-  static String creatorAgentVersionSafe() => '0.14.1';
+  static String creatorAgentVersionSafe() => '0.14.2';
 }
