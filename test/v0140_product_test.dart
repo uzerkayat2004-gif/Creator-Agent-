@@ -1,11 +1,11 @@
 import 'dart:io';
 
-import 'package:creator_agent/agent_controller.dart';
-import 'package:creator_agent/operations.dart';
-import 'package:creator_agent/proactive.dart';
-import 'package:creator_agent/publishing.dart';
-import 'package:creator_agent/quality_gate.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/data/operations.dart';
+import 'package:creator_agent/data/proactive.dart';
+import 'package:creator_agent/data/publishing.dart';
+import 'package:creator_agent/data/quality_gate.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 

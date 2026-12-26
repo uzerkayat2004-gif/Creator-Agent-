@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:creator_agent/agent_controller.dart';
-import 'package:creator_agent/creator_bridge.dart';
-import 'package:creator_agent/role_capabilities.dart';
-import 'package:creator_agent/tools_panel.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/tools/creator_bridge.dart';
+import 'package:creator_agent/engine/role_capabilities.dart';
+import 'package:creator_agent/ui/tools_panel.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';

@@ -95,7 +95,7 @@ $runtimeRef = @{
 } | ConvertTo-Json
 Set-Content -LiteralPath (Join-Path $stage 'data\runtime-ref.json') -Value $runtimeRef -Encoding utf8
 
-foreach ($doc in 'QUICKSTART.md', 'README.md', 'CREATOR-WORKFLOW-AUDIT.md', 'THIRD_PARTY_NOTICES.md') {
+foreach ($doc in 'QUICKSTART.md', 'README.md', 'THIRD_PARTY_NOTICES.md') {
     if (Test-Path -LiteralPath $doc) { Copy-Item $doc "$stage\docs" -Force }
 }
 if (Test-Path -LiteralPath 'docs') {
@@ -214,7 +214,7 @@ $updateManifestPath = Join-Path $out 'Creator-Agent-Update.json'
 ($updateManifest | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $updateManifestPath -Encoding utf8
 
 $src = Join-Path $out 'Creator-Agent-Source.zip'
-tar.exe -a -cf $src --exclude 'GeneratedPluginRegistrant.java' lib assets toolkit gateway tool test docs _specs .metadata .gitignore README.md CREATOR-WORKFLOW-AUDIT.md QUICKSTART.md THIRD_PARTY_NOTICES.md pubspec.yaml pubspec.lock analysis_options.yaml android/app/src android/app/build.gradle.kts android/build.gradle.kts android/gradle android/gradlew android/gradlew.bat android/settings.gradle.kts android/gradle.properties android/.gitignore windows/runner windows/.gitignore windows/CMakeLists.txt windows/flutter/CMakeLists.txt windows/flutter/generated_plugin_registrant.cc windows/flutter/generated_plugin_registrant.h windows/flutter/generated_plugins.cmake
+tar.exe -a -cf $src --exclude 'GeneratedPluginRegistrant.java' lib assets toolkit gateway tool test docs .metadata .gitignore README.md QUICKSTART.md THIRD_PARTY_NOTICES.md pubspec.yaml pubspec.lock analysis_options.yaml android/app/src android/app/build.gradle.kts android/build.gradle.kts android/gradle android/gradlew android/gradlew.bat android/settings.gradle.kts android/gradle.properties android/.gitignore windows/runner windows/.gitignore windows/CMakeLists.txt windows/flutter/CMakeLists.txt windows/flutter/generated_plugin_registrant.cc windows/flutter/generated_plugin_registrant.h windows/flutter/generated_plugins.cmake
 if ($LASTEXITCODE) { throw 'Source archive failed' }
 Get-FileHash -LiteralPath $setup, $appZip, $runtimeZip, $updateManifestPath, $src -Algorithm SHA256 | ForEach-Object { $_.Hash.ToLower() + '  ' + (Split-Path $_.Path -Leaf) } | Set-Content "$out\SHA256SUMS"
 Copy-Item "$out\SHA256SUMS" "$out\SHA256SUMS.txt" -Force

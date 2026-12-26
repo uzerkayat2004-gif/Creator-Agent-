@@ -2,6 +2,8 @@
 
 **Developer handoff.** Use this specification as the product contract for the existing Flutter Windows and Android app in `creator-agent/`. Follow the current assignment and use the full roadmap to understand why the requirements exist. **Now** means the personal product and upgrade target. **Next** and **Later** are planned capabilities. These labels describe scope. Source presence, an installed build, and a feature verified in real use are separate evidence.
 
+> The engine described here as OpenClaw has been replaced by one built into the app. See [the README](../README.md).
+
 **Current product decision.** OpenClaw powers one Main Chat, one workspace per project and a fixed roster of five project specialists. All user-facing tools and connections are pre-wired. Earlier proposals for creator-managed agents, MCP, CLIs or API keys are superseded. The creator may choose supported providers or models, sign into eligible accounts, and grant access. They never have to configure the integration.
 
 Each checkbox has an acceptance condition. “Works” means the condition succeeds through the normal user entry point, with observable evidence. Use the product requirements, the screen specification and current code for implementation detail. If an older document differs, this specification takes precedence. [Earlier PRD](creator-agent-personal-prd.md) · [Screen specification](creator-agent-interface-spec.md) · [Visual references](creator-agent-interface-reference.html) · [Development roadmap](creator-agent-development-roadmap.md) · [Workflow audit](../creator-agent/CREATOR-WORKFLOW-AUDIT.md)

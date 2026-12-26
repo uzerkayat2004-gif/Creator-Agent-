@@ -1,12 +1,12 @@
 import 'dart:io';
 
-import 'package:creator_agent/attachments.dart';
-import 'package:creator_agent/intent.dart';
-import 'package:creator_agent/secret_vault.dart';
-import 'package:creator_agent/proactive.dart';
-import 'package:creator_agent/publishing.dart';
-import 'package:creator_agent/update_service.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/data/attachments.dart';
+import 'package:creator_agent/engine/intent.dart';
+import 'package:creator_agent/data/secret_vault.dart';
+import 'package:creator_agent/data/proactive.dart';
+import 'package:creator_agent/data/publishing.dart';
+import 'package:creator_agent/platform/update_service.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 

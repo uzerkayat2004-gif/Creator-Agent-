@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:creator_agent/component_update.dart';
-import 'package:creator_agent/update_service.dart';
+import 'package:creator_agent/platform/component_update.dart';
+import 'package:creator_agent/platform/update_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -251,9 +251,9 @@ void main() {
   });
 
   test('Models dialog cancels provider status timers on dispose', () {
-    final panel = File('lib/google_panel.dart').readAsStringSync();
+    final panel = File('lib/ui/google_panel.dart').readAsStringSync();
     expect(panel, contains('widget.backend.cancelPending()'));
-    final accounts = File('lib/accounts.dart').readAsStringSync();
+    final accounts = File('lib/engine/accounts.dart').readAsStringSync();
     expect(accounts, contains('void cancelPending()'));
     expect(accounts, contains('_exitWithin'));
     final dialogTest = File('test/local_engine_dialog_test.dart').readAsStringSync();

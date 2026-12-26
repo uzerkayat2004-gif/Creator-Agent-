@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:sqlite3/sqlite3.dart';
 
-import '../workspace.dart' show contentHash, id;
+import '../data/workspace.dart' show contentHash, id;
 
 /// What a run can be doing. See [RunStore.canMove] for the allowed changes.
 enum RunState {

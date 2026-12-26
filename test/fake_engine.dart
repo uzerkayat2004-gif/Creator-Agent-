@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:creator_agent/engine.dart';
+import 'package:creator_agent/engine/engine.dart';
 
 /// Records what the app asks the engine to do and lets a test answer it.
 class FakeLink {

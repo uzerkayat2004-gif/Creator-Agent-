@@ -1,15 +1,15 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:creator_agent/browser_service.dart';
-import 'package:creator_agent/computer_use.dart';
-import 'package:creator_agent/creator_bridge.dart';
-import 'package:creator_agent/creator_toolkit.dart';
-import 'package:creator_agent/role_capabilities.dart';
-import 'package:creator_agent/tool_routing.dart';
-import 'package:creator_agent/tool_signatures.dart';
+import 'package:creator_agent/tools/browser_service.dart';
+import 'package:creator_agent/tools/computer_use.dart';
+import 'package:creator_agent/tools/creator_bridge.dart';
+import 'package:creator_agent/tools/creator_toolkit.dart';
+import 'package:creator_agent/engine/role_capabilities.dart';
+import 'package:creator_agent/engine/tool_routing.dart';
+import 'package:creator_agent/tools/tool_signatures.dart';
 import 'package:creator_agent/tools/tool_catalog.g.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 

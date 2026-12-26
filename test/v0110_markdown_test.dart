@@ -1,11 +1,11 @@
 import 'dart:io';
 
-import 'package:creator_agent/agent_controller.dart';
-import 'package:creator_agent/agent_timeline.dart';
-import 'package:creator_agent/design.dart';
+import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/ui/agent_timeline.dart';
+import 'package:creator_agent/ui/design.dart';
 import 'package:creator_agent/main.dart';
-import 'package:creator_agent/rich_text.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/ui/rich_text.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';

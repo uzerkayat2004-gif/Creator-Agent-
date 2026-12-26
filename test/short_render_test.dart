@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import 'package:creator_agent/creator_toolkit.dart';
-import 'package:creator_agent/quality_gate.dart';
+import 'package:creator_agent/tools/creator_toolkit.dart';
+import 'package:creator_agent/data/quality_gate.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

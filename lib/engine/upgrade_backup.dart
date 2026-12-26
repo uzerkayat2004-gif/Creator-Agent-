@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:sqlite3/sqlite3.dart';
 
-import '../workspace.dart' show contentHash;
+import '../data/workspace.dart' show contentHash;
 import 'run_store.dart';
 
 class UpgradeException implements Exception {

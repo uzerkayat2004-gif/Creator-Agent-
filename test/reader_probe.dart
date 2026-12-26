@@ -4,11 +4,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:creator_agent/browser_live.dart';
-import 'package:creator_agent/browser_service.dart';
+import 'package:creator_agent/ui/browser_live.dart';
+import 'package:creator_agent/tools/browser_service.dart';
 import 'package:creator_agent/main.dart';
-import 'package:creator_agent/video_view.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/ui/video_view.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';

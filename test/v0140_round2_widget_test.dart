@@ -1,7 +1,7 @@
 import 'package:creator_agent/main.dart';
-import 'package:creator_agent/proactive.dart';
-import 'package:creator_agent/smooth_scroll.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/data/proactive.dart';
+import 'package:creator_agent/ui/smooth_scroll.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';

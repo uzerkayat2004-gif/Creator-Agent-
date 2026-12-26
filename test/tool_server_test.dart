@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:creator_agent/role_capabilities.dart';
+import 'package:creator_agent/engine/role_capabilities.dart';
 import 'package:creator_agent/tools/tool_server.dart';
 import 'package:flutter_test/flutter_test.dart';
 

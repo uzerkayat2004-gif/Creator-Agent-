@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import '../role_capabilities.dart';
+import '../engine/role_capabilities.dart';
 import 'tool_catalog.g.dart';
 
 typedef ToolRunner = Future<Map<String, dynamic>> Function(

@@ -1,10 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:creator_agent/creator_bridge.dart';
-import 'package:creator_agent/intent.dart';
-import 'package:creator_agent/secret_vault.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/tools/creator_bridge.dart';
+import 'package:creator_agent/engine/intent.dart';
+import 'package:creator_agent/data/secret_vault.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 

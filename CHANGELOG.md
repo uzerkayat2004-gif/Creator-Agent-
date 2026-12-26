@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- The engine is built into the app. OpenClaw and its server are gone, so nothing has to start before you can chat.
+- Requests are saved before they run, survive a restart and are not repeated.
+- X and LinkedIn drafts keep every version, and changing one leaves the other alone.
+- Data is backed up and checked before an upgrade. Restore is in the app.
+- Link a phone for tasks, approvals and requests. Off by default.
+- Voice calls, grouped notifications, pause all work, second opinion from your other plan.
+- Each agent has its own browser sign-ins by default and cannot press public buttons.
+- Smoother scrolling, and separate morning, day, evening and night skies.
+- Fixed: Accept on an idea refused every idea as a repeat of itself.
+- Source files are grouped into `engine`, `tools`, `data`, `platform` and `ui`.
+
 ## 0.14.2+22
 
 - Windows releases split into an app component and a runtime component. The app zip holds the Flutter executable, DLLs, assets, OpenClaw plugin, and docs. The runtime zip holds Node, OpenClaw, Python, Playwright, Piper, and media engines, identified by a content hash in `MANIFEST.json`.

@@ -1,7 +1,7 @@
-import 'package:creator_agent/live_sky.dart';
-import 'package:creator_agent/local_weather.dart';
-import 'package:creator_agent/reply_layout.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/ui/live_sky.dart';
+import 'package:creator_agent/platform/local_weather.dart';
+import 'package:creator_agent/ui/reply_layout.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 

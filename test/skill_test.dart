@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:creator_agent/role_capabilities.dart';
+import 'package:creator_agent/engine/role_capabilities.dart';
 import 'package:creator_agent/tools/skill.dart';
 import 'package:creator_agent/tools/skill_catalog.g.dart';
 import 'package:creator_agent/tools/tool_catalog.g.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../tool/generate_tools.dart' as generator;

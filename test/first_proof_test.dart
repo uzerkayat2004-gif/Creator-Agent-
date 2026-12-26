@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:creator_agent/accounts.dart';
-import 'package:creator_agent/agent_controller.dart';
-import 'package:creator_agent/engine.dart';
+import 'package:creator_agent/engine/accounts.dart';
+import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/engine/engine.dart';
 import 'package:creator_agent/engine/model_record.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Scripted stand-ins for the Google and ChatGPT programs. No account is used.

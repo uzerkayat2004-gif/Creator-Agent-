@@ -1,12 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:creator_agent/creator_bridge.dart';
-import 'package:creator_agent/creator_toolkit.dart';
-import 'package:creator_agent/role_capabilities.dart';
-import 'package:creator_agent/tool_signatures.dart';
+import 'package:creator_agent/tools/creator_bridge.dart';
+import 'package:creator_agent/tools/creator_toolkit.dart';
+import 'package:creator_agent/engine/role_capabilities.dart';
+import 'package:creator_agent/tools/tool_signatures.dart';
 import 'package:creator_agent/tools/tool_catalog.g.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -63,7 +63,7 @@ void main() {
   });
 
   test('Every tool has a handler, a summary and only known roles', () {
-    final source = File('lib/creator_bridge.dart').readAsStringSync();
+    final source = File('lib/tools/creator_bridge.dart').readAsStringSync();
     final handlers = {
       for (final m in RegExp(r"case '(ca_\w+)':").allMatches(source)) m[1],
     };

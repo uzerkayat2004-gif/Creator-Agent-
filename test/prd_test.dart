@@ -1,10 +1,10 @@
 import 'dart:io';
 
-import 'package:creator_agent/creator_bridge.dart';
-import 'package:creator_agent/operations.dart';
-import 'package:creator_agent/phone_link.dart';
-import 'package:creator_agent/proactive.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/tools/creator_bridge.dart';
+import 'package:creator_agent/data/operations.dart';
+import 'package:creator_agent/platform/phone_link.dart';
+import 'package:creator_agent/data/proactive.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 

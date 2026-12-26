@@ -1,12 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:creator_agent/agent_controller.dart';
-import 'package:creator_agent/creator_bridge.dart';
+import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/tools/creator_bridge.dart';
 import 'package:creator_agent/engine/run_store.dart';
 import 'package:creator_agent/engine/upgrade_backup.dart';
-import 'package:creator_agent/secret_vault.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/data/secret_vault.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
 import 'package:sqlite3/sqlite3.dart';
 

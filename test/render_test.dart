@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:creator_agent/render.dart';
+import 'package:creator_agent/tools/render.dart';
 
 void main() {
   test('combine a silent clip with a voiced clip, preserve inputs', () async {

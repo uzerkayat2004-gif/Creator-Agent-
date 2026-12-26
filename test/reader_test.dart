@@ -1,15 +1,15 @@
 import 'dart:io';
 
-import 'package:creator_agent/agent_controller.dart';
-import 'package:creator_agent/browser_live.dart';
-import 'package:creator_agent/browser_panel.dart';
-import 'package:creator_agent/browser_service.dart';
-import 'package:creator_agent/creator_bridge.dart';
+import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/ui/browser_live.dart';
+import 'package:creator_agent/ui/browser_panel.dart';
+import 'package:creator_agent/tools/browser_service.dart';
+import 'package:creator_agent/tools/creator_bridge.dart';
 import 'package:creator_agent/main.dart' show CreatorApp;
-import 'package:creator_agent/reply_layout.dart';
-import 'package:creator_agent/video_view.dart';
-import 'package:creator_agent/viewer.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/ui/reply_layout.dart';
+import 'package:creator_agent/ui/video_view.dart';
+import 'package:creator_agent/ui/viewer.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';

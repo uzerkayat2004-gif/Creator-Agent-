@@ -1,4 +1,4 @@
-import '../workspace.dart';
+import '../data/workspace.dart';
 
 /// Who is asking for a tool, worked out from saved chats and projects only.
 class ToolCaller {
