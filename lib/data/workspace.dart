@@ -1266,12 +1266,20 @@ class Workspace {
       heading = '## Weekly review · ${day(start)} to ${day(end)}';
     }
     final lines = [heading];
+    final posted = releases.where((r) {
+      final on = day(publishedAt(r));
+      return on.compareTo(day(start)) >= 0 && on.compareTo(day(end)) <= 0;
+    }).toList();
+    lines.add(posted.isEmpty ? 'No posts logged in this period.' : '${posted.length} post${posted.length == 1 ? '' : 's'} logged:');
+    for (final r in posted.take(5)) {
+      lines.add('- ${r["channel"]} · ${clip(r["title"].toString(), 80)}');
+    }
     final results = rows('metrics');
     if (results.isEmpty) lines.add('No data recorded in this period.');
     for (final ch in results.isEmpty ? const <String>[] : channels) {
       int sum = 0;
       int daysRecorded = 0;
-      for (var d = start; !d.isAfter(end); d = d.add(const Duration(days: 1))) {
+      for (var d = start; !d.isAfter(end); d = DateTime(d.year, d.month, d.day + 1)) {
         final hit = results.where((r) => r['day'] == day(d) && r['channel'] == ch).firstOrNull;
         if (hit != null) {
           sum += (hit['count'] as num).toInt();
@@ -1279,11 +1287,21 @@ class Workspace {
         }
       }
       final unit = ch == 'YouTube' ? 'views' : 'impressions';
-      final totalDays = end.difference(start).inDays + 1;
+      final totalDays = (end.difference(start).inHours / 24).round() + 1;
       if (daysRecorded == 0) {
         lines.add('- $ch · No data recorded ($totalDays days missing)');
       } else {
         lines.add('- $ch · $sum $unit ($daysRecorded/$totalDays days recorded)');
+      }
+    }
+    final open = tasks.where((t) => t['done'] != true).toList();
+    if (open.isNotEmpty || pendingApprovals.isNotEmpty) {
+      lines.add('\n### Still to do');
+      for (final a in pendingApprovals.take(3)) {
+        lines.add('- Decide · ${a["action"]} · ${a["destination"]}');
+      }
+      for (final t in open.take(3)) {
+        lines.add('- ${clip(t["text"].toString(), 90)}');
       }
     }
     final openFeedback = feedbackItems.where((f) => f['status'] == 'open').toList();

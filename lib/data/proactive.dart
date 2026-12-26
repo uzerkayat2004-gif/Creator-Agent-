@@ -75,13 +75,17 @@ extension ProactiveOps on Workspace {
   List<Data> refreshIdeas({DateTime? at}) {
     final time = at ?? DateTime.now();
     final created = <Data>[];
+    // A dismissed idea returns only when its reason has changed.
+    Data suggest({required String title, required String reason, required String kind, String channel = 'YouTube', String? projectId}) =>
+        ideas.where((i) => i['status'] == 'dismissed' && i['title'] == clean(title) && i['reason'] == clean(reason)).firstOrNull ??
+        addIdea(title: title, reason: reason, kind: kind, channel: channel, projectId: projectId);
     final founder = (profile['founder'] ?? '').toString().trim();
     final youtube = (profile['youtube'] ?? '').toString().trim();
     final voice = (profile['voice'] ?? '').toString().trim();
 
     if (youtube.isNotEmpty) {
       created.add(
-        addIdea(
+        suggest(
           title: 'Next history Short from your YouTube goal',
           reason:
               'Your YouTube goal is “${clip(youtube, 90)}”. Pick one checked story and stop at the deliverable you chose.',
@@ -92,7 +96,7 @@ extension ProactiveOps on Workspace {
     }
     if (founder.isNotEmpty) {
       created.add(
-        addIdea(
+        suggest(
           title: 'Founder post from a real recent decision',
           reason:
               'Your X/LinkedIn goal is “${clip(founder, 90)}”. Use one confirmed fact, then write distinct X and LinkedIn drafts.',
@@ -106,7 +110,7 @@ extension ProactiveOps on Workspace {
       final st = Workspace.status(p);
       if (st == 'Planning') {
         created.add(
-          addIdea(
+          suggest(
             title: 'Plan the first milestone for ${p["name"]}',
             reason:
                 '${p["name"]} is still Planning. Add one milestone or ask the project manager for a plan.',
@@ -117,7 +121,7 @@ extension ProactiveOps on Workspace {
         );
       } else {
         created.add(
-          addIdea(
+          suggest(
             title: 'Finish the next step in ${p["name"]}',
             reason: '${p["name"]} is $st. $pendingFocus',
             kind: 'next_move',
@@ -130,7 +134,7 @@ extension ProactiveOps on Workspace {
     final openFeedback = feedbackItems.where((f) => f['status'] == 'open');
     for (final f in openFeedback.take(2)) {
       created.add(
-        addIdea(
+        suggest(
           title: 'Answer a ${f["channel"]} audience ${f["kind"]}',
           reason: clip(f['text'].toString(), 140),
           kind: 'audience',
@@ -144,7 +148,7 @@ extension ProactiveOps on Workspace {
         .take(2);
     for (final lesson in lessons) {
       created.add(
-        addIdea(
+        suggest(
           title: 'Reuse a lesson that already worked',
           reason: clip(lesson['text'].toString(), 140),
           kind: 'memory',
@@ -154,7 +158,7 @@ extension ProactiveOps on Workspace {
 
     if (voice.isNotEmpty && rows('posts').isEmpty) {
       created.add(
-        addIdea(
+        suggest(
           title: 'Write the first draft in your saved voice',
           reason: 'Voice preference: ${clip(voice, 100)}',
           kind: 'preference',
@@ -164,7 +168,7 @@ extension ProactiveOps on Workspace {
 
     if (priorityProjectCount >= 3) {
       created.add(
-        addIdea(
+        suggest(
           title: 'Keep a fourth idea in the quiet backlog',
           reason:
               'Three priority projects are already active. Save new work as backlog until one ships.',

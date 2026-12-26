@@ -80,7 +80,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | PRJ-02 | 8 | M1 | Progress with evidence | passed, fixture | `prd_test` PRJ-02 |
 | PRJ-03 | 8 | M2 | Role-specific conversations | partly tested, fixture | `release_test` and `run_store_test` cover versions, not both manager chats |
 | PRJ-04 | 8 | M3 | Inspect the work | partly tested, fixture | `v060_agentic_test` timeline. Pause all: `provider_failure_test` JOB-05 |
-| PRJ-05 | 8 | M3 | Finish or reopen | partly tested, fixture | Archiving pauses routines and reopening does not restart them: `intent_and_bridge_test`. Pending releases not covered |
+| PRJ-05 | 8 | M3 | Finish or reopen | partly tested, fixture | `reachable_test`: a waiting approval must be decided before archiving. Archiving pauses routines and reopening does not restart them: `intent_and_bridge_test`. The app does not suggest closing a finished project |
 | ROL-01 | 9 | M2 | Own the plan | not tested | Only in the instructions. Needs real replies to judge |
 | ROL-02 | 9 | M3 | Researcher and analyst | partly tested, fixture | Role limits: `tool_gate_test`. No tool can publish |
 | ROL-03 | 9 | M2 | Social manager | passed, fixture | `tool_gate_test`, and a real Chromium run of `browser_service_test.py` on Linux: Social manager cannot type or click in a shared browser, public buttons are held for every role |
@@ -95,16 +95,16 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | BRF-02 | 11 | M3 | Per-channel evidence | partly tested, fixture | Missing days and zero are different: `v040_features_test`. No live account data |
 | BRF-03 | 11 | M3 | Fair comparisons | passed, fixture | `v080_creator_test` baselines by age, channel, format and account |
 | BRF-04 | 11 | M3 | Follow-up reviews | partly tested, fixture | `v0140_round2_test` R60 |
-| BRF-05 | 11 | M3 | Sunday and month-end | partly tested, fixture | Month boundary: `v0140_acceptance_test` R16. Seven Sunday days not checked |
+| BRF-05 | 11 | M3 | Sunday and month-end | partly tested, fixture | `prd_test` BRF-05: seven complete days, and a quiet week says so and lists open work. Month boundary: `v0140_acceptance_test` R16. The weekly and monthly days cannot be changed |
 | RES-01 | 12 | M3 | Audience first | passed, fixture | `prd_test` RES-01 |
 | RES-02 | 12 | M3 | Comparable creators | not tested | Needs real research |
 | RES-03 | 12 | M3 | Original experiments | not tested | Needs real replies |
 | RES-04 | 12 | M3 | Capacity and timing | passed, fixture | `v0140_product_test` fourth project |
-| RES-05 | 12 | M3 | Act on an idea | partly tested, fixture | `prd_test` RES-05: accepting twice makes one project. Accept used to refuse every idea as a repeat of itself. The other buttons have no test |
+| RES-05 | 12 | M3 | Act on an idea | passed, fixture | `prd_test` and `reachable_test` press Accept, Adapt, Save and Dismiss. Fixed: a dismissed idea came back the next time Ideas opened. It now returns only when its reason changes. The reason for a decision is not asked |
 | TXT-01 | 13 | M2 | Capture | partly tested, fixture | Private capture: R53. No uncertain-number check |
 | TXT-02 | 13 | M2 | Draft for each channel | partly tested, fixture | Offline: `prd_test`. Real Google: 2 drafting messages on Windows, the second after a fix |
 | TXT-03 | 13 | M2 | Detect repetition | partly tested, fixture | R32 and `v040_features_test`. Paraphrase matching is word overlap only |
-| TXT-04 | 13 | M2 | Edit independently | partly tested, fixture | `first_proof_test` shortens X only, also with real Google on Windows. The restore control has no test |
+| TXT-04 | 13 | M2 | Edit independently | passed, fixture | `reachable_test` restores an older X draft with the real buttons: a new version is added and LinkedIn is unchanged. "Shorten only X": `first_proof_test`, also with real Google on Windows |
 | TXT-05 | 13 | M3 | Daily idea prompt | partly tested, fixture | `v0140_acceptance_test` R23 prepares drafts once |
 | VID-01 | 14 | M4 | Choose the deliverable | passed, fixture | `v0140_product_test` research stops before a cut |
 | VID-02 | 14 | M4 | Evidence and scenes | partly tested, fixture | Sources carry verified or disputed state |
@@ -115,7 +115,7 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | PUB-02 | 15 | M3 | Read and import | partly tested, fixture | `v040_features_test` re-import by day. Undated rows are skipped, screenshots are not read |
 | PUB-03 | 15 | M5 | X and LinkedIn release | blocked | No screen can send a post. Needs developer apps and accounts. Send logic: `release_test` |
 | PUB-04 | 15 | M5 | YouTube release | blocked | Same as PUB-03 |
-| PUB-05 | 15 | M5 | Audience replies | partly tested, fixture | `prd_test` PUB-05: a comment becomes one task with the moment it mentions, from Channel review. No draft reply yet. Nothing can like or answer |
+| PUB-05 | 15 | M5 | Audience replies | partly tested, fixture | `prd_test` and `reachable_test`: a comment becomes one task with its moment, and "Draft a reply" fills the message box without sending. The request allows a claim of work only when a task is open. A real AI reply is not judged |
 | REL-01 | 16 | M5 | Exact approval | passed, fixture | `prd_test`, `phone_sync_test`, `release_test` |
 | REL-02 | 16 | M5 | Standing rules | not tested | Not built: no screen creates standing rules, and posting itself is blocked |
 | REL-03 | 16 | M5 | Blocked release | partly tested, fixture | `v0140_acceptance_test` R82. Repair, move and cancel choices not checked |

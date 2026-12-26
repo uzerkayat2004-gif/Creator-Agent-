@@ -12,6 +12,11 @@
 - The first screen appears faster. The sky's grain texture held it back by up to several seconds.
 - Smoother scrolling, and separate morning, day, evening and night skies.
 - Share one folder with a project. Agents work on copies and never change your originals.
+- Ideas opens from the quick actions menu, not only from an empty chat.
+- Draft a reply to a viewer comment. It is never sent for you.
+- The weekly and monthly reviews list logged posts and open work.
+- A project with a waiting approval cannot be archived until you decide it.
+- Fixed: a dismissed idea came back the next time Ideas opened.
 - Fixed: a preference for today only no longer replaces the lasting one.
 - Fixed: Accept on an idea refused every idea as a repeat of itself.
 - Source files are grouped into `engine`, `tools`, `data`, `platform` and `ui`.

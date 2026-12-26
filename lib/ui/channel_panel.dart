@@ -13,11 +13,13 @@ class ChannelReviewPanel extends StatefulWidget {
     required this.workspace,
     required this.onChanged,
     required this.onPostSummary,
+    this.onDraftReply,
   });
 
   final Workspace workspace;
   final VoidCallback onChanged;
   final ValueChanged<String> onPostSummary;
+  final ValueChanged<Data>? onDraftReply;
 
   @override
   State<ChannelReviewPanel> createState() => _ChannelReviewPanelState();
@@ -473,6 +475,14 @@ class _ChannelReviewPanelState extends State<ChannelReviewPanel> {
                                         },
                                         child: Text(f['status'] == 'open' ? 'Mark done' : 'Reopen'),
                                       ),
+                                      if (widget.onDraftReply != null)
+                                        TextButton(
+                                          onPressed: () {
+                                            Navigator.pop(context);
+                                            widget.onDraftReply!(f);
+                                          },
+                                          child: const Text('Draft a reply'),
+                                        ),
                                       if (ws.tasks.any((t) => t['id'] == f['taskId']))
                                         Text('In your tasks', style: caption)
                                       else

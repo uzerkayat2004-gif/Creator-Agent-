@@ -202,4 +202,29 @@ void main() {
     expect(res['error'], contains('share one in the project under Files'));
     expect(ws.draftFounderPair(story: 'I cut setup to three steps.')['X'], isNotEmpty);
   });
+
+  test('RES-05 a dismissed idea stays away until its reason changes', () {
+    ws.profile['youtube'] = 'Three history Shorts a week';
+    Data? goal() => ws.openIdeas.where((i) => i['kind'] == 'goal').firstOrNull;
+    ws.refreshIdeas();
+    ws.setIdeaStatus('${goal()!['id']}', 'dismissed');
+    ws.refreshIdeas();
+    expect(goal(), isNull);
+    ws.profile['youtube'] = 'One long history film a month';
+    ws.refreshIdeas();
+    expect(goal()!['reason'], contains('One long history film'));
+  });
+
+  test('BRF-05 a quiet week says so, lists open work and invents nothing', () {
+    ws.task('Record the opening shot');
+    ws.trackRelease(channel: 'X', account: 'Me', format: 'Text', title: 'Too old', published: DateTime(2026, 12, 19, 23), asOf: DateTime(2026, 12, 27));
+    final quiet = ws.periodicBrief(monthly: false, asOf: DateTime(2026, 12, 27, 9));
+    expect(quiet, contains('2026-12-20 to 2026-12-26'));
+    expect(quiet, contains('No posts logged in this period.'));
+    expect(quiet, contains('No data recorded in this period.'));
+    expect(quiet, contains('Record the opening shot'));
+    expect(quiet, isNot(contains('Too old')));
+    ws.trackRelease(channel: 'X', account: 'Me', format: 'Text', title: 'First day', published: DateTime(2026, 12, 20, 0, 5), asOf: DateTime(2026, 12, 27));
+    expect(ws.periodicBrief(monthly: false, asOf: DateTime(2026, 12, 27, 9)), contains('First day'));
+  });
 }

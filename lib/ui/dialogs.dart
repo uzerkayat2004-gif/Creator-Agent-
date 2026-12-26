@@ -111,6 +111,7 @@ extension _AppDialogs on _DeskState {
         choose(c, 'New task', 'Add a deadline', Icons.add_task, () => addTask(project)),
         choose(c, 'Quick capture', 'Save a private note from typing or dictation', Icons.edit_note_outlined, () => unawaited(quickCapture())),
         choose(c, 'Draft a post', 'One story for X and LinkedIn', Icons.edit_note, studio),
+        choose(c, 'Ideas', 'Accept, adapt, save or dismiss suggestions', Icons.lightbulb_outline, ideasDialog),
         choose(c, 'Daily brief', 'Show today’s factual summary', Icons.wb_twilight, () {
           unawaited(send('/brief'));
         }),
@@ -142,6 +143,7 @@ extension _AppDialogs on _DeskState {
         }),
         choose(c, 'Tasks', 'Review deadlines', Icons.checklist, tasksDialog),
         choose(c, 'Channel review', 'Comparable windows & manual entries', Icons.insights, metrics),
+        choose(c, 'Ideas', 'Accept, adapt, save or dismiss suggestions', Icons.lightbulb_outline, ideasDialog),
         choose(c, 'Private drafts', 'Review saved versions', Icons.edit_note, draftLibrary),
         choose(c, 'Memory & routines', 'Inspect preferences & schedules', Icons.schedule, memoryAndRoutines),
         for (final p in ws.active)
@@ -221,6 +223,11 @@ extension _AppDialogs on _DeskState {
           'Pause project routines and keep history',
           Icons.archive_outlined,
           () async {
+            final waiting = ws.pendingApprovals.where((a) => a['projectId'] == p['id']).length;
+            if (waiting > 0) {
+              tell('Decide the $waiting waiting approval${waiting == 1 ? '' : 's'} for this project in Activity first.');
+              return;
+            }
             if (await confirm(
                   'Archive project?',
                   'Project routines will be paused. You can reopen this project from the archive later without auto-restarting schedules.',
@@ -1074,6 +1081,13 @@ extension _AppDialogs on _DeskState {
           go(Scene.chat);
           ws.add('home', summary, source: 'Channel review', origin: 'local');
           refresh();
+        },
+        onDraftReply: (f) {
+          go(Scene.chat);
+          final fixing = ws.tasks.any((t) => t['id'] == f['taskId'] && t['done'] != true);
+          input.text = 'Draft a short reply to this ${f["channel"]} ${f["kind"]} for me to send myself: "${f["text"]}". '
+              '${fixing ? 'It is on my task list, so you may say I am looking into it.' : 'Do not say that I am working on it.'}';
+          focus.requestFocus();
         },
       ),
     );

@@ -286,7 +286,7 @@ extension _Studio on _DeskState {
                                         send(
                                           platform == 'X'
                                               ? 'Revise ONLY this X draft to be sharper and strictly under 240 characters. Keep the facts unchanged and do not rewrite LinkedIn:\n\n$value'
-                                              : 'Tighten ONLY this LinkedIn draft into a clearer first-person lesson. Keep the facts unchanged and do not rewrite X:\n\n$value',
+                                              : 'Tighten ONLY this LinkedIn draft so it reads more clearly. Keep the facts unchanged, add no new lesson and do not rewrite X:\n\n$value',
                                           true,
                                         ),
                                       );
