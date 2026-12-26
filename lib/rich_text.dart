@@ -425,7 +425,7 @@ class _TableBlockView extends StatelessWidget {
         final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : 640.0;
         // Give each column a comfortable minimum width so dense text wraps
         // neatly instead of squeezing into 1-char vertical stacks.
-        final minColW = colCount <= 2 ? 180.0 : (colCount <= 3 ? 160.0 : 148.0);
+        final minColW = colCount <= 2 ? 110.0 : (colCount <= 3 ? 90.0 : 132.0);
         final desiredW = (colCount * minColW).clamp(0.0, 1400.0);
         final needsScroll = desiredW > maxW + 1;
         final tableMinW = needsScroll ? desiredW : maxW;
