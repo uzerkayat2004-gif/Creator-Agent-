@@ -53,7 +53,7 @@ $res = & "$PSScriptRoot\compile-windows-res.ps1"
 $resourceFlags = if ($res) { @('/win32res:' + $res) } else { @('/win32icon:windows\runner\resources\app_icon.ico') }
 # PowerShell unwraps the single flag above. Keep it an array when splatting csc.
 $wpf = Join-Path (Split-Path $cs) 'WPF'
-$playerRefs = @('WindowsFormsIntegration', 'PresentationCore', 'PresentationFramework', 'WindowsBase' | ForEach-Object { "/r:$wpf\$_.dll" }) + '/r:System.Xaml.dll'
+$playerRefs = @('PresentationCore', 'PresentationFramework', 'WindowsBase' | ForEach-Object { "/r:$wpf\$_.dll" }) + '/r:System.Xaml.dll'
 $hostArgs = @($resourceFlags) + $playerRefs + @('/nologo', '/target:winexe', '/optimize+', '/platform:x64', "/out:$dest\Creator Agent.exe", 'tool\WindowsHost.cs')
 & $cs @hostArgs
 if ($LASTEXITCODE) { throw 'Windows launcher build failed' }

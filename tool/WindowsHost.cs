@@ -161,15 +161,13 @@ sealed class CreatorWindow : Form {
     string RunPlayer(string[] c) {
         if (c[0] == "open") {
             ClosePlayer();
-            player = new VideoSurface(c[1], () => { if (child != IntPtr.Zero) SetFocus(child); });
-            Controls.Add(player);
+            player = new VideoSurface(Handle, c[1], () => BeginInvoke(new Action(() => { if (child != IntPtr.Zero) SetFocus(child); })));
             return "ok";
         }
         if (player == null) return "closed";
         if (c[0] == "close") { ClosePlayer(); return "ok"; }
         if (c[0] == "rect") {
-            player.Bounds = new Rectangle(int.Parse(c[1]), int.Parse(c[2]), int.Parse(c[3]), int.Parse(c[4]));
-            player.BringToFront();
+            player.Place(int.Parse(c[1]), int.Parse(c[2]), int.Parse(c[3]), int.Parse(c[4]));
             return "ok";
         }
         return player.Run(c);
@@ -177,11 +175,8 @@ sealed class CreatorWindow : Form {
 
     void ClosePlayer() {
         if (player == null) return;
-        var old = player;
+        player.Close();
         player = null;
-        old.Stop();
-        Controls.Remove(old);
-        old.Dispose();
         if (child != IntPtr.Zero) SetFocus(child);
     }
 
@@ -269,28 +264,77 @@ sealed class CreatorWindow : Form {
     }
 }
 
-/// Draws a video above the Flutter view. Dart sends its position and commands.
-sealed class VideoSurface : System.Windows.Forms.Integration.ElementHost {
-    readonly System.Windows.Controls.MediaElement media = new System.Windows.Controls.MediaElement();
-    bool playing = true, failed;
+/// Draws a video above the Flutter view. It has its own thread, because WPF's
+/// render loop would otherwise hold back Flutter's timers and frames.
+sealed class VideoSurface {
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
+    readonly System.Windows.Threading.Dispatcher loop;
+    readonly Action refocus;
+    System.Windows.Interop.HwndSource window;
+    System.Windows.Controls.MediaElement media;
+    bool playing = true;
+    volatile string state = "0\t0\t0\t0\t0\tok";
 
-    public VideoSurface(string path, Action refocus) {
-        TabStop = false;
-        BackColor = Color.Black;
-        Bounds = new Rectangle(0, 0, 1, 1);
-        media.LoadedBehavior = System.Windows.Controls.MediaState.Manual;
-        media.UnloadedBehavior = System.Windows.Controls.MediaState.Manual;
-        media.Stretch = System.Windows.Media.Stretch.Uniform;
-        media.ScrubbingEnabled = true;
-        media.Volume = 1;
-        media.MediaFailed += (s, e) => { failed = true; playing = false; };
+    public VideoSurface(IntPtr parent, string path, Action refocus) {
+        this.refocus = refocus;
+        var ready = new ManualResetEvent(false);
+        System.Windows.Threading.Dispatcher made = null;
+        var thread = new Thread(() => {
+            made = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            ready.Set();
+            System.Windows.Threading.Dispatcher.Run();
+        }) { IsBackground = true, Name = "Video" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        ready.WaitOne();
+        loop = made;
+        Post(() => Open(parent, path));
+    }
+
+    void Post(Action work) {
+        loop.BeginInvoke(new Action(() => {
+            try { work(); } catch { state = "0\t0\t0\t0\t0\tfailed"; }
+        }));
+    }
+
+    void Open(IntPtr parent, string path) {
+        var p = new System.Windows.Interop.HwndSourceParameters("Video", 1, 1) {
+            ParentWindow = parent,
+            WindowStyle = 0x40000000 | 0x04000000 // child, clip siblings
+        };
+        window = new System.Windows.Interop.HwndSource(p);
+        media = new System.Windows.Controls.MediaElement {
+            LoadedBehavior = System.Windows.Controls.MediaState.Manual,
+            UnloadedBehavior = System.Windows.Controls.MediaState.Manual,
+            Stretch = System.Windows.Media.Stretch.Uniform,
+            ScrubbingEnabled = true,
+            Volume = 1
+        };
+        bool failed = false;
+        media.MediaFailed += (s, e) => { failed = true; playing = false; Report(true); };
         media.MediaEnded += (s, e) => { playing = false; media.Pause(); };
         var back = new System.Windows.Controls.Grid { Background = System.Windows.Media.Brushes.Black };
         back.Children.Add(media);
         back.MouseLeftButtonUp += (s, e) => { Toggle(); refocus(); };
-        Child = back;
+        window.RootVisual = back;
         media.Source = new Uri(path);
         media.Play();
+        var clock = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        clock.Tick += (s, e) => { if (media == null) clock.Stop(); else Report(failed); };
+        clock.Start();
+    }
+
+    void Report(bool failed) {
+        var plain = System.Globalization.CultureInfo.InvariantCulture;
+        double length = media.NaturalDuration.HasTimeSpan ? media.NaturalDuration.TimeSpan.TotalMilliseconds : 0;
+        state = String.Join("\t", new[] {
+            playing ? "1" : "0",
+            media.Position.TotalMilliseconds.ToString("0", plain),
+            length.ToString("0", plain),
+            media.NaturalVideoWidth.ToString(plain),
+            media.NaturalVideoHeight.ToString(plain),
+            failed ? "failed" : "ok"
+        });
     }
 
     void Toggle() {
@@ -300,26 +344,32 @@ sealed class VideoSurface : System.Windows.Forms.Integration.ElementHost {
         playing = true;
     }
 
-    public void Stop() { media.Stop(); media.Close(); }
+    public void Place(int x, int y, int w, int h) {
+        // Top of the siblings, no focus change, shown.
+        Post(() => { if (window != null) SetWindowPos(window.Handle, IntPtr.Zero, x, y, w, h, 0x0010 | 0x0040); });
+    }
+
+    public void Close() {
+        Post(() => {
+            var m = media;
+            media = null;
+            if (m != null) { m.Stop(); m.Close(); }
+            if (window != null) window.Dispose();
+        });
+        loop.BeginInvokeShutdown(System.Windows.Threading.DispatcherPriority.Background);
+    }
 
     public string Run(string[] c) {
-        var plain = System.Globalization.CultureInfo.InvariantCulture;
-        if (c[0] == "play") { if (!playing) Toggle(); }
-        else if (c[0] == "pause") { if (playing) Toggle(); }
-        else if (c[0] == "seek") media.Position = TimeSpan.FromMilliseconds(double.Parse(c[1], plain));
-        else if (c[0] == "volume") media.Volume = double.Parse(c[1], plain);
-        else if (c[0] == "speed") media.SpeedRatio = double.Parse(c[1], plain);
-        else if (c[0] == "state") {
-            double length = media.NaturalDuration.HasTimeSpan ? media.NaturalDuration.TimeSpan.TotalMilliseconds : 0;
-            return String.Join("\t", new[] {
-                playing ? "1" : "0",
-                media.Position.TotalMilliseconds.ToString("0", plain),
-                length.ToString("0", plain),
-                media.NaturalVideoWidth.ToString(plain),
-                media.NaturalVideoHeight.ToString(plain),
-                failed ? "failed" : "ok"
-            });
-        }
+        if (c[0] == "state") return state;
+        var value = c.Length > 1 ? double.Parse(c[1], System.Globalization.CultureInfo.InvariantCulture) : 0;
+        Post(() => {
+            if (media == null) return;
+            if (c[0] == "play") { if (!playing) Toggle(); }
+            else if (c[0] == "pause") { if (playing) Toggle(); }
+            else if (c[0] == "seek") media.Position = TimeSpan.FromMilliseconds(value);
+            else if (c[0] == "volume") media.Volume = value;
+            else if (c[0] == "speed") media.SpeedRatio = value;
+        });
         return "ok";
     }
 }
