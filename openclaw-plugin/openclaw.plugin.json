@@ -47,6 +47,8 @@
       "ca_render_hyperframes",
       "ca_scaffold_remotion",
       "ca_assemble_timeline",
+      "ca_computer_observe",
+      "ca_computer_act",
       "ca_browser_open",
       "ca_browser_snapshot",
       "ca_browser_act",

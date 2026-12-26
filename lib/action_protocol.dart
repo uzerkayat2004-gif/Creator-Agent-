@@ -59,27 +59,35 @@ ToolParseResult parseCreatorTools(String raw) {
     caseSensitive: false,
   );
   final calls = <({String tool, Map<String, dynamic> args})>[];
+  final visible = raw.replaceAll(regex, '').trim();
+  // Refuse partial batches. A malformed first item must never cause the
+  // dependent second item to run in isolation.
+  final invalid = ToolParseResult(visibleText: visible, calls: const []);
   for (final m in regex.allMatches(raw)) {
-    final jsonText = m.group(1)?.trim() ?? '';
-    if (jsonText.isEmpty) continue;
     try {
-      final decoded = jsonDecode(jsonText);
-      final items = decoded is List ? decoded : (decoded is Map ? [decoded] : const []);
+      final decoded = jsonDecode(m.group(1)!.trim());
+      final items = decoded is List ? decoded : [decoded];
+      if (items.isEmpty || items.length + calls.length > 4) return invalid;
       for (final item in items) {
-        if (item is! Map) continue;
-        final name = item['tool']?.toString().trim() ?? item['name']?.toString().trim() ?? '';
-        if (name.isEmpty) continue;
-        final args = item['args'] is Map
-            ? Map<String, dynamic>.from(item['args'] as Map)
-            : <String, dynamic>{};
-        calls.add((tool: name, args: args));
+        if (item is! Map) return invalid;
+        final name = item['tool'] ?? item['name'];
+        final args = item['args'] ?? item['arguments'] ?? const {};
+        if (name is! String || !RegExp(r'^ca_[a-z0-9_]+$').hasMatch(name) || args is! Map) return invalid;
+        calls.add((tool: name, args: Map<String, dynamic>.from(args)));
       }
     } on FormatException {
-      // Safely ignore malformed tool blocks.
+      // An independent search block before a broken trailing block remains
+      // valid. Never salvage writes or run anything after the broken block.
+      const searches = {'ca_web_search', 'ca_youtube_search', 'ca_x_search',
+        'ca_reddit_search', 'ca_media_search'};
+      if (calls.isNotEmpty && calls.every((call) => searches.contains(call.tool))) {
+        break;
+      }
+      return invalid;
     }
   }
-  final visible = raw.replaceAll(regex, '').trim();
-  return ToolParseResult(visibleText: visible, calls: calls.take(4).toList());
+  if (RegExp(r'```creator-tool', caseSensitive: false).hasMatch(visible)) return invalid;
+  return ToolParseResult(visibleText: visible, calls: calls);
 }
 
 ActionParseResult parseCreatorActions(String raw) {

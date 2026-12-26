@@ -12,7 +12,7 @@ $stage = Join-Path $PWD ("build\stage-app-" + [guid]::NewGuid().ToString('N'))
 $runtimeStage = Join-Path $PWD ("build\stage-runtime-" + [guid]::NewGuid().ToString('N'))
 $cacheRoot = Join-Path $PWD 'build\component-cache'
 New-Item -ItemType Directory -Path "$stage\data", "$stage\docs", $runtimeStage, $out, $cacheRoot -Force | Out-Null
-foreach ($file in 'Creator Agent.exe', 'flutter_windows.dll', 'license.windows_flutter.md', 'THIRD_PARTY_NOTICES.md', 'data\app.so', 'data\DeviceLogin.exe', 'data\icudtl.dat') {
+foreach ($file in 'Creator Agent.exe', 'flutter_windows.dll', 'license.windows_flutter.md', 'THIRD_PARTY_NOTICES.md', 'data\app.so', 'data\DeviceLogin.exe', 'data\ComputerUse.exe', 'data\icudtl.dat') {
     Copy-Item -LiteralPath "build\desktop\$file" -Destination "$stage\$file"
 }
 Copy-Item -LiteralPath 'build\desktop\data\flutter_assets' -Destination "$stage\data" -Recurse

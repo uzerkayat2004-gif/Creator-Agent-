@@ -205,18 +205,21 @@ void main() {
       // Verify a 4-round browser workflow completes without hitting the old 3-round cutoff!
       await client.connect();
       var turn = 0;
+      final sent = <String>[];
       final replies = [
         '```creator-tool\n[{"tool":"ca_browser_open","args":{"url":"https://example.com"}}]\n```',
         '```creator-tool\n[{"tool":"ca_browser_act","args":{"action":"click","ref":"e1"}}]\n```',
         '```creator-tool\n[{"tool":"ca_browser_act","args":{"action":"back"}}]\n```',
         '```creator-tool\n[{"tool":"ca_browser_tabs","args":{}}]\n```',
         'Done! Checked the page, clicked the link, returned, and listed open tabs.',
+        'The page is open.',
       ];
       final prev = sock.onFrame!;
       sock.onFrame = (frame) {
         if (frame['method'] == 'sessions.patch') {
           sock.push({'type': 'res', 'id': frame['id'], 'ok': true, 'payload': {'ok': true}});
         } else if (frame['method'] == 'chat.send') {
+          sent.add(frame['params']['message'].toString());
           final sKey = frame['params']['sessionKey'];
           final runId = 'auto-r-$turn';
           final text = replies[turn++];
@@ -250,6 +253,13 @@ void main() {
       final lastMsg = ws.messages('$pid/1').last;
       expect(lastMsg['state'], 'complete');
       expect(lastMsg['body'], contains('Done! Checked the page'));
+      await ctrl.sendMessage(rawText:'Open https://example.com/sample',
+        threadKey:'$pid/1', project:p, roleIdx:1, forceAi:true);
+      await Future<void>.delayed(const Duration(milliseconds:200));
+      expect(stub.calls.last['url'],'https://example.com/sample');
+      expect(stub.calls.last['role'],'researcher');
+      expect(sent.last, contains('Already executed: ca_browser_open'));
+      expect(stub.calls.length,5);
     } finally {
       ctrl.dispose();
       ws.dispose();

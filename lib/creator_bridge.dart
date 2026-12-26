@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'browser_service.dart';
+import 'computer_use.dart';
 import 'creator_toolkit.dart';
 import 'openclaw_secrets.dart';
 import 'role_capabilities.dart';
@@ -27,10 +28,14 @@ class CreatorBridgeServer {
     required this.portFile,
     CreatorToolkit? toolkit,
     BrowserServiceClient? browser,
+    ComputerUse? computer,
+    this.allowDesktop,
+    this.allowTools,
     String? dataDir,
     this.onSave,
     this.onDelegate,
-  }) : toolkit = toolkit ??
+  }) : computer = computer ?? ComputerUse(),
+       toolkit = toolkit ??
             CreatorToolkit(
               dataDir: dataDir ?? portFile.parent.parent.path,
             ),
@@ -48,6 +53,9 @@ class CreatorBridgeServer {
   final File portFile;
   final CreatorToolkit toolkit;
   final BrowserServiceClient browser;
+  final ComputerUse computer;
+  final bool Function(String thread)? allowDesktop;
+  final bool Function(String thread)? allowTools;
   final void Function()? onSave;
   final DelegateHandler? onDelegate;
 
@@ -64,6 +72,7 @@ class CreatorBridgeServer {
   }
 
   Future<void> stop() async {
+    computer.stop();
     final s = _server;
     _server = null;
     try {
@@ -156,6 +165,9 @@ class CreatorBridgeServer {
         ? callerThread.split('/').first
         : null;
 
+    if (callerThread != null && allowTools?.call(callerThread) == false) {
+      return ComputerUse.blocked('Tools are disabled for this turn.');
+    }
     if (!canRoleUseTool(inferredAgentId, tool)) {
       workspace.recordAudit(
         actor: inferredAgentId,
@@ -224,7 +236,7 @@ class CreatorBridgeServer {
           'ok': true,
           'agentId': inferredAgentId,
           'allowedTools': allowed,
-          'capabilities': probe,
+          'capabilities': {...probe, 'windowsComputer':computer.available},
         };
 
       case 'ca_list_projects':
@@ -544,7 +556,21 @@ class CreatorBridgeServer {
       case 'ca_web_search':
         return _auditAndReturn(inferredAgentId, scopedProjectId, tool, await toolkit.invoke('web_search', args, projectId: scopedProjectId, timeout: const Duration(seconds: 30)));
       case 'ca_web_fetch':
-        return _auditAndReturn(inferredAgentId, scopedProjectId, tool, await toolkit.invoke('web_fetch', args, projectId: scopedProjectId, timeout: const Duration(seconds: 40)));
+        final result = await toolkit.invoke('web_fetch', args, projectId:scopedProjectId, timeout:const Duration(seconds:40));
+        final text = result['text']?.toString().trim() ?? '';
+        // A successfully fetched JavaScript shell has no useful answer. Use
+        // the existing isolated profile once. Never retry a denied request.
+        if (result['ok']==true && result['engine']=='urllib' &&
+            result['status']==200 && (text.isEmpty || (text.length<600 &&
+            RegExp(r'enable javascript|requires javascript|javascript is disabled',caseSensitive:false).hasMatch(text))) &&
+            canRoleUseTool(inferredAgentId,'ca_browser_open') && callerThread != null) {
+          final rendered = await dispatch('ca_browser_open', {
+            'url':args['url'], if(requestedId.isNotEmpty)'projectId':requestedId,
+          },caller);
+          return _auditAndReturn(inferredAgentId,scopedProjectId,tool,
+            {...rendered, 'fallback':'ca_browser_open', 'reason':'Static page required rendering.'});
+        }
+        return _auditAndReturn(inferredAgentId,scopedProjectId,tool,result);
       case 'ca_youtube_search':
         return _auditAndReturn(inferredAgentId, scopedProjectId, tool, await toolkit.invoke('youtube_search', args, projectId: scopedProjectId, timeout: const Duration(seconds: 45)));
       case 'ca_youtube_channel':
@@ -823,6 +849,18 @@ class CreatorBridgeServer {
         return _auditAndReturn(inferredAgentId, p?['id']?.toString() ?? scopedProjectId, tool, res);
 
       // --- 0.13.0 Per-Project, Per-Agent Persistent Native Browser Tools ---
+      case 'ca_computer_observe':
+      case 'ca_computer_act':
+        if (callerThread == null || caller['agentId'] != inferredAgentId ||
+            allowDesktop?.call(callerThread) != true || requestedId.isNotEmpty) {
+          return _auditAndReturn(inferredAgentId, scopedProjectId, tool,
+            ComputerUse.blocked('Computer use needs a direct owner request in the current thread.'));
+        }
+        final owner = scopedProjectId == null ? 'Main Chat' : '$inferredAgentId · project $scopedProjectId';
+        final res = await computer.execute(callerThread,owner,tool,args,
+            privateText: workspace.containsProtectedContent);
+        return _auditAndReturn(inferredAgentId, scopedProjectId, tool,res);
+
       case 'ca_browser_open':
         final p = resolveProjectArg();
         final pid = p?['id']?.toString() ?? scopedProjectId ?? 'home';

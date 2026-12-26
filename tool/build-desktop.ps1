@@ -44,4 +44,7 @@ $hostArgs = @($resourceFlags) + @('/nologo', '/target:winexe', '/optimize+', '/p
 if ($LASTEXITCODE) { throw 'Windows launcher build failed' }
 & $cs /nologo /target:exe /optimize+ /platform:x64 "/out:$assets\DeviceLogin.exe" tool\DeviceLogin.cs
 if ($LASTEXITCODE) { throw 'Windows login helper build failed' }
+$wpf = Join-Path (Split-Path $cs) 'WPF'
+& $cs /nologo /target:exe /optimize+ /platform:x64 "/out:$assets\ComputerUse.exe" "/r:$wpf\UIAutomationClient.dll" "/r:$wpf\UIAutomationTypes.dll" "/r:$wpf\WindowsBase.dll" /r:System.Web.Extensions.dll tool\ComputerUse.cs
+if ($LASTEXITCODE) { throw 'Windows computer-use helper build failed' }
 Write-Output $dest

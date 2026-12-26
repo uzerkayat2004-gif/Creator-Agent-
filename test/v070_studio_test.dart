@@ -18,10 +18,10 @@ import 'package:sqlite3/sqlite3.dart';
 import 'openclaw_test.dart' show FakeGatewaySocket, buildFakeClient;
 
 void main() {
-  test('0.14.0 contract assigns all 52 ca_* tools with strict role isolation', () {
-    expect(creatorContractVersion, '0.14.0');
+  test('Updated contract assigns all 54 ca_* tools with strict role isolation', () {
+    expect(creatorContractVersion, '0.14.2-tools.1');
     final allAssigned = roleToolAllowlist.values.expand((e) => e).toSet();
-    expect(allAssigned.length, 52);
+    expect(allAssigned.length, 54);
     for (final t in const [
       'ca_browser_open',
       'ca_browser_snapshot',
