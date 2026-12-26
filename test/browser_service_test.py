@@ -86,6 +86,7 @@ class BrowserSessions(unittest.TestCase):
             route.fulfill(status=200, content_type="text/html", body="""
                 <title>Fixture</title><body><a href="/next" target="_blank">Inspect next</a>
                 <p id="state"></p><script>
+                if (location.pathname === '/tall') document.body.style.height = "4000px";
                 if (location.pathname === '/logout') {
                   document.cookie='fixture=; Max-Age=0; Path=/; Secure';
                   localStorage.removeItem('fixture');
@@ -154,6 +155,29 @@ class BrowserSessions(unittest.TestCase):
         self.assertEqual(len(tabs), 2)
         self.assertEqual(tabs[-1]["url"], self.origin + "/next")
         self.assertEqual(len(self.run_action("status", shared=True)["tabs"]), 1)
+
+    def test_pane_latency_and_clicks(self):
+        opts = dict(shared=True, pane=True, paneWidth=680, paneHeight=740)
+        page = self.run_action("open", url=self.origin + "/tall", **opts)
+        self.assertEqual((page["frameWidth"], page["frameHeight"]), (680, 740))
+        self.assertTrue(base64.b64decode(page["imageBase64"]).startswith(b"\xff\xd8"))
+        still = self.run_action("screenshot", onlyIfAwake=True, lastFrame=page["frameId"], **opts)
+        self.assertNotIn("imageBase64", still)
+        def latency(params):
+            start = time.monotonic()
+            for _ in range(4):
+                result = self.run_action("scroll", amount=110, **params)
+                self.assertIn("imageBase64", result)
+            return (time.monotonic() - start) / 4
+        normal = latency({"shared": True})
+        with patch.object(b._ProfileWorker, "_snapshot_data", side_effect=AssertionError("unexpected scan")):
+            quick = latency(opts)
+        print(f"Mean Chromium wheel response: default {normal*1000:.0f} ms, sidebar {quick*1000:.0f} ms")
+        self.assertEqual(self.run_action("snapshot", shared=True, screenshot=False)["scrollY"], 880)
+        self.run_action("scroll", direction="top", **opts)
+        self.run_action("click", xNorm=20/680, yNorm=16/740, frameWidth=680, frameHeight=740, **opts)
+        status = self.run_action("status", shared=True)
+        self.assertEqual(status["tabs"][-1]["url"], self.origin+"/next")
 
     def test_storage_restart_isolation_pause_and_reset(self):
         self.assertIn("Signed in", self.run_action("open", url=self.origin+"/start")["text"])

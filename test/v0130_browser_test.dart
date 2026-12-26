@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:async';
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 
 import 'package:creator_agent/agent_controller.dart';
 import 'package:creator_agent/agent_timeline.dart';
@@ -18,6 +20,8 @@ import 'openclaw_test.dart' show FakeGatewaySocket, buildFakeClient;
 class _StubBrowserClient extends BrowserServiceClient {
   _StubBrowserClient({required super.dataDir});
   final List<Map<String, dynamic>> calls = [];
+  final firstScroll = Completer<void>();
+  bool preview = false;
 
   @override
   Future<Map<String, dynamic>> call(
@@ -26,6 +30,15 @@ class _StubBrowserClient extends BrowserServiceClient {
     Duration timeout = const Duration(seconds: 60),
   }) async {
     calls.add(Map<String, dynamic>.from(payload));
+    if (preview) {
+      if (payload['action'] == 'scroll') await firstScroll.future;
+      return {
+        'ok': true, 'awake':true, 'url':'https://example.org/',
+        'frameWidth':680, 'frameHeight':600, 'frameId':'one',
+        'imageBase64':'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        'tabs':[{'index':0,'title':'Example','active':true}],
+      };
+    }
     return {
       'ok': true,
       'awake': false,
@@ -49,6 +62,40 @@ class _StubBrowserClient extends BrowserServiceClient {
 class _LoopbackHttp extends HttpOverrides {}
 
 void main() {
+  testWidgets('Live pane sizes the page and coalesces scrolling during a slow frame', (t) async {
+    final client = _StubBrowserClient(dataDir:Directory.systemTemp.path)..preview=true;
+    addTearDown(client.dispose);
+    await t.pumpWidget(MaterialApp(home:Scaffold(body:SizedBox(
+      width:600,
+      child:AgentBrowserPanel(browser:client,projectId:'p',roleAgentId:'producer',
+        roleName:'Producer',accentColor:mint,isAgentBusy:false),
+    ))));
+    await t.pumpAndSettle();
+    final frame=find.byType(Image);
+    expect(frame,findsOneWidget);
+    expect(find.byTooltip('Inspect page'),findsOneWidget);
+    Future<void> wheel(double dy) async {
+      await t.sendEventToBinding(PointerScrollEvent(position:t.getCenter(frame),scrollDelta:Offset(0,dy)));
+      await t.pump(const Duration(milliseconds:24));
+    }
+    final scrolls=client.calls.where((e)=>e['action']=='scroll');
+    await wheel(15);
+    await wheel(40);
+    await wheel(35);
+    expect(scrolls,hasLength(1));
+    expect(scrolls.first['amount'],15);
+    expect(scrolls.first['paneWidth'],600);
+    expect(scrolls.first['pane'],true);
+    client.firstScroll.complete();
+    await t.pumpAndSettle();
+    expect(scrolls,hasLength(2));
+    expect(scrolls.last['amount'],75);
+    await t.tap(find.byTooltip('Inspect page'));
+    await t.pumpAndSettle();
+    expect(find.byTooltip('Refresh inspection'),findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Main Chat opens web links in the sidebar and keeps the browser when expanded', (t) async {
     final dir = Directory.systemTemp.createTempSync('ca-sidebar-');
     addTearDown(() => dir.deleteSync(recursive: true));
@@ -365,10 +412,15 @@ void main() {
         await t.pumpAndSettle();
         expect(find.text('Researcher browser'), findsOneWidget);
         expect(find.text('Sleeping'), findsOneWidget);
+        expect(find.text('Pop out window'), findsNothing);
+        await t.tap(find.byTooltip('Browser settings'));
+        await t.pumpAndSettle();
         expect(find.text('0/2 awake'), findsOneWidget);
         expect(find.text('Pop out window'), findsOneWidget);
         expect(find.text('Take control'), findsOneWidget);
-        expect(find.text('Inspect refs'), findsOneWidget);
+        expect(find.text('Shared sign-ins'), findsOneWidget);
+        await t.tap(find.byTooltip('Browser settings'));
+        await t.pumpAndSettle();
         final resume = find.text('Resume session');
         expect(resume, findsOneWidget);
         await t.ensureVisible(resume);

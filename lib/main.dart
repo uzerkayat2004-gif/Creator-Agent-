@@ -711,9 +711,7 @@ class _DeskState extends State<Desk> {
       ? '${ws.find(_browserProject)?["name"] ?? "Project"} · $recipient' : recipient;
     return Material(color:studioRail,child:SafeArea(child:Container(
       decoration:BoxDecoration(border:Border(left:BorderSide(color:studioLine))),
-      child:SingleChildScrollView(primary:false,
-        padding:const EdgeInsets.fromLTRB(14,14,14,18),
-        child:AgentBrowserPanel(
+      child:AgentBrowserPanel(
           key:ValueKey('browser/$_browserProject/$_browserRole'),
           browser:ctrl.bridge?.browser,projectId:_browserProject,
           roleAgentId:_browserRole,roleName:display,
@@ -726,7 +724,7 @@ class _DeskState extends State<Desk> {
             _hideBrowser();
             setState(()=>details=true);
           },
-        )),
+        ),
     )));
   }
 

@@ -23,6 +23,7 @@ Design invariants:
 from __future__ import annotations
 
 import base64
+import hashlib
 import concurrent.futures
 import hmac
 import ipaddress
@@ -835,6 +836,25 @@ class _ProfileWorker:
             res["imageBase64"] = base64.b64encode(raw).decode("ascii")
         return res
 
+    def _pane_frame(self, sess, req):
+        # Render only the owner's preview. Never resize a manual sign-in window.
+        if sess.visible or self._pause_file(sess.profile_dir).exists():
+            return {}
+        pg = sess.active_page()
+        width, height = req.get("paneWidth"), req.get("paneHeight")
+        if isinstance(width, int) and isinstance(height, int):
+            size = {"width": max(360, min(1920, width)), "height": max(240, min(1440, height))}
+            if pg.viewport_size != size:
+                pg.set_viewport_size(size)
+        size = pg.viewport_size or {"width": VIEWPORT_W, "height": VIEWPORT_H}
+        raw = pg.screenshot(type="jpeg", quality=80, timeout=3500,
+                            mask=[pg.locator('input[type="password"],input[autocomplete="one-time-code"]')])
+        frame = hashlib.blake2s(raw, digest_size=12).hexdigest()
+        result = {"frameId": frame, "frameWidth": size["width"], "frameHeight": size["height"]}
+        if req.get("lastFrame") != frame:
+            result["imageBase64"] = base64.b64encode(raw).decode("ascii")
+        return result
+
     def _preview(self, sess, req, output_dir):
         # Agent actions already return readable text and controls. Render only
         # for the human viewport or an explicitly requested snapshot.
@@ -843,6 +863,8 @@ class _ProfileWorker:
         if not req.get("screenshot", True) or self._pause_file(sess.profile_dir).exists():
             return {}
         try:
+            if req.get("pane") and not req.get("fromAgent"):
+                return self._pane_frame(sess, req)
             return self._capture_png(sess, output_dir,
                                      include_base64=bool(req.get("includeBase64", not req.get("fromAgent"))))
         except Exception:
@@ -934,6 +956,7 @@ class _ProfileWorker:
         project_id = str(req.get("projectId") or "home").strip()
         role = str(req.get("role") or "creator-manager").strip()
         from_agent = bool(req.get("fromAgent", False))
+        pane = req.get("pane") is True and not from_agent
         output_dir = req.get("outputDir")
         key = _profile_key(project_id, role)
 
@@ -1090,12 +1113,7 @@ class _ProfileWorker:
             sess = self._ensure_session(project_id, role)
             if req.get("onlyIfAwake") and not from_agent:
                 status = self._status_payload(key, project_id, role)
-                if sess.visible:
-                    return status
-                pg = sess.active_page()
-                raw = pg.screenshot(type="jpeg", quality=76, timeout=3500,
-                                    mask=[pg.locator('input[type="password"],input[autocomplete="one-time-code"]')])
-                return {**status, "imageBase64":base64.b64encode(raw).decode("ascii")}
+                return {**status, **self._pane_frame(sess, req)}
             shot = self._capture_png(sess, output_dir, include_base64=bool(req.get("includeBase64", True)))
             status = self._status_payload(key, project_id, role)
             return {**status, **shot}
@@ -1164,8 +1182,11 @@ class _ProfileWorker:
             elif req.get("xNorm") is not None and req.get("yNorm") is not None:
                 xn = max(0.0, min(1.0, float(req["xNorm"])))
                 yn = max(0.0, min(1.0, float(req["yNorm"])))
-                px = xn * VIEWPORT_W
-                py = yn * VIEWPORT_H
+                size = pg.viewport_size or {"width": VIEWPORT_W, "height": VIEWPORT_H}
+                if pane and req.get("frameWidth") and (req["frameWidth"], req.get("frameHeight")) != (size["width"], size["height"]):
+                    return {"ok": False, "error": "Page resized. Click again after the preview updates."}
+                px = xn * size["width"]
+                py = yn * size["height"]
                 pg.mouse.click(px, py)
                 self._set_action(key, sess, f"Clicked ({round(px)}, {round(py)})")
             else:
@@ -1174,7 +1195,7 @@ class _ProfileWorker:
                     return {"ok": False, "error": "click requires ref (e.g. e2), text, or normalized coordinates."}
                 pg.get_by_text(text, exact=False).first.click(timeout=10000)
                 self._set_action(key, sess, f'Clicked "{text[:32]}"')
-            pg.wait_for_timeout(250)
+            pg.wait_for_timeout(45 if pane else 250)
             pg = sess.active_page()
         elif action == "type":
             ref = str(req.get("ref") or "").strip()
@@ -1209,7 +1230,9 @@ class _ProfileWorker:
             self._set_action(key, sess, f"Hovered [{ref.lstrip('[]')}]")
         elif action == "scroll":
             direction = str(req.get("direction") or "down").lower()
-            amount = max(100, min(2400, int(req.get("amount") or 560)))
+            if pane and req.get("expectedUrl") and pg.url != req["expectedUrl"]:
+                return {"ok": False, "error": "Page changed. Scroll again after the preview updates."}
+            amount = max(1 if pane else 100, min(2400, int(req.get("amount") or 560)))
             if direction == "top":
                 pg.evaluate("window.scrollTo(0, 0)")
             elif direction == "bottom":
@@ -1218,8 +1241,11 @@ class _ProfileWorker:
                 pg.evaluate(f"window.scrollBy(0, -{amount})")
             else:
                 pg.evaluate(f"window.scrollBy(0, {amount})")
-            pg.wait_for_timeout(250)
             self._set_action(key, sess, f"Scrolled {direction}")
+            if pane:
+                # Wheel gestures need the new pixels, not a full DOM crawl or a PNG export.
+                return {"ok": True, "url": pg.url, **self._pane_frame(sess, req)}
+            pg.wait_for_timeout(250)
         elif action == "back":
             pg.go_back(wait_until="domcontentloaded", timeout=15000)
             self._set_action(key, sess, "Went back")
