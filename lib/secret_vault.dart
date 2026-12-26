@@ -76,6 +76,32 @@ class SecretVault {
     return File('$dir${Platform.pathSeparator}$name.secret');
   }
 
+  /// Credentials that still have a use. Other files in an older folder, such as
+  /// the retired gateway keys, are left behind.
+  static final kept = [
+    'gateway-url', 'gateway-install-id', 'gateway-install-token',
+    for (final p in ['x', 'linkedin', 'youtube']) ...['$p-access-token', '$p-refresh-token'],
+  ];
+
+  /// Copies kept credentials from an older folder once. The old files stay for
+  /// rollback. A failed copy is tried again at the next start.
+  void importFrom(SecretVault older) {
+    final done = File('$dir${Platform.pathSeparator}imported');
+    if (done.existsSync() || !Directory(older.dir).existsSync()) return;
+    try {
+      for (final name in kept) {
+        final value = older.read(name);
+        if (value == null || read(name) != null) continue;
+        write(name, value);
+        if (SecretVault(dir).read(name) != value) return delete(name);
+      }
+      Directory(dir).createSync(recursive: true);
+      done.writeAsStringSync('');
+    } catch (_) {
+      // The older folder is unchanged, so nothing is lost.
+    }
+  }
+
   String readOrCreate(String name) {
     final existing = read(name);
     if (existing != null && existing.isNotEmpty) return existing;

@@ -142,11 +142,12 @@ class Workspace {
         () => DynamicLibrary.open('winsqlite3.dll'),
       );
     }
+    finishRestore(dir);
     final path = '$dir/creator.sqlite';
     final db = sqlite3.open(path);
     try {
       db.execute('PRAGMA busy_timeout=5000');
-      backUpBeforeUpgrade(db, dir);
+      withUpgradeLock(dir, () => backUpBeforeUpgrade(db, dir));
       return Workspace(db, dbPath: path);
     } catch (_) {
       db.dispose();

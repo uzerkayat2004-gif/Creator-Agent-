@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'engine/upgrade_backup.dart';
 import 'accounts.dart';
 import 'activity_panel.dart';
 import 'agent_controller.dart';
@@ -70,7 +71,9 @@ Future<void> main() async {
             child: Padding(
               padding: EdgeInsets.all(24),
               child: Text(
-                'Could not open local storage. Close other Creator Agent windows and restart.',
+                e is UpgradeException
+                    ? e.message
+                    : 'Could not open local storage. Close other Creator Agent windows and restart.',
                 style: TextStyle(color: ink, fontSize: 16),
                 textAlign: TextAlign.center,
               ),

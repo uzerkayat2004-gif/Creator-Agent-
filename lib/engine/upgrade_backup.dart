@@ -84,3 +84,81 @@ Map<String, Object>? _describe(Database db) {
     },
   };
 }
+
+const _restored = 'creator.sqlite.restored';
+
+/// Runs [work] while no other Creator Agent process can upgrade or restore the
+/// same data. The lock ends with the process, so a crash never leaves it stuck.
+T withUpgradeLock<T>(String dataDir, T Function() work) {
+  final file = File('$dataDir${Platform.pathSeparator}upgrade.lock').openSync(mode: FileMode.append);
+  try {
+    try {
+      file.lockSync(FileLock.exclusive);
+    } on FileSystemException {
+      throw const UpgradeException('Another Creator Agent window is updating your data. Close it, then try again.');
+    }
+    return work();
+  } finally {
+    file.closeSync();
+  }
+}
+
+/// Puts a verified backup back. The data it replaces is kept beside the backups.
+/// The workspace must be closed first.
+Directory restoreBackup(String dataDir, File backup, {DateTime? at}) => withUpgradeLock(dataDir, () {
+  final sep = Platform.pathSeparator;
+  final ready = File('$dataDir$sep$_restored'), part = File('$dataDir$sep$_restored.part');
+  try {
+    backup.copySync(part.path);
+    final copy = sqlite3.open(part.path, mode: OpenMode.readOnly);
+    try {
+      final note = jsonDecode(File('${backup.path}.json').readAsStringSync()) as Map;
+      if (copy.select('PRAGMA integrity_check').first.values.first != 'ok' ||
+          _describe(copy)?['fingerprint'] != note['fingerprint']) {
+        throw const UpgradeException('This backup is damaged.');
+      }
+    } finally {
+      copy.dispose();
+    }
+  } catch (e) {
+    if (part.existsSync()) part.deleteSync();
+    throw UpgradeException('Nothing was restored and your data was not changed. (${e is UpgradeException ? e.message : e.runtimeType})');
+  }
+  final stamp = (at ?? DateTime.now()).toUtc().toIso8601String().replaceAll(RegExp(r'[:.]'), '-');
+  final aside = Directory('$dataDir${sep}backups${sep}replaced-$stamp')..createSync(recursive: true);
+  // Fold the log into the old file, so an interrupted swap cannot separate them.
+  try {
+    final old = sqlite3.open('$dataDir${sep}creator.sqlite');
+    try {
+      old.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+    } finally {
+      old.dispose();
+    }
+  } on SqliteException {
+    // Unreadable data is still set aside as it is.
+  }
+  // From here on, finishRestore completes the swap if the app closes midway.
+  part.renameSync(ready.path);
+  _swap(dataDir, aside);
+  return aside;
+});
+
+/// Completes a restore that was cut off after its copy was verified.
+void finishRestore(String dataDir) {
+  final sep = Platform.pathSeparator;
+  if (!File('$dataDir$sep$_restored').existsSync()) return;
+  withUpgradeLock(dataDir, () {
+    final stamp = DateTime.now().toUtc().toIso8601String().replaceAll(RegExp(r'[:.]'), '-');
+    _swap(dataDir, Directory('$dataDir${sep}backups${sep}replaced-$stamp')..createSync(recursive: true));
+  });
+}
+
+void _swap(String dataDir, Directory aside) {
+  final sep = Platform.pathSeparator;
+  // The log files belong to the old database and must never meet the new one.
+  for (final name in ['creator.sqlite-wal', 'creator.sqlite-shm', 'creator.sqlite']) {
+    final old = File('$dataDir$sep$name');
+    if (old.existsSync()) old.renameSync('${aside.path}$sep$name');
+  }
+  File('$dataDir$sep$_restored').renameSync('$dataDir${sep}creator.sqlite');
+}

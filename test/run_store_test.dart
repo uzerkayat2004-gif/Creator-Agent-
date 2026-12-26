@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:creator_agent/agent_controller.dart';
 import 'package:creator_agent/creator_bridge.dart';
 import 'package:creator_agent/engine/run_store.dart';
 import 'package:creator_agent/engine/upgrade_backup.dart';
+import 'package:creator_agent/secret_vault.dart';
 import 'package:creator_agent/workspace.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
 import 'package:sqlite3/sqlite3.dart';
@@ -148,6 +150,65 @@ void main() {
         ..dispose();
       expect(() => Workspace.disk(dir.path), throwsA(isA<UpgradeException>()));
     });
+  });
+
+  test('A backup restores the old data, even if the app closes midway', () async {
+    final dir = Directory.systemTemp.createTempSync('restore-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final old = sqlite3.open('${dir.path}/creator.sqlite')
+      ..execute('CREATE TABLE local_state (id INTEGER PRIMARY KEY, content TEXT NOT NULL)')
+      ..execute('INSERT INTO local_state VALUES(1, ?)', [jsonEncode({'schema': 2, 'tasks': [{'id': 't', 'text': 'Before'}], 'threads': {}})]);
+    final backup = backUpBeforeUpgrade(old, dir.path)!;
+    old.execute('UPDATE local_state SET content=?', [jsonEncode({'schema': 2, 'tasks': [], 'threads': {}})]);
+    old.dispose();
+    String stored(String path) {
+      final db = sqlite3.open(path);
+      try {
+        return db.select('SELECT content FROM local_state').first.values.first as String;
+      } finally {
+        db.dispose();
+      }
+    }
+
+    final now = '${dir.path}/creator.sqlite';
+    final note = File('${backup.path}.json'), good = note.readAsStringSync();
+    note.writeAsStringSync('{"fingerprint":"wrong"}');
+    expect(() => restoreBackup(dir.path, backup), throwsA(isA<UpgradeException>()));
+    expect(stored(now), isNot(contains('Before')));
+    note.writeAsStringSync(good);
+
+    final aside = restoreBackup(dir.path, backup);
+    expect(stored(now), contains('Before'));
+    expect(stored('${aside.path}/creator.sqlite'), isNot(contains('Before')));
+
+    // Closed after the old file moved away but before the new one arrived.
+    File(now).renameSync('${dir.path}/creator.sqlite.restored');
+    finishRestore(dir.path);
+    expect(stored(now), contains('Before'));
+
+    if (Platform.isLinux) {
+      final other = await Process.start('python3', ['-c',
+        'import fcntl,sys\nf=open(sys.argv[1],"a")\nfcntl.lockf(f,fcntl.LOCK_EX)\nprint("held",flush=True)\nsys.stdin.read()',
+        '${dir.path}/upgrade.lock']);
+      await other.stdout.first;
+      expect(() => restoreBackup(dir.path, backup), throwsA(isA<UpgradeException>()));
+      other.kill();
+      await other.exitCode;
+      restoreBackup(dir.path, backup);
+    }
+  });
+
+  test('Only credentials still in use move to the new vault, once', () {
+    final dir = Directory.systemTemp.createTempSync('vault-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final older = SecretVault('${dir.path}/old')..write('gateway-url', 'https://a.example')..write('bridge-token', 'retired');
+    final vault = SecretVault('${dir.path}/new')..importFrom(older);
+    expect(vault.read('gateway-url'), 'https://a.example');
+    expect(vault.read('bridge-token'), isNull);
+    vault.delete('gateway-url');
+    vault.importFrom(older);
+    expect(vault.read('gateway-url'), isNull, reason: 'a disconnected account stays disconnected');
+    expect(older.read('gateway-url'), isNotNull);
   });
 
   test('Two edits from the same draft version cannot overwrite each other', () async {

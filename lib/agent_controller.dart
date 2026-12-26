@@ -103,7 +103,8 @@ class AgentController extends ChangeNotifier {
     CreatorEngine? engine,
     this.autoStart = true,
   }) : // Saved keys were always kept in this folder, so it stays their home.
-       vault = SecretVault('$dataDir${Platform.pathSeparator}openclaw'),
+       vault = SecretVault('$dataDir${Platform.pathSeparator}vault')
+         ..importFrom(SecretVault('$dataDir${Platform.pathSeparator}openclaw')),
        engine = engine ?? CreatorEngine(dataDir: dataDir) {
     gateway = GatewayClient(vault: vault);
     phoneLink = PhoneLink(workspace: workspace, vault: vault, gateway: gateway);
@@ -1213,13 +1214,7 @@ class AgentController extends ChangeNotifier {
     required Map<String, dynamic> args,
   }) async {
     final route = routeForThread(threadKey);
-    final activeBridge = bridge ??
-        CreatorBridgeServer(
-          workspace: workspace,
-          dataDir: dataDir,
-          runs: runs,
-          onDelegate: _handleDelegation,
-        );
+    final activeBridge = bridge!;
     final res = await activeBridge.dispatch(tool, args, {
       'sessionKey': workspace.sessionKeyFor(threadKey),
       'agentId': route.agentId,
@@ -1320,7 +1315,7 @@ class AgentController extends ChangeNotifier {
       commit();
       return goal;
     }
-    final server=bridge??CreatorBridgeServer(workspace:workspace,dataDir:dataDir,toolkit:toolkit,onDelegate:_handleDelegation);
+    final server=bridge!;
     Future<Data> tool(int role,String name,Data args)=>server.dispatch(name,args,
       {'sessionKey':workspace.sessionKeyFor('$pid/$role'),'agentId':roleAgentIds[role]});
     bool valid(Data result,String ext){
