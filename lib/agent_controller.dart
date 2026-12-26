@@ -855,6 +855,71 @@ class AgentController extends ChangeNotifier {
     unawaited(engine.forgetConversations());
   }
 
+  Map get _waitingRetries => (workspace.data['waitingRetry'] ??= <String, dynamic>{}) as Map;
+  DateTime? retryTime(String threadKey, String? messageId) {
+    final wait = _waitingRetries[threadKey] as Map?;
+    return wait?['id'] == messageId ? DateTime.tryParse('${wait?["at"]}') : null;
+  }
+
+  /// Tries a failed request once more later, with the same model.
+  void retryLater(String threadKey, String messageId, {DateTime? at}) {
+    _waitingRetries[threadKey] = <String, dynamic>{
+      'id': messageId,
+      'at': (at ?? DateTime.now().add(const Duration(minutes: 15))).toIso8601String(),
+      'model': activeModel,
+    };
+    workspace.save();
+    notifyListeners();
+  }
+
+  void cancelRetry(String threadKey) {
+    _waitingRetries.remove(threadKey);
+    workspace.save();
+    notifyListeners();
+  }
+
+  Future<void> runWaitingRetries(DateTime time) async {
+    for (final entry in Map.of(_waitingRetries).entries) {
+      final thread = '${entry.key}';
+      final wait = entry.value as Map;
+      final at = DateTime.tryParse('${wait["at"]}');
+      if (at != null && at.isAfter(time) || isBusy(thread)) continue;
+      // Taken off the list first, so it can only happen once.
+      cancelRetry(thread);
+      final asked = workspace.findMessageById(thread, '${wait["id"]}');
+      final project = thread == 'home' ? null : workspace.find(thread.split('/').first);
+      if (asked == null ||
+          at == null ||
+          time.difference(at) > const Duration(hours: 12) ||
+          wait['model'] != activeModel ||
+          thread != 'home' && (project == null || project['closed'] == true) ||
+          // The creator has moved on, or must first check what already happened.
+          workspace.messages(thread).lastWhere((m) => m['me'] == true)['id'] != asked['id'] ||
+          runs.latest('${wait["id"]}')?.state == RunState.needsConfirmation) {
+        continue;
+      }
+      await sendMessage(
+        rawText: '${asked["body"]}',
+        threadKey: thread,
+        project: project,
+        roleIdx: int.tryParse(thread.split('/').last) ?? 0,
+        forceAi: true,
+        automated: true,
+        retryUserMessageId: '${wait["id"]}',
+      );
+      if (_disposed) return;
+    }
+  }
+
+  /// The model of the other signed-in plan. It is only ever offered.
+  ({String model, String name})? get otherModel {
+    final google = activeModel.startsWith(googlePrefix);
+    if (google && authStatus?.hasOpenAi == true) return (model: openAiDefaultModel, name: 'ChatGPT');
+    final known = workspace.data['lastGoogleModel']?.toString();
+    if (!google && known != null && authStatus?.hasGoogle == true) return (model: known, name: 'Google');
+    return null;
+  }
+
   /// Stops one request, whether it runs here or waits for the PC.
   Future<void> stopRequest(String threadKey, String messageId) async {
     if (_activeRuns[threadKey]?.userMessageId == messageId) return cancelRun(threadKey);
@@ -1017,6 +1082,7 @@ class AgentController extends ChangeNotifier {
         }
         workspace.data['lastSuccessfulModelAt'] = now();
         workspace.data['lastSuccessfulRoute'] = run.route;
+        if (activeModel.startsWith(googlePrefix)) workspace.data['lastGoogleModel'] = activeModel;
       }
       workspace.save();
       notifyListeners();

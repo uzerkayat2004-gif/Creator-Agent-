@@ -3476,6 +3476,40 @@ class _DeskState extends State<Desk> {
                               icon: const Icon(Icons.refresh, size: 16),
                               label: const Text('Check Models'),
                             ),
+                          if (state == 'error' && prevUserId != null && !ctrl.isBusy(thread) &&
+                              idx == threadList.length - 1) ...[
+                            if (ctrl.retryTime(thread, prevUserId) case final at?) ...[
+                              Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+                                child: Text(
+                                  'Tries again at ${clockLabel(at.hour * 60 + at.minute)} while the app is open',
+                                  style: caption,
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () => ctrl.cancelRetry(thread),
+                                child: const Text('Cancel'),
+                              ),
+                            ] else
+                              TextButton.icon(
+                                onPressed: () => ctrl.retryLater(thread, prevUserId!),
+                                icon: const Icon(Icons.schedule_rounded, size: 16),
+                                label: const Text('Try again in 15 minutes'),
+                              ),
+                            if (ctrl.otherModel case final other?)
+                              Tooltip(
+                                message: 'Recent messages in this chat are sent to ${other.name}. All chats use it until you change it in Models.',
+                                child: TextButton.icon(
+                                  onPressed: () {
+                                    ctrl.cancelRetry(thread);
+                                    ws.data['activeOpenClawModel'] = other.model;
+                                    unawaited(send(prevUserBody!, true, prevUserId));
+                                  },
+                                  icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                                  label: Text('Use ${other.name} instead'),
+                                ),
+                              ),
+                          ],
                         ],
                       );
                     }),

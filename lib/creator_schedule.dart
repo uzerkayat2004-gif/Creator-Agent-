@@ -89,6 +89,7 @@ extension CreatorSchedule on AgentController {
         if (brief || alert || idea) _scheduleChanged();
       }
       await runRoutines(time);
+      if (isConnected) await runWaitingRetries(time);
       for (final job in schedules.toList()) {
         if (_disposed) return;
         if (!schedules.contains(job)) continue;
