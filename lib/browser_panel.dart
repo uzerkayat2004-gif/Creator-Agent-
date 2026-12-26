@@ -45,12 +45,13 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
 
   bool _loading = false;
   bool _awake = false;
+  bool _hasSavedProfile = false;
   bool _visible = false;
   bool _paused = false;
   bool _needsUser = false;
   bool _showRefs = false;
   int _awakeCount = 0;
-  int _maxActive = 2;
+  int _maxActive = 0;
   String _blockerReason = '';
   String _lastAction = 'Sleeping (lazy launch)';
   String _error = '';
@@ -81,6 +82,11 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
       _pngBytes = null;
       _lastImage = null;
       _awake = false;
+      _hasSavedProfile = false;
+      _lastAction = 'Ready to browse';
+      _blockerReason = '';
+      _awakeCount = 0;
+      _maxActive = 0;
       _visible = false;
       _paused = false;
       _needsUser = false;
@@ -104,7 +110,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
   void _syncPoll() {
     final shouldPoll =
         widget.browser != null &&
-        widget.isAgentBusy;
+        (widget.isAgentBusy || _visible);
     if (shouldPoll && _pollTimer == null) {
       _pollTimer = Timer.periodic(const Duration(milliseconds: 2400), (_) {
         if (mounted && !_loading) {
@@ -142,6 +148,9 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
         _error = '';
       }
       if (res.containsKey('awake')) _awake = res['awake'] == true;
+      if (res.containsKey('hasSavedProfile')) {
+        _hasSavedProfile = res['hasSavedProfile'] == true;
+      }
       if (res.containsKey('visible')) _visible = res['visible'] == true;
       if (res.containsKey('pausedByUser')) _paused = res['pausedByUser'] == true;
       if (res.containsKey('needsUser')) _needsUser = res['needsUser'] == true;
@@ -171,11 +180,16 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
       if (updateUrl && url.isNotEmpty && url != 'about:blank' && url != _urlCtrl.text) {
         _urlCtrl.text = url;
       }
-      if (decoded != null) {
+      if (res['awake'] == false || _visible || _paused) {
+        _pngBytes = null;
+        _lastImage = null;
+        _elementsText = '';
+      } else if (decoded != null) {
         _pngBytes = decoded;
         _lastImage = b64;
       }
     });
+    _syncPoll();
   }
 
   Future<void> _refresh({
@@ -189,7 +203,10 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     try {
       final res = await client.call(
         {
-          'action': captureWhenAwake && _awake ? 'screenshot' : 'status',
+          'action': captureWhenAwake && _awake && !_paused && !_visible
+              ? 'screenshot'
+              : 'status',
+          'onlyIfAwake': true,
           'projectId': widget.projectId,
           'role': widget.roleAgentId,
           'fromAgent': false,
@@ -202,6 +219,19 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
         generation: generation,
         updateUrl: !_urlCtrl.text.startsWith('http') || widget.isAgentBusy,
       );
+      if (mounted && generation == _requestGeneration && res['ok'] == true &&
+          _awake && !_paused && !_visible && _pngBytes == null &&
+          !res.containsKey('imageBase64')) {
+        final preview = await client.call({
+          'action': 'screenshot',
+          'projectId': widget.projectId,
+          'role': widget.roleAgentId,
+          'onlyIfAwake': true,
+          'includeBase64': true,
+          'fromAgent': false,
+        }, allowLazyStart: false);
+        await _applyPayload(preview, generation: generation, updateUrl: false);
+      }
     } finally {
       if (_refreshGeneration == generation) _refreshGeneration = null;
     }
@@ -226,6 +256,10 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
         'role': widget.roleAgentId,
         'fromAgent': false,
       });
+      if (mounted && generation == _requestGeneration &&
+          body['action'] == 'reset_profile' && res['ok'] == true) {
+        _urlCtrl.clear();
+      }
       await _applyPayload(res, generation: generation, updateUrl: updateUrl);
     } finally {
       if (mounted && generation == _requestGeneration) setState(() => _loading = false);
@@ -353,7 +387,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
             ),
             statusBadge(statusText, color: statusColor),
             Text(
-              '$_awakeCount/$_maxActive awake',
+              _maxActive > 0 ? '$_awakeCount/$_maxActive awake' : 'Local',
               style: caption,
             ),
           ],
@@ -365,7 +399,23 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
-        if (_needsUser && _blockerReason.isNotEmpty) ...[
+        if (!_awake && _hasSavedProfile && !_paused)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _loading
+                  ? null
+                  : () => unawaited(_run({'action': 'snapshot', 'screenshot': true})),
+              icon: const Icon(Icons.restore_rounded, size: 16),
+              label: const Text('Resume session'),
+            ),
+          ),
+        const SizedBox(height: 4),
+        Text(
+          'Site sign-ins stay on this device for this project and agent. Sites can ask you to sign in again.',
+          style: caption,
+        ),
+        if (!_paused && _needsUser && _blockerReason.isNotEmpty) ...[
           const SizedBox(height: 8),
           pane(
             Column(
@@ -397,7 +447,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 const Text(
-                  'You have control — agent actions paused.',
+                  'You have control. The agent stays paused until you resume it.',
                   style: small,
                 ),
                 TextButton(
@@ -595,7 +645,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
                       ),
                       const SizedBox(height: 4),
                       const Text(
-                        'Separate cookies, logins, and tabs for this agent inside this project. Launches only when needed.',
+                        'Use Pop out window to sign in privately. Choose Resume agent when you finish.',
                         style: caption,
                         textAlign: TextAlign.center,
                       ),

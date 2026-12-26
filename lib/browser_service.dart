@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'creator_toolkit.dart';
+import 'runtime_paths.dart';
 import 'windows_job.dart';
 
 /// Lazy loopback client and lifecycle manager for Creator Agent's per-project,
@@ -31,6 +32,7 @@ class BrowserServiceClient {
   int? _port;
   String? _token;
   Future<bool>? _starting;
+  Future<void>? _stopping;
   bool _disposed = false;
 
   bool get isRunning => _process != null && _port != null && _token != null;
@@ -55,6 +57,8 @@ class BrowserServiceClient {
   }
 
   Future<bool> ensureStarted() async {
+    final stopping = _stopping;
+    if (stopping != null) await stopping;
     if (_disposed || !Platform.isWindows) return false;
     if (isRunning) return true;
     final inflight = _starting;
@@ -82,13 +86,14 @@ class BrowserServiceClient {
         ['-X', 'utf8', script],
         environment: {
           ...Platform.environment,
+          ...RuntimePaths.engineEnvironment(),
           'PYTHONIOENCODING': 'utf-8',
           'CREATOR_BROWSER_TOKEN': token,
           'CREATOR_BROWSER_DATA_DIR': dataDir,
-          'CREATOR_BROWSER_MAX_ACTIVE': '2',
         },
         runInShell: false,
       );
+      unawaited(proc.stderr.drain<void>());
       _job.attach(proc);
       _process = proc;
       _token = token;
@@ -110,6 +115,7 @@ class BrowserServiceClient {
       proc.exitCode.then((_) {
         if (!ready.isCompleted) ready.complete(null);
         if (identical(_process, proc)) {
+          _job.close();
           _process = null;
           _port = null;
           _token = null;
@@ -120,14 +126,14 @@ class BrowserServiceClient {
         const Duration(seconds: 12),
         onTimeout: () => null,
       );
-      if (port == null) {
-        await stop();
+      if (port == null || !identical(_process, proc) || _disposed) {
+        await _shutdownProcess();
         return false;
       }
       _port = port;
       return true;
     } catch (_) {
-      await stop();
+      await _shutdownProcess();
       return false;
     }
   }
@@ -149,19 +155,24 @@ class BrowserServiceClient {
     if (!allowLazyStart && !isRunning) {
       final projectId = payload['projectId']?.toString() ?? 'home';
       final role = payload['role']?.toString() ?? 'creator-manager';
+      final valid = RegExp(r'^[a-zA-Z0-9_-]{1,64}$');
+      final profile = '$dataDir\\browser-profiles\\$projectId\\$role';
+      final saved = valid.hasMatch(projectId) && valid.hasMatch(role) &&
+          Directory(profile).existsSync();
       return {
         'ok': true,
         'projectId': projectId,
         'role': role,
         'awake': false,
         'visible': false,
-        'pausedByUser': false,
+        'hasSavedProfile': saved,
+        'pausedByUser': saved && File('$profile\\ca_paused').existsSync(),
         'awakeCount': 0,
-        'maxActive': 2,
+        'maxActive': 0,
         'url': '',
         'title': '',
         'tabs': const <Map<String, dynamic>>[],
-        'lastAction': 'Sleeping (lazy launch)',
+        'lastAction': saved ? 'Saved on this device' : 'Ready to browse',
         'needsUser': false,
         'blockerReason': '',
         'consoleErrors': const <String>[],
@@ -200,7 +211,19 @@ class BrowserServiceClient {
     }
   }
 
-  Future<void> stop() async {
+  Future<void> stop() => _stopping ??= _stopAfterStartup();
+
+  Future<void> _stopAfterStartup() async {
+    try {
+      final starting = _starting;
+      if (starting != null) await starting;
+      await _shutdownProcess();
+    } finally {
+      _stopping = null;
+    }
+  }
+
+  Future<void> _shutdownProcess() async {
     final port = _port;
     final token = _token;
     final proc = _process;
@@ -214,7 +237,7 @@ class BrowserServiceClient {
             .post('127.0.0.1', port, '/shutdown')
             .timeout(const Duration(seconds: 2));
         req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
-        final res = await req.close().timeout(const Duration(seconds: 2));
+        final res = await req.close().timeout(const Duration(seconds: 28));
         await res.drain<void>();
       } catch (_) {
       } finally {
@@ -223,8 +246,11 @@ class BrowserServiceClient {
     }
     if (proc != null) {
       try {
+        // Let the browser flush site storage and release profile locks.
+        await proc.exitCode.timeout(const Duration(seconds: 2));
+      } on TimeoutException {
         proc.kill();
-      } catch (_) {}
+      }
     }
     _job.close();
   }

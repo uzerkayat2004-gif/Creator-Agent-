@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Creator Agent 0.13.0 per-project, per-agent persistent local browser daemon.
+"""Creator Agent per-project, per-agent persistent local browser daemon.
 
 Runs strictly on loopback (127.0.0.1:<ephemeral-port>) with a bearer token passed
 ONLY via environment variable CREATOR_BROWSER_TOKEN (never written to disk).
@@ -8,8 +8,8 @@ Design invariants:
 - True per-(projectId, role) persistent Chromium profiles stored under
   <dataDir>/browser-profiles/<projectId>/<role>/ (separate cookies/storage/tabs).
 - Never attaches to or modifies the user's personal Chrome/Edge profile.
-- Single dedicated Playwright worker thread (sync_api greenlet affinity safe).
-- Lazy launch + LRU cap (default max 2 active Chromium processes) + idle sleep
+- One ordered Playwright thread per active project/role, bounded by available capacity.
+- Lazy launch + LRU cap + idle sleep
   (10 min for background headless profiles) to keep RAM usage lean on 16 GB PCs.
 - Pop-out visible window mode uses a full Chromium/Chrome/Edge executable
   (never chrome-headless-shell) on the EXACT same persistent profile.
@@ -28,7 +28,6 @@ import hmac
 import ipaddress
 import json
 import os
-import queue
 import re
 import shutil
 import signal
@@ -45,7 +44,25 @@ VIEWPORT_W = 1280
 VIEWPORT_H = 800
 MAX_ELEMENTS = 140
 MAX_CONSOLE_ERRORS = 20
-DEFAULT_MAX_ACTIVE = 2
+
+
+def default_capacity() -> int:
+    """Leave headroom for the editor and local model processes on small PCs."""
+    cores = os.cpu_count() or 2
+    if os.name != "nt":
+        return min(2, cores)
+    import ctypes
+
+    # MEMORYSTATUSEX: two DWORDs followed by seven DWORDLONGs on Windows.
+    info = (ctypes.c_uint64 * 8)()
+    info[0] = ctypes.sizeof(info)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(info)):
+        return 2
+    available_gib = info[2] / (1024 ** 3)
+    return max(1, min(5, cores // 2, int(available_gib / 1.5)))
+
+
+DEFAULT_MAX_ACTIVE = default_capacity()
 DEFAULT_IDLE_SEC = 600
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -113,8 +130,12 @@ def _is_blocked_ip(ip: Any) -> bool:
 
 
 def find_chromium_exe(*, require_gui: bool = False) -> str | None:
-    pw = Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright"
-    if pw.is_dir():
+    roots = [Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright"]
+    if os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
+        roots.insert(0, Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"]))
+    for pw in roots:
+        if not pw.is_dir():
+            continue
         patterns = (
             ("chromium-*/chrome-win64/chrome.exe",)
             if require_gui
@@ -192,7 +213,7 @@ JS_SNAPSHOT_SCRIPT = r"""(maxEls) => {
       name: rawName.slice(0, 120),
     };
     if (tag === 'input' || tag === 'textarea' || tag === 'select') {
-      if (el.type === 'password') {
+      if (el.type === 'password' || el.autocomplete === 'one-time-code') {
         entry.value = el.value ? '••••' : '';
       } else if (typeof el.value === 'string' && el.value) {
         entry.value = el.value.slice(0, 80);
@@ -260,6 +281,47 @@ def _format_elements_text(elements: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def resumable_url(url: str) -> str:
+    """Skip credentials, fragments and common single-use login links."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None:
+            return ""
+        if re.search(r"/(?:oauth2?|callback|magic-link|reset-password)(?:/|$)", parts.path, re.I):
+            return ""
+        if any(re.search(r"token|secret|password|credential|signature|^(code|key|state|otp|sig|session|ticket|auth|samlresponse)$", k, re.I)
+               for k, _ in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)):
+            return ""
+        return parts._replace(fragment="").geturl()
+    except ValueError:
+        return ""
+
+
+def saved_tabs(profile: Path) -> tuple[list[str], int]:
+    try:
+        meta = json.loads((profile / "ca_tabs.json").read_text(encoding="utf-8"))
+        tabs = meta["tabs"]
+        if not isinstance(tabs, list):
+            return [], 0
+        urls = [u for raw in tabs if isinstance(raw, str) and (u := resumable_url(raw))]
+        active = max(0, min(int(meta.get("activeIndex", 0)), len(urls) - 1))
+        start = max(0, active - 3)
+        return urls[start:start + 4], active - start
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        return [], 0
+
+
+def wait_for_content(page: Any) -> None:
+    # Analytics requests can continue long after a page becomes usable.
+    try:
+        page.wait_for_function(
+            """() => !!document.body && (document.body.innerText.trim().length > 0 ||
+               !!document.querySelector('input,button,video,canvas,[contenteditable=true]'))""",
+            timeout=1200, polling=80)
+    except Exception:
+        pass
+
+
 class _ProfileSession:
     def __init__(
         self,
@@ -276,6 +338,9 @@ class _ProfileSession:
         self.role = role
         self.profile_dir = profile_dir
         self.context = context
+        self.closed = False
+        self._checkpoint = None
+        context.on("close", lambda *_: setattr(self, "closed", True))
         self.visible = visible
         self.active_index = 0
         self.last_used = time.monotonic()
@@ -294,7 +359,6 @@ class _ProfileSession:
         pgs = self.pages()
         if not pgs:
             pg = self.context.new_page()
-            self._attach_listeners(pg)
             self.active_index = 0
             return pg
         if self.active_index >= len(pgs) or self.active_index < 0:
@@ -327,21 +391,32 @@ class _ProfileSession:
             self._attach_listeners(pg)
 
     def save_tabs_meta(self) -> None:
+        if self.closed:
+            return
+        urls = []
+        active = 0
+        pages = self.pages()
+        if not pages:
+            return
+        for i, page in enumerate(pages):
+            url = resumable_url(page.url)
+            if url:
+                if i == self.active_index:
+                    active = len(urls)
+                urls.append(url)
+        if not urls and any(p.url != "about:blank" for p in pages):
+            return
+        start = max(0, active - 3)
+        checkpoint = (urls[start:start + 4], active - start)
+        if checkpoint == self._checkpoint:
+            return
         try:
-            urls = []
-            for pg in self.pages():
-                u = (pg.url or "").strip()
-                if u.startswith(("http://", "https://")):
-                    urls.append(u)
-            meta = {
-                "tabs": urls[-8:],
-                "activeIndex": min(self.active_index, max(0, len(urls[-8:]) - 1)),
-                "savedAt": time.time(),
-            }
-            (self.profile_dir / "ca_tabs.json").write_text(
-                json.dumps(meta, indent=2), encoding="utf-8"
-            )
-        except Exception:
+            meta = {"tabs": checkpoint[0], "activeIndex": checkpoint[1], "savedAt": time.time()}
+            tmp = self.profile_dir / "ca_tabs.tmp"
+            tmp.write_text(json.dumps(meta), encoding="utf-8")
+            tmp.replace(self.profile_dir / "ca_tabs.json")
+            self._checkpoint = checkpoint
+        except OSError:
             pass
 
     def close(self) -> None:
@@ -353,47 +428,190 @@ class _ProfileSession:
 
 
 class BrowserManager:
-    def __init__(
-        self,
-        data_dir: Path,
-        *,
-        max_active: int = DEFAULT_MAX_ACTIVE,
-        idle_sec: int = DEFAULT_IDLE_SEC,
-    ) -> None:
+    """Schedule independent profiles concurrently without crossing Playwright threads."""
+
+    def __init__(self, data_dir: Path, *, max_active: int = DEFAULT_MAX_ACTIVE,
+                 idle_sec: int = DEFAULT_IDLE_SEC) -> None:
         self.data_dir = data_dir.resolve()
-        self.profiles_root = (self.data_dir / "browser-profiles").resolve()
-        self.profiles_root.mkdir(parents=True, exist_ok=True)
         self.max_active = max(1, max_active)
-        self.idle_sec = max(60, idle_sec)
-        self._cmd_q: queue.Queue[tuple[dict[str, Any], concurrent.futures.Future[dict[str, Any]]]] = queue.Queue()
-        self._playwright: Any = None
-        self._sessions: dict[str, _ProfileSession] = {}
-        self._paused_keys: set[str] = set()
-        self._last_actions: dict[str, tuple[str, float]] = {}
-        self._worker = threading.Thread(target=self._run_loop, name="ca-playwright-worker", daemon=True)
-        self._started = threading.Event()
-        self._stopped = False
+        self.idle_sec = max(1, idle_sec)
+        self._workers: dict[tuple[str, str], _ProfileWorker] = {}
+        self._changed = threading.Condition()
+        self._stop = threading.Event()
+        self._draining = False
 
     def start(self) -> None:
-        self._worker.start()
-        self._started.wait(timeout=10)
+        threading.Thread(target=self._sweep, name="browser-idle", daemon=True).start()
+
+    def _sweep(self) -> None:
+        while not self._stop.wait(0.12):
+            with self._changed:
+                for worker in list(self._workers.values()):
+                    if worker.closing or worker.pending:
+                        continue
+                    if any(s.visible for s in worker._sessions.values()):
+                        # Sync Playwright services routed requests only during API calls.
+                        worker.pending += 1
+                        worker.executor.submit(worker.pump).add_done_callback(
+                            lambda done, w=worker: self._completed(w, done))
+                    elif worker.evictable and time.monotonic() - worker.last_used >= self.idle_sec:
+                        self._retire(worker)
+
+    def _retire(self, worker: _ProfileWorker) -> None:
+        # Keep ownership until Chromium releases the profile directory.
+        if worker.closing:
+            return
+        worker.closing = True
+        def finished(_future):
+            with self._changed:
+                self._workers.pop(worker.identity)
+                self._changed.notify_all()
+        worker.executor.submit(worker._close_all).add_done_callback(finished)
+        worker.executor.shutdown(wait=False)
+
+    def _completed(self, worker: _ProfileWorker, future) -> None:
+        with self._changed:
+            worker.pending -= 1
+            if not future.cancelled():
+                worker.last_used = time.monotonic()
+            if not worker.pending and not worker._sessions:
+                self._retire(worker)
+            self._changed.notify_all()
+
+    def _counts(self):
+        return {"awakeCount": sum(bool(w._sessions) for w in self._workers.values()),
+                "maxActive": self.max_active}
 
     def dispatch(self, req: dict[str, Any], timeout: float = 55.0) -> dict[str, Any]:
-        fut: concurrent.futures.Future[dict[str, Any]] = concurrent.futures.Future()
-        self._cmd_q.put((req, fut))
-        try:
-            return fut.result(timeout=timeout)
-        except concurrent.futures.TimeoutError:
-            return {"ok": False, "error": "Browser action timed out."}
+        action = str(req.get("action", "")).strip().lower()
+        deadline = time.monotonic() + timeout
+        if action == "health":
+            with self._changed:
+                return {"ok": True, **self._counts(),
+                        "chromiumExe": find_chromium_exe(require_gui=True) or find_chromium_exe()}
+        if action == "sleep_all":
+            if req.get("fromAgent"):
+                return {"ok": False, "error": "Only the creator can sleep all profiles."}
+            return self._drain(deadline)
+        project = str(req.get("projectId") or "home").strip()
+        role = str(req.get("role") or "creator-manager").strip()
+        if not all(re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", item) and item == _safe_segment(item)
+                   for item in (project, role)):
+            return {"ok": False, "error": "Invalid browser profile identity."}
+        identity = (os.path.normcase(project), os.path.normcase(role))
+        req = {**req, "projectId": identity[0], "role": identity[1]}
+        with self._changed:
+            while True:
+                if self._stop.is_set() or self._draining:
+                    return {"ok": False, "error": "Browser service is stopping."}
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return {"ok": False, "error": "Browser busy. Action did not start."}
+                worker = self._workers.get(identity)
+                if worker is not None:
+                    if not worker.closing:
+                        break
+                elif action in ("status", "tabs", "sleep") or req.get("onlyIfAwake"):
+                    # A passive inspection must never wake or evict a profile.
+                    reader = _ProfileWorker(self.data_dir, identity)
+                    try:
+                        return {**reader._handle({**req, "action": "status"}), **self._counts()}
+                    finally:
+                        reader.executor.shutdown(wait=False)
+                elif len(self._workers) < self.max_active:
+                    worker = _ProfileWorker(self.data_dir, identity)
+                    self._workers[identity] = worker
+                    break
+                elif not any(w.closing for w in self._workers.values()):
+                    idle = [w for w in self._workers.values() if w.evictable]
+                    if idle:
+                        self._retire(min(idle, key=lambda w: w.last_used))
+                        continue
+                    elif all(not w.pending for w in self._workers.values()):
+                        return {"ok": False, "error": "All browsers are in use. Dock a window first."}
+                self._changed.wait(remaining)
 
-    def shutdown(self) -> None:
-        if self._stopped:
-            return
-        self._stopped = True
+            worker.pending += 1
+            future = worker.executor.submit(worker.execute, req, deadline)
+            future.add_done_callback(lambda done: self._completed(worker, done))
         try:
-            self.dispatch({"action": "__shutdown__"}, timeout=10.0)
-        except Exception:
-            pass
+            result = future.result(timeout=max(0, deadline - time.monotonic()))
+        except concurrent.futures.TimeoutError:
+            if future.cancel():
+                return {"ok": False, "error": "Queue timed out. Action did not start."}
+            return {"ok": False, "error": "Browser timed out. Check the page before retrying.",
+                    "outcomeUnknown": True}
+        with self._changed:
+            return {**result, **self._counts()}
+
+    def _drain(self, deadline: float) -> dict[str, Any]:
+        with self._changed:
+            self._draining = True
+            count = self._counts()["awakeCount"]
+            for worker in list(self._workers.values()):
+                self._retire(worker)
+            done = self._changed.wait_for(lambda: not self._workers, max(0, deadline-time.monotonic()))
+            self._draining = False
+            self._changed.notify_all()
+            return {"ok": done, "closed": count - self._counts()["awakeCount"], **self._counts()}
+
+    def shutdown(self) -> dict[str, Any]:
+        self._stop.set()
+        return self._drain(time.monotonic() + 25)
+
+
+class _ProfileWorker:
+    def __init__(self, data_dir: Path, identity: tuple[str, str]) -> None:
+        self.identity = identity
+        self.data_dir = data_dir
+        self.profiles_root = (data_dir / "browser-profiles").resolve()
+        self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="browser")
+        self.pending = 0
+        self.closing = False
+        self.last_used = time.monotonic()
+        self._playwright = None
+        self._sessions: dict[str, _ProfileSession] = {}
+        self._last_actions: dict[str, tuple[str, float]] = {}
+
+    @property
+    def evictable(self) -> bool:
+        return not self.pending and not self.closing and not any(s.visible for s in self._sessions.values())
+
+    def pump(self):
+        for key, session in list(self._sessions.items()):
+            try:
+                pages = session.pages()
+                if pages:
+                    pages[0].wait_for_timeout(15)
+                    session.save_tabs_meta()
+            finally:
+                if session.closed or not session.pages():
+                    self._sessions.pop(key, None)
+                    session.close()
+
+    def execute(self, req, deadline):
+        if self.closing or time.monotonic() >= deadline:
+            return {"ok": False, "error": "Browser request expired before starting."}
+        try:
+            for key, session in list(self._sessions.items()):
+                if session.closed:
+                    del self._sessions[key]
+            if req.get("onlyIfAwake") and not self._sessions:
+                req = {**req, "action": "status"}
+            result = self._handle(req)
+            if result.get("ok") and self._sessions:
+                sess = next(iter(self._sessions.values()))
+                result.update(awake=True, hasSavedProfile=True, lastAction=sess.last_action,
+                              pausedByUser=(sess.profile_dir / "ca_paused").is_file())
+            return result
+        except Exception as exc:
+            # Never repeat a click, upload or submission after a disconnected browser.
+            for key, session in list(self._sessions.items()):
+                browser = session.context.browser
+                if session.closed or (browser is not None and not browser.is_connected()):
+                    self._sessions.pop(key)
+                    session.close()
+            return {"ok": False, "error": f"Browser error: {str(exc)[:300]}"}
 
     def _profile_dir(self, project_id: str, role: str) -> Path:
         p_seg = _safe_segment(project_id, "home")
@@ -402,26 +620,6 @@ class BrowserManager:
         if not str(target).startswith(str(self.profiles_root) + os.sep):
             raise ValueError("Invalid profile path.")
         return target
-
-    def _run_loop(self) -> None:
-        self._started.set()
-        while True:
-            try:
-                req, fut = self._cmd_q.get(timeout=5.0)
-            except queue.Empty:
-                self._sweep_idle()
-                continue
-            action = str(req.get("action") or "")
-            if action == "__shutdown__":
-                self._close_all()
-                fut.set_result({"ok": True, "shutdown": True})
-                return
-            try:
-                res = self._handle(req)
-            except Exception as exc:
-                res = {"ok": False, "error": f"Browser error: {str(exc)[:300]}"}
-            if not fut.done():
-                fut.set_result(res)
 
     def _ensure_pw(self) -> Any:
         if self._playwright is None:
@@ -441,31 +639,6 @@ class BrowserManager:
                 pass
             self._playwright = None
 
-    def _sweep_idle(self) -> None:
-        now = time.monotonic()
-        for key, sess in list(self._sessions.items()):
-            if sess.visible:
-                continue
-            if now - sess.last_used >= self.idle_sec:
-                sess.close()
-                del self._sessions[key]
-
-    def _evict_if_needed(self, keep_key: str) -> None:
-        while len(self._sessions) >= self.max_active:
-            candidates = [
-                (sess.last_used, key, sess)
-                for key, sess in self._sessions.items()
-                if key != keep_key and not sess.visible
-            ]
-            if not candidates:
-                # All awake sessions are user-visible windows; allow temporary over-cap
-                # rather than unexpectedly closing a window the user is typing into.
-                return
-            candidates.sort(key=lambda item: item[0])
-            _, evict_key, evict_sess = candidates[0]
-            evict_sess.close()
-            del self._sessions[evict_key]
-
     def _install_route_guard(self, context: Any) -> None:
         def guard(route: Any) -> None:
             try:
@@ -480,13 +653,14 @@ class BrowserManager:
                 route.continue_()
             except Exception:
                 try:
-                    route.continue_()
+                    route.abort("blockedbyclient")
                 except Exception:
                     pass
 
         context.route("**/*", guard)
 
-    def _ensure_session(self, project_id: str, role: str, *, visible: bool | None = None) -> _ProfileSession:
+    def _ensure_session(self, project_id: str, role: str, *, visible: bool | None = None,
+                        replacing_active: bool = False) -> _ProfileSession:
         key = _profile_key(project_id, role)
         existing = self._sessions.get(key)
         if existing is not None:
@@ -504,7 +678,6 @@ class BrowserManager:
             raise RuntimeError(
                 "No local Chromium/Chrome/Edge executable found. Install Playwright Chromium or Microsoft Edge."
             )
-        self._evict_if_needed(key)
         profile_dir = self._profile_dir(project_id, role)
         profile_dir.mkdir(parents=True, exist_ok=True)
         pw = self._ensure_pw()
@@ -528,31 +701,24 @@ class BrowserManager:
         sess.attach_all()
         context.on("page", lambda pg: sess._attach_listeners(pg))
 
-        # Restore previously saved tab URLs lazily when reopening a sleeping profile.
-        tabs_file = profile_dir / "ca_tabs.json"
-        if tabs_file.is_file():
-            try:
-                saved = json.loads(tabs_file.read_text(encoding="utf-8"))
-                urls = [u for u in (saved.get("tabs") or []) if isinstance(u, str) and is_safe_public_url(u)[0]]
-                if urls:
-                    pg = sess.active_page()
-                    try:
-                        pg.goto(urls[0], wait_until="domcontentloaded", timeout=15000)
-                    except Exception:
-                        pass
-                    for extra_u in urls[1:4]:
-                        try:
-                            npg = context.new_page()
-                            sess._attach_listeners(npg)
-                            npg.goto(extra_u, wait_until="domcontentloaded", timeout=15000)
-                        except Exception:
-                            pass
-                    ai = int(saved.get("activeIndex") or 0)
-                    sess.active_index = max(0, min(ai, len(sess.pages()) - 1))
-            except Exception:
-                pass
-
         self._sessions[key] = sess
+        # Commit background navigations without serial waits for every page to render.
+        urls, active = saved_tabs(profile_dir)
+        for index, url in enumerate(urls):
+            pg = sess.active_page() if index == 0 else context.new_page()
+            if index == active and replacing_active:
+                continue
+            if is_safe_public_url(url)[0]:
+                try:
+                    pg.goto(url, wait_until="commit", timeout=5000)
+                except Exception:
+                    pass
+        if urls:
+            sess.active_index = active
+            pg = sess.active_page()
+            pg.bring_to_front()
+            if not replacing_active:
+                wait_for_content(pg)
         self._set_action(key, sess, "Visible window open" if want_visible else "Browser ready")
         return sess
 
@@ -589,7 +755,10 @@ class BrowserManager:
         browser_out.mkdir(parents=True, exist_ok=True)
         fname = f"{_safe_segment(sess.role, 'agent')}-latest.png"
         png_path = browser_out / fname
-        raw = pg.screenshot(type="png", full_page=False, timeout=20000)
+        raw = pg.screenshot(type="png", full_page=False, timeout=8000,
+                            mask=[pg.locator('input[type="password"],input[autocomplete="one-time-code"]')])
+        if not output_dir and include_base64:
+            return {"imageBase64": base64.b64encode(raw).decode("ascii"), "bytes": len(raw)}
         png_path.write_bytes(raw)
         sess.last_png_path = str(png_path)
         sess.last_png_at = time.time()
@@ -600,6 +769,19 @@ class BrowserManager:
         if include_base64 and len(raw) <= 2_200_000:
             res["imageBase64"] = base64.b64encode(raw).decode("ascii")
         return res
+
+    def _preview(self, sess, req, output_dir):
+        # Agent actions already return readable text and controls. Render only
+        # for the human viewport or an explicitly requested snapshot.
+        if req.get("fromAgent") and req.get("action") != "snapshot":
+            return {}
+        if not req.get("screenshot", True) or (sess.profile_dir / "ca_paused").exists():
+            return {}
+        try:
+            return self._capture_png(sess, output_dir,
+                                     include_base64=bool(req.get("includeBase64", not req.get("fromAgent"))))
+        except Exception:
+            return {}
 
     def _snapshot_data(self, sess: _ProfileSession) -> dict[str, Any]:
         pg = sess.active_page()
@@ -626,17 +808,11 @@ class BrowserManager:
         profile_dir = self._profile_dir(project_id, role)
         has_saved = profile_dir.exists() and any(profile_dir.iterdir())
         if sess is None:
-            saved_tabs = []
-            tabs_file = profile_dir / "ca_tabs.json"
-            if tabs_file.is_file():
-                try:
-                    raw = json.loads(tabs_file.read_text(encoding="utf-8"))
-                    saved_tabs = [
-                        {"index": i, "active": i == 0, "title": u, "url": u}
-                        for i, u in enumerate((raw.get("tabs") or [])[:6])
-                    ]
-                except Exception:
-                    pass
+            urls, active_index = saved_tabs(profile_dir)
+            sleeping_tabs = [
+                {"index": i, "active": i == active_index, "title": u, "url": u}
+                for i, u in enumerate(urls)
+            ]
             return {
                 "ok": True,
                 "profileKey": key,
@@ -644,13 +820,11 @@ class BrowserManager:
                 "role": role,
                 "awake": False,
                 "visible": False,
-                "pausedByUser": key in self._paused_keys,
+                "pausedByUser": (profile_dir / "ca_paused").is_file(),
                 "hasSavedProfile": has_saved,
-                "awakeCount": len(self._sessions),
-                "maxActive": self.max_active,
-                "url": saved_tabs[0]["url"] if saved_tabs else "",
+                "url": urls[active_index] if urls else "",
                 "title": "",
-                "tabs": saved_tabs,
+                "tabs": sleeping_tabs,
                 "lastAction": last_msg,
                 "lastActionAt": last_ts,
                 "needsUser": False,
@@ -666,10 +840,8 @@ class BrowserManager:
             "role": role,
             "awake": True,
             "visible": sess.visible,
-            "pausedByUser": key in self._paused_keys,
+            "pausedByUser": (profile_dir / "ca_paused").is_file(),
             "hasSavedProfile": has_saved,
-            "awakeCount": len(self._sessions),
-            "maxActive": self.max_active,
             "url": active["url"],
             "title": active["title"],
             "tabs": tabs,
@@ -693,28 +865,13 @@ class BrowserManager:
 
     def _handle(self, req: dict[str, Any]) -> dict[str, Any]:
         action = str(req.get("action") or "").strip().lower()
-        if action == "health":
-            return {
-                "ok": True,
-                "awakeCount": len(self._sessions),
-                "maxActive": self.max_active,
-                "chromiumExe": find_chromium_exe(require_gui=True) or find_chromium_exe(require_gui=False),
-            }
-        if action == "sleep_all":
-            count = len(self._sessions)
-            for sess in list(self._sessions.values()):
-                sess.close()
-            self._sessions.clear()
-            return {"ok": True, "closed": count, "awakeCount": 0, "maxActive": self.max_active}
-
         project_id = str(req.get("projectId") or "home").strip()
         role = str(req.get("role") or "creator-manager").strip()
         from_agent = bool(req.get("fromAgent", False))
         output_dir = req.get("outputDir")
         key = _profile_key(project_id, role)
 
-        if action == "status":
-            return self._status_payload(key, project_id, role)
+        pause_file = self._profile_dir(project_id, role) / "ca_paused"
         if from_agent and action in ("set_paused", "reset_profile", "sleep", "sleep_all", "pop_out", "dock"):
             return {
                 "ok": False,
@@ -723,20 +880,31 @@ class BrowserManager:
         if action == "set_paused":
             paused = bool(req.get("paused", False))
             if paused:
-                self._paused_keys.add(key)
+                pause_file.parent.mkdir(parents=True, exist_ok=True)
+                pause_file.touch()
             else:
-                self._paused_keys.discard(key)
+                pause_file.unlink(missing_ok=True)
             sess = self._sessions.get(key)
             self._set_action(key, sess, "Paused — creator in control" if paused else "Agent control resumed")
-            return self._status_payload(key, project_id, role)
+            payload = self._status_payload(key, project_id, role)
+            if not paused and sess and not sess.visible:
+                payload.update(self._preview(sess, req, output_dir))
+            return payload
         if action == "reset_profile":
             sess = self._sessions.pop(key, None)
             if sess is not None:
                 sess.close()
-            self._paused_keys.discard(key)
             pdir = self._profile_dir(project_id, role)
             if pdir.exists():
-                shutil.rmtree(pdir, ignore_errors=True)
+                # Windows can keep Chromium databases locked briefly after close.
+                for attempt in range(7):
+                    try:
+                        shutil.rmtree(pdir)
+                        break
+                    except PermissionError:
+                        if attempt == 6:
+                            raise
+                        time.sleep(0.05 * 2 ** attempt)
             self._set_action(key, None, "Profile reset — cookies & tabs cleared")
             return self._status_payload(key, project_id, role)
         if action == "sleep":
@@ -747,15 +915,19 @@ class BrowserManager:
             return self._status_payload(key, project_id, role)
 
         # Enforce pause / take-control gate for agent calls!
-        if from_agent and key in self._paused_keys:
+        if from_agent and pause_file.is_file():
             return {
                 "ok": False,
                 "pausedByUser": True,
                 "error": "Paused — the creator currently has control of this browser. Ask them to resume agent control.",
             }
 
+        if action == "status" or (action == "screenshot" and pause_file.exists()):
+            return self._status_payload(key, project_id, role)
+
         if action == "pop_out":
             sess = self._ensure_session(project_id, role, visible=True)
+            pause_file.touch()
             pg = sess.active_page()
             try:
                 pg.bring_to_front()
@@ -766,9 +938,9 @@ class BrowserManager:
 
         if action == "dock":
             sess = self._ensure_session(project_id, role, visible=False)
-            self._set_action(key, sess, "Returned to background mode")
+            self._set_action(key, sess, "Docked. Resume agent when ready." if pause_file.exists() else "Returned to background mode")
             payload = self._status_payload(key, project_id, role)
-            if sess.active_page().url.startswith(("http://", "https://")):
+            if not pause_file.exists() and sess.active_page().url.startswith(("http://", "https://")):
                 try:
                     payload.update(self._capture_png(sess, output_dir, include_base64=True))
                 except Exception:
@@ -776,9 +948,6 @@ class BrowserManager:
             return payload
 
         if action == "tabs":
-            sess = self._sessions.get(key)
-            if sess is None:
-                return self._status_payload(key, project_id, role)
             return self._status_payload(key, project_id, role)
 
         if action == "open":
@@ -786,25 +955,17 @@ class BrowserManager:
             ok, safe_url = is_safe_public_url(raw_url)
             if not ok:
                 return {"ok": False, "error": safe_url}
-            sess = self._ensure_session(project_id, role)
+            sess = self._ensure_session(project_id, role, replacing_active=not req.get("newTab"))
             if req.get("newTab"):
                 pg = sess.context.new_page()
-                sess._attach_listeners(pg)
                 sess.active_index = len(sess.pages()) - 1
             else:
                 pg = sess.active_page()
             self._set_action(key, sess, f"Opening {urllib.parse.urlparse(safe_url).hostname or safe_url}")
             pg.goto(safe_url, wait_until="domcontentloaded", timeout=25000)
-            try:
-                pg.wait_for_load_state("networkidle", timeout=4000)
-            except Exception:
-                pass
+            wait_for_content(pg)
             snap = self._snapshot_data(sess)
-            shot = {}
-            try:
-                shot = self._capture_png(sess, output_dir, include_base64=not from_agent)
-            except Exception:
-                pass
+            shot = self._preview(sess, req, output_dir)
             sess.save_tabs_meta()
             self._set_action(key, sess, f"Opened {snap['title'][:45] or safe_url[:45]}")
             return {
@@ -819,25 +980,17 @@ class BrowserManager:
 
         if action == "snapshot":
             raw_url = str(req.get("url") or "").strip()
-            sess = self._ensure_session(project_id, role)
+            sess = self._ensure_session(project_id, role, replacing_active=bool(raw_url))
             pg = sess.active_page()
             if raw_url:
                 ok, safe_url = is_safe_public_url(raw_url)
                 if not ok:
                     return {"ok": False, "error": safe_url}
                 pg.goto(safe_url, wait_until="domcontentloaded", timeout=25000)
-                try:
-                    pg.wait_for_load_state("networkidle", timeout=4000)
-                except Exception:
-                    pass
+                wait_for_content(pg)
                 sess.save_tabs_meta()
             snap = self._snapshot_data(sess)
-            shot = {}
-            if req.get("screenshot", True):
-                try:
-                    shot = self._capture_png(sess, output_dir, include_base64=bool(req.get("includeBase64", not from_agent)))
-                except Exception:
-                    pass
+            shot = self._preview(sess, req, output_dir)
             self._set_action(key, sess, f"Snapshot ({len(snap['elements'])} controls)")
             return {
                 "ok": True,
@@ -858,7 +1011,6 @@ class BrowserManager:
         if action == "new_tab":
             sess = self._ensure_session(project_id, role)
             pg = sess.context.new_page()
-            sess._attach_listeners(pg)
             sess.active_index = len(sess.pages()) - 1
             raw_url = str(req.get("url") or "").strip()
             if raw_url:
@@ -881,13 +1033,10 @@ class BrowserManager:
                 pgs[idx].bring_to_front()
             except Exception:
                 pass
+            sess.save_tabs_meta()
             self._set_action(key, sess, f"Switched to tab {idx + 1}")
             payload = self._status_payload(key, project_id, role)
-            if not from_agent:
-                try:
-                    payload.update(self._capture_png(sess, output_dir, include_base64=True))
-                except Exception:
-                    pass
+            payload.update(self._preview(sess, req, output_dir))
             return payload
 
         if action == "close_tab":
@@ -901,15 +1050,11 @@ class BrowserManager:
                 sess.active_index = 0
             else:
                 pgs[idx].close()
-                sess.active_index = min(sess.active_index, max(0, len(sess.pages()) - 1))
+                sess.active_index = min(sess.active_index - int(idx < sess.active_index), max(0, len(sess.pages()) - 1))
             sess.save_tabs_meta()
             self._set_action(key, sess, "Closed tab")
             payload = self._status_payload(key, project_id, role)
-            if not from_agent:
-                try:
-                    payload.update(self._capture_png(sess, output_dir, include_base64=True))
-                except Exception:
-                    pass
+            payload.update(self._preview(sess, req, output_dir))
             return payload
 
         # Interactive page actions
@@ -1002,11 +1147,7 @@ class BrowserManager:
 
         sess.save_tabs_meta()
         snap = self._snapshot_data(sess)
-        shot = {}
-        try:
-            shot = self._capture_png(sess, output_dir, include_base64=not from_agent)
-        except Exception:
-            pass
+        shot = self._preview(sess, req, output_dir)
         return {
             "ok": True,
             "untrusted": True,
@@ -1019,8 +1160,36 @@ class BrowserManager:
         }
 
 
+def watch_windows_quit(manager: BrowserManager, server: ThreadingHTTPServer) -> None:
+    """Allow tray Quit to flush profiles before Windows closes the app's job."""
+    name = os.environ.pop("CREATOR_BROWSER_EXIT_EVENT", "")
+    if os.name != "nt" or not re.fullmatch(r"Local\\CreatorAgent_Browser_[0-9a-f]{32}", name):
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateEventW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel.CreateEventW.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.SetEvent.argtypes = (wintypes.HANDLE,)
+    request = kernel.CreateEventW(None, True, False, name)
+    finished = kernel.CreateEventW(None, True, False, name + "_Done")
+    if not request or not finished:
+        return
+
+    def wait_for_quit():
+        # These handles belong to this one daemon process for its lifetime.
+        if kernel.WaitForSingleObject(request, 0xFFFFFFFF) == 0:
+            manager.shutdown()
+            kernel.SetEvent(finished)
+            server.shutdown()
+
+    threading.Thread(target=wait_for_quit, name="browser-tray-quit", daemon=True).start()
+
+
 def main() -> None:
-    token = (os.environ.get("CREATOR_BROWSER_TOKEN") or "").strip()
+    token = (os.environ.pop("CREATOR_BROWSER_TOKEN", "") or "").strip()
     data_dir = Path(os.environ.get("CREATOR_BROWSER_DATA_DIR") or "").resolve()
     if not token:
         sys.stderr.write("CREATOR_BROWSER_TOKEN is required.\n")
@@ -1067,8 +1236,11 @@ def main() -> None:
                 self._send(401, {"ok": False, "error": "Unauthorized"})
                 return
             if self.path == "/shutdown":
-                self._send(200, {"ok": True})
-                threading.Thread(target=lambda: (manager.shutdown(), os._exit(0)), daemon=True).start()
+                result = manager.shutdown()
+                try:
+                    self._send(200, result)
+                finally:
+                    threading.Thread(target=server.shutdown, daemon=True).start()
                 return
             if self.path != "/v1/browser":
                 self._send(404, {"ok": False, "error": "Not found"})
@@ -1089,6 +1261,7 @@ def main() -> None:
             self._send(200 if res.get("ok") else 400, res)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    watch_windows_quit(manager, server)
     port = server.server_address[1]
     print(json.dumps({"ready": True, "port": port}), flush=True)
 

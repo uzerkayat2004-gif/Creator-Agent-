@@ -52,9 +52,13 @@ sealed class CreatorWindow : Form {
     readonly bool startMinimized;
     EventWaitHandle showSignal;
     EventWaitHandle quitSignal;
+    readonly string browserExit = @"Local\CreatorAgent_Browser_" + Guid.NewGuid().ToString("N");
+    bool flushingBrowser;
+    bool browserFlushed;
     bool allowExit;
 
     public CreatorWindow(bool minimized) {
+        Environment.SetEnvironmentVariable("CREATOR_BROWSER_EXIT_EVENT", browserExit);
         startMinimized = minimized;
         Text = "Creator Agent";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -133,6 +137,29 @@ sealed class CreatorWindow : Form {
         if (!allowExit && e.CloseReason == CloseReason.UserClosing) {
             e.Cancel = true;
             Hide();
+            return;
+        }
+        // Tray Quit and app updates can destroy Flutter before Dart's async
+        // disposer runs. Let the local daemon close its Chromium contexts first.
+        if (allowExit && !browserFlushed) {
+            if (!flushingBrowser) {
+                flushingBrowser = true;
+                ThreadPool.QueueUserWorkItem(_ => {
+                    try {
+                        using (var flush = EventWaitHandle.OpenExisting(browserExit))
+                        using (var done = EventWaitHandle.OpenExisting(browserExit + "_Done")) {
+                            flush.Set();
+                            done.WaitOne(10000);
+                        }
+                    } catch (WaitHandleCannotBeOpenedException) {
+                        // No browser daemon was started in this app instance.
+                    } catch (UnauthorizedAccessException) { }
+                    try {
+                        BeginInvoke(new Action(() => { browserFlushed = true; Close(); }));
+                    } catch (InvalidOperationException) { }
+                });
+            }
+            e.Cancel = true;
             return;
         }
         if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }

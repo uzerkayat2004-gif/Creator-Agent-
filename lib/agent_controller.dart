@@ -1504,7 +1504,7 @@ The following JSON outputs came from real Creator Agent tool calls you just requ
 ${const JsonEncoder.withIndent('  ').convert(results)}
 [/Tool Results]
 
-${run.toolRound < 6 ? 'If you need another step (for example, clicking an `[eN]` ref with `ca_browser_act`, reading the next page, saving sources with `ca_add_source`, generating voiceover, or rendering HyperFrames MP4), emit another ```creator-tool``` block. If `needsUser` or `pausedByUser` is true, stop and ask the creator to open your Browser tab and click Pop out window. Otherwise write your clear, final, cited response for the creator.' : 'You have reached the tool round limit for this turn. Write your clear, final, cited response now using the verified tool results above.'}''';
+${run.toolRound < 6 ? 'If you need another step (for example, clicking an `[eN]` ref with `ca_browser_act`, reading the next page, saving sources with `ca_add_source`, generating voiceover, or rendering HyperFrames MP4), emit another ```creator-tool``` block. If pausedByUser is true, wait for the creator to choose Resume agent. If needsUser is true, stop and direct them to Browser → Pop out window → sign in personally → Resume agent. Never request passwords or codes, bypass challenges, or replay an action with outcomeUnknown. Otherwise write your clear, final, cited response for the creator.' : 'You have reached the tool round limit for this turn. Write your clear, final, cited response now using the verified tool results above.'}''';
 
     final nextIdem = 'ca-tool-${contentHash("${run.threadKey}|${run.toolRound}")}-${DateTime.now().millisecondsSinceEpoch}';
     try {

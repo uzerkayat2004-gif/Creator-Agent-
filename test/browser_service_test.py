@@ -1,0 +1,217 @@
+"""Run with python test/browser_service_test.py -v. No live accounts or network required."""
+import concurrent.futures
+import http.client
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import uuid
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "openclaw-plugin"))
+import browser_service as b
+
+
+class Scheduler(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.manager = b.BrowserManager(self.root, max_active=2)
+        self.addCleanup(self.manager.shutdown)
+
+    def test_independent_workers_and_ordered_profile(self):
+        barrier = threading.Barrier(2, timeout=5)
+        calls = []
+        def work(worker, req):
+            calls.append((worker.identity, threading.get_ident()))
+            barrier.wait()
+            return {"ok": True}
+
+        with patch.object(b._ProfileWorker, "_handle", work), concurrent.futures.ThreadPoolExecutor(2) as pool:
+            jobs = [pool.submit(self.manager.dispatch, {"role": r, "action": "open"})
+                    for r in ("producer", "editor")]
+            self.assertTrue(all(job.result()["ok"] for job in jobs))
+            self.assertNotEqual(calls[0][1], calls[1][1])
+
+    def test_cancel_queued_action_without_replay(self):
+        started, release = threading.Event(), threading.Event()
+        calls = []
+        def work(worker, req):
+            calls.append(req["action"])
+            started.set()
+            release.wait(5)
+            return {"ok": True}
+
+        with patch.object(b._ProfileWorker, "_handle", work), concurrent.futures.ThreadPoolExecutor(1) as pool:
+            first = pool.submit(self.manager.dispatch, {"action": "open"})
+            self.assertTrue(started.wait(2))
+            queued = self.manager.dispatch({"action": "click"}, timeout=0.05)
+            release.set()
+            self.assertFalse(queued["ok"])
+            self.assertTrue(first.result()["ok"])
+            self.manager.shutdown()
+            self.assertEqual(calls, ["open"])
+
+    def test_safe_checkpoints_and_profile_controls(self):
+        self.assertFalse(self.manager.dispatch({"action": "reset_profile", "projectId": "../bad"})["ok"])
+        for action in ("reset_profile", "set_paused", "sleep_all", "pop_out", "dock"):
+            self.assertFalse(self.manager.dispatch({"action": action, "fromAgent": True})["ok"])
+        for url in ("https://host/?code=test", "https://host/?access_token=test",
+                    "https://user:pass@host/", "https://host/oauth/callback"):
+            self.assertFalse(b.resumable_url(url))
+        self.assertEqual(b.resumable_url("https://host/watch?v=123#token"), "https://host/watch?v=123")
+        checkpoint = self.root / "ca_tabs.json"
+        checkpoint.write_text("invalid")
+        self.assertEqual(b.saved_tabs(self.root), ([], 0))
+        urls = [f"https://site.test/{i}" for i in range(8)]
+        checkpoint.write_text(json.dumps({"tabs": urls, "activeIndex": 6}))
+        self.assertEqual(b.saved_tabs(self.root), (urls[3:7], 3))
+
+
+@unittest.skipUnless(b.find_chromium_exe(), "Set PLAYWRIGHT_BROWSERS_PATH to the Windows runtime")
+class BrowserSessions(unittest.TestCase):
+    # All requests are fulfilled by this handler, including subresources.
+    origin = "https://93.184.216.34"
+
+    @staticmethod
+    def intercept(worker, context):
+        def serve(route):
+            route.fulfill(status=200, content_type="text/html", body="""
+                <title>Fixture</title><body><p id="state"></p><script>
+                if (location.pathname === '/start') {
+                  document.cookie = 'fixture=yes; Max-Age=3600; Path=/; Secure';
+                  localStorage.setItem('fixture','yes');
+                }
+                document.getElementById('state').textContent =
+                  document.cookie.includes('fixture=yes') && localStorage.fixture === 'yes'
+                  ? 'Signed in' : 'Guest';
+                </script></body>""")
+        context.route("**/*", serve)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        # Windows may release a Chromium database handle after the process exits.
+        def cleanup():
+            for attempt in range(8):
+                try:
+                    tmp.cleanup()
+                    return
+                except PermissionError:
+                    if attempt == 7:
+                        raise
+                    time.sleep(0.05 * 2 ** attempt)
+        self.addCleanup(cleanup)
+        self.root = Path(tmp.name)
+        self.enterContext(patch.object(b._ProfileWorker, "_install_route_guard", self.intercept))
+        self.restart()
+
+    def restart(self):
+        if hasattr(self, "manager"):
+            self.manager.shutdown()
+        self.manager = b.BrowserManager(self.root, max_active=2)
+        self.manager.start()
+        manager = self.manager
+        self.addCleanup(lambda: self.assertTrue(manager.shutdown()["ok"]))
+
+    def run_action(self, action, role="editor", project="p", **kwargs):
+        response = self.manager.dispatch(dict(action=action, projectId=project, role=role, **kwargs))
+        self.assertTrue(response.get("ok"), response.get("error"))
+        return response
+
+    def test_storage_restart_isolation_pause_and_reset(self):
+        self.assertIn("Signed in", self.run_action("open", url=self.origin+"/start")["text"])
+        self.run_action("open", url=self.origin+"/read")
+        self.run_action("new_tab", url=self.origin+"/extra")
+        self.run_action("new_tab", url=self.origin+"/last")
+        self.run_action("switch_tab", tabIndex=1)
+        self.run_action("set_paused", paused=True)
+        self.restart()
+        status = self.run_action("screenshot", onlyIfAwake=True)
+        self.assertFalse(status["awake"])
+        self.assertTrue(status["pausedByUser"])
+        self.assertEqual(status["url"], self.origin+"/extra")
+        self.assertTrue(self.manager.dispatch(dict(action="snapshot", role="editor",
+                                                   projectId="p", fromAgent=True))["pausedByUser"])
+        self.assertIn("Guest", self.run_action("open", "producer", url=self.origin+"/read")["text"])
+        self.assertIn("Guest", self.run_action("open", project="other", url=self.origin+"/read")["text"])
+        self.run_action("set_paused", paused=False)
+        data = self.run_action("snapshot", fromAgent=True, screenshot=False)
+        self.assertEqual(data["url"], self.origin+"/extra")
+        self.assertIn("Signed in", data["text"])
+        self.assertFalse(self.run_action("reset_profile")["hasSavedProfile"])
+        self.assertIn("Guest", self.run_action("open", url=self.origin+"/read")["text"])
+        self.assertTrue(self.run_action("status", project="other")["hasSavedProfile"])
+
+    def test_warm_parallel_and_sleep(self):
+        roles = ["editor", "producer"]
+        for role in roles:
+            self.run_action("open", role, url=self.origin+"/read")
+        def job(role):
+            return self.run_action("wait", role, waitMs=1200, fromAgent=True)
+        start = time.monotonic()
+        for role in roles:
+            job(role)
+        serial = time.monotonic() - start
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            start = time.monotonic()
+            results = list(pool.map(job, roles))
+            parallel = time.monotonic() - start
+        print(f"Two 1.2s waits with snapshots: serial {serial:.2f}s, concurrent {parallel:.2f}s")
+        self.assertTrue(all(r["awakeCount"] == 2 for r in results))
+        self.assertTrue(all("path" not in r and "imageBase64" not in r for r in results))
+        self.assertTrue(self.run_action("snapshot", fromAgent=True).get("path"))
+        self.run_action("sleep")
+        self.assertFalse(self.run_action("screenshot", onlyIfAwake=True)["awake"])
+        self.assertTrue(self.run_action("status", "producer")["awake"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows tray lifecycle")
+    def test_tray_shutdown_drains_chromium(self):
+        import ctypes
+        from ctypes import wintypes
+        name = "Local\\CreatorAgent_Browser_" + uuid.uuid4().hex
+        token = uuid.uuid4().hex
+        env = dict(os.environ, CREATOR_BROWSER_TOKEN=token, CREATOR_BROWSER_DATA_DIR=str(self.root),
+                   CREATOR_BROWSER_EXIT_EVENT=name)
+        proc = subprocess.Popen([sys.executable, "-X", "utf8", b.__file__],
+                                stdout=subprocess.PIPE, env=env, text=True)
+        handles = []
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.OpenEventW.restype = wintypes.HANDLE
+        kernel.OpenEventW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
+        kernel.SetEvent.argtypes = kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        try:
+            port = json.loads(proc.stdout.readline())["port"]
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+            try:
+                conn.request("POST", "/v1/browser", json.dumps({"action": "new_tab"}),
+                             {"Authorization": "Bearer " + token})
+                result = json.loads(conn.getresponse().read())
+                self.assertTrue(result.get("awake"), result.get("error"))
+            finally:
+                conn.close()
+            for suffix in ("", "_Done"):
+                handle = kernel.OpenEventW(0x100002, False, name + suffix)
+                self.assertTrue(handle)
+                handles.append(handle)
+            self.assertTrue(kernel.SetEvent(handles[0]))
+            self.assertEqual(kernel.WaitForSingleObject(handles[1], 10000), 0)
+            self.assertEqual(proc.wait(6), 0)
+            self.assertTrue((self.root / "browser-profiles/home/creator-manager/ca_tabs.json").is_file())
+        finally:
+            for handle in handles:
+                kernel.CloseHandle(handle)
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            proc.stdout.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

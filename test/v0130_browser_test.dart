@@ -28,6 +28,7 @@ class _StubBrowserClient extends BrowserServiceClient {
     return {
       'ok': true,
       'awake': false,
+      'hasSavedProfile': true,
       'visible': false,
       'pausedByUser': false,
       'awakeCount': 0,
@@ -43,7 +44,35 @@ class _StubBrowserClient extends BrowserServiceClient {
   }
 }
 
+// Widget tests stub HTTP globally. Use the real loopback client in this test only.
+class _LoopbackHttp extends HttpOverrides {}
+
 void main() {
+  test('Windows client restores pause across daemon restarts without starting Chrome',
+      () => HttpOverrides.runWithHttpOverrides(() async {
+    final dir = Directory.systemTemp.createTempSync('ca-browser-lifecycle-');
+    final client = BrowserServiceClient(dataDir: dir.path);
+    const target = {'projectId': 'test-project', 'role': 'editor'};
+    try {
+      final paused = await client.call({...target, 'action': 'set_paused', 'paused': true});
+      expect(paused['pausedByUser'], true, reason: paused['error']?.toString());
+      await client.stop();
+      expect(client.isRunning, false);
+      final cold = await client.call({...target, 'action': 'status'}, allowLazyStart: false);
+      expect(cold['pausedByUser'], true);
+      expect(client.isRunning, false);
+      final blocked = await client.call({...target, 'action': 'snapshot', 'fromAgent': true});
+      expect(blocked['pausedByUser'], true);
+      expect(blocked['ok'], false);
+      final cleared = await client.call({...target, 'action': 'reset_profile'});
+      expect(cleared['hasSavedProfile'], false);
+      expect(cleared['pausedByUser'], false);
+    } finally {
+      await client.stop();
+      dir.deleteSync(recursive: true);
+    }
+  }, _LoopbackHttp()), skip: !Platform.isWindows || Platform.environment['CA_BROWSER_INTEGRATION'] != '1');
+
   test('All 8 roles have isolated per-project browser tools and humanized labels', () {
     const tools = [
       'ca_browser_open',
@@ -270,6 +299,15 @@ void main() {
         expect(find.text('Pop out window'), findsOneWidget);
         expect(find.text('Take control'), findsOneWidget);
         expect(find.text('Inspect refs'), findsOneWidget);
+        final resume = find.text('Resume session');
+        expect(resume, findsOneWidget);
+        await t.ensureVisible(resume);
+        await t.tap(resume);
+        await t.pumpAndSettle();
+        expect(stub.calls.last['action'], 'snapshot');
+        expect(stub.calls.last['role'], 'researcher');
+        expect(stub.calls.last['projectId'], 'proj-alpha');
+        expect(stub.calls.last.containsKey('url'), isFalse);
         expect(t.takeException(), isNull);
       } finally {
         await t.pumpWidget(const SizedBox());
