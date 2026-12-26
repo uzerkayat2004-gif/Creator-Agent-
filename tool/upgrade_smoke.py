@@ -1,7 +1,7 @@
 """Upgrade sample data with a built app in a throwaway profile, then reopen, crash, break and roll back.
 
 Usage: python tool/upgrade_smoke.py <creator.sqlite sample> [older app exe]
-Never point this at real data. No AI program can be found from here, so no plan quota is used.
+Never point this at real data, only at a copy of it. No AI program can be found from here, so no plan quota is used.
 """
 import ctypes
 import hashlib
