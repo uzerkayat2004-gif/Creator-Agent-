@@ -44,6 +44,9 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | A post is tied to one approval of its exact text, media, account and visibility. Any change, expiry or reuse is refused. A post cut off while sending, or with an unclear answer, is never sent again by itself | passed, fixture | `lib/publishing.dart`, `test/release_test.dart`. No screen calls publishing yet, so nothing can post. Checking the real platform for the post is pending |
 | Forgetting a memory also drops every saved provider conversation, so chats start fresh | passed, fixture | `test/engine_test.dart`. The provider may keep its own copy. The note's words can still be in the chat history on this device |
 | A scheduled day runs once, also after travelling to an earlier time zone | passed, fixture | `test/release_test.dart` |
+| T5, local part: same file name in two projects never crosses; an order inside a document changes nothing | passed, fixture | `test/isolation_test.dart` with the real file tools, no AI. Revoked provider and over-budget alternative are pending |
+| T4, local part: changed content needs a new approval; a lost answer gives one send | passed, fixture | `test/release_test.dart`. Two real devices and a real destination are pending |
+| Gateway Node tests 15 passed; browser service Python tests 3 passed, 6 skipped on Linux | passed, fixture | Browser tests still need Windows |
 | Restore: backup checked before use, replaced data kept, interrupted swap finished at next start, one process at a time | passed, fixture | `test/run_store_test.dart`, on Linux. There is no Restore button yet |
 | Sign-ins still in use move from the old `openclaw` folder to `vault` once; retired keys stay behind | passed, fixture | Not run with Windows DPAPI. Android still stores these as plain files, so Keystore is pending |
 | Low disk, locked vault, repeated upgrade, rollback and re-upgrade on Windows | pending | |
