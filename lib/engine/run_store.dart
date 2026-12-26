@@ -181,6 +181,9 @@ CREATE TABLE engine_events(
     return rows.isEmpty ? null : _info(rows.first);
   }
 
+  /// Adds a fact about a run to its history.
+  void note(String run, String kind, String detail) => _atomic(() => _event(run, kind, detail: detail));
+
   /// How many hand-offs led to this run.
   int depth(String run) => _db.select(
     'WITH RECURSIVE up(id, parent_id, n) AS ('

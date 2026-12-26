@@ -138,6 +138,20 @@ void main() {
     expect(modelProofText(reopened, google), contains('sends your messages to Google'));
   });
 
+  test('a reply that never ends is stopped, however busy it looks', () async {
+    final strict = CreatorEngine(
+      dataDir: dir.path,
+      backend: _FakePrograms(log),
+      turnLimit: const Duration(seconds: 2),
+    );
+    await strict.start();
+    final events = await ask('babble', on: strict);
+    expect(events.length, greaterThan(3));
+    expect(events.last.errorMessage, contains('stopped responding'));
+    await strict.stop();
+    strict.dispose();
+  });
+
   test('stopping a reply frees the chat for the next message', () async {
     await engine.chatSend(sessionKey: home, agentId: 'creator-manager', message: 'wait', model: google);
     await expectLater(

@@ -285,10 +285,17 @@ void main() {
     await ctrl.runProviderTool(session, 'ca_list_projects', {});
     expect((await ctrl.runProviderTool(session, 'ca_list_projects', {}))['error'], contains('already returned'));
 
+    await ctrl.cancelRun('home');
+    await ctrl.sendMessage(rawText: 'Did the post go out?', threadKey: 'home', forceAi: true);
+    final refused = await ctrl.runProviderTool(session, 'ca_request_approval', {'title': 'Post again', 'detail': 'x'});
+    expect(refused['error'], contains('playbook'));
+    expect(ws.approvals, isEmpty);
+    expect(RunStore(ws.db).events(ctrl.activeRunFor('home')!.record!).map((e) => e.detail), contains('release-reconciliation@1'));
+
     final reopened = AgentController(workspace: ws, dataDir: dir.path, engine: FakeEngine(FakeLink()));
     addTearDown(reopened.dispose);
     addTearDown(ctrl.dispose);
-    final reply = ws.messages('home').firstWhere((m) => m['me'] != true);
+    final reply = ws.messages('home').lastWhere((m) => m['me'] != true);
     expect(reply['state'], 'error');
     expect(reply['errorDetail'], contains('Press retry'));
   });

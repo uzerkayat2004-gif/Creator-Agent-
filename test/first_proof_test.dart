@@ -67,10 +67,9 @@ void main() {
 
     const google = 'antigravity-cli/gemini-helium-high';
     await open(google);
-    expect(
-      (await ask('I cut setup from eight steps to three. Keep the client private. Draft X and LinkedIn.'))['body'],
-      'Saved two private drafts.',
-    );
+    final drafted = await ask('I cut setup from eight steps to three. Keep the client private. Draft X and LinkedIn.');
+    expect(drafted['body'], 'Saved two private drafts.');
+    expect(drafted['skills'], ['privacy filtering', 'promotion novelty']);
     final linkedIn = List.of(ws.rows('posts').single['LinkedIn'] as List);
     final firstX = (ws.rows('posts').single['X'] as List).single;
     expect((await ask('Shorten only X.'))['body'], 'Shortened X only.');

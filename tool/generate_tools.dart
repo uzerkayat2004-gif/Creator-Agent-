@@ -1,4 +1,4 @@
-// Generates lib/tools/tool_catalog.g.dart from contracts/tools/tools.json.
+// Generates lib/tools/*.g.dart from contracts/tools/tools.json and assets/skills.
 // Run: dart run tool/generate_tools.dart   (add --check to fail on drift)
 import 'dart:convert';
 import 'dart:io';
@@ -40,12 +40,46 @@ String generate(String json) {
   return '$out';
 }
 
+String generateSkills(String root) {
+  final skills = (jsonDecode(File('$root/manifest.json').readAsStringSync())['skills'] as List)
+      .cast<Map<String, dynamic>>();
+  final out = StringBuffer()
+    ..writeln('// Generated from assets/skills by tool/generate_tools.dart. Do not edit.')
+    ..writeln("import 'skill.dart';")
+    ..writeln()
+    ..writeln('const skillCatalog = <Skill>[');
+  for (final s in skills) {
+    final file = File('$root/${s['id']}/SKILL.md').readAsStringSync().replaceAll('\r\n', '\n');
+    final parts = RegExp(r'^---\nname: (.+)\ndescription: (.+)\n---\n\n([^]+)$').firstMatch(file);
+    if (parts == null || parts[1] != s['id']) throw StateError('Skill ${s['id']} has a bad header');
+    out
+      ..writeln('  Skill(')
+      ..writeln('    id: ${literal(s['id'])},')
+      ..writeln('    version: ${s['version']},')
+      ..writeln('    description: ${literal(parts[2])},')
+      ..writeln('    roles: ${literal(s['roles'])},')
+      ..writeln('    tools: ${literal(s['tools'])},')
+      ..writeln('    blocks: ${literal(s['blocks'])},')
+      ..writeln('    trigger: ${literal(s['trigger'])},')
+      ..writeln('    instructions: ${literal(parts[3]!.trim())},')
+      ..writeln('  ),');
+  }
+  out.writeln('];');
+  return '$out';
+}
+
 void main(List<String> args) {
-  final text = generate(File('contracts/tools/tools.json').readAsStringSync());
-  final file = File('lib/tools/tool_catalog.g.dart');
-  if (!args.contains('--check')) return file.writeAsStringSync(text);
-  if (!file.existsSync() || file.readAsStringSync().replaceAll('\r\n', '\n') != text) {
-    stderr.writeln('lib/tools/tool_catalog.g.dart is out of date. Run: dart run tool/generate_tools.dart');
-    exitCode = 1;
+  final files = {
+    'lib/tools/tool_catalog.g.dart': generate(File('contracts/tools/tools.json').readAsStringSync()),
+    'lib/tools/skill_catalog.g.dart': generateSkills('assets/skills'),
+  };
+  for (final MapEntry(key: path, value: text) in files.entries) {
+    final file = File(path);
+    if (!args.contains('--check')) {
+      file.writeAsStringSync(text);
+    } else if (!file.existsSync() || file.readAsStringSync().replaceAll('\r\n', '\n') != text) {
+      stderr.writeln('$path is out of date. Run: dart run tool/generate_tools.dart');
+      exitCode = 1;
+    }
   }
 }

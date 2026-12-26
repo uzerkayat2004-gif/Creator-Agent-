@@ -23,6 +23,7 @@ import 'role_capabilities.dart';
 import 'tool_routing.dart';
 import 'workspace.dart';
 import 'engine/run_store.dart';
+import 'tools/skill.dart';
 import 'tools/tool_server.dart';
 
 part 'creator_schedule.dart';
@@ -59,6 +60,7 @@ class ActiveThreadRun {
   int toolRound = 0;
   bool desktopRequested = false;
   bool toolsDisabled = false;
+  List<Skill> skills = const [];
   String? lastBatch;
   String? lastResult;
   Future<void>? lastCall;
@@ -351,6 +353,9 @@ class AgentController extends ChangeNotifier {
     final plan = routeCreatorTurn(text, agentId, followUp:isFollowUp);
     final wantsTools = plan.needsTools || _needsToolGuidance(text);
     if (!forcePair && plan.guidance.isNotEmpty) ctx.add(plan.guidance);
+    for (final s in skillsFor(agentId, text)) {
+      ctx.add('Playbook (${s.title}):\n${s.instructions}');
+    }
     final slimFollowUp = isFollowUp && !forcePair && !wantsTools;
 
     if (!slimFollowUp && (plan.needsTools || plan.instruction.isEmpty)) {
@@ -678,6 +683,11 @@ class AgentController extends ChangeNotifier {
     run.desktopRequested = !automated && !isPairDraft && plan.tools.contains('ca_computer_observe');
     bridge?.computer.end(threadKey);
     run.record = saved.id;
+    run.skills = skillsFor(route.agentId, text);
+    if (run.skills.isNotEmpty) {
+      placeholder['skills'] = [for (final s in run.skills) s.title];
+      runs.note(saved.id, 'skills', run.skills.map((s) => '${s.id}@${s.version}').join(', '));
+    }
     placeholder['record'] = saved.id;
     run.route = modelRef.isEmpty ? 'ChatGPT default' : modelRef;
     run.effort = effort;
@@ -1127,6 +1137,9 @@ class AgentController extends ChangeNotifier {
       return stop('No reply is in progress in this chat, so nothing was run.');
     }
     if (run.toolsDisabled) return stop('Tools are off for the rest of this reply. Explain what the creator needs to do.');
+    if (blockedBy(run.skills).contains(tool)) {
+      return {'ok': false, 'error': 'The playbook for this request does not allow $tool. Finish without it and suggest it as a next step.'};
+    }
     if (run.toolRound >= maxToolCalls) return stop('The tool limit for this reply was reached. Answer with what you have.');
     if (run.repeats >= 2 && run.lastBatch == jsonEncode([tool, args])) {
       return stop('This exact call already returned the same result. Use it or explain what is missing.');

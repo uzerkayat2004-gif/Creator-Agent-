@@ -3410,6 +3410,11 @@ class _DeskState extends State<Desk> {
                 padding: const EdgeInsets.only(top: 5),
                 child: statusBadge(actionSummary, color: mint, icon: Icons.check_rounded),
               ),
+            if (m['skills'] case final List used when used.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 5, 8, 0),
+                child: Text('Playbook: ${used.join(', ')}', style: caption),
+              ),
             if (specProject != null && specRole != null)
               inlineActionCard(
                 icon: Icons.person_outline_rounded,

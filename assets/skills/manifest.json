@@ -1,0 +1,414 @@
+{
+  "schemaVersion": 1,
+  "source": "Written for Creator Agent. Six replace the playbooks from 87c5e8a.",
+  "skills": [
+    {
+      "id": "privacy-filtering",
+      "version": 1,
+      "roles": [
+        "creator-manager",
+        "project-manager",
+        "researcher",
+        "analyst",
+        "social-manager",
+        "producer",
+        "editor",
+        "designer"
+      ],
+      "tools": [
+        "ca_memory_search",
+        "ca_list_recent_drafts",
+        "ca_revise_draft"
+      ],
+      "blocks": [],
+      "trigger": "\\b(keep .{0,40}(private|confidential|anonymous)|confidential|anonymi[sz]e|don.t (mention|name|share)|do not (mention|name|share)|under nda)\\b",
+      "examples": [
+        "Keep the client private"
+      ],
+      "counterExamples": [
+        "Save a private draft"
+      ]
+    },
+    {
+      "id": "incident-recovery",
+      "version": 1,
+      "roles": [
+        "creator-manager",
+        "project-manager",
+        "social-manager"
+      ],
+      "tools": [
+        "ca_list_recent_drafts",
+        "ca_memory_search",
+        "ca_add_task",
+        "ca_record_draft"
+      ],
+      "blocks": [
+        "ca_request_approval",
+        "ca_browser_act",
+        "ca_computer_act"
+      ],
+      "trigger": "\\b(incident|outage|backlash|public (apology|correction)|wrong (post|link|video) (went|is) (out|live)|leaked)\\b",
+      "examples": [
+        "The wrong link is live, help me fix it"
+      ],
+      "counterExamples": [
+        "Tell the story of the first elevator"
+      ]
+    },
+    {
+      "id": "release-reconciliation",
+      "version": 1,
+      "roles": [
+        "creator-manager",
+        "project-manager",
+        "social-manager"
+      ],
+      "tools": [
+        "ca_list_approvals",
+        "ca_list_recent_drafts",
+        "ca_web_fetch"
+      ],
+      "blocks": [
+        "ca_request_approval",
+        "ca_browser_act",
+        "ca_computer_act"
+      ],
+      "trigger": "\\b(did (it|that|the post|my post) (go|get) (out|live|posted|published)|was (it|that|the post) (posted|published)|posted twice|double.?post(ed)?|not sure (if|whether) (it|that) (was )?(sent|posted|published))\\b",
+      "examples": [
+        "Did the post go out?",
+        "It may have been posted twice"
+      ],
+      "counterExamples": [
+        "Post the update to my notes"
+      ]
+    },
+    {
+      "id": "creator-computer-use",
+      "version": 1,
+      "roles": [
+        "creator-manager",
+        "project-manager",
+        "researcher",
+        "analyst",
+        "social-manager",
+        "producer",
+        "editor",
+        "designer"
+      ],
+      "tools": [
+        "ca_computer_observe",
+        "ca_computer_act"
+      ],
+      "blocks": [],
+      "trigger": "\\b(computer use|desktop app|windows app|use (my |the )?(computer|desktop|pc)|notepad)\\b",
+      "examples": [
+        "Use my computer to open Notepad and add this title"
+      ],
+      "counterExamples": [
+        "Open example.com and tell me the title"
+      ]
+    },
+    {
+      "id": "youtube-shorts-research",
+      "version": 1,
+      "roles": [
+        "creator-manager",
+        "project-manager",
+        "researcher",
+        "producer"
+      ],
+      "tools": [
+        "ca_youtube_search",
+        "ca_youtube_channel",
+        "ca_youtube_transcript",
+        "ca_web_search",
+        "ca_reddit_search",
+        "ca_add_source"
+      ],
+      "blocks": [
+        "ca_render_hyperframes",
+        "ca_video_edit",
+        "ca_assemble_timeline",
+        "ca_tts_generate"
+      ],
+      "trigger": "\\b(research|trends?|trending|competitors?|find)\\b.*\\b(shorts?|youtube)\\b|\\b(shorts?|youtube)\\b.*\\b(research|trends?|trending|competitors?)\\b",
+      "examples": [
+        "Research trending Shorts about elevators"
+      ],
+      "counterExamples": [
+        "Render the Short we planned",
+        "Do some research on pricing"
+      ]
+    },
+    {
+      "id": "hyperframes-shorts",
+      "version": 1,
+      "roles": [
+        "project-manager",
+        "producer",
+        "editor"
+      ],
+      "tools": [
+        "ca_get_shots",
+        "ca_set_shots",
+        "ca_tts_generate",
+        "ca_render_hyperframes",
+        "ca_media_probe",
+        "ca_extract_frames"
+      ],
+      "blocks": [],
+      "trigger": "\\b(render|produce|edit|cut|caption)\\b.{0,30}\\b(shorts?|video|reel)\\b",
+      "examples": [
+        "Render the Short from the approved shots"
+      ],
+      "counterExamples": [
+        "Research trending Shorts",
+        "Write a short caption for LinkedIn"
+      ]
+    },
+    {
+      "id": "live-stream-production",
+      "version": 1,
+      "roles": [
+        "creator-manager",
+        "project-manager",
+        "researcher",
+        "producer",
+        "social-manager"
+      ],
+      "tools": [
+        "ca_get_shots",
+        "ca_set_shots",
+        "ca_reddit_search",
+        "ca_web_search"
+      ],
+      "blocks": [],
+      "trigger": "\\b(live ?streams?|run of show|go(ing)? live)\\b",
+      "examples": [
+        "Plan the live stream for Friday"
+      ],
+      "counterExamples": [
+        "Is my website live?"
+      ]
+    },
+    {
+      "id": "daily-content-pipeline",
+      "version": 1,
+      "roles": [
+        "creator-manager",
+        "project-manager"
+      ],
+      "tools": [
+        "ca_list_tasks",
+        "ca_get_brief",
+        "ca_get_metrics",
+        "ca_list_recent_drafts",
+        "ca_record_draft",
+        "ca_delegate_to_role"
+      ],
+      "blocks": [],
+      "trigger": "\\b(daily (content|brief|plan|pipeline)|morning brief|plan my day|what should i (post|make) today)\\b",
+      "examples": [
+        "Plan my day",
+        "What should I post today?"
+      ],
+      "counterExamples": [
+        "Add a daily reminder to stretch"
+      ]
+    },
+    {
+      "id": "cover-design",
+      "version": 1,
+      "roles": [
+        "project-manager",
+        "designer"
+      ],
+      "tools": [
+        "ca_extract_frames",
+        "ca_media_search",
+        "ca_download_asset",
+        "ca_generate_cover"
+      ],
+      "blocks": [],
+      "trigger": "\\bthumbnails?\\b|\\b(make|design|create|new|another|change|redo)\\b.{0,25}\\bcovers?\\b|\\bcover (image|design|art|options?)\\b",
+      "examples": [
+        "Make two thumbnail options"
+      ],
+      "counterExamples": [
+        "Find out what the report covers"
+      ]
+    },
+    {
+      "id": "founder-voice",
+      "version": 1,
+      "roles": [
+        "creator-manager",
+        "social-manager",
+        "producer"
+      ],
+      "tools": [
+        "ca_memory_search",
+        "ca_list_recent_drafts",
+        "ca_record_draft",
+        "ca_revise_draft"
+      ],
+      "blocks": [],
+      "trigger": "\\b(my voice|sounds? like me|in my (own )?(words|tone|style)|too (salesy|corporate|generic|ai))\\b",
+      "examples": [
+        "Rewrite this so it sounds like me"
+      ],
+      "counterExamples": [
+        "Record a voice note"
+      ]
+    },
+    {
+      "id": "audience-feedback",
+      "version": 1,
+      "roles": [
+        "creator-manager",
+        "project-manager",
+        "analyst",
+        "social-manager"
+      ],
+      "tools": [
+        "ca_get_metrics",
+        "ca_reddit_search",
+        "ca_add_experiment",
+        "ca_add_task"
+      ],
+      "blocks": [],
+      "trigger": "\\b(audience|viewers?|comments?|followers?)\\b.*\\b(asks?|asked|asking|said|want|wants|feedback|requests?|questions?)\\b|\\baudience feedback\\b",
+      "examples": [
+        "My viewers asked for a practical example"
+      ],
+      "counterExamples": [
+        "Add a comment to this code"
+      ]
+    },
+    {
+      "id": "historical-verification",
+      "version": 1,
+      "roles": [
+        "creator-manager",
+        "project-manager",
+        "researcher",
+        "producer"
+      ],
+      "tools": [
+        "ca_web_search",
+        "ca_web_fetch",
+        "ca_add_source",
+        "ca_read_pdf"
+      ],
+      "blocks": [
+        "ca_render_hyperframes",
+        "ca_video_edit",
+        "ca_assemble_timeline",
+        "ca_tts_generate"
+      ],
+      "trigger": "\\b(verify|fact.?check|is it true|really happen(ed)?|historical(ly)?|history of(?! (this|that|my|the|our) (draft|post|project|file|chat))|invented)\\b",
+      "examples": [
+        "Fact-check the 1854 elevator demonstration",
+        "Is it true that Otis cut the rope himself?"
+      ],
+      "counterExamples": [
+        "Show the version history of this draft"
+      ]
+    },
+    {
+      "id": "promotion-novelty",
+      "version": 1,
+      "roles": [
+        "creator-manager",
+        "social-manager"
+      ],
+      "tools": [
+        "ca_list_recent_drafts",
+        "ca_memory_search",
+        "ca_record_draft",
+        "ca_revise_draft"
+      ],
+      "blocks": [],
+      "trigger": "\\b(promot(e|ion|ing)|announce(ment)?|launch post|draft (an? )?(x|linkedin|post)|(x|twitter|linkedin) (and|or) (x|linkedin) (posts?|drafts?))\\b|\\bdraft x and linkedin\\b",
+      "examples": [
+        "Draft X and LinkedIn about the new setup",
+        "Promote the feature again today"
+      ],
+      "counterExamples": [
+        "Launch the browser"
+      ]
+    },
+    {
+      "id": "analytics-review",
+      "version": 1,
+      "roles": [
+        "creator-manager",
+        "project-manager",
+        "analyst"
+      ],
+      "tools": [
+        "ca_get_metrics",
+        "ca_youtube_channel",
+        "ca_add_experiment",
+        "ca_render_diagram"
+      ],
+      "blocks": [],
+      "trigger": "\\b(analytics|metrics|performance|impressions|retention|view counts?|how many views)\\b",
+      "examples": [
+        "Review my analytics from last week"
+      ],
+      "counterExamples": [
+        "Give me your views on this title"
+      ]
+    },
+    {
+      "id": "shot-requests",
+      "version": 1,
+      "roles": [
+        "project-manager",
+        "producer",
+        "editor"
+      ],
+      "tools": [
+        "ca_get_shots",
+        "ca_set_shots",
+        "ca_add_task",
+        "ca_list_project_files"
+      ],
+      "blocks": [],
+      "trigger": "\\b(shot ?list|shot requests?|what (should|do) i (film|shoot|record)|b-?roll|missing footage)\\b",
+      "examples": [
+        "What should I film for this one?"
+      ],
+      "counterExamples": [
+        "Take a screenshot"
+      ]
+    },
+    {
+      "id": "editorial-quality",
+      "version": 1,
+      "roles": [
+        "creator-manager",
+        "project-manager",
+        "social-manager",
+        "producer",
+        "editor"
+      ],
+      "tools": [
+        "ca_list_recent_drafts",
+        "ca_get_shots",
+        "ca_read_project_file",
+        "ca_revise_draft"
+      ],
+      "blocks": [],
+      "trigger": "\\b(proofread|critique|editorial|(review|improve|tighten|polish) (this|my|the) (draft|script|post|copy|text))\\b",
+      "examples": [
+        "Review my script before I record"
+      ],
+      "counterExamples": [
+        "Review my analytics"
+      ]
+    }
+  ]
+}

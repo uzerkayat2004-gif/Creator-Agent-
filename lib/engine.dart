@@ -49,6 +49,7 @@ class CreatorEngine extends ChangeNotifier {
     required this.dataDir,
     this.backend = const AccountBackend(),
     this.turnSilenceLimit = const Duration(minutes: 4),
+    this.turnLimit = const Duration(minutes: 20),
   });
 
   /// Set by the app. Without it, providers can only answer in text.
@@ -58,6 +59,9 @@ class CreatorEngine extends ChangeNotifier {
   final String dataDir;
   final AccountBackend backend;
   final Duration turnSilenceLimit;
+
+  /// The longest one reply may take, however busy the provider looks.
+  final Duration turnLimit;
 
   static const _stopped = 'The engine was stopped.';
   static const maxIdleChats = 3;
@@ -550,7 +554,8 @@ class CreatorEngine extends ChangeNotifier {
   void _watch(_Turn turn) {
     turn.silence?.cancel();
     if (turn.done) return;
-    turn.silence = Timer(turnSilenceLimit, () {
+    final left = turnLimit - turn.age.elapsed;
+    turn.silence = Timer(left < turnSilenceLimit ? left : turnSilenceLimit, () {
       _fail(turn.sessionKey, 'timed out');
       turn.process?.kill();
       unawaited(_closeGoogle(turn.sessionKey));
@@ -745,6 +750,7 @@ class _Turn {
   final String id;
   final String sessionKey;
   final String model;
+  final age = Stopwatch()..start();
   Process? process;
   Timer? silence;
   Timer? pending;

@@ -86,6 +86,10 @@ for line in sys.stdin:
     if drafted:
         say({'event': 'result', 'result': {'conversation_id': chat, 'status': 'SUCCESS', 'response': drafted}})
         continue
+    if 'babble' in text:
+        for n in range(100):
+            say({'event': 'step_update', 'step_update': {'step_index': 1, 'text_delta': f'{n} '}})
+            time.sleep(0.1)
     if 'crash' in text:
         sys.exit(3)
     if 'wait' in text:
