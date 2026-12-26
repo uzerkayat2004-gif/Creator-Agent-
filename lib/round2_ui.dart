@@ -573,7 +573,12 @@ extension _Round2Ui on _DeskState {
           ] else if (link.isReader) ...[
             Text('Connected to your PC', style: label),
             const SizedBox(height: 4),
-            Text('Your daily brief arrives in Chat, even when the PC is off.', style: small),
+            Text(
+              link.sharing
+                  ? 'Your daily brief arrives in Chat. Requests wait here until your PC is on.'
+                  : 'Your daily brief arrives in Chat, even when the PC is off. To do more from here, turn on Work from your phone on the PC.',
+              style: small,
+            ),
             gap,
             OutlinedButton(
               onPressed: busy ? null : () => run(() => link.sync(force: true)),
@@ -616,6 +621,15 @@ extension _Round2Ui on _DeskState {
               ),
               value: link.briefEnabled,
               onChanged: busy ? null : (on) => run(() => link.setBrief(on)),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Work from your phone'),
+              subtitle: const Text(
+                'Your phone can change tasks, answer approvals and send requests this PC runs when it is on. Tasks, projects, approval previews and those replies pass through your gateway. Private topics stay here.',
+              ),
+              value: link.sharing,
+              onChanged: busy ? null : (on) => run(() => link.setSharing(on)),
             ),
           ],
         ],

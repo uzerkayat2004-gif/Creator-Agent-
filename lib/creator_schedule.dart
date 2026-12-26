@@ -203,12 +203,12 @@ extension CreatorSchedule on AgentController {
   void startChecks() {
     if (_disposed || _checkTimer != null) return;
     unawaited(runChecks());
-    unawaited(phoneLink.sync());
+    unawaited(syncPhone());
     _checkTimer = Timer.periodic(
       const Duration(seconds: 30),
       (_) {
         unawaited(runChecks());
-        unawaited(phoneLink.sync());
+        unawaited(syncPhone());
       },
     );
   }

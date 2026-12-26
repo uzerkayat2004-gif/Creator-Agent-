@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'gateway_client.dart';
+import 'phone_sync.dart';
 import 'secret_vault.dart';
 import 'workspace.dart';
 
@@ -15,6 +16,8 @@ class PhoneLink {
   final GatewayClient gateway;
 
   static const _minGap = Duration(minutes: 5);
+  static const _shareGap = Duration(minutes: 1);
+  DateTime? _lastBrief;
   DateTime? _lastTry;
   Future<String?>? _current;
 
@@ -24,6 +27,11 @@ class PhoneLink {
   /// True on the device that entered a code: it reads the PC's records.
   bool get isReader => _state['reader'] == true;
   bool get briefEnabled => _state['brief'] == true;
+
+  /// Tasks, projects, approvals and requests, both ways.
+  PhoneSync get shared =>
+      PhoneSync(workspace, (_state['shared'] ??= <String, dynamic>{}) as Data, reader: isReader);
+  bool get sharing => shared.on;
   String? get lastSync => _state['lastSync']?.toString();
 
   /// Clock changes in the coming year, so a brief written while the PC is off
@@ -143,6 +151,40 @@ class PhoneLink {
     return problem;
   }
 
+  Future<String?> setSharing(bool on) async {
+    shared.state['on'] = on;
+    workspace.save();
+    final problem = await sync(force: true);
+    if (problem != null) {
+      shared.state['on'] = !on;
+      workspace.save();
+    } else if (!on) {
+      _state.remove('shared');
+      workspace.save();
+    }
+    return problem;
+  }
+
+  /// Removes everything this PC put on the gateway. Tried again at the next
+  /// sync when the gateway cannot be reached.
+  Future<void> eraseShared() async {
+    if (!gateway.configured || isReader) return;
+    _state['eraseDue'] = true;
+    workspace.save();
+    await _eraseIfDue();
+  }
+
+  Future<String?> _eraseIfDue() async {
+    if (_state['eraseDue'] != true) return null;
+    final res = await _call('sync_erase');
+    if (res['ok'] != true) return res['error']?.toString() ?? 'Sync failed.';
+    _state
+      ..remove('eraseDue')
+      ..remove('shared');
+    workspace.save();
+    return null;
+  }
+
   /// Titles, dates, progress and counts only. Private topics are left out.
   Data snapshot([DateTime? at]) {
     final time = at ?? DateTime.now();
@@ -181,15 +223,43 @@ class PhoneLink {
       await _current;
     }
     if (!gateway.configured || _current != null) return null;
-    if (!isReader && !briefEnabled && !force) return null;
+    final both = sharing || isReader;
+    if (!both && !briefEnabled && _state['eraseDue'] != true && !force) return null;
     final time = DateTime.now();
-    if (!force && _lastTry != null && time.difference(_lastTry!) < _minGap) return null;
+    if (!force && _lastTry != null && time.difference(_lastTry!) < (both ? _shareGap : _minGap)) return null;
     _lastTry = time;
     try {
-      return await (_current = isReader ? _collect() : _send(time));
+      return await (_current = _run(time, force));
     } finally {
       _current = null;
     }
+  }
+
+  Future<String?> _run(DateTime time, bool force) async {
+    final due = await _eraseIfDue();
+    if (due != null) return due;
+    String? problem;
+    if (isReader) {
+      problem = await _collect();
+    } else if (force || briefEnabled && (_lastBrief == null || time.difference(_lastBrief!) >= _minGap)) {
+      problem = await _send(time);
+      if (problem == null) _lastBrief = time;
+    }
+    if (problem != null || !isReader && shared.state.isEmpty) return problem;
+    for (var round = 0; round < 3; round++) {
+      final both = shared;
+      final push = both.push();
+      final res = await _call('sync_exchange', {
+        'epoch': ?both.state['epoch'],
+        'since': both.state['cursor'] ?? 0,
+        'push': push,
+      });
+      if (res['ok'] != true) return res['error']?.toString() ?? 'Sync failed.';
+      final again = both.apply(res, push);
+      workspace.save();
+      if (!again) break;
+    }
+    return null;
   }
 
   Future<String?> _send(DateTime time) async {

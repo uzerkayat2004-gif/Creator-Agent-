@@ -18,7 +18,9 @@ import 'phone_link.dart';
 import 'engine.dart';
 import 'secret_vault.dart';
 import 'proactive.dart';
+import 'device_bridge.dart';
 import 'publishing.dart';
+import 'rich_text.dart' show stripMarkdown;
 import 'quality_gate.dart';
 import 'update_service.dart';
 import 'role_capabilities.dart';
@@ -299,6 +301,79 @@ class AgentController extends ChangeNotifier {
     }
   }
 
+  /// Exchanges with the linked device, then runs what the phone asked for.
+  Future<void> syncPhone({bool force = false}) async {
+    final before = workspace.messages('home').length;
+    await phoneLink.sync(force: force);
+    if (_disposed) return;
+    if (workspace.messages('home').length > before && phoneLink.isReader) {
+      final last = workspace.messages('home').last;
+      if (last['me'] != true) {
+        unawaited(DeviceBridge.showNotification(
+          title: '${last["source"] ?? "Creator Agent"}',
+          body: clip(stripMarkdown('${last["body"]}'), 160),
+          deepLink: 'chat',
+        ));
+      }
+    }
+    notifyListeners();
+    if (!phoneLink.isReader && phoneLink.sharing) await runPhoneAsks();
+  }
+
+  bool _asking = false;
+
+  /// Runs each request once. It is marked as started before it is sent, so a
+  /// restart reports it as unfinished instead of running it again.
+  Future<void> runPhoneAsks() async {
+    if (_asking || _disposed) return;
+    _asking = true;
+    var finished = false;
+    try {
+      final shared = phoneLink.shared;
+      for (final entry in shared.readyAsks(DateTime.now())) {
+        final ask = entry.value as Data;
+        final thread = '${ask["thread"]}';
+        final parts = thread.split('/');
+        final project = thread == 'home' ? null : workspace.find(parts.first);
+        final role = parts.length == 2 ? int.tryParse(parts.last) ?? -1 : 0;
+        if (thread != 'home' && (project == null || project['closed'] == true || role < 0 || role >= roles.length)) {
+          ask['status'] = 'failed';
+          ask['reply'] = 'That project is not open on your PC any more.';
+          continue;
+        }
+        if (isBusy(thread) || !engine.isReady) continue;
+        ask['status'] = 'started';
+        ask['from'] = workspace.messages(thread).length;
+        workspace.save();
+        final res = await sendMessage(
+          rawText: '${ask["text"]}',
+          threadKey: thread,
+          project: project,
+          roleIdx: role,
+          messageId: entry.key,
+        );
+        if (_disposed) return;
+        if (!{SendOutcome.sentToAi, SendOutcome.handledLocally}.contains(res.outcome)) {
+          ask['status'] = 'failed';
+          ask['reply'] = res.message ?? 'Your PC could not run this.';
+          finished = true;
+        }
+      }
+      for (final ask in shared.asks.values) {
+        if (ask['status'] != 'started' || isBusy('${ask["thread"]}')) continue;
+        shared.collectReply(ask as Data);
+        finished = true;
+      }
+      workspace.save();
+    } finally {
+      _asking = false;
+    }
+    if (finished) {
+      await phoneLink.sync(force: true);
+      notifyListeners();
+    }
+  }
+
   Future<SendResult> _sendViaOwnerGateway({
     required String text,
     required String threadKey,
@@ -507,6 +582,7 @@ class AgentController extends ChangeNotifier {
     bool automated = false,
     String? retryUserMessageId,
     String? parentRun,
+    String? messageId,
   }) async {
     final text = rawText.trim();
     if (text.isEmpty) {
@@ -593,6 +669,16 @@ class AgentController extends ChangeNotifier {
       );
     }
 
+    if (phoneLink.isReader && phoneLink.sharing) {
+      workspace.add(threadKey, text, me: true, origin: 'local', state: 'waiting')
+        ..['ask'] = true
+        ..['askThread'] = threadKey;
+      workspace.save();
+      notifyListeners();
+      unawaited(syncPhone(force: true));
+      return const SendResult(SendOutcome.sentToAi);
+    }
+
     if (!engine.isReady || !Platform.isWindows && gateway.configured) {
       if (gateway.configured) {
         return _sendViaOwnerGateway(
@@ -609,7 +695,7 @@ class AgentController extends ChangeNotifier {
       );
     }
 
-    final clientMsgId = retryUserMessageId ?? id();
+    final clientMsgId = retryUserMessageId ?? messageId ?? id();
     final idemKey =
         'ca-${contentHash('$threadKey|$clientMsgId|$text')}-${DateTime.now().millisecondsSinceEpoch}';
     final assistantMsgId = id();
@@ -745,8 +831,10 @@ class AgentController extends ChangeNotifier {
       if (projectId == null || key.startsWith('$projectId/')) await cancelRun(key);
     }
     if (projectId == null) {
+      final ownsShared = !phoneLink.isReader;
       Operations.eraseAll(workspace);
       eraseBackups(dataDir);
+      if (ownsShared) await phoneLink.eraseShared();
     } else {
       Operations.eraseProject(workspace, projectId);
     }

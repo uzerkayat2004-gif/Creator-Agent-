@@ -3251,6 +3251,8 @@ class _DeskState extends State<Desk> {
 
     String? metaTag;
     if (state == 'sending') metaTag = 'Working';
+    if (state == 'waiting') metaTag = 'Waiting for your PC';
+    if (m['ask'] == true && state == 'sent') metaTag = 'Your PC is working on it';
     if (state == 'streaming') metaTag = 'Streaming';
     if (state == 'aborted') metaTag = 'Stopped';
     if (state == 'recovered') metaTag = 'Recovered';
