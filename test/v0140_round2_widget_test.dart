@@ -112,6 +112,8 @@ void main() {
   testWidgets('R60 due reminder can open Channel review', (t) async {
     final w = Workspace(sqlite3.openInMemory());
     w.profile['name'] = 'Uzer';
+    w.data['quietHoursStart'] = 0;
+    w.data['quietHoursEnd'] = 0;
     w.trackRelease(
       title: 'Roman roads cut',
       channel: 'YouTube',

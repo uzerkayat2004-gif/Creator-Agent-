@@ -161,14 +161,14 @@ Test-InstallPaths $runtimeStage "C:\Users\WWWWWWWWWWWWWWWWWWWW\AppData\Local\Pro
 
 $cs = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $res = & "$PSScriptRoot\compile-windows-res.ps1"
-$flags = @('/nologo', '/target:winexe', '/optimize+', '/platform:x64', '/win32icon:windows\runner\resources\app_icon.ico', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll', '/r:Microsoft.CSharp.dll', '/r:System.Windows.Forms.dll')
-if ($res) { $flags = @('/win32res:' + $res) + $flags }
-$launcherArgs = @('/nologo', '/target:winexe', '/optimize+', '/platform:x64', '/win32icon:windows\runner\resources\app_icon.ico', '/r:System.Windows.Forms.dll', "/out:$stage\Launcher.exe", 'tool\StableLauncher.cs')
-if ($res) { $launcherArgs = @('/win32res:' + $res) + $launcherArgs }
+# csc.exe error CS1565: /win32res and /win32icon cannot be combined.
+# The compiled .res already contains VERSIONINFO and app_icon.ico.
+$resourceFlags = if ($res) { @('/win32res:' + $res) } else { @('/win32icon:windows\runner\resources\app_icon.ico') }
+$flags = $resourceFlags + @('/nologo', '/target:winexe', '/optimize+', '/platform:x64', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll', '/r:Microsoft.CSharp.dll', '/r:System.Windows.Forms.dll')
+$launcherArgs = $resourceFlags + @('/nologo', '/target:winexe', '/optimize+', '/platform:x64', '/r:System.Windows.Forms.dll', "/out:$stage\Launcher.exe", 'tool\StableLauncher.cs')
 & $cs @launcherArgs
 if ($LASTEXITCODE) { throw 'Stable launcher compilation failed' }
-$updateArgs = @('/nologo', '/target:winexe', '/optimize+', '/platform:x64', '/win32icon:windows\runner\resources\app_icon.ico', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll', "/out:$stage\Update.exe", 'tool\WindowsUpdate.cs')
-if ($res) { $updateArgs = @('/win32res:' + $res) + $updateArgs }
+$updateArgs = $resourceFlags + @('/nologo', '/target:winexe', '/optimize+', '/platform:x64', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll', "/out:$stage\Update.exe", 'tool\WindowsUpdate.cs')
 & $cs @updateArgs
 if ($LASTEXITCODE) { throw 'Update helper compilation failed' }
 Copy-Item -LiteralPath 'tool\windows-long-paths.config' -Destination "$stage\Uninstall.exe.config" -Force

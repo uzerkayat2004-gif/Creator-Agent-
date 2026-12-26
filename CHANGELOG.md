@@ -7,6 +7,7 @@
 - **Settings → Updates** downloads the app zip, shows size and progress, verifies SHA-256, and swaps on restart after one click. The runtime zip downloads only when its hash differs. Nothing installs without that click.
 - The release script always writes `Creator-Agent-App-<version>.zip`. It rebuilds the runtime zip only when the runtime hash changes, and reuses the cached zip otherwise. The full installer remains available for fresh installs and can fetch the runtime zip from the release.
 - GitHub Releases publish the app zip, runtime zip, installer, update manifest, APK, and `SHA256SUMS`. Android updates stay an APK.
+- Windows executables take the sparkles icon from `windows-version.res`. The release build no longer passes `/win32res` and `/win32icon` together. In-app updates refresh Apps & features, `Uninstall.exe.config`, and docs, and they remove superseded `runtime-*` folders.
 
 ## 0.14.1+21
 

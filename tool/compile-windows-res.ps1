@@ -1,6 +1,6 @@
-# Compile the Win32 version resource when rc.exe is available.
+# Compile the Win32 version and icon resource when rc.exe is available.
 # Without the Windows SDK, fall back to the committed tool\windows-version.res
-# so csc /win32res still stamps FileDescription, ProductName, and CompanyName.
+# so csc /win32res still stamps FileDescription, ProductName, CompanyName, and the app icon.
 param(
     [string]$OutRes = ''
 )
@@ -22,7 +22,8 @@ if (Test-Path -LiteralPath $kits) {
 }
 $rc = $candidates | Select-Object -First 1
 if ($rc) {
-    & $rc /nologo /fo $OutRes (Join-Path $PWD 'tool\windows-version.rc')
+    # rc.exe resolves ICON paths from the current directory (the repo root).
+    & $rc /nologo /i $PWD /fo $OutRes (Join-Path $PWD 'tool\windows-version.rc')
     if ($LASTEXITCODE) { throw 'Windows version resource compile failed' }
     Write-Output $OutRes
     return

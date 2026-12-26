@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
+using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Creator Agent Update")]
 [assembly: System.Reflection.AssemblyProduct("Creator Agent")]
@@ -118,6 +119,59 @@ internal static class ComponentUpdate {
         info.Attributes |= FileAttributes.Hidden;
     }
 
+    static void CopyDir(string src, string dst) {
+        Directory.CreateDirectory(LongPath(dst));
+        foreach (var file in Directory.GetFiles(LongPath(src))) {
+            File.Copy(file, LongPath(Path.Combine(dst, Path.GetFileName(file))), true);
+        }
+        foreach (var dir in Directory.GetDirectories(LongPath(src))) {
+            CopyDir(dir, Path.Combine(dst, Path.GetFileName(dir.TrimEnd('\\'))));
+        }
+    }
+
+    static long DirectorySize(string dir) {
+        if (!DirExists(dir)) return 0;
+        long total = 0;
+        foreach (var file in Directory.GetFiles(LongPath(dir), "*", SearchOption.AllDirectories)) {
+            try { total += new FileInfo(file).Length; } catch { }
+        }
+        return total;
+    }
+
+    static void RefreshInstallMetadata(string installBase, string payloadRoot, string version) {
+        var uninstallSrc = Path.Combine(payloadRoot, "Uninstall.exe");
+        var uninstaller = Path.Combine(installBase, "Uninstall.exe");
+        if (FileExists(uninstallSrc)) File.Copy(LongPath(uninstallSrc), uninstaller, true);
+        var uninstallConfig = Path.Combine(payloadRoot, "Uninstall.exe.config");
+        if (FileExists(uninstallConfig)) File.Copy(LongPath(uninstallConfig), uninstaller + ".config", true);
+        var docsSrc = Path.Combine(payloadRoot, "docs");
+        var docsDst = Path.Combine(installBase, "docs");
+        if (DirExists(docsSrc)) {
+            if (DirExists(docsDst)) DeleteTree(docsDst);
+            CopyDir(docsSrc, docsDst);
+        }
+        try {
+            using (var entry = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\CreatorAgent")) {
+                if (entry == null) return;
+                entry.SetValue("DisplayVersion", version);
+                entry.SetValue("EstimatedSize", (int)Math.Max(1, DirectorySize(installBase) / 1024), RegistryValueKind.DWord);
+                entry.SetValue("InstallLocation", installBase);
+                entry.SetValue("DisplayIcon", Path.Combine(installBase, App + ".exe") + ",0");
+            }
+        } catch (Exception e) {
+            Log("Registry update skipped: " + e.Message);
+        }
+    }
+
+    static void PruneOldRuntimes(string installBase, string keepName) {
+        foreach (var dir in Directory.GetDirectories(installBase)) {
+            var name = Path.GetFileName(dir);
+            if (!name.StartsWith("runtime-", StringComparison.OrdinalIgnoreCase)) continue;
+            if (String.Equals(name, keepName, StringComparison.OrdinalIgnoreCase)) continue;
+            try { DeleteTree(dir); } catch (Exception e) { Log("Runtime prune skip " + name + ": " + e.Message); }
+        }
+    }
+
     static int RelaunchFromTemp(string[] args, string installBase) {
         var tempRoot = Path.Combine(Path.GetTempPath(), "CreatorAgent-Update");
         Directory.CreateDirectory(tempRoot);
@@ -206,8 +260,7 @@ internal static class ComponentUpdate {
             var launcherSrc = Path.Combine(payloadRoot, "Launcher.exe");
             var launcher = Path.Combine(installBase, App + ".exe");
             if (FileExists(launcherSrc)) File.Copy(LongPath(launcherSrc), launcher, true);
-            var uninstallSrc = Path.Combine(payloadRoot, "Uninstall.exe");
-            if (FileExists(uninstallSrc)) File.Copy(LongPath(uninstallSrc), Path.Combine(installBase, "Uninstall.exe"), true);
+            RefreshInstallMetadata(installBase, payloadRoot, version);
             if (DirExists(rollback)) DeleteTree(rollback);
             foreach (var dir in Directory.GetDirectories(installBase)) {
                 var name = Path.GetFileName(dir);
@@ -215,6 +268,7 @@ internal static class ComponentUpdate {
                 if (name == "app-" + version) continue;
                 try { DeleteTree(dir); } catch { }
             }
+            PruneOldRuntimes(installBase, "runtime-" + ShortHash(hash));
             Log("Apply " + version + " succeeded.");
             if (relaunch) Process.Start(new ProcessStartInfo(launcher) { WorkingDirectory = installBase });
             return 0;

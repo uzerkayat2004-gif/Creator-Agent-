@@ -1,5 +1,9 @@
 #include <winver.h>
 
+// Keep the sparkles app icon in the same .res as VERSIONINFO.
+// csc.exe rejects combining /win32res and /win32icon.
+IDI_APP_ICON ICON "windows/runner/resources/app_icon.ico"
+
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION 0,14,2,22
  PRODUCTVERSION 0,14,2,22

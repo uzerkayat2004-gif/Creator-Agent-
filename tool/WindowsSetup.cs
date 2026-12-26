@@ -411,7 +411,13 @@ internal static class Setup {
         foreach (var dir in Directory.GetDirectories(InstallBase)) {
             var name = Path.GetFileName(dir);
             if (IsTransientName(name)) continue;
-            if (name.StartsWith("runtime-", StringComparison.OrdinalIgnoreCase)) continue;
+            if (name.StartsWith("runtime-", StringComparison.OrdinalIgnoreCase)) {
+                var keepRuntime = "runtime-" + ShortHash(runtimeHash);
+                if (!String.Equals(name, keepRuntime, StringComparison.OrdinalIgnoreCase)) {
+                    try { DeleteTree(dir); } catch { }
+                }
+                continue;
+            }
             if (!name.StartsWith("app-", StringComparison.OrdinalIgnoreCase)) continue;
             if (name == "app-" + Version) continue;
             if (!String.IsNullOrEmpty(previous) && name == "app-" + previous) continue;

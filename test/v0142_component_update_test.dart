@@ -179,4 +179,102 @@ void main() {
     expect(blocked, UpdatePhase.ready);
     expect(updates.error, contains('click Install'));
   });
+
+  test('release-windows never combines /win32res and /win32icon', () {
+    final script = File('tool/release-windows.ps1').readAsStringSync();
+    expect(script, contains("/win32res:"));
+    expect(script, contains("/win32icon:"));
+    expect(
+      script,
+      contains(
+        "\$resourceFlags = if (\$res) { @('/win32res:' + \$res) } else { @('/win32icon:windows\\runner\\resources\\app_icon.ico') }",
+      ),
+    );
+    expect(
+      script.contains("if (\$res) { \$flags = @('/win32res:' + \$res) + \$flags }"),
+      isFalse,
+    );
+    expect(
+      script.contains("if (\$res) { \$launcherArgs = @('/win32res:' + \$res) + \$launcherArgs }"),
+      isFalse,
+    );
+    expect(
+      script.contains("if (\$res) { \$updateArgs = @('/win32res:' + \$res) + \$updateArgs }"),
+      isFalse,
+    );
+    for (final line in script.split(RegExp(r'\r?\n'))) {
+      final trimmed = line.trim();
+      if (trimmed.startsWith('#')) continue;
+      if (!trimmed.contains('/win32res') || !trimmed.contains('/win32icon')) {
+        continue;
+      }
+      expect(
+        trimmed,
+        contains('if (\$res)'),
+        reason: ' /win32res and /win32icon may appear only in the exclusive fallback: $trimmed',
+      );
+      expect(trimmed, contains('else'));
+    }
+  });
+
+  test('windows-version.rc and .res include the app icon and VERSIONINFO', () {
+    final rc = File('tool/windows-version.rc').readAsStringSync();
+    expect(rc, contains('app_icon.ico'));
+    expect(File('windows/runner/resources/app_icon.ico').existsSync(), isTrue);
+
+    final data = File('tool/windows-version.res').readAsBytesSync();
+    final types = _resOrdinalTypes(data);
+    expect(types, contains(3), reason: 'RT_ICON');
+    expect(types, contains(14), reason: 'RT_GROUP_ICON');
+    expect(types, contains(16), reason: 'RT_VERSION');
+  });
+
+  test('WindowsUpdate refreshes DisplayVersion and copies Uninstall.exe.config', () {
+    final source = File('tool/WindowsUpdate.cs').readAsStringSync();
+    expect(source, contains('DisplayVersion'));
+    expect(source, contains('EstimatedSize'));
+    expect(
+      source,
+      contains(r'Software\Microsoft\Windows\CurrentVersion\Uninstall\CreatorAgent'),
+    );
+    expect(source, contains('Uninstall.exe.config'));
+    expect(source, contains('RefreshInstallMetadata'));
+    expect(source, contains('PruneOldRuntimes'));
+    expect(source, contains('docs'));
+  });
+}
+
+Set<int> _resOrdinalTypes(List<int> data) {
+  final types = <int>{};
+  var i = 0;
+  while (i + 8 <= data.length) {
+    final dataSize = data[i] | (data[i + 1] << 8) | (data[i + 2] << 16) | (data[i + 3] << 24);
+    final headerSize = data[i + 4] | (data[i + 5] << 8) | (data[i + 6] << 16) | (data[i + 7] << 24);
+    if (headerSize == 0) break;
+    var p = i + 8;
+    int readWord() {
+      final value = data[p] | (data[p + 1] << 8);
+      p += 2;
+      return value;
+    }
+
+    int? readOrdinalOrSkip() {
+      if (p + 4 <= data.length && data[p] == 0xff && data[p + 1] == 0xff) {
+        p += 2;
+        return readWord();
+      }
+      while (p + 2 <= data.length) {
+        final c = readWord();
+        if (c == 0) break;
+      }
+      return null;
+    }
+
+    final type = readOrdinalOrSkip();
+    readOrdinalOrSkip();
+    if (type != null && type != 0) types.add(type);
+    i += headerSize + dataSize;
+    if (i % 4 != 0) i += 4 - (i % 4);
+  }
+  return types;
 }

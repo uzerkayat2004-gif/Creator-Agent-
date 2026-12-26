@@ -132,6 +132,8 @@ void main() {
   });
 
   test('R60 due reminder opens the tracked post and completes the 24h check', () {
+    ws.data['quietHoursStart'] = 0;
+    ws.data['quietHoursEnd'] = 0;
     final published = DateTime.now().subtract(const Duration(hours: 25));
     final release = ws.trackRelease(
       title: 'Roman roads cut',
