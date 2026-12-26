@@ -62,6 +62,7 @@ String humanizeToolName(String raw, {String status = 'done'}) {
     'ca_memory_save' => pick('Saving to memory', 'Saved to memory', 'Memory save'),
     'ca_request_approval' => pick('Requesting approval', 'Queued approval', 'Approval'),
     'ca_record_draft' => pick('Saving draft pair', 'Saved draft pair', 'Draft pair'),
+    'ca_revise_draft' => pick('Revising draft', 'Revised draft', 'Draft revision'),
     'ca_list_recent_drafts' => pick('Checking recent drafts', 'Checked recent drafts', 'Drafts'),
     'ca_get_metrics' => pick('Checking metrics', 'Checked metrics', 'Metrics'),
     'ca_get_brief' => pick('Building brief', 'Built brief', 'Daily brief'),

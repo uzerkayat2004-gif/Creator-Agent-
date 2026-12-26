@@ -36,6 +36,8 @@ Baseline at 1619aba on Linux: 192 Flutter tests passed, 4 skipped, 0 failed.
 | Private words and likely secrets are refused in every tool's arguments | passed, fixture | `test/v040_features_test.dart` |
 | Tool calls in one reply run in order, at most 24, and stop after two identical results | passed, fixture (the 24 limit is untested) | `runProviderTool`, `test/run_store_test.dart` |
 | Tools offered over MCP with a secret key per chat; the key alone decides role and chat | passed, fixture | `lib/tools/tool_server.dart`, `test/tool_server_test.dart`. Used by the fake providers in `test/engine_test.dart` |
+| First proof: two private drafts, shorten X only, restart, explain, switch provider, recall | passed, fixture | `test/first_proof_test.dart`: real engine, tool server and saved data, scripted fake programs, on Linux. Still open: the same on Windows from an upgraded profile, and with a real model, which is what would show that no fact is invented and no client is named |
+| One channel of a draft can be revised; a stale edit is refused and older versions stay | passed, fixture | `ca_revise_draft`, `test/run_store_test.dart`. This is a 55th tool, added to the 54 stable names |
 | Guided restore, credential migration, crash test at each upgrade phase | pending | |
 
 ## Requirements

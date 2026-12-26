@@ -150,6 +150,29 @@ void main() {
     });
   });
 
+  test('Two edits from the same draft version cannot overwrite each other', () async {
+    final ws = Workspace(sqlite3.openInMemory());
+    addTearDown(ws.dispose);
+    final p = ws.create('Launch', 'Posts', 1), other = ws.create('Other', 'Posts', 1);
+    final post = ws.post('Setup', 'Old X', 'Old LinkedIn', 'test', 'home', projectId: '${p["id"]}');
+    final host = CreatorBridgeServer(workspace: ws, dataDir: '');
+    Future<Map> edit(String text, {String thread = 'home', String channel = 'X'}) => host.dispatch(
+      'ca_revise_draft',
+      {'postId': post['id'], 'channel': channel, 'text': text, 'baseVersion': 1},
+      {'sessionKey': ws.sessionKeyFor(thread)},
+    );
+    final social = roles.indexOf('Social manager');
+    ws.find(other['id'])!['team'] = [0, social];
+    expect((await edit('Stolen', thread: '${other["id"]}/$social'))['error'], 'Draft not found.');
+    expect((await edit('First'))['version'], 2);
+    final late = await edit('Second');
+    expect(late['ok'], isFalse);
+    expect(late['currentText'], 'First');
+    expect((await edit('New LinkedIn', channel: 'LinkedIn'))['ok'], isTrue);
+    expect(post['X'], ['Old X', 'First']);
+    expect(post['LinkedIn'], ['Old LinkedIn', 'New LinkedIn']);
+  });
+
   test('A retried reply does not add the same task twice', () async {
     final ws = Workspace(sqlite3.openInMemory());
     addTearDown(ws.dispose);

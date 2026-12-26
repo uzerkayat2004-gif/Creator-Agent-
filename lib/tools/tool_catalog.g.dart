@@ -1,7 +1,7 @@
 // Generated from contracts/tools/tools.json by tool/generate_tools.dart. Do not edit.
 import 'tool_spec.dart';
 
-const toolContractVersion = '0.15.0-tools.1';
+const toolContractVersion = '0.15.0-tools.2';
 
 const toolCatalog = <String, ToolSpec>{
   'ca_list_tools': ToolSpec(
@@ -108,13 +108,21 @@ const toolCatalog = <String, ToolSpec>{
     roles: ['creator-manager', 'social-manager'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['source', 'xText', 'linkedInText'], 'properties': {'source': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'xText': {'type': 'string', 'minLength': 1, 'maxLength': 1000}, 'linkedInText': {'type': 'string', 'minLength': 1, 'maxLength': 5000}, 'projectId': {'type': 'string', 'maxLength': 4000}, 'angle': {'type': 'string', 'maxLength': 4000}}},
   ),
+  'ca_revise_draft': ToolSpec(
+    id: 'ca_revise_draft',
+    label: 'Revise one draft',
+    description: 'Add a new version of one channel of a private draft. The other channel and all older versions stay unchanged. Read the draft first and pass the version number you edited. Never publishes.',
+    effect: ToolEffect.write,
+    roles: ['creator-manager', 'social-manager'],
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['postId', 'channel', 'text', 'baseVersion'], 'properties': {'postId': {'type': 'string', 'minLength': 1, 'maxLength': 200}, 'channel': {'type': 'string', 'enum': ['X', 'LinkedIn']}, 'text': {'type': 'string', 'minLength': 1, 'maxLength': 5000}, 'baseVersion': {'type': 'integer', 'minimum': 1, 'maximum': 10000}, 'reason': {'type': 'string', 'maxLength': 500}}},
+  ),
   'ca_list_recent_drafts': ToolSpec(
     id: 'ca_list_recent_drafts',
     label: 'List recent drafts',
-    description: 'Inspect recent private drafts and angles to avoid repetitive promotions.',
+    description: 'Inspect recent private drafts and angles to avoid repetitive promotions. Pass postId to read every version of one draft and why it changed.',
     effect: ToolEffect.read,
     roles: ['creator-manager', 'social-manager'],
-    input: {'type': 'object', 'additionalProperties': false, 'properties': {'limit': {'type': 'integer', 'minimum': 1, 'maximum': 30}}},
+    input: {'type': 'object', 'additionalProperties': false, 'properties': {'limit': {'type': 'integer', 'minimum': 1, 'maximum': 30}, 'postId': {'type': 'string', 'minLength': 1, 'maxLength': 200}}},
   ),
   'ca_memory_search': ToolSpec(
     id: 'ca_memory_search',

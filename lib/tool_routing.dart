@@ -236,8 +236,8 @@ ToolRoute routeCreatorTurn(
   }
   if (has(r'\b(draft|linkedin|tweet|post|angles?|ideas?)\b')) {
     return plan(
-      'ca_list_recent_drafts ca_memory_search ca_get_metrics ca_record_draft',
-      'Avoid repeats. Ground suggestions in creator history. Only save a draft when requested.',
+      'ca_list_recent_drafts ca_memory_search ca_get_metrics ca_record_draft ca_revise_draft',
+      'Avoid repeats. Ground suggestions in creator history. Only save a draft when requested. Revise one channel without touching the other.',
     );
   }
   if (followUp &&

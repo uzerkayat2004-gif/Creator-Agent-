@@ -431,7 +431,58 @@ class CreatorBridgeServer {
           'publishing': 'off_private_draft_only',
         };
 
+      case 'ca_revise_draft':
+        final channel = args['channel'].toString();
+        final text = args['text'].toString().trim();
+        final post = workspace.rows('posts').where((p) => p['id'] == args['postId']).firstOrNull;
+        if (post == null || !isGlobalManager && post['projectId'] != scopedProjectId) {
+          return {'ok': false, 'error': 'Draft not found.'};
+        }
+        if (text.isEmpty || channel == 'X' && text.length > 1000) {
+          return {'ok': false, 'error': 'Draft text is empty or too long for $channel.'};
+        }
+        final versions = post[channel] as List;
+        if (args['baseVersion'] != versions.length) {
+          return {
+            'ok': false,
+            'error': 'This draft changed since you read it. Work from the current version.',
+            'currentVersion': versions.length,
+            'currentText': versions.last,
+          };
+        }
+        workspace.reviseDraftChannel(post, channel, text);
+        final reason = clean(args['reason']?.toString() ?? '');
+        if (reason.isNotEmpty) {
+          (post['revisions'] ??= <Data>[]).add(<String, dynamic>{
+            'channel': channel,
+            'version': versions.length,
+            'reason': reason,
+            'at': now(),
+          });
+        }
+        workspace.save();
+        return {
+          'ok': true,
+          'postId': post['id'],
+          'channel': channel,
+          'version': versions.length,
+          'publishing': 'off_private_draft_only',
+        };
+
       case 'ca_list_recent_drafts':
+        if (args['postId'] != null) {
+          final post = workspace.rows('posts').where((p) => p['id'] == args['postId']).firstOrNull;
+          if (post == null || !isGlobalManager && post['projectId'] != scopedProjectId) {
+            return {'ok': false, 'error': 'Draft not found.'};
+          }
+          return {
+            'ok': true,
+            'draft': {
+              for (final k in ['id', 'at', 'source', 'angle', 'X', 'LinkedIn', 'editNotes', 'revisions'])
+                if (post[k] != null) k: post[k],
+            },
+          };
+        }
         final limit = (args['limit'] is num) ? (args['limit'] as num).toInt().clamp(1, 30) : 10;
         final posts = workspace.rows('posts').where((p) {
           if (isGlobalManager) return true;
@@ -444,6 +495,8 @@ class CreatorBridgeServer {
               'angle': p['angle'],
               'xVersions': (p['X'] as List).length,
               'linkedInVersions': (p['LinkedIn'] as List).length,
+              'x': clip((p['X'] as List).last.toString(), 300),
+              'linkedIn': clip((p['LinkedIn'] as List).last.toString(), 300),
             }).toList();
         return {'ok': true, 'drafts': posts};
 

@@ -29,6 +29,7 @@ const Map<String, String> toolSummaries = {
   'ca_get_brief': 'Daily factual brief',
   'ca_get_metrics': 'Comparable-window X/LinkedIn/YouTube metrics',
   'ca_record_draft': 'Save private X & LinkedIn draft pair',
+  'ca_revise_draft': 'Revise one channel and keep every older version',
   'ca_list_recent_drafts': 'Check recent post angles for repetition',
   'ca_memory_search': 'Search active preferences & historical decisions',
   'ca_memory_save': 'Save preference, decision, lesson, or fact',
@@ -103,7 +104,7 @@ const Map<String, String> roleRuleContracts = {
 - Role: Social Manager (PRD ROL-03, TXT-01..05).
 - Check recent angles via `ca_list_recent_drafts` to avoid repeating pitches.
 - Use verified facts only (`ca_web_search` / `ca_x_search` when needed). Never invent personal stories, metrics, quotes, or client names.
-- Produce genuinely distinct X (<=280 chars) and LinkedIn (first-person lesson) drafts via `ca_record_draft`.
+- Produce genuinely distinct X (<=280 chars) and LinkedIn (first-person lesson) drafts via `ca_record_draft`. To change one of them later, use `ca_revise_draft` for that channel only.
 - Always route external release through `ca_request_approval` — publishing stays OFF.''',
   'producer': '''
 - Role: Producer (PRD ROL-04, VID-01..04).

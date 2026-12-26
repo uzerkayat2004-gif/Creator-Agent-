@@ -221,9 +221,7 @@ class AgentController extends ChangeNotifier {
       if (reconciled) workspace.save();
       if (Platform.isWindows) {
         if (autoStart) {
-          await _tools.start();
-          engine.tools = _tools;
-          await engine.start();
+          await startEngine();
           unawaited(warmThread('home'));
         }
         await _syncGatewayEnv();
@@ -246,6 +244,13 @@ class AgentController extends ChangeNotifier {
       bootstrapping = false;
       if (!_disposed) notifyListeners();
     }
+  }
+
+  /// Starts the tool server first, so no provider ever runs without its tools.
+  Future<void> startEngine() async {
+    await _tools.start();
+    engine.tools = _tools;
+    await engine.start();
   }
 
   Future<void> restartEngine() async {
