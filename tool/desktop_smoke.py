@@ -138,6 +138,12 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
             click(switcher, 42)
             capture(hwnd, root / 'build/projects-smoke.png')
 
+        if '--studio' in sys.argv:
+            click(580, 502)
+            time.sleep(2)
+            capture(hwnd, root / 'build/studio-smoke.png')
+            click(24, 28)
+
         if want_activity:
             click(switcher + 92, 42)
             capture(hwnd, root / 'build/activity-smoke.png')
@@ -160,7 +166,7 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
             capture(hwnd, root / 'build/settings-smoke.png')
 
         if want_models:
-            click(logical_w / 2, 272)
+            click(logical_w / 2, float(options.get('models-y', 240)))
             time.sleep(6)
             capture(hwnd, root / 'build/models-smoke.png')
 

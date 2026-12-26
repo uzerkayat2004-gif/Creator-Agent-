@@ -1284,7 +1284,10 @@ class _DeskState extends State<Desk> {
     final controls = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (w >= 1090 && !ctrl.isConnected) ...[
+        if (w >= 1090 && w < 1280 && isHome && !ctrl.isConnected) ...[
+          roundButton(Icons.sync_problem_rounded, _gatewayShortLabel(), modelSettings),
+          const SizedBox(width: 8),
+        ] else if (w >= 1090 && !ctrl.isConnected) ...[
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 168),
             child: InkWell(

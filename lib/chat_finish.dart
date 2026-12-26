@@ -150,8 +150,8 @@ class _MainChatHistoryState extends State<MainChatHistory> {
           fit: StackFit.expand,
           children: [
             EdgeFade(
-              top: 46,
-              topInset: widget.topInset * .35,
+              top: 26,
+              topInset: widget.topInset * .72,
               bottom: _below ? 34 : 0,
               child: RepaintBoundary(child: widget.child),
             ),
