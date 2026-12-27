@@ -6,10 +6,12 @@ import 'package:flutter/foundation.dart';
 
 import '../ui/agent_timeline.dart';
 import '../platform/app_version.dart';
+import '../tools/computer_use.dart';
 import '../tools/creator_bridge.dart';
 import '../tools/sign_in_sites.dart';
 import '../tools/creator_toolkit.dart';
 import 'accounts.dart';
+import 'desktop_request.dart';
 import '../platform/gateway_client.dart';
 import 'provider.dart';
 import 'intent.dart';
@@ -111,6 +113,7 @@ class AgentController extends ChangeNotifier {
     required this.dataDir,
     CreatorEngine? engine,
     this.autoStart = true,
+    this.computer,
   }) : // Saved keys were always kept in this folder, so it stays their home.
        vault = SecretVault('$dataDir${Platform.pathSeparator}vault')
          ..importFrom(SecretVault('$dataDir${Platform.pathSeparator}openclaw')),
@@ -133,6 +136,7 @@ class AgentController extends ChangeNotifier {
       toolkit: toolkit,
       onSave: () => notifyListeners(),
       onDelegate: _handleDelegation,
+      computer: computer,
       allowDesktop: (thread) => !_disposed && _activeRuns[thread]?.desktopRequested == true &&
           _activeRuns[thread]?.cancelled == false,
       allowTools: (thread) => _activeRuns[thread]?.toolsDisabled != true,
@@ -154,6 +158,7 @@ class AgentController extends ChangeNotifier {
   late final _tools = ToolServer(runProviderTool);
   final UpdateService updates = UpdateService();
   final bool autoStart;
+  final ComputerUse? computer;
 
   StreamSubscription<EngineChatEvent>? _chatSub;
 
@@ -894,7 +899,8 @@ class AgentController extends ChangeNotifier {
     }
     final plan = routeCreatorTurn(text, route.agentId, followUp:isFollowUp);
     run.toolsDisabled = !plan.needsTools && plan.instruction.isNotEmpty;
-    run.desktopRequested = !automated && !isPairDraft && plan.tools.contains('ca_computer_observe');
+    run.desktopRequested = !automated && !isPairDraft && parentRun == null &&
+        plan.tools.contains('ca_computer_observe') && ownerAsksForDesktop(text);
     bridge?.computer.end(threadKey);
     run.record = saved.id;
     run.skills = skillsFor(route.agentId, text);
