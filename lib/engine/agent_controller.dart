@@ -36,6 +36,8 @@ import 'turn_policy.dart';
 import '../data/workspace.dart';
 import '../data/workspace_contracts.dart';
 import 'run_store.dart';
+import 'research_assignment.dart';
+import 'background_scheduler.dart';
 import '../tools/skill.dart';
 import '../tools/tool_catalog.g.dart';
 import '../tools/tool_server.dart';
@@ -44,6 +46,7 @@ import '../tools/change_evidence.dart';
 
 part 'creator_schedule.dart';
 part 'workspace_goal.dart';
+part 'workspace_research.dart';
 part 'phone_requests.dart';
 part 'change_outcome.dart';
 
@@ -99,6 +102,7 @@ class ActiveThreadRun {
   final List<Data> sourceCards = [];
   String? lastArtifactPath;
   bool cancelled = false;
+  bool automated = false;
   DateTime startedAt = DateTime.now();
 }
 
@@ -139,6 +143,9 @@ class AgentController extends ChangeNotifier {
     this.engine.modelListDue = () => unawaited(refreshStatus());
     phoneLink = PhoneLink(workspace: workspace, vault: vault, gateway: gateway);
     this.toolkit = toolkit ?? CreatorToolkit(dataDir: dataDir);
+    background = BackgroundScheduler(paused: () => allPaused,
+      interactiveBusy: () => _activeRuns.values.any((run) => !run.automated));
+    this.toolkit.background = background;
     publishing = PublishingService(
       workspace: workspace,
       vault: vault,
@@ -146,12 +153,13 @@ class AgentController extends ChangeNotifier {
     );
     runs = RunStore(workspace.db);
     _recoverRuns();
+    _interruptResearch(ResearchState.interrupted);
     reconcileSchedules();
     bridge = CreatorBridgeServer(
       runs: runs,
       workspace: workspace,
       dataDir: dataDir,
-      toolkit: toolkit,
+      toolkit: this.toolkit,
       onSave: () => notifyListeners(),
       onDelegate: _handleDelegation,
       computer: computer,
@@ -172,6 +180,7 @@ class AgentController extends ChangeNotifier {
   final SecretVault vault;
   final CreatorEngine engine;
   CreatorBridgeServer? bridge;
+  late final BackgroundScheduler background;
   late final GatewayClient gateway;
   late final PhoneLink phoneLink;
   late final CreatorToolkit toolkit;
@@ -1159,7 +1168,8 @@ class AgentController extends ChangeNotifier {
       userMessageId: clientMsgId,
       assistantMessageId: assistantMsgId,
       idempotencyKey: idemKey,
-    )..budget = TurnBudget(clock: clock);
+    )..budget = TurnBudget(clock: clock)
+     ..automated = automated;
     if (isPairDraft && modelRef.startsWith(googlePrefix)) {
       run.story = text.split('\n\nLesson:').first.replaceFirst('Story:\n', '');
       run.projectId = project?['id']?.toString();
@@ -1220,7 +1230,7 @@ class AgentController extends ChangeNotifier {
       notifyListeners();
       return const SendResult(SendOutcome.sentToAi);
     } catch (e) {
-      _activeRuns.remove(threadKey);
+      _removeActiveRun(threadKey);
       final errText = e is EngineException
           ? e.message
           : 'Could not reach your AI. Your message was saved. Press retry.';
@@ -1480,7 +1490,7 @@ class AgentController extends ChangeNotifier {
     }
     await engine.chatAbort(run.sessionKey);
     unawaited(warmThread(threadKey));
-    _activeRuns.remove(threadKey);
+    _removeActiveRun(threadKey);
     _settle(run);
     _stopChildren(run.record);
     workspace.save();
@@ -1598,7 +1608,7 @@ class AgentController extends ChangeNotifier {
 
     if (event.state == 'final') {
       final finalBody = applyChatEventBuffer(run.buffer, event).trim();
-      _activeRuns.remove(run.threadKey);
+      _removeActiveRun(run.threadKey);
       if (finalBody.isEmpty) {
         msg['state'] = 'error';
         msg['errorDetail'] = 'The model returned an empty reply. Check model availability and quota in Models.';
@@ -1657,7 +1667,7 @@ class AgentController extends ChangeNotifier {
 
     if (event.state == 'aborted') {
       final partial = applyChatEventBuffer(run.buffer, event).trim();
-      _activeRuns.remove(run.threadKey);
+      _removeActiveRun(run.threadKey);
       msg['body'] = partial.isEmpty ? 'Run stopped.' : partial;
       msg['state'] = 'aborted';
       workspace.save();
@@ -1666,7 +1676,7 @@ class AgentController extends ChangeNotifier {
     }
 
     if (event.state == 'error') {
-      _activeRuns.remove(run.threadKey);
+      _removeActiveRun(run.threadKey);
       msg['state'] = 'error';
       msg['body'] = run.buffer.trim();
       msg['errorDetail'] = SecretVault.redact(
@@ -2026,11 +2036,12 @@ class AgentController extends ChangeNotifier {
     show();
     final watch = Stopwatch()..start();
     var result = await run.budget.timed(
-      () => bridge!.dispatch(tool, args, {
+      () => toolkit.withWorkPriority(!run.automated, () => bridge!.dispatch(tool, args, {
         'sessionKey': sessionKey,
         'agentId': run.agentId,
         'run': ?run.record,
-      }, grant: grant),
+      }, grant: grant), isCurrent: () =>
+          !_disposed && !run.cancelled && _activeRuns[run.threadKey] == run),
       onLate: () => {
         'ok': false,
         'stop': true,
@@ -2170,9 +2181,16 @@ class AgentController extends ChangeNotifier {
     required String objective,
     String? itemId,
     String? requestKey,
-  }) => _runWorkspaceGoal(this, project['id'] as String, objective, itemId, requestKey);
+    ResearchAssignment? independentResearch,
+    String researchJustification = '',
+  }) => _runWorkspaceGoal(this, project['id'] as String, objective, itemId,
+      requestKey, independentResearch, researchJustification);
 
   void _goalChanged() => notifyListeners();
+  void _removeActiveRun(String thread) {
+    _activeRuns.remove(thread);
+    background.wake();
+  }
   /// Strictly sanitized diagnostics bundle (zero secrets, tokens, emails, or private chat text).
   Map<String, dynamic> diagnostics() => {
     'version': creatorAgentVersion,
@@ -2192,6 +2210,18 @@ class AgentController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _interruptResearch(ResearchState.interrupted);
+    background.invalidate(close: true);
+    var interruptedGoal = false;
+    for (final job in workspace.goals.where((g) => g['status'] == 'running')) {
+      job['status'] = 'interrupted';
+      job['reason'] = 'The app closed before this job finished. Inspect its files before starting again.';
+      for (final step in (job['steps'] as List).where((s) => s['status'] == 'running')) {
+        step['status'] = 'error';
+      }
+      interruptedGoal = true;
+    }
+    if (interruptedGoal) workspace.save();
     _disposed = true;
     _checkTimer?.cancel();
     unawaited(_chatSub?.cancel());

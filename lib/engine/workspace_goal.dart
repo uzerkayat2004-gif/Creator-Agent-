@@ -6,8 +6,11 @@ Future<Data> _runWorkspaceGoal(
   String objective,
   String? itemId,
   String? requestKey,
+  ResearchAssignment? independentResearch,
+  String researchJustification,
 ) async {
   final ws = ctrl.workspace;
+  final workEpoch = ctrl.background.epoch;
   final server = ctrl.bridge;
   final topic = objective.trim();
   final project = ws.find(pid);
@@ -190,6 +193,7 @@ Future<Data> _runWorkspaceGoal(
     artifactPath: path,
   );
   Data stop(String reason, {bool error = false}) {
+    if (ctrl._disposed) return job;
     steps[index]['status'] = error ? 'error' : 'blocked';
     job['status'] = error ? 'failed' : 'needs_input';
     job['reason'] = reason;
@@ -208,7 +212,7 @@ Future<Data> _runWorkspaceGoal(
   }
 
   void checkCurrent() {
-    if (ctrl.allPaused || ctrl._disposed) {
+    if (ctrl.allPaused || ctrl._disposed || ctrl.background.epoch != workEpoch) {
       throw const _GoalBlocked(
         'Work is paused or closed. Resume before retrying.',
       );
@@ -262,11 +266,18 @@ Future<Data> _runWorkspaceGoal(
           job['workerProcesses'] = workers.length;
           persist();
         },
-        () => server.dispatch(name, args, {
+        () => server.toolkit.withWorkPriority(true, () => server.dispatch(name, args, {
           'agentId': actor,
           'sessionKey': ws.sessionKeyFor(thread),
           'goalJob': jobId,
-        }, grant: grant),
+        }, grant: grant), isCurrent: () {
+          try {
+            checkCurrent();
+            return true;
+          } on _GoalBlocked {
+            return false;
+          }
+        }),
       );
       checkCurrent();
       call['status'] = result['ok'] == true ? 'ok' : 'failed';
@@ -303,6 +314,26 @@ Future<Data> _runWorkspaceGoal(
       return stop('The workspace manager is unavailable.');
     }
     checkCurrent();
+    if (independentResearch != null && independentResearch.itemId == current.id &&
+        independentResearch.workspaceId == pid) {
+      final checkpoint = await ctrl.runIndependentResearch(
+        independentResearch, independent: true, justification: researchJustification,
+        alreadyAnswered: current.sourceRefs.any((s) =>
+          s['status'] == 'verified' && s['reviewedByOwner'] == true),
+      );
+      checkCurrent();
+      if (checkpoint != null) {
+        job['researchAssignmentId'] = checkpoint['assignmentId'];
+        job['researchState'] = checkpoint['state'];
+        if (checkpoint['state'] == ResearchState.completed.name) {
+          post('Independent research is ready for evidence review. Its observations have not been verified or applied to the cut.');
+        } else if ({ResearchState.budgetStopped.name, ResearchState.failed.name}.contains(checkpoint['state'])) {
+          ctrl.requestResearchDecision(independentResearch, 'unavailable-evidence',
+              'Supply another approved public source for this research.');
+        }
+        persist();
+      }
+    }
     root = server.toolkit.workspaceOutputDir(pid).absolute.path;
     output = ws
         .resolveItemOutputFile(root, current.id, 'jobs/$jobId/output')

@@ -75,6 +75,7 @@ extension InputRequests on Workspace {
     String action = '',
     int? durationSec,
     String source = 'role',
+    String? researchBlockerKey,
   }) {
     final p = find(projectId);
     final text = clip(clean(what), 120);
@@ -84,7 +85,9 @@ extension InputRequests on Workspace {
           (r) =>
               r['status'] == 'open' &&
               r['projectId'] == projectId &&
-              sameThing('${r["what"]}', text),
+              (researchBlockerKey == null
+                  ? r['researchBlockerKey'] == null && sameThing('${r["what"]}', text)
+                  : r['researchBlockerKey'] == researchBlockerKey),
         )
         .firstOrNull;
     if (open != null) {
@@ -108,6 +111,7 @@ extension InputRequests on Workspace {
       'durationSec': ?durationSec,
       'roles': [role],
       'source': source,
+      'researchBlockerKey': ?researchBlockerKey,
       'status': 'open',
       'at': now(),
     };

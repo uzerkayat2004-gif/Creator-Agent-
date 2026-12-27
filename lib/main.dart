@@ -9,6 +9,8 @@ import 'engine/upgrade_backup.dart';
 import 'engine/accounts.dart';
 import 'ui/activity_panel.dart';
 import 'engine/agent_controller.dart';
+import 'engine/research_assignment.dart';
+import 'data/workspace_contracts.dart' show WorkspacePolicy;
 import 'ui/agent_timeline.dart';
 import 'data/attachments.dart';
 import 'ui/browser_live.dart';
@@ -1079,6 +1081,15 @@ class _DeskState extends State<Desk> {
     final items = ws.itemsForWorkspace(p['id'] as String)
         .where((item) => item.id != p['legacyGoalItemId']).toList();
     String? goalItemId;
+    var compareSources = false;
+    var researchJustification = '';
+    final policy = WorkspacePolicy.fromLegacyProject(p);
+    List<Uri> approvedResearchSources() => {
+      for (final source in ws.contentItem(goalItemId ?? '')?.sourceRefs ?? const <Data>[])
+        if (Uri.tryParse('${source['url'] ?? ''}') case final url?)
+          if (url.scheme == 'https' && url.host.isNotEmpty &&
+              url.userInfo.isEmpty && !url.hasQuery && !url.hasFragment) url,
+    }.take(8).toList();
     if(objective.isEmpty)objective=p['name'].toString();
     final ok = await panel<bool>(
       'Run autonomous Goal',
@@ -1097,8 +1108,21 @@ class _DeskState extends State<Desk> {
               for (final item in items)
                 DropdownMenuItem(value: item.id, child: Text(item.title, overflow: TextOverflow.ellipsis)),
             ],
-            onChanged: (value) => u(() => goalItemId = value == '' ? null : value),
+            onChanged: (value) => u(() {
+              goalItemId = value == '' ? null : value;
+              compareSources = false;
+            }),
           ),
+        if (videoGoal && policy.optionalResearchEnabled && approvedResearchSources().length >= 2)
+          CheckboxListTile(
+            title: const Text('Independently compare this item’s public sources'),
+            subtitle: const Text('Fetches only the listed public source links. Does not send chat history.'),
+            value: compareSources,
+            onChanged: (value) => u(() => compareSources = value == true),
+          ),
+        if (compareSources)
+          field('Why is an independent comparison needed?', (value) => researchJustification = value,
+              initial: researchJustification),
         gap,
         field(
           'Goal objective (topic / hook)',
@@ -1125,7 +1149,18 @@ class _DeskState extends State<Desk> {
       final obj = objective.trim().isEmpty ? p['name'].toString() : objective.trim();
       if(!videoGoal){await send(obj,true);return;}
       tell('Checking sources and scenes for your cut…');
-      final job = await ctrl.runProjectGoal(project: p, objective: obj, itemId: goalItemId);
+      final selected = ws.contentItem(goalItemId ?? '');
+      final sources = approvedResearchSources();
+      final research = compareSources && selected != null && sources.length >= 2
+          ? ResearchAssignment(
+              assignmentId: id(), workspaceId: selected.workspaceId, itemId: selected.id,
+              baseVersion: selected.currentRevisionId, question: obj, allowedSources: sources,
+              deadline: ctrl.clock().add(const Duration(minutes: 2)), maxToolCalls: sources.length,
+              requiredEvidence: 2, revocationGeneration: policy.policyVersion,
+            )
+          : null;
+      final job = await ctrl.runProjectGoal(project: p, objective: obj, itemId: goalItemId,
+          independentResearch: research, researchJustification: researchJustification);
       if (mounted && job['id'] == null && job['reason'] is String) {
         tell(job['reason'] as String);
       }
