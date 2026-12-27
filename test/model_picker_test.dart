@@ -21,6 +21,7 @@ const _listed = [
     levels: ['xhigh', 'low', 'high', 'medium'],
     defaultLevel: 'medium',
   ),
+  EngineModel(id: 'gemini-3.8-flash-xhigh', provider: 'google', label: 'Gemini 3.8 Flash (XHigh)'),
   EngineModel(id: 'gemini-3.8-flash-high', provider: 'google', label: 'Gemini 3.8 Flash (High)'),
   EngineModel(id: 'gemini-3.8-flash-medium', provider: 'google', label: 'Gemini 3.8 Flash (Medium)'),
   EngineModel(id: 'gemini-3.8-flash-low', provider: 'google', label: 'Gemini 3.8 Flash (Low)'),
@@ -38,7 +39,8 @@ void main() {
     ]);
     expect(list[1].ref, 'openai/gpt-6.2-sol');
     expect(list[1].levels, ['low', 'medium', 'high', 'xhigh']);
-    expect(list[2].levels, ['low', 'medium', 'high']);
+    expect(list[2].levels, ['low', 'medium', 'high', 'xhigh']);
+    expect(list[2].defaultLevel, 'high');
     expect(list[2].variants['low'], '${googlePrefix}gemini-3.8-flash-low');
     expect(list[2].owns('${googlePrefix}gemini-3.8-flash-medium'), isTrue);
     expect(list[3].levels, isEmpty);

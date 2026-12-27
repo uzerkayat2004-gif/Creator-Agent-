@@ -92,18 +92,20 @@ List<ModelChoice> buildModelCatalog(List<EngineModel> models) {
     };
     final levels = variants.keys.toList()
       ..sort((a, b) => _rank(a).compareTo(_rank(b)));
+    // The top level uses the plan fastest, so a model starts one below it.
+    final usual = levels.isEmpty
+        ? null
+        : (levels.contains('high') ? 'high' : levels.last);
     final first = e.value.first;
     out.add(
       ModelChoice(
-        ref: variants.isEmpty
-            ? '$googlePrefix${first.id}'
-            : variants[levels.last]!,
+        ref: variants.isEmpty ? '$googlePrefix${first.id}' : variants[usual]!,
         provider: 'google',
         label: variants.isEmpty
             ? first.label ?? first.id
             : (first.label ?? e.key).replaceFirst(_levelName, ''),
         levels: levels,
-        defaultLevel: levels.isEmpty ? null : levels.last,
+        defaultLevel: usual,
         variants: variants,
       ),
     );
