@@ -1061,7 +1061,9 @@ class _DeskState extends State<Desk> {
     }
     String objective = (requested??p['goal'] ?? '').toString().trim();
     final videoGoal=const [0,4,5].contains(p['kind']);
-    final shots=ws.projectShots(p);
+    final items = ws.itemsForWorkspace(p['id'] as String)
+        .where((item) => item.id != p['legacyGoalItemId']).toList();
+    String? goalItemId;
     if(objective.isEmpty)objective=p['name'].toString();
     final ok = await panel<bool>(
       'Run autonomous Goal',
@@ -1071,6 +1073,17 @@ class _DeskState extends State<Desk> {
           :'Send this goal to the project manager for “${p["name"]}” using your current chat preferences.',
           style: small,
         ),
+        if (videoGoal && items.isNotEmpty)
+          DropdownButton<String>(
+            isExpanded: true,
+            value: goalItemId ?? '',
+            items: [
+              const DropdownMenuItem(value: '', child: Text('Workspace scenes (legacy)')),
+              for (final item in items)
+                DropdownMenuItem(value: item.id, child: Text(item.title, overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: (value) => u(() => goalItemId = value == '' ? null : value),
+          ),
         gap,
         field(
           'Goal objective (topic / hook)',
@@ -1084,7 +1097,12 @@ class _DeskState extends State<Desk> {
           icon: const Icon(Icons.flag_rounded, size: 17),
           label: const Text('Start Goal'),
         ),
-        if(videoGoal&&shots.isNotEmpty)...[gap,Text('${shots.length} scenes · review narration before starting',style:label),for(final shot in shots)Text('${shot["order"]}. ${shot["narration"]??""}',style:small)],
+        if(videoGoal)...[
+          for (final shot in goalItemId == null
+              ? ws.projectShots(p)
+              : ws.contentItem(goalItemId!)?.shots ?? const <Data>[])
+            Text('${shot["order"] ?? ""} ${shot["narration"] ?? ""}', style: small),
+        ],
       ],
     );
     if (ok == true && mounted) {
@@ -1092,7 +1110,10 @@ class _DeskState extends State<Desk> {
       final obj = objective.trim().isEmpty ? p['name'].toString() : objective.trim();
       if(!videoGoal){await send(obj,true);return;}
       tell('Checking sources and scenes for your cut…');
-      unawaited(ctrl.runProjectGoal(project: p, objective: obj));
+      final job = await ctrl.runProjectGoal(project: p, objective: obj, itemId: goalItemId);
+      if (mounted && job['id'] == null && job['reason'] is String) {
+        tell(job['reason'] as String);
+      }
     }
   }
 

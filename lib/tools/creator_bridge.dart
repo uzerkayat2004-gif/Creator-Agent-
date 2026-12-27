@@ -152,17 +152,23 @@ class CreatorBridgeServer {
   }
 
   /// Checks every file reference in [value], however deeply nested.
-  bool _pathsInside(String projectId, Object? value) {
-    if (value is List) return value.every((v) => _pathsInside(projectId, v));
+  bool _pathsInside(String projectId, Object? value, {String? itemId}) {
+    if (value is List) return value.every((v) => _pathsInside(projectId, v, itemId: itemId));
     if (value is! Map) return true;
     for (final MapEntry(:key, value: item) in value.entries) {
       if (!_pathKeys.contains(key)) {
-        if (!_pathsInside(projectId, item)) return false;
+        if (!_pathsInside(projectId, item, itemId: itemId)) return false;
         continue;
       }
       final raw = item?.toString() ?? '';
       if (raw.isEmpty) continue;
       if (raw.startsWith(r'\\') || raw.startsWith('//')) return false;
+      if (itemId != null) {
+        if (!WorkspaceContractCompat.isCanonicalItemPath(
+            toolkit.workspaceOutputDir(projectId).path, itemId, raw) ||
+            !File(raw).existsSync()) return false;
+        continue;
+      }
       String normal(String v) => Platform.isWindows ? v.toLowerCase() : v;
       try {
         final root = normal(toolkit.outputDirFor(projectId).resolveSymbolicLinksSync()) + Platform.pathSeparator;
@@ -179,7 +185,26 @@ class CreatorBridgeServer {
     return who == null ? null : _grantFor(who);
   }
 
-  CapabilityGrant _grantFor(ToolCaller who) {
+  CapabilityGrant _grantFor(ToolCaller who, [Map<String, dynamic>? caller]) {
+    final jobId = caller?['goalJob'];
+    if (jobId != null) {
+      final job = workspace.goals.where((g) => g['id'] == jobId).firstOrNull;
+      final project = workspace.find(who.projectId);
+      final item = workspace.contentItem('${job?['itemId']}');
+      if (jobId != toolkit.activeJobId ||
+          project == null || item == null || who.agentId != 'project-manager' ||
+          job?['status'] != 'running' || job?['actor'] != who.agentId ||
+          job?['projectId'] != who.projectId || item.workspaceId != who.projectId ||
+          item.currentRevisionId != job?['baseVersion'] ||
+          item.stage != job?['stage'] ||
+          workspace.goalInputVersion(item) != job?['inputVersion'] ||
+          (job?['legacyInputs'] == true &&
+              workspace.productionVersion(project) != job?['legacyVersion'])) {
+        return CapabilityGrant(roleId: who.agentId, workspaceId: who.projectId,
+          profile: WorkspaceProfile.general, stage: WorkflowStage.archived);
+      }
+      return _workspaceGrant(who.agentId, project, item);
+    }
     final item = assignmentItem?.call(who.thread);
     final pid = who.projectId ?? item?.workspaceId;
     final project = workspace.find(pid);
@@ -239,7 +264,7 @@ class CreatorBridgeServer {
       workspace.recordAudit(actor: 'unknown', action: 'tool_denied', outcome: 'denied', detail: 'Unverified caller for $tool');
       return (who: null, refusal: {'ok': false, 'error': 'This chat could not be verified, so no tool was run.'});
     }
-    final current = _grantFor(resolved);
+    final current = _grantFor(resolved, caller);
     final who = resolved.isManager && current.workspaceId != null
         ? resolved.inWorkspace(current.workspaceId!)
         : resolved;
@@ -307,7 +332,8 @@ class CreatorBridgeServer {
       return refuse('Project not found.', 'Unknown project for $tool');
     }
     // Local inputs for a project specialist must resolve within its own folder.
-    if (!who.isManager && !_pathsInside(who.projectId!, args)) {
+    if (!who.isManager && !_pathsInside(who.projectId!, args,
+        itemId: caller['goalJob'] == null ? null : current.itemId)) {
       return refuse(
         'Add this file to the current project folder in Files first.',
         'File outside the project for $tool',
@@ -326,7 +352,7 @@ class CreatorBridgeServer {
   }) async {
     final (:who, :refusal) = _gate(tool, args, caller, grant: grant);
     if (refusal != null) return refusal;
-    final accepted = _grantFor(who!);
+    final accepted = _grantFor(who!, caller);
     final store = runs, run = caller['run'];
     if (store == null || run is! String) return _checked(tool, args, await _run(tool, args, caller, who, accepted), who);
 
@@ -464,6 +490,7 @@ class CreatorBridgeServer {
     final inferredAgentId = who.agentId;
     final isGlobalManager = who.isManager;
     final scopedProjectId = who.projectId;
+    final goalJob = caller['goalJob'] != null;
     final requestedId = args['projectId']?.toString().trim() ?? '';
     bool canAccessProject(String projectId) =>
         isGlobalManager || scopedProjectId == projectId;
@@ -1025,7 +1052,7 @@ class CreatorBridgeServer {
           projectId: p?['id']?.toString() ?? scopedProjectId,
           timeout: const Duration(seconds: 75),
         );
-        if (res['ok'] == true && p != null && res['path'] != null) {
+        if (!goalJob && res['ok'] == true && p != null && res['path'] != null) {
           workspace.addArtifact(
             projectId: p['id'].toString(),
             role: 4,
@@ -1050,7 +1077,7 @@ class CreatorBridgeServer {
           projectId: p?['id']?.toString() ?? scopedProjectId,
           timeout: const Duration(seconds: 150),
         );
-        if (res['ok'] == true && p != null && res['srtPath'] != null) {
+        if (!goalJob && res['ok'] == true && p != null && res['srtPath'] != null) {
           workspace.addArtifact(
             projectId: p['id'].toString(),
             role: 5,
@@ -1103,7 +1130,7 @@ class CreatorBridgeServer {
           projectId: p?['id']?.toString() ?? scopedProjectId,
           timeout: const Duration(seconds: 40),
         );
-        if (res['ok'] == true && p != null && res['path'] != null) {
+        if (!goalJob && res['ok'] == true && p != null && res['path'] != null) {
           workspace.addProjectCover(
             p,
             title: args['title']?.toString() ?? 'Cover',
@@ -1120,7 +1147,7 @@ class CreatorBridgeServer {
             ? args['shots']
             : (p != null ? workspace.projectShots(p) : const []);
         if ((shots as List).isEmpty) {
-          return {'ok': false, 'error': 'No shots found. Add scenes or ask Producer for a shot plan first.'};
+          return {'ok': false, 'error': 'No shots found. Add scene notes with visuals, timing, and narration.'};
         }
         final renderArgs = {
           ...args,
@@ -1133,7 +1160,7 @@ class CreatorBridgeServer {
           projectId: p?['id']?.toString() ?? scopedProjectId,
           timeout: const Duration(seconds: 180),
         );
-        if (res['ok'] == true && p != null && res['path'] != null) {
+        if (!goalJob && res['ok'] == true && p != null && res['path'] != null) {
           workspace.addArtifact(
             projectId: p['id'].toString(),
             role: 5,
@@ -1189,7 +1216,7 @@ class CreatorBridgeServer {
           projectId: p?['id']?.toString() ?? scopedProjectId,
           timeout: const Duration(seconds: 180),
         );
-        if (res['ok'] == true && p != null && res['path'] != null) {
+        if (!goalJob && res['ok'] == true && p != null && res['path'] != null) {
           workspace.addArtifact(
             projectId: p['id'].toString(),
             role: 5,

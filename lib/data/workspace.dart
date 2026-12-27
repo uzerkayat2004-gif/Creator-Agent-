@@ -938,6 +938,10 @@ class Workspace {
   }
 
   String productionVersion(Data p)=>contentHash(jsonEncode([p['name'],p['goal'],projectSources(p),projectShots(p)]));
+  String goalInputVersion(ContentItem item) => contentHash(jsonEncode([
+    item.title, item.objective, item.stopPoint, item.format,
+    item.targetDurationSec, item.sourceRefs, item.shots, item.reusableAssetRefs,
+  ]));
   String mediaVersion(List<String> paths){
     final stamps=<String>[];
     for(final path in paths){
@@ -948,7 +952,7 @@ class Workspace {
     return contentHash(stamps.join('\n'));
   }
   void invalidateCutReviews(Data project,String reason){
-    for(final goal in goals.where((g)=>g['projectId']==project['id']&&g['status']=='awaiting_review'&&g['approvalId']!=null)){
+    for(final goal in goals.where((g)=>g['projectId']==project['id']&&g['status']=='awaiting_review'&&g['approvalId']!=null&&(project['closed']==true||g['itemId']==null||g['legacyInputs']==true))){
       goal['status']='needs_input';
       goal['reason']=reason;
       for(final a in pendingApprovals.where((a)=>a['id']==goal['approvalId']).toList()){
@@ -975,7 +979,15 @@ class Workspace {
     final goal=goals.where((g)=>g['approvalId']==approvalId).firstOrNull;
     if(goal!=null && approve){
       final project=find(goal['projectId']);
-      if(project==null||project['closed']==true||goal['version']!=productionVersion(project)||goal['fileVersion']!=mediaVersion((goal['files'] as List).cast<String>())){
+      final item = contentItem('${goal['itemId']}');
+      final inputsChanged = goal['itemId'] == null
+          ? project == null || goal['version'] != productionVersion(project)
+          : item == null || item.archived || item.workspaceId != goal['projectId'] ||
+              item.currentRevisionId != goal['revisionId'] ||
+              goalInputVersion(item) != goal['inputVersion'] ||
+              (goal['legacyInputs'] == true &&
+                  (project == null || goal['legacyVersion'] != productionVersion(project)));
+      if(project==null||project['closed']==true||inputsChanged||goal['fileVersion']!=mediaVersion((goal['files'] as List).cast<String>())){
         goal['status']='needs_input';
         goal['reason']='Files or production inputs changed. Run the goal again.';
         a['status']='superseded';
@@ -1203,7 +1215,10 @@ class Workspace {
       c['selected'] = c['id'] == coverId;
     }
     // Invalidate any pending release approval for this project when cover changes (ROL-05).
-    for (final a in pendingApprovals.where((x) => x['projectId'] == p['id'])) {
+    for (final a in pendingApprovals.where((x) =>
+        x['projectId'] == p['id'] &&
+        (x['action'] != 'review_cut' || x['itemId'] == null ||
+            x['itemId'] == p['legacyGoalItemId']))) {
       a['status'] = 'superseded';
       a['note'] = 'Cover selection changed — review updated preview.';
       a['resolvedAt'] = now();

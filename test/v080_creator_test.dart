@@ -28,7 +28,7 @@ class _Media extends CreatorBridgeServer {
     }
     if (tool == 'ca_download_asset') return {'ok': false};
     if (tool == 'ca_transcribe_audio') {
-      final file = File('${dir.path}/test.srt')
+      final file = File('${toolkit.outputDirFor(null).path}/test.srt')
         ..writeAsStringSync('1\n00:00:00,000 --> 00:00:04,000\nA road.\n');
       return {'ok': true, 'srtPath': file.path, 'path': file.path};
     }
@@ -38,7 +38,8 @@ class _Media extends CreatorBridgeServer {
       'ca_generate_cover': 'png',
       'ca_tts_generate': 'mp3',
     }[tool]!;
-    final file = File('${dir.path}/test.$ext')..writeAsStringSync('fixture');
+    final name = args['palette'] ?? 'test';
+    final file = File('${toolkit.outputDirFor(null).path}/$name.$ext')..writeAsStringSync('fixture');
     return {
       'ok': true,
       'path': file.path,
@@ -168,6 +169,7 @@ void main() {
     'A project specialist cannot request files from another project',
     () async {
       final a = ws.create('Creator', 'First', 0);
+      a['team'] = [0, 1];
       final b = ws.create('Studio', 'Other', 0);
       final dir = Directory.systemTemp.createTempSync('creator-scope-test');
       try {

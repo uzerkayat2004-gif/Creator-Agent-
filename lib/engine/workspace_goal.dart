@@ -1,0 +1,654 @@
+part of 'agent_controller.dart';
+
+Future<Data> _runWorkspaceGoal(
+  AgentController ctrl,
+  String pid,
+  String objective,
+  String? itemId,
+  String? requestKey,
+) async {
+  final ws = ctrl.workspace;
+  final server = ctrl.bridge;
+  final topic = objective.trim();
+  final project = ws.find(pid);
+  if (project == null ||
+      project['closed'] == true ||
+      server == null ||
+      ctrl._disposed) {
+    return {
+      'status': 'needs_input',
+      'reason': 'An active workspace and local tools are required.',
+    };
+  }
+  if (topic.isEmpty || ctrl.isBlockedContent(topic)) {
+    return {
+      'status': 'needs_input',
+      'reason': 'Enter a topic without protected details.',
+    };
+  }
+  final legacy = itemId == null;
+  final mode = legacy
+      ? project['deliverableMode'] as String? ?? 'full_cut'
+      : 'full_cut';
+  var item = legacy
+      ? ws.contentItem('${project['legacyGoalItemId']}')
+      : ws.contentItem(itemId);
+  if (!legacy && (item == null || item.workspaceId != pid || item.archived)) {
+    return {
+      'status': 'needs_input',
+      'reason': 'Choose an active item in this workspace.',
+    };
+  }
+  if (legacy && (item == null || item.archived || item.workspaceId != pid)) {
+    item = ws.createContentItem(
+      workspaceId: pid,
+      title: project['name'] as String,
+      format: 'Short',
+    );
+    project['legacyGoalItemId'] = item.id;
+    ws.save();
+  }
+  var current = item!;
+  final key = requestKey ?? id();
+  final earlier = ws.goals
+      .where(
+        (job) =>
+            job['workspaceId'] == pid &&
+            job['itemId'] == current.id &&
+            job['requestKey'] == key,
+      )
+      .firstOrNull;
+  if (earlier != null) return earlier;
+  if (ws.goals.any(
+    (job) => job['itemId'] == current.id && job['status'] == 'running',
+  )) {
+    return {
+      'status': 'needs_input',
+      'reason': 'This item already has a running job.',
+    };
+  }
+  if (legacy) {
+    current = ws.updateContentItem(
+      current.copyWith(
+        objective: topic,
+        sourceRefs: ws.projectSources(project),
+        shots: ws.projectShots(project),
+        stopPoint: mode == 'research'
+            ? 'research_only'
+            : mode == 'outline'
+            ? 'outline_only'
+            : 'private_review',
+      ),
+    );
+  }
+  final researchOnly =
+      current.stopPoint == 'research_only' ||
+      RegExp(
+        r'\bresearch[- ]only\b|\bonly research\b',
+        caseSensitive: false,
+      ).hasMatch(topic);
+  final outlineOnly = current.stopPoint == 'outline_only';
+  final shortPlan = outlineOnly || mode == 'shot_list';
+  const actor = 'project-manager';
+  const ownerLabel = 'Project manager';
+  final steps = <Data>[
+    {
+      'id': 'research',
+      'role': ownerLabel,
+      'title': 'Check source evidence',
+      'status': 'pending',
+    },
+    if (!researchOnly)
+      {
+        'id': 'planning',
+        'role': ownerLabel,
+        'title': 'Check scenes and narration',
+        'status': 'pending',
+      },
+    if (!researchOnly && !shortPlan)
+      {
+        'id': 'production',
+        'role': ownerLabel,
+        'title': 'Prepare narrated cut and covers',
+        'status': 'pending',
+      },
+    if (!researchOnly && !shortPlan)
+      {
+        'id': 'review',
+        'role': 'Owner',
+        'title': 'Review this deliverable',
+        'status': 'pending',
+      },
+  ];
+  final job = ws.createGoal(projectId: pid, title: topic, steps: steps);
+  final baseVersion = current.currentRevisionId;
+  final thread = '$pid/0';
+  final jobId = job['id'] as String;
+  job.addAll({
+    'jobId': jobId,
+    'workspaceId': pid,
+    'itemId': current.id,
+    'baseVersion': baseVersion,
+    'inputVersion': ws.goalInputVersion(current),
+    'requestKey': key,
+    'actor': actor,
+    'reasoningOwner': actor,
+    'deliverableMode': researchOnly ? 'research' : mode,
+    'legacyInputs': legacy,
+    if (legacy) 'legacyVersion': ws.productionVersion(project),
+    'reasoningTurns': 0,
+    'helperTurns': 0,
+    'toolCalls': 0,
+    'workerProcesses': 0,
+    'status': 'running',
+  });
+  final history = <Data>[], calls = <Data>[], workers = <String>[];
+  job.addAll({'stages': history, 'tools': calls, 'workers': workers});
+  late CapabilityGrant grant;
+  var index = 0;
+  void persist() {
+    if (ctrl._disposed) return;
+    job['updatedAt'] = now();
+    ws.save();
+    ctrl._goalChanged();
+  }
+
+  CapabilityGrant resolveGrant(Data project, ContentItem item) {
+    final policy = WorkspacePolicy.fromLegacyProject(project);
+    return CapabilityGrant.forWorkspace(
+      roleId: actor,
+      policy: policy,
+      item: item,
+      retiredRoles: {if (policy.retiredRoles.contains(0)) actor},
+    );
+  }
+
+  void stage(String name) {
+    final latest = ws.contentItem(current.id)!;
+    current = ws.updateContentItem(latest.copyWith(stage: name));
+    grant = resolveGrant(project, current);
+    final record = <String, dynamic>{
+      'stage': name,
+      'stamp': grant.stamp,
+      'profile': grant.profile?.name,
+      'generation': grant.generation,
+      'tools': grant.tools.toList()..sort(),
+    };
+    history.add(record);
+    job['stage'] = name;
+    job['capabilityGrant'] = record;
+    steps[index]['status'] = 'running';
+    persist();
+  }
+
+  void post(String message, {String? path}) => ws.add(
+    thread,
+    message,
+    source: ownerLabel,
+    origin: 'local',
+    project: pid,
+    artifactPath: path,
+  );
+  Data stop(String reason, {bool error = false}) {
+    steps[index]['status'] = error ? 'error' : 'blocked';
+    job['status'] = error ? 'failed' : 'needs_input';
+    job['reason'] = reason;
+    if (!ctrl._disposed) post(reason);
+    persist();
+    return job;
+  }
+
+  Data finish(String reason) {
+    steps[index]['status'] = 'done';
+    job['status'] = 'awaiting_review';
+    job['reason'] = reason;
+    post(reason);
+    persist();
+    return job;
+  }
+
+  void checkCurrent() {
+    if (ctrl.allPaused || ctrl._disposed) {
+      throw const _GoalBlocked(
+        'Work is paused or closed. Resume before retrying.',
+      );
+    }
+    final saved = ws.contentItem(current.id);
+    final live = ws.find(pid);
+    if (saved == null ||
+        saved.archived ||
+        live == null ||
+        live['closed'] == true ||
+        !(live['team'] as List).contains(0) ||
+        saved.currentRevisionId != baseVersion ||
+        saved.stage != job['stage'] ||
+        ws.goalInputVersion(saved) != job['inputVersion'] ||
+        (legacy && ws.productionVersion(live) != job['legacyVersion'])) {
+      throw const _GoalBlocked(
+        'The item or its inputs changed. Start a new job for the current version.',
+      );
+    }
+    final actual = resolveGrant(live, saved);
+    if (actual.stamp != grant.stamp) {
+      throw const _GoalBlocked(
+        'Workspace permissions changed. Start a new job to use the current permissions.',
+      );
+    }
+  }
+
+  late final String root;
+  late final Directory output;
+  Future<Data> tool(String name, Data args) async {
+    checkCurrent();
+    if (!grant.tools.contains(name)) {
+      throw _GoalBlocked(
+        'This workspace does not authorize ${toolCatalog[name]?.label ?? name} during ${job['stage']}.',
+      );
+    }
+    final call = <String, dynamic>{
+      'tool': name,
+      'stage': job['stage'],
+      'status': 'running',
+    };
+    calls.add(call);
+    job['toolCalls'] = calls.length;
+    persist();
+    try {
+      final result = await server.toolkit.inJob(
+        jobId,
+        output,
+        (command) {
+          workers.add(command);
+          job['workerProcesses'] = workers.length;
+          persist();
+        },
+        () => server.dispatch(name, args, {
+          'agentId': actor,
+          'sessionKey': ws.sessionKeyFor(thread),
+          'goalJob': jobId,
+        }, grant: grant),
+      );
+      checkCurrent();
+      call['status'] = result['ok'] == true ? 'ok' : 'failed';
+      persist();
+      return result;
+    } catch (_) {
+      call['status'] = 'failed';
+      rethrow;
+    }
+  }
+
+  String? fileFrom(
+    Data answer,
+    Set<String> extensions, {
+    String field = 'path',
+  }) {
+    final path = answer[field];
+    if (answer['ok'] != true ||
+        path is! String ||
+        !extensions.any(path.toLowerCase().endsWith) ||
+        !WorkspaceContractCompat.isCanonicalItemPath(root, current.id, path) ||
+        !File(path).absolute.path
+            .startsWith('${output.path}${Platform.pathSeparator}') ||
+        !File(path).existsSync() ||
+        File(path).lengthSync() == 0) {
+      return null;
+    }
+    return path;
+  }
+
+  try {
+    stage('research_only');
+    if (!(project['team'] as List).contains(0) || grant.tools.isEmpty) {
+      return stop('The workspace manager is unavailable.');
+    }
+    checkCurrent();
+    root = server.toolkit.workspaceOutputDir(pid).absolute.path;
+    output = ws
+        .resolveItemOutputFile(root, current.id, 'jobs/$jobId/output')
+        .parent;
+    if (current.sourceRefs.isEmpty) {
+      final found = await tool('ca_youtube_search', {
+        'query': clip(topic, 200),
+        'shortsOnly': project['kind'] != 4,
+        'maxResults': 4,
+      });
+      if (found['ok'] != true) {
+        return stop(
+          'Research search failed. Add a checked source or retry the search.',
+          error: true,
+        );
+      }
+      final cards = extractSourceCards('ca_youtube_search', found);
+      final sources = [
+        for (final card in cards.take(3))
+          if ((card['url'] as String? ?? '').isNotEmpty)
+            {
+              'id': id(),
+              'url': card['url'],
+              'title': card['title'],
+              'claim': card['meta'],
+              'status': 'unverified',
+              'at': now(),
+            },
+      ];
+      if (sources.isNotEmpty) {
+        if (legacy) {
+          ws.projectSources(project).addAll(sources);
+          job['legacyVersion'] = ws.productionVersion(project);
+        }
+        current = ws.updateContentItem(current.copyWith(sourceRefs: sources));
+        job['inputVersion'] = ws.goalInputVersion(current);
+      }
+    }
+    final checked = current.sourceRefs.any(
+      (source) =>
+          source['status'] == 'verified' && source['reviewedByOwner'] == true,
+    );
+    if (researchOnly) {
+      if (current.sourceRefs.isEmpty) {
+        return stop(
+          'Research found no usable references. Add a source or refine the topic.',
+        );
+      }
+      return finish(
+        checked
+            ? 'Research stop: checked sources are ready. No cut was produced.'
+            : 'Research stop: candidate references need owner verification. No cut was produced.',
+      );
+    }
+    if (!checked) {
+      return stop('A source needs owner verification before production.');
+    }
+    steps[index++]['status'] = 'done';
+    stage('planning');
+    final shots = current.shots;
+    if (shots.isEmpty) {
+      return stop(
+        'Scene notes are missing. Add a shot plan with visuals, durations and narration.',
+      );
+    }
+    if (outlineOnly) {
+      return finish(
+        'Outline stop: ${shots.length} scene notes are saved. No cut was rendered.',
+      );
+    }
+    if (shots.length > 12) {
+      return stop('This renderer supports up to 12 scenes per cut.');
+    }
+    if (shots.any((shot) => shot['assetStatus'] == 'needed')) {
+      return stop(
+        'A scene still needs creator input. Complete the missing shots first.',
+      );
+    }
+    final lines = shots.map((s) => '${s['narration'] ?? ''}'.trim()).toList();
+    final narration = lines.join(' ');
+    if (lines.any((line) => line.isEmpty) ||
+        narration.contains(
+          'Here is the verified angle backed by our research.',
+        ) ||
+        narration.contains(
+          'Save this format and review the draft cut before publishing.',
+        )) {
+      return stop(
+        'Narration is missing or is still placeholder text. Add the intended narration.',
+      );
+    }
+    if (ctrl.isBlockedContent(narration) ||
+        ctrl.isBlockedContent(current.title)) {
+      return stop(
+        'Protected text detected. Revise the plan before generating media.',
+      );
+    }
+    if (shortPlan) {
+      return finish(
+        'Shot-list stop: ${shots.length} scenes are ready. No cut was rendered.',
+      );
+    }
+    final scenePaths = <String?>[];
+    for (final (i, shot) in shots.indexed) {
+      final path = (shot['assetPath'] ?? shot['path']) as String?;
+      if (shot['rightsApproved'] == false ||
+          (path != null && path.isNotEmpty && shot['rightsApproved'] != true)) {
+        return stop(
+          'Scene ${i + 1} is missing approved usage rights. Verify its license or replace the asset.',
+        );
+      }
+      if (path != null &&
+          path.isNotEmpty &&
+          (!File(path).existsSync() ||
+              !WorkspaceContractCompat.isCanonicalItemPath(
+                root,
+                current.id,
+                path,
+              ))) {
+        return stop(
+          'Scene ${i + 1} needs an existing asset in this item’s Files.',
+        );
+      }
+      scenePaths.add(path == '' ? null : path);
+    }
+    if (scenePaths.any((p) => p == null) && scenePaths.any((p) => p != null)) {
+      return stop(
+        'Some scenes lack visuals. Supply approved assets for every scene or use a fully generated visual treatment.',
+      );
+    }
+    steps[index++]['status'] = 'done';
+    stage('production');
+    final assembled = scenePaths.every((p) => p != null);
+    final render = assembled ? 'ca_assemble_timeline' : 'ca_render_hyperframes';
+    for (final required in [
+      render,
+      'ca_tts_generate',
+      'ca_transcribe_audio',
+      'ca_generate_cover',
+    ]) {
+      if (!grant.tools.contains(required)) {
+        return stop(
+          'This workspace does not authorize ${toolCatalog[required]!.label} during production.',
+        );
+      }
+    }
+    final audio = fileFrom(
+      await tool('ca_tts_generate', {'projectId': pid, 'text': narration}),
+      {'.mp3', '.wav'},
+    );
+    if (audio == null) {
+      return stop(
+        'Voiceover failed. Check local speech capability and retry.',
+        error: true,
+      );
+    }
+    final captions = fileFrom(
+      await tool('ca_transcribe_audio', {'projectId': pid, 'path': audio}),
+      {'.srt'},
+      field: 'srtPath',
+    );
+    if (captions == null) {
+      return stop(
+        'Timed captions could not be produced. Check transcription capability and retry.',
+        error: true,
+      );
+    }
+    final cut = await tool(render, {
+      'projectId': pid,
+      'audioPath': audio,
+      if (assembled) ...{
+        'srtPath': captions,
+        'scenes': [
+          for (final (i, shot) in shots.indexed)
+            {'path': scenePaths[i], 'durationSec': shot['durationSec'] ?? 4},
+        ],
+      } else ...{
+        'title': current.title,
+        'theme': 'twilight',
+        'fps': 24,
+        'shots': [
+          for (final shot in shots)
+            {
+              'durationSec': shot['durationSec'] ?? 4,
+              for (final field in ['visual', 'narration', 'caption'])
+                if (shot[field] is String) field: shot[field],
+            },
+        ],
+      },
+    });
+    final video = fileFrom(cut, {'.mp4'});
+    if (video == null) {
+      return stop(
+        'No narrated cut was produced. Check the renderer and its inputs.',
+        error: true,
+      );
+    }
+    Future<String?> cover(String palette, String subtitle) async => fileFrom(
+      await tool('ca_generate_cover', {
+        'projectId': pid,
+        'title': clip(current.title, 120),
+        'subtitle': subtitle,
+        'format': 'short',
+        'palette': palette,
+      }),
+      {'.png'},
+    );
+    final firstCover = await cover('twilight', clip(topic, 65));
+    if (firstCover == null) {
+      return stop('The primary cover could not be generated.', error: true);
+    }
+    final altCover = await cover('crimson', 'Alternate hook');
+    if (altCover == null || altCover == firstCover) {
+      return stop(
+        'A separate alternate cover could not be generated.',
+        error: true,
+      );
+    }
+    steps[index++]['status'] = 'done';
+    stage('review');
+    checkCurrent();
+    final quality = QualityGate.evaluateShort(
+      width: (cut['width'] as num?)?.toInt(),
+      height: (cut['height'] as num?)?.toInt(),
+      hasAudio: cut['hasAudio'] == true,
+      hasCaptions: true,
+      durationSec: (cut['durationSec'] as num?)?.toDouble() ?? 0,
+      noveltyHit: ws.repeated(topic),
+    );
+    job['qualityGate'] = quality;
+    if (quality['ok'] != true || ((cut['durationSec'] as num?) ?? 0) <= 0) {
+      return stop(
+        'Quality gate: ${(quality['issues'] as List).join(' ')} Verify the cut duration and media.',
+      );
+    }
+    final files = [video, firstCover, audio, captions, altCover];
+    final fileVersion = ws.mediaVersion(files);
+    if (fileVersion.isEmpty) {
+      return stop('A required review file is missing.', error: true);
+    }
+    final variant = ws.ensureVariant(current.id, 'Private review');
+    final revision = ws.commitRevision(
+      itemId: current.id,
+      variantId: variant.id,
+      baseRevisionId: variant.currentRevisionId,
+      content: {'jobId': jobId, 'objective': topic, 'preview': video},
+      outputManifest: [
+        for (final (i, kind) in [
+          'video',
+          'cover',
+          'audio',
+          'captions',
+          'alternate_cover',
+        ].indexed)
+          {'kind': kind, 'path': files[i]},
+      ],
+      approvalState: PublicationState.privateReview,
+    );
+    for (final previous in ws.goals.where(
+      (g) =>
+          g['itemId'] == current.id &&
+          g['id'] != jobId &&
+          g['status'] == 'awaiting_review' &&
+          g['approvalId'] != null,
+    )) {
+      previous['status'] = 'needs_input';
+      previous['reason'] = 'A newer cut is ready for private review.';
+      final pending = ws.pendingApprovals
+          .where((a) => a['id'] == previous['approvalId'])
+          .firstOrNull;
+      if (pending != null) {
+        pending['status'] = 'superseded';
+        pending['note'] = previous['reason'];
+        pending['resolvedAt'] = now();
+      }
+    }
+    for (final entry in revision.outputManifest) {
+      ws.addArtifact(
+          projectId: pid,
+          role: 0,
+          kind: entry['kind'] as String,
+          title: current.title,
+          path: entry['path'] as String,
+        )
+        ..['itemId'] = current.id
+        ..['revisionId'] = revision.id;
+    }
+    if (legacy) {
+      final covers = ws.projectCovers(project);
+      for (final (path, hook) in [
+        (firstCover, clip(topic, 65)),
+        (altCover, 'Alternate hook'),
+      ]) {
+        covers.add({
+          'id': id(),
+          'path': path,
+          'title': current.title,
+          'hook': hook,
+          'selected': covers.isEmpty,
+          'at': now(),
+          'itemId': current.id,
+          'revisionId': revision.id,
+        });
+      }
+      project
+        ..remove('cutReady')
+        ..remove('unreadyReason');
+    }
+    final approval = ws.createApproval(
+      action: 'review_cut',
+      destination: 'Private review',
+      contentVersion: '${revision.id}-$fileVersion',
+      preview:
+          '${current.title} · ${shots.length} scenes\nReview only. No upload or publication.',
+      projectId: pid,
+      role: 0,
+      actor: actor,
+    );
+    job.addAll({
+      'revisionId': revision.id,
+      'version': revision.version,
+      'files': files,
+      'fileVersion': fileVersion,
+      'approvalId': approval['id'],
+      'status': 'awaiting_review',
+    });
+    approval['itemId'] = current.id;
+    approval['revisionId'] = revision.id;
+    steps[index]['status'] = 'pending';
+    post(
+      'Your narrated cut and covers are ready for private review in Activity. Nothing was published.',
+      path: video,
+    );
+    persist();
+    return job;
+  } on _GoalBlocked catch (blocked) {
+    return stop(blocked.reason);
+  } catch (_) {
+    return stop(
+      'The workspace manager could not finish ${steps[index]['id']}. Check the last tool result in Activity.',
+      error: true,
+    );
+  }
+}
+
+final class _GoalBlocked implements Exception {
+  const _GoalBlocked(this.reason);
+  final String reason;
+}

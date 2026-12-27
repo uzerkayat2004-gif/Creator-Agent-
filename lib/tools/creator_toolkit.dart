@@ -24,6 +24,23 @@ class CreatorToolkit {
   Map<String, dynamic>? _cachedProbe;
   DateTime? _probeAt;
 
+  static final _jobOutput = Object();
+  static final _workerStarted = Object();
+  static final _jobId = Object();
+
+  String? get activeJobId => Zone.current[_jobId] as String?;
+
+  Future<T> inJob<T>(
+    String jobId,
+    Directory output,
+    void Function(String command) workerStarted,
+    Future<T> Function() work,
+  ) => runZoned(work, zoneValues: {
+    _jobId: jobId,
+    _jobOutput: output,
+    _workerStarted: workerStarted,
+  });
+
   String? locateScript() {
     if (scriptOverride != null && File(scriptOverride!).existsSync()) {
       return scriptOverride;
@@ -35,11 +52,18 @@ class CreatorToolkit {
     return RuntimePaths.pythonExe() ?? (Platform.isWindows ? 'python' : 'python3');
   }
 
-  Directory outputDirFor(String? projectId) {
+  Directory workspaceOutputDir(String? projectId) {
     final safe = (projectId ?? 'general').replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
     final dir = Directory('$dataDir${Platform.pathSeparator}Outputs${Platform.pathSeparator}$safe');
     dir.createSync(recursive: true);
     return dir;
+  }
+
+  Directory outputDirFor(String? projectId) {
+    final dir = Zone.current[_jobOutput] as Directory?;
+    return dir == null
+        ? workspaceOutputDir(projectId)
+        : (dir..createSync(recursive: true));
   }
 
   /// Cached live readiness probe (re-checked after 60s or when [force] is true).
@@ -99,6 +123,7 @@ class CreatorToolkit {
         },
         runInShell: false,
       );
+      (Zone.current[_workerStarted] as void Function(String)?)?.call(tool);
       proc.stdin.write(payload);
       await proc.stdin.close();
       final outFuture = proc.stdout.transform(utf8.decoder).join();
