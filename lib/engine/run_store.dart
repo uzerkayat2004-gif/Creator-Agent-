@@ -122,6 +122,39 @@ CREATE TABLE engine_events(
     );
   });
 
+  /// Removes the saved runs of one chat.
+  void eraseThread(String thread) => _atomic(() {
+    const runs = 'SELECT id FROM engine_runs WHERE thread=?';
+    _db.execute('DELETE FROM engine_events WHERE run_id IN ($runs)', [thread]);
+    _db.execute('DELETE FROM engine_steps WHERE run_id IN ($runs)', [thread]);
+    _db.execute('DELETE FROM engine_runs WHERE thread=?', [thread]);
+    _db.execute(
+      'DELETE FROM engine_requests WHERE NOT EXISTS (SELECT 1 FROM engine_runs r '
+      'WHERE r.owner=engine_requests.owner AND r.request_id=engine_requests.id)',
+    );
+  });
+
+  /// Blanks every saved tool result, event detail and error that [carries]
+  /// words the creator removed. A blanked step can no longer be replayed.
+  int scrub(bool Function(Object? text) carries) => _atomic(() {
+    var n = 0;
+    for (final (table, key, column) in const [
+      ('engine_steps', 'id', 'result'),
+      ('engine_events', 'id', 'detail'),
+      ('engine_runs', 'id', 'error'),
+    ]) {
+      for (final row in _db.select('SELECT $key k, $column v FROM $table WHERE $column IS NOT NULL')) {
+        if (!carries(row['v'])) continue;
+        _db.execute('UPDATE $table SET $column=? WHERE $key=?', [
+          column == 'result' ? '{"ok":false,"removed":true,"error":"Removed by owner."}' : 'Removed by owner.',
+          row['k'],
+        ]);
+        n++;
+      }
+    }
+    return n;
+  });
+
   T _atomic<T>(T Function() work) {
     if (!_db.autocommit) return work();
     _db.execute('BEGIN IMMEDIATE');

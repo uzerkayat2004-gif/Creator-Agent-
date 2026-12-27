@@ -17,6 +17,7 @@ part 'product_contract.dart';
 part 'round2.dart';
 part 'attention.dart';
 part 'posting_rules.dart';
+part 'forgetting.dart';
 
 typedef Data = Map<String, dynamic>;
 
@@ -177,7 +178,10 @@ class Workspace {
       if (decoded is! Map) throw StateError('Unrecognized workspace format');
       data = Map<String, dynamic>.from(decoded);
       _migrate();
+      redactOldAudit();
     }
+    data['auditPolicy'] = 2;
+    applyForgotten();
   }
 
   static Data _defaultState() => {
@@ -809,6 +813,9 @@ class Workspace {
     final m = memoryItems.where((x) => x['id'] == memoryId).firstOrNull;
     if (m == null) return;
     suppressOrigin(m);
+    final linked = m['thread'] is String ? findMessageById(m['thread'], '${m['messageId']}') : null;
+    if (linked != null) linked['body'] = Forgetting.removed;
+    noteForgotten('${m['text']}');
     m['status'] = 'forgotten';
     m['text'] = '[Removed by owner]';
     m['forgottenAt'] = now();
@@ -816,10 +823,8 @@ class Workspace {
     for (final key in ['reason', 'field', 'evidence']) {
       m.remove(key);
     }
-    // Only drafts that could have used it are checked again.
-    for (final post in rows('posts')) {
-      if (m['projectId'] == null || post['projectId'] == m['projectId']) post['needsRecheck'] = true;
-    }
+    purgeForgotten();
+    recheckDependents(m);
     recordAudit(
       actor: 'creator',
       projectId: m['projectId']?.toString(),
@@ -1064,7 +1069,7 @@ class Workspace {
       'destination': ?destination,
       'version': ?version,
       'outcome': outcome,
-      if (detail != null) 'detail': clip(detail, 240),
+      if (detail != null) 'detail': auditSafe(clip(detail, 240)),
       'cost': ?cost,
     });
     if (list.length > 300) {

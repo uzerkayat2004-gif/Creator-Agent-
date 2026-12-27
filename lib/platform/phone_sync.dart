@@ -194,6 +194,8 @@ class PhoneSync {
       row == null ? rows.insert(0, {...create(), ...data, 'id': rowId}) : row.addAll(data);
     }
 
+    // A change made before the creator removed some words cannot bring them back.
+    if (ws.staleForgotten(data, data['at'])) return;
     switch (kind) {
       case 'task':
         upsert(ws.tasks, () => <String, dynamic>{'at': now()});
