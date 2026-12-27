@@ -3538,6 +3538,14 @@ class _DeskState extends State<Desk> {
                       style: small.copyWith(color: coral),
                     ),
                   ],
+                  // What became of the last change, apart from how the reply ended.
+                  if (m['changeNote'] case final String note when note.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    SelectableText(
+                      note,
+                      style: small.copyWith(color: m['changeState'] == 'done' || m['changeState'] == 'notDone' ? muted : coral),
+                    ),
+                  ],
                   if (!me && (state == 'error' || state == 'aborted'))
                     Builder(builder: (_) {
                       final threadList = ws.messages(thread);
