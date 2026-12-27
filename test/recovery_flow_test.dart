@@ -760,6 +760,111 @@ void main() {
     ws.dispose();
   });
 
+  test('Concurrent delivery of one message creates one saved run and one send', () async {
+    final (ws, bot, link) = await open();
+    const messageId = 'duplicate-message';
+    final first = bot.sendMessage(
+      rawText: 'Give me one short video idea.',
+      threadKey: 'home',
+      forceAi: true,
+      messageId: messageId,
+    );
+    final duplicate = bot.sendMessage(
+      rawText: 'Give me one short video idea.',
+      threadKey: 'home',
+      forceAi: true,
+      messageId: messageId,
+    );
+
+    final results = await Future.wait([first, duplicate]);
+    expect(results.map((result) => result.outcome), [
+      SendOutcome.sentToAi,
+      SendOutcome.failed,
+    ]);
+    expect(
+      link.sent.where((frame) => frame['method'] == 'chat.send'),
+      hasLength(1),
+    );
+    expect(
+      ws.db.select(
+        'SELECT COUNT(*) AS n FROM engine_runs WHERE request_id=?',
+        [messageId],
+      ).single['n'],
+      1,
+    );
+    bot.dispose();
+    ws.dispose();
+  });
+
+  test('Identical tool calls are distinct once, then only reuse the saved count', () async {
+    final (ws, bot, _) = await open();
+    const args = {'text': 'Film the intro'};
+    final session = ws.sessionKeyFor('home');
+    await ask(bot);
+    expect((await bot.runProviderTool(session, 'ca_add_task', args))['ok'], isTrue);
+    expect((await bot.runProviderTool(session, 'ca_add_task', args))['ok'], isTrue);
+    expect(ws.tasks, hasLength(2));
+
+    await bot.cancelRun('home');
+    await ask(bot, retry: askedId(ws));
+    final first = await bot.runProviderTool(session, 'ca_add_task', args);
+    final second = await bot.runProviderTool(session, 'ca_add_task', args);
+    expect(first['alreadyDone'], isTrue);
+    expect(second['alreadyDone'], isTrue);
+    expect(ws.tasks, hasLength(2));
+
+    final third = await bot.runProviderTool(session, 'ca_add_task', args);
+    expect(third['ok'], isTrue);
+    expect(third['alreadyDone'], isNot(true));
+    expect(ws.tasks, hasLength(3));
+    await bot.cancelRun('home');
+    bot.dispose();
+    ws.dispose();
+  });
+
+  test('Connection loss keeps an unfinished change checking on retry', () async {
+    final (ws, bot, link) = await open();
+    final first = await ask(bot);
+    const args = {'text': 'Film the intro'};
+    bot.runs.beginStep(
+      run: first,
+      tool: 'ca_add_task',
+      args: args,
+      changes: true,
+    );
+    final active = bot.activeRunFor('home')!;
+    link.push({
+      'type': 'event',
+      'event': 'chat',
+      'payload': {
+        'runId': active.runId,
+        'sessionKey': ws.sessionKeyFor('home'),
+        'seq': 1,
+        'state': 'error',
+        'errorMessage': 'connection lost',
+      },
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+
+    expect(reply(ws, first)['state'], 'error');
+    expect(reply(ws, first)['changeState'], 'checking');
+    expect(bot.runs.events(first).map((event) => event.kind), contains('change_outstanding'));
+    expect(ws.tasks, isEmpty);
+
+    await ask(bot, retry: askedId(ws));
+    final checking = await bot.runProviderTool(
+      ws.sessionKeyFor('home'),
+      'ca_add_task',
+      args,
+    );
+    expect(checking['checking'], isTrue);
+    expect(ws.tasks, isEmpty);
+    expect(bot.runs.openChanges(first), hasLength(1));
+    await bot.cancelRun('home');
+    bot.dispose();
+    ws.dispose();
+  });
+
   test('A saved result for generated media is reused only while its file exists', () async {
     final (ws, bot, _) = await open();
     final editor = roles.indexOf('Editor');

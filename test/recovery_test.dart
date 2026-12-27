@@ -94,6 +94,52 @@ void main() {
     }
   });
 
+  test('A recovery failure rolls back earlier step decisions and retries cleanly', () {
+    final first = attempt();
+    store.beginStep(
+      run: first.id,
+      tool: 'ca_add_task',
+      args: const {'text': 'First task'},
+      changes: true,
+    );
+    store.beginStep(
+      run: first.id,
+      tool: 'ca_add_task',
+      args: const {'text': 'Second task'},
+      changes: true,
+    );
+    restart();
+
+    var calls = 0;
+    expect(
+      () => store.recover(evidence: (_, _) {
+        if (++calls == 1) return false;
+        throw Exception('closed');
+      }),
+      throwsA(isA<Exception>()),
+    );
+    expect(store.find(first.id)!.state, RunState.running);
+    expect(store.openChanges(first.id), hasLength(2));
+    expect(
+      store.openChanges(first.id).every((change) => change.state == StepState.running),
+      isTrue,
+    );
+    expect(store.events(first.id).map((event) => event.kind), isNot(contains('step_failed')));
+    expect(store.events(first.id).map((event) => event.kind), isNot(contains('recovered')));
+
+    restart();
+    expect(store.recover(evidence: (_, _) => false).single.state, RunState.failed);
+    expect(store.find(first.id)!.state, RunState.failed);
+    expect(store.openChanges(first.id), isEmpty);
+    expect(store.events(first.id).where((event) => event.kind == 'recovered'), hasLength(1));
+    final eventCount = store.events(first.id).length;
+
+    restart();
+    expect(store.recover(), isEmpty);
+    expect(store.events(first.id), hasLength(eventCount));
+    expect(store.events(first.id).where((event) => event.kind == 'recovered'), hasLength(1));
+  });
+
   test('A retry made while the stopped attempt is still at work waits, and its late result settles both', () {
     final first = attempt();
     final working = begin(first.id);
