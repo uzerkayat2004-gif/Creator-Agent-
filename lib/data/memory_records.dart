@@ -26,6 +26,7 @@ const memoryActionEffects = <String, String>{
   'correct': 'Saves your wording as the current version. The old one stays in history with its dates and is no longer used.',
   'temporary': 'Keeps this in use until the day you pick, then moves it to history.',
   'project': 'Uses this only inside the chosen project. Other projects and Main chat stop using it.',
+  'account': 'Uses this only for the chosen account. Other accounts on the same channel stop using it.',
   'private': 'Stops sending this to any AI and leaves it out of exports. It stays on this device.',
   'forget': 'Removes the words for good, hides the chat message it came from and starts AI chats fresh. History keeps only that something was removed.',
   'export': 'Copies your saved memory with sources and dates. Private and forgotten items are left out.',
@@ -209,6 +210,19 @@ extension MemoryRecords on Workspace {
     for (final m in memoryItems)
       if (accountOf(m) != null && m['status'] != 'forgotten') accountOf(m)!: m['channel']?.toString(),
   };
+  /// Account names as written, for the manager to pick from.
+  List<String> get accountNames {
+    final names = <String, String>{};
+    for (final r in releases) {
+      final a = r['account']?.toString() ?? '';
+      if (a.isNotEmpty) names.putIfAbsent(a.toLowerCase(), () => a);
+    }
+    for (final m in memoryItems) {
+      if (accountOf(m) != null && m['status'] != 'forgotten') names.putIfAbsent(accountOf(m)!, () => m['account'].toString().trim());
+    }
+    return names.values.toList()..sort();
+  }
+
   String? accountChannel(String account) => knownAccounts[account.toLowerCase()];
 
   Set<String> accountsNamed(String text) {
@@ -1281,13 +1295,14 @@ extension MemoryRecords on Workspace {
 
   /// A role's save is a note from that role. It can name what kind of record
   /// it is, but it cannot make it the creator's fact or approval.
-  void tagAgentMemory(Data rec, {String? kind, String? channel}) {
+  void tagAgentMemory(Data rec, {String? kind, String? channel, String? account}) {
     const allowed = {
       'preference', 'platform_voice', 'temporary', 'project_decision', 'production_version',
       'audience_request', 'measurement', 'hypothesis', 'rejected_idea', 'lesson',
     };
     if (kind != null && allowed.contains(kind)) rec['kind'] = kind;
     if (channel != null && channels.contains(channel)) rec['channel'] = channel;
+    if (account != null && clean(account).isNotEmpty) rec['account'] = clip(clean(account), 80);
     rec['confirmed'] = false;
   }
 

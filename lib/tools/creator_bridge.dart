@@ -569,7 +569,7 @@ class CreatorBridgeServer {
           expiresAt: args['expiresAt']?.toString(),
           reason: args['reason']?.toString(),
         );
-        workspace.tagAgentMemory(rec, kind: args['kind']?.toString(), channel: args['channel']?.toString());
+        workspace.tagAgentMemory(rec, kind: args['kind']?.toString(), channel: args['channel']?.toString(), account: args['account']?.toString());
         workspace.save();
         return {'ok': true, 'memory': rec, 'note': 'Saved as your note. It is not the creator\'s decision until the creator confirms it.'};
 
