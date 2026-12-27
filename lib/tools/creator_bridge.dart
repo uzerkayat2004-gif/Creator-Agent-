@@ -151,8 +151,8 @@ class CreatorBridgeServer {
     if (spec.writes && aim.project?['closed'] == true) {
       return refuse('This project is archived. Reopen it before changing it.', 'Archived project for $tool');
     }
-    final explicit = '${args['projectId'] ?? args['projectName'] ?? ''}'.trim().isNotEmpty;
-    if (spec.writes && explicit && aim.project == null) {
+    // A project id that names nothing never falls back to another place.
+    if ('${args['projectId'] ?? ''}'.trim().isNotEmpty && aim.project == null) {
       return refuse('Project not found.', 'Unknown project for $tool');
     }
     // Local inputs for a project specialist must resolve within its own folder.
