@@ -193,6 +193,11 @@ class AgentController extends ChangeNotifier {
   bool bootstrapping = false;
   bool _disposed = false;
   bool _checking = false;
+
+  /// The time source for scheduled work, replaceable in tests.
+  DateTime Function() timeNow = DateTime.now;
+  DateTime? _lastCheck;
+  bool _wasOnline = false;
   void _scheduleChanged(){if(!_disposed)notifyListeners();}
   Timer? _checkTimer;
 
@@ -989,6 +994,7 @@ class AgentController extends ChangeNotifier {
       'id': messageId,
       'at': (at ?? DateTime.now().add(const Duration(minutes: 15))).toIso8601String(),
       'model': activeModel,
+      'account': engine.accountMark(activeModel),
     };
     workspace.save();
     notifyListeners();
@@ -1000,17 +1006,31 @@ class AgentController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// True when the request finished, or a finished reply follows it in the chat.
+  bool _answered(String thread, Data asked) {
+    if (runs.latest('${asked["id"]}')?.state == RunState.completed) return true;
+    final all = workspace.messages(thread);
+    return all.skip(all.indexOf(asked) + 1).any((m) => m['me'] != true && m['origin'] != 'local' && m['state'] == 'complete');
+  }
+
   Future<void> runWaitingRetries(DateTime time) async {
     for (final entry in Map.of(_waitingRetries).entries) {
       final thread = '${entry.key}';
       final wait = entry.value as Map;
       final at = DateTime.tryParse('${wait["at"]}');
+      if (_disposed || allPaused) return;
       if (at != null && at.isAfter(time) || isBusy(thread)) continue;
       // Taken off the list first, so it can only happen once.
       cancelRetry(thread);
       final asked = workspace.findMessageById(thread, '${wait["id"]}');
       final project = thread == 'home' ? null : workspace.find(thread.split('/').first);
+      if (asked != null && _answered(thread, asked)) {
+        workspace.logAutomation('retry', occurrence: '${wait["id"]}', at: time, outcome: 'skipped',
+            trigger: 'The wait after a usage limit ended.', checked: 'The message already has an answer.', changed: 'Nothing was sent again.');
+        continue;
+      }
       if (asked == null ||
+          (wait['account'] != null && wait['account'] != engine.accountMark(activeModel)) ||
           at == null ||
           time.difference(at) > const Duration(hours: 12) ||
           wait['model'] != activeModel ||
@@ -1030,6 +1050,9 @@ class AgentController extends ChangeNotifier {
         retryUserMessageId: '${wait["id"]}',
       );
       if (_disposed) return;
+      workspace.logAutomation('retry', occurrence: '${wait["id"]}', at: time,
+          trigger: 'The wait after a usage limit ended.', checked: 'Same model and account, your AI is connected and the message had no answer.',
+          changed: 'Sent your message once more.');
     }
   }
 

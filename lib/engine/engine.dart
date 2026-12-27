@@ -148,6 +148,12 @@ class CreatorEngine extends ChangeNotifier {
     unawaited(_closeIdleGoogle());
   }
 
+  /// Names the signed-in account behind a model. It changes when the account does.
+  String accountMark(String model) {
+    final provider = providerFor(model);
+    return provider == null ? '' : '${_sessions[_accountsKey]?[provider.name] ?? '0:?'}';
+  }
+
   String _stamp(Account provider) => '${_sessions[_accountsKey]?[provider.name] ?? '0:?'}|$_privacy';
 
   /// Records what a status check found. A sign-out, another account, or an

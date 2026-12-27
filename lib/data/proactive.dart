@@ -5,9 +5,15 @@ import 'workspace.dart';
 extension ProactiveOps on Workspace {
   List<Data> get ideas => rows('ideas');
 
-  List<Data> get openIdeas => ideas
-      .where((i) => i['status'] == 'open' || i['status'] == 'saved')
-      .toList();
+  /// Ideas that rest on something recorded: an audience request, a saved
+  /// lesson, a comparable or a verified result. A profile goal is guidance only.
+  static const evidenceKinds = {'audience', 'memory', 'comparable', 'trend', 'experiment', 'verified'};
+
+  /// Open ideas, those with a record behind them first.
+  List<Data> get openIdeas {
+    final open = ideas.where((i) => i['status'] == 'open' || i['status'] == 'saved').toList();
+    return [...open.where((i) => evidenceKinds.contains(i['kind'])), ...open.where((i) => !evidenceKinds.contains(i['kind']))];
+  }
 
   int get priorityProjectCount =>
       active.where((p) => p['backlog'] != true).length;
@@ -75,10 +81,18 @@ extension ProactiveOps on Workspace {
   List<Data> refreshIdeas({DateTime? at}) {
     final time = at ?? DateTime.now();
     final created = <Data>[];
-    // A dismissed idea returns only when its reason has changed.
-    Data suggest({required String title, required String reason, required String kind, String channel = 'YouTube', String? projectId}) =>
-        ideas.where((i) => i['status'] == 'dismissed' && i['title'] == clean(title) && i['reason'] == clean(reason)).firstOrNull ??
-        addIdea(title: title, reason: reason, kind: kind, channel: channel, projectId: projectId);
+    // A dismissed idea returns only when what it rests on has changed, not
+    // when the same suggestion is worded another way.
+    Data suggest({
+      required String title,
+      required String reason,
+      required String kind,
+      required String cause,
+      String channel = 'YouTube',
+      String? projectId,
+    }) =>
+        ideas.where((i) => i['status'] == 'dismissed' && (i['cause'] == cause || i['title'] == clean(title) && i['reason'] == clean(reason))).firstOrNull ??
+        (addIdea(title: title, reason: reason, kind: kind, channel: channel, projectId: projectId)..['cause'] ??= cause);
     final founder = (profile['founder'] ?? '').toString().trim();
     final youtube = (profile['youtube'] ?? '').toString().trim();
     final voice = (profile['voice'] ?? '').toString().trim();
@@ -89,6 +103,7 @@ extension ProactiveOps on Workspace {
           title: 'Next history Short from your YouTube goal',
           reason:
               'Your YouTube goal is “${clip(youtube, 90)}”. Pick one checked story and stop at the deliverable you chose.',
+          cause: 'goal:youtube:${contentHash(youtube.toLowerCase())}',
           kind: 'goal',
           channel: 'YouTube',
         ),
@@ -100,6 +115,7 @@ extension ProactiveOps on Workspace {
           title: 'Founder post from a real recent decision',
           reason:
               'Your X/LinkedIn goal is “${clip(founder, 90)}”. Use one confirmed fact, then write distinct X and LinkedIn drafts.',
+          cause: 'goal:founder:${contentHash(founder.toLowerCase())}',
           kind: 'goal',
           channel: 'X',
         ),
@@ -114,6 +130,7 @@ extension ProactiveOps on Workspace {
             title: 'Plan the first milestone for ${p["name"]}',
             reason:
                 '${p["name"]} is still Planning. Add one milestone or ask the project manager for a plan.',
+            cause: 'project:${p["id"]}:planning',
             kind: 'next_move',
             channel: kinds[p['kind'] as int],
             projectId: p['id'].toString(),
@@ -124,6 +141,7 @@ extension ProactiveOps on Workspace {
           suggest(
             title: 'Finish the next step in ${p["name"]}',
             reason: '${p["name"]} is $st. $pendingFocus',
+            cause: 'project:${p["id"]}:$st',
             kind: 'next_move',
             projectId: p['id'].toString(),
           ),
@@ -137,6 +155,7 @@ extension ProactiveOps on Workspace {
         suggest(
           title: 'Answer a ${f["channel"]} audience ${f["kind"]}',
           reason: clip(f['text'].toString(), 140),
+          cause: 'feedback:${f["id"]}',
           kind: 'audience',
           channel: f['channel'].toString(),
         ),
@@ -151,6 +170,7 @@ extension ProactiveOps on Workspace {
         suggest(
           title: 'Reuse a lesson that already worked',
           reason: clip(lesson['text'].toString(), 140),
+          cause: 'memory:${lesson["id"]}',
           kind: 'memory',
         ),
       );
@@ -161,6 +181,7 @@ extension ProactiveOps on Workspace {
         suggest(
           title: 'Write the first draft in your saved voice',
           reason: 'Voice preference: ${clip(voice, 100)}',
+          cause: 'voice:${contentHash(voice.toLowerCase())}',
           kind: 'preference',
         ),
       );
@@ -172,6 +193,7 @@ extension ProactiveOps on Workspace {
           title: 'Keep a fourth idea in the quiet backlog',
           reason:
               'Three priority projects are already active. Save new work as backlog until one ships.',
+          cause: 'capacity',
           kind: 'capacity',
         ),
       );
