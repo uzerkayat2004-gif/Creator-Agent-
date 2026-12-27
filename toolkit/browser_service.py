@@ -652,13 +652,15 @@ class _ProfileWorker:
         """Whether the creator's sign-in window is open. Agents resume once it closes."""
         name = str(self._storage(project_id, role))
         with _SIGN_IN_LOCK:
-            proc, pause_file = _SIGN_IN_WINDOWS.get(name) or (None, None)
+            proc, resume = _SIGN_IN_WINDOWS.get(name) or (None, None)
             if proc is None:
                 return False
             if proc.poll() is None:
                 return True
             del _SIGN_IN_WINDOWS[name]
-        pause_file.unlink(missing_ok=True)
+        # A pause the creator set before signing in stays until they resume.
+        if resume is not None:
+            resume.unlink(missing_ok=True)
         return False
 
     def _user_agent(self, exe: str) -> str | None:
@@ -1069,15 +1071,17 @@ class _ProfileWorker:
             storage = self._storage(project_id, role)
             storage.mkdir(parents=True, exist_ok=True)
             pause_file.parent.mkdir(parents=True, exist_ok=True)
+            resume = None if pause_file.exists() else pause_file
             pause_file.touch()
             try:
                 proc = subprocess.Popen([exe, f"--user-data-dir={storage}", "--no-first-run",
                                          "--no-default-browser-check", "--password-store=basic", "--new-window", url])
             except OSError as exc:
-                pause_file.unlink(missing_ok=True)
+                if resume is not None:
+                    resume.unlink(missing_ok=True)
                 return {"ok": False, "error": f"The sign-in window could not open: {str(exc)[:200]}"}
             with _SIGN_IN_LOCK:
-                _SIGN_IN_WINDOWS[str(storage)] = (proc, pause_file)
+                _SIGN_IN_WINDOWS[str(storage)] = (proc, resume)
             self._set_action(key, None, "Sign-in window open")
             return {**self._status_payload(key, project_id, role), "signInOpen": True, "visible": True,
                     "pausedByUser": True}
