@@ -28,6 +28,9 @@ class ToolSpec {
     _ => false,
   };
 
+  /// Saves or produces something in a project, so an archived project refuses it.
+  bool get writes => changes || effect == ToolEffect.media || id == 'ca_download_asset';
+
   String get signature {
     final required = (input['required'] as List? ?? const []).toSet();
     final props = input['properties'] as Map? ?? const {};

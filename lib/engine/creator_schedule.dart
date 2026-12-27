@@ -81,6 +81,9 @@ extension CreatorSchedule on AgentController {
     _checking = true;
     try {
       final time = at ?? DateTime.now();
+      // Pause All holds briefs, alerts, ideas, routines and retries alike.
+      // What was due stays listed and is settled when the creator resumes.
+      if (allPaused) return;
       if (!isBusy('home')) {
         // A linked phone gets its brief from the PC's records instead.
         final brief = !phoneLink.isReader && workspace.checkIn(time);
@@ -88,11 +91,11 @@ extension CreatorSchedule on AgentController {
         final idea = _ideaPromptIfDue(time);
         if (brief || alert || idea) _scheduleChanged();
       }
-      if (allPaused) return;
       await runRoutines(time);
+      if (allPaused) return;
       if (isConnected) await runWaitingRetries(time);
       for (final job in schedules.toList()) {
-        if (_disposed) return;
+        if (_disposed || allPaused) return;
         if (!schedules.contains(job)) continue;
         final key = job['thread'] as String;
         final p = key == 'home' ? null : workspace.find(key.split('/').first);
@@ -200,34 +203,22 @@ extension CreatorSchedule on AgentController {
       return false;
     }
     workspace.refreshIdeas(at: time);
-    final story = (workspace.profile['founder'] ?? workspace.profile['youtube'] ?? '')
-        .toString()
-        .trim();
     workspace.data['ideaPromptShownDate'] = today;
-    if (story.isEmpty) {
-      final idea = workspace.openIdeas.firstOrNull;
-      if (idea == null) return false;
-      workspace.add(
-        'home',
-        '**Idea for today:** ${idea["title"]}\n\n${idea["reason"]}\n\nNothing was posted. Say skip or pause to stop these ideas.',
-        source: 'Creator manager',
-        origin: 'local',
-        state: 'local',
-      );
-    } else {
-      final post = workspace.draftFounderPair(
-        story: story,
-        origin: 'Daily founder prompt',
-      );
-      workspace.add(
-        'home',
-        'Private drafts for today. Nothing was posted.\n\n### X\n${(post["X"] as List).last}\n\n### LinkedIn\n${(post["LinkedIn"] as List).last}\n\nEdit either draft, or say skip or pause.',
-        source: 'Creator manager',
-        origin: 'local',
-        state: 'local',
-        post: post['id'],
-      );
-    }
+    // The profile says what the creator is aiming for. It is not something
+    // that happened today, so no draft is written from it.
+    final idea = workspace.openIdeas.firstOrNull;
+    final goal = (workspace.profile['founder'] ?? '').toString().trim();
+    if (idea == null && goal.isEmpty) return false;
+    workspace.add(
+      'home',
+      idea != null
+          ? '**Idea for today:** ${idea["title"]}\n\n${idea["reason"]}\n\nNothing was drafted or posted. Say skip or pause to stop these ideas.'
+          : 'What is one real thing from today worth sharing? Tell me in a line and I will draft X and LinkedIn posts from it. '
+              'Nothing was drafted or posted. Say skip or pause to stop this prompt.',
+      source: 'Creator manager',
+      origin: 'local',
+      state: 'local',
+    );
     workspace.save();
     return true;
   }

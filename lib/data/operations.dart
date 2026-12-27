@@ -46,7 +46,8 @@ class Operations {
         if (entry.value is! List) continue;
         threads[entry.key] = (entry.value as List).where((m) {
           if (m is! Map) return true;
-          return m['state'] != 'local' || m['source'] != null;
+          // Private notes and exchanges the creator hid stay on this device.
+          return m['noRecall'] != true && (m['state'] != 'local' || m['source'] != null);
         }).toList();
       }
     }

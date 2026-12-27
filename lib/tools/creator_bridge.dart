@@ -144,6 +144,11 @@ class CreatorBridgeServer {
     if (!who.isManager && project.isNotEmpty && project != who.projectId) {
       return refuse('Access denied outside project scope.', 'Project scope mismatch for $tool');
     }
+    // An archived project is read-only until the creator reopens it.
+    final target = project.isNotEmpty ? project : who.projectId;
+    if (target != null && spec.writes && workspace.find(target)?['closed'] == true) {
+      return refuse('This project is archived. Reopen it before changing it.', 'Archived project for $tool');
+    }
     // Local inputs for a project specialist must resolve within its own folder.
     if (!who.isManager && !_pathsInside(who.projectId!, args)) {
       return refuse(
@@ -231,6 +236,18 @@ class CreatorBridgeServer {
       }
       return null;
     }
+
+    // A task with no project belongs to Main Chat. A project role gets the
+    // same answer for another project's task as for one that does not exist.
+    Data? taskFor(Object? id) {
+      final t = workspace.tasks.where((x) => x['id'] == id).firstOrNull;
+      if (t == null) return null;
+      return isGlobalManager || (t['project'] != null && t['project'] == scopedProjectId) ? t : null;
+    }
+
+    Map<String, dynamic>? archived(Object? projectId) => workspace.find('$projectId')?['closed'] == true
+        ? {'ok': false, 'error': 'This project is archived. Reopen it before changing it.'}
+        : null;
 
     switch (tool) {
       case 'ca_list_tools':
@@ -379,23 +396,18 @@ class CreatorBridgeServer {
         return {'ok': true, 'task': t};
 
       case 'ca_complete_task':
-        final tid = args['taskId']?.toString() ?? '';
-        final t = workspace.tasks.where((x) => x['id'] == tid).firstOrNull;
+        final t = taskFor(args['taskId']);
         if (t == null) return {'ok': false, 'error': 'Task not found.'};
-        if (t['project'] != null && !canAccessProject(t['project'].toString())) {
-          return {'ok': false, 'error': 'Access denied outside project scope.'};
-        }
+        if (archived(t['project']) case final no?) return no;
         t['done'] = args['done'] is bool ? args['done'] as bool : true;
         workspace.save();
         return {'ok': true, 'task': t};
 
       case 'ca_reschedule_task':
-        final moved = workspace.tasks.where((x) => x['id'] == args['taskId']).firstOrNull;
+        final moved = taskFor(args['taskId']);
         final to = DateTime.tryParse('${args['due']}');
         if (moved == null) return {'ok': false, 'error': 'Task not found.'};
-        if (moved['project'] != null && !canAccessProject('${moved['project']}')) {
-          return {'ok': false, 'error': 'Access denied outside project scope.'};
-        }
+        if (archived(moved['project']) case final no?) return no;
         if (to == null || day(to) != args['due']) return {'ok': false, 'error': 'That date does not exist.'};
         workspace.rescheduleTask('${moved['id']}', to);
         workspace.save();
@@ -453,6 +465,7 @@ class CreatorBridgeServer {
         if (post == null || !isGlobalManager && post['projectId'] != scopedProjectId) {
           return {'ok': false, 'error': 'Draft not found.'};
         }
+        if (archived(post['projectId']) case final no?) return no;
         if (text.isEmpty || channel == 'X' && text.length > 1000) {
           return {'ok': false, 'error': 'Draft text is empty or too long for $channel.'};
         }

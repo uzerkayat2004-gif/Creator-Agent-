@@ -259,12 +259,16 @@ CREATE TABLE engine_events(
     final earlier = changes
         ? _db.select(
             'SELECT s.state, s.result FROM engine_steps s JOIN engine_runs r ON r.id=s.run_id '
-            "WHERE r.owner=? AND s.effect_key=? AND s.state IN ('done','unknown') ORDER BY r.attempt DESC LIMIT 1",
-            [owner, key],
+            "WHERE r.owner=? AND s.effect_key=? AND (s.state IN ('done','unknown') OR s.state='running' AND s.run_id<>?) "
+            'ORDER BY r.attempt DESC LIMIT 1',
+            [owner, key, run],
           )
         : const [];
     final step = id();
-    final state = earlier.isEmpty ? StepState.running : StepState.values.byName(earlier.first['state'] as String);
+    // The same change still in flight in a stopped attempt has no known
+    // outcome yet, so it is not started a second time.
+    final found = earlier.isEmpty ? StepState.running : StepState.values.byName(earlier.first['state'] as String);
+    final state = earlier.isNotEmpty && found == StepState.running ? StepState.unknown : found;
     final saved = earlier.isEmpty ? null : earlier.first['result'] as String?;
     _db.execute(
       'INSERT INTO engine_steps(id, run_id, effect_key, tool, changes, state, result, started_at, ended_at) '
@@ -304,7 +308,8 @@ CREATE TABLE engine_events(
 
   /// The creator checked an uncertain change and wants it done again.
   void allowRepeat(String run) => _atomic(() {
-    if (find(run)?.state != RunState.needsConfirmation) return;
+    final info = find(run);
+    if (info == null || !info.uncertain || !(info.state == RunState.needsConfirmation || info.state.ended)) return;
     _db.execute("UPDATE engine_steps SET state='failed' WHERE run_id=? AND state='unknown'", [run]);
     _event(run, 'repeat_allowed');
     move(run, RunState.failed, error: 'The creator chose to run it again.');
@@ -337,6 +342,22 @@ CREATE TABLE engine_events(
         run.id,
       ]);
       _event(run.id, 'recovered', detail: to.name);
+    }
+    // Stopping a chat does not settle a change that was already under way.
+    // Its step stays unknown, so a new attempt checks instead of repeating it.
+    final stray = _db.select(
+      'SELECT s.id, s.run_id, s.changes FROM engine_steps s JOIN engine_runs r ON r.id=s.run_id '
+      "WHERE r.owner=? AND s.state='running'",
+      [owner],
+    );
+    for (final s in stray) {
+      final changed = s['changes'] == 1;
+      _db.execute('UPDATE engine_steps SET state=?, ended_at=? WHERE id=?', [
+        (changed ? StepState.unknown : StepState.failed).name,
+        _now(),
+        s['id'],
+      ]);
+      if (changed) _event(s['run_id'] as String, 'step_unknown', step: s['id'] as String, detail: 'after stop');
     }
     return [for (final run in open) find(run.id)!];
   });

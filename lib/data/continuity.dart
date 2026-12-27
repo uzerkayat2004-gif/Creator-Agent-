@@ -90,6 +90,16 @@ extension Continuity on Workspace {
         ).hasMatch(text);
   }
 
+  /// Messages of one chat that may be shown to a model again. A reply goes
+  /// with its question: when the question is hidden, so is the answer.
+  List<Data> recallable(String key) {
+    final list = messages(key);
+    return [
+      for (final (i, m) in list.indexed)
+        if (canRecall(m) && !(m['me'] != true && i > 0 && list[i - 1]['me'] == true && !canRecall(list[i - 1]))) m,
+    ];
+  }
+
   void hideExchange(String key, String messageId) {
     final thread = messages(key);
     var i = thread.indexWhere((m) => m['id'] == messageId);

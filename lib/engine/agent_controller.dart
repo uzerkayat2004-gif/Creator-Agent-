@@ -559,7 +559,13 @@ class AgentController extends ChangeNotifier {
     }
     final window = workspace.planningWindowNote();
     if (window.isNotEmpty) ctx.add(window);
-    final recentPosts = workspace.rows('posts').take(2).map((p) => '- ${clip(p["source"].toString(), 90)}');
+    // Scope first, then pick: a project sees only its own drafts, so two newer
+    // drafts from elsewhere can neither leak nor push its own examples out.
+    final recentPosts = workspace
+        .rows('posts')
+        .where((p) => project == null ? p['projectId'] == null || workspace.find('${p['projectId']}')?['closed'] == false : p['projectId'] == project['id'])
+        .take(2)
+        .map((p) => '- ${clip(p["source"].toString(), 90)}');
     if (forcePair) {
       final founder = (workspace.profile['founder'] as String? ?? '').trim();
       if (founder.isNotEmpty) ctx.add('X/LinkedIn goal: $founder');
@@ -606,14 +612,12 @@ class AgentController extends ChangeNotifier {
   }
 
   /// The latest exchange, for a provider that has not seen this chat before.
+  /// It follows the same rules as recall: nothing hidden, private or forgotten,
+  /// and nothing at all when recall is off.
   String _recentMessages(String threadKey) {
     final lines = <String>[
-      for (final m in workspace.messages(threadKey))
-        if ((m['body']?.toString().trim() ?? '').isNotEmpty &&
-            const {null, 'sent', 'complete', 'recovered'}.contains(m['state']) &&
-            m['origin'] != 'system' &&
-            !isBlockedContent(m['body'].toString()))
-          '${m['me'] == true ? 'Creator' : 'You'}: ${clip(m['body'].toString().trim(), 700)}',
+      for (final m in workspace.recallable(threadKey))
+        '${m['me'] == true ? 'Creator' : 'You'}: ${clip(m['body'].toString().trim(), 700)}',
     ];
     if (lines.isEmpty) return '';
     final recent = lines.sublist(lines.length > 12 ? lines.length - 12 : 0);

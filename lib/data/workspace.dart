@@ -303,6 +303,14 @@ class Workspace {
       // Existing workspaces keep review-before-send until the owner changes it.
       data['chatMode'] = chatModeReview;
     }
+    // Older builds copied a memory's first words into the history. Forgetting
+    // the memory left that copy behind, so every such excerpt is removed.
+    for (final row in rows('audit')) {
+      final detail = row['detail'];
+      if (row['action'] == 'memory_saved' && detail is String && detail.contains('): ')) {
+        row['detail'] = detail.substring(0, detail.indexOf('): ') + 1);
+      }
+    }
     if (schema == 1) {
       data['schema'] = 2;
       recordAudit(
@@ -791,7 +799,8 @@ class Workspace {
       projectId: projectId,
       action: 'memory_saved',
       outcome: 'ok',
-      detail: '$category (${isPrivate ? 'private' : 'shared'}): ${clip(cleaned, 80)}',
+      // The memory's words never go into the history, so forgetting it leaves no copy.
+      detail: '$category (${isPrivate ? 'private' : 'shared'}) ${record['id']}',
     );
     return record;
   }
@@ -803,8 +812,12 @@ class Workspace {
     m['status'] = 'forgotten';
     m['text'] = '[Removed by owner]';
     m['forgottenAt'] = now();
+    for (final key in ['reason', 'field', 'evidence']) {
+      m.remove(key);
+    }
+    // Only drafts that could have used it are checked again.
     for (final post in rows('posts')) {
-      post['needsRecheck'] = true;
+      if (m['projectId'] == null || post['projectId'] == m['projectId']) post['needsRecheck'] = true;
     }
     recordAudit(
       actor: 'creator',
