@@ -51,7 +51,7 @@ void main() {
     expect(ws.capacityNote(), contains('quiet backlog'));
   });
 
-  test('today-only memory expires and a greeting stays a check-in', () async {
+  test('today-only memory expires and a greeting gets no ready-made reply', () async {
     ws.saveMemory(
       category: 'preference',
       text: 'casual tone today',
@@ -66,9 +66,8 @@ void main() {
     );
     addTearDown(ctrl.dispose);
     final res = await ctrl.sendMessage(rawText: 'hey', threadKey: 'home');
-    expect(res.outcome, SendOutcome.handledLocally);
-    expect(ws.messages('home').last['body'], isNot(contains('Your brief')));
-    expect(ws.messages('home').last['body'], contains('Hey'));
+    expect(res.outcome, isNot(SendOutcome.handledLocally));
+    expect(ws.messages('home').where((m) => m['me'] != true && m['origin'] == 'local'), isEmpty);
   });
 
   test('quality gate keeps readiness separate from approval', () {

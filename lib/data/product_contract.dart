@@ -72,17 +72,6 @@ extension ProductContract on Workspace {
     return instant.isUtc ? instant.toLocal() : instant;
   }
 
-  /// R3: a greeting surfaces a relevant check-in and never a canned brief.
-  String greetingCheckIn() {
-    final focus = pendingFocus.trim();
-    final name = (profile['name'] ?? '').toString().trim();
-    final hello = name.isEmpty ? 'Hey.' : 'Hey $name.';
-    if (focus.isEmpty) {
-      return '$hello Ask about a project, a draft, or what needs a decision.';
-    }
-    return '$hello $focus';
-  }
-
   void applyInterviewProfile(Map<String, dynamic> draft) {
     final next = Map<String, dynamic>.from(profile)..addAll(draft);
     next['provenance'] = {

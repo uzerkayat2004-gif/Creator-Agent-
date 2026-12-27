@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.2+25
+
+- A plain greeting such as "hey" now goes to the AI. It used to get an instant ready-made reply naming your next task.
+
 ## 0.15.1+24
 
 - Pick the model and its thinking level in the message box. ChatGPT and Google models are in one list, each model once.

@@ -225,7 +225,7 @@ void main() {
     }
   });
 
-  testWidgets('UI end-to-end: greeting+question reaches the AI, follow-up works, briefly works, brief works', (t) async {
+  testWidgets('UI end-to-end: greeting+question reaches the AI, follow-up works, briefly works, brief works, a plain greeting reaches the AI', (t) async {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(1280, 760);
     addTearDown(t.view.resetPhysicalSize);
@@ -256,6 +256,7 @@ void main() {
             final reply = switch (count) {
               1 => '1. Stone arches outlived empires.\n2. Romans built without steel.\n3. One river taught physics.',
               2 => '2. Romans built bridges so tough even their potholes retired.',
+              4 => 'Hi. What are we making today?',
               _ => 'Roman engineering used semicircular stone arches and waterproof pozzolana concrete.',
             };
             sock.push({
@@ -303,6 +304,18 @@ void main() {
       final m4 = ws.messages('home').map((m) => '${m["me"]}:${m["state"]}:${m["body"]}').join(' | ');
       expect(m4, contains('Your brief'));
       expect(find.textContaining('Your brief', findRichText: true), findsOneWidget);
+
+      // A plain greeting is answered by the AI, not by a ready-made line.
+      await sendText('hey');
+      expect(count, 4);
+      expect(ws.messages('home').last['body'], 'Hi. What are we making today?');
+      expect(ws.messages('home').last['origin'], isNot('local'));
+
+      // With review on, the creator is asked before a greeting is sent.
+      ws.chatMode = chatModeReview;
+      await sendText('hey');
+      expect(find.text('Send to your AI?'), findsOneWidget);
+      expect(count, 4);
 
       await t.pumpWidget(const SizedBox());
     } finally {

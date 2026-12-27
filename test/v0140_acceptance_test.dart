@@ -28,7 +28,7 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  test('R3 greeting is a check-in and never a canned brief', () async {
+  test('R3 a greeting goes to the AI and never gets a ready-made reply', () async {
     expect(
       classifyMessage("Hey, what's up?", inProject: false).kind,
       MessageKind.greetingOnly,
@@ -38,9 +38,8 @@ void main() {
       MessageKind.chat,
     );
     final greet = await ctrl.sendMessage(rawText: "Hey, what's up?", threadKey: 'home');
-    expect(greet.outcome, SendOutcome.handledLocally);
-    expect(ws.messages('home').last['body'], isNot(contains('Your brief')));
-    expect(ws.messages('home').last['body'], contains('Hey'));
+    expect(greet.outcome, isNot(SendOutcome.handledLocally));
+    expect(ws.messages('home').where((m) => m['me'] != true && m['origin'] == 'local'), isEmpty);
   });
 
   test('R6 every project uses the five-role roster', () {

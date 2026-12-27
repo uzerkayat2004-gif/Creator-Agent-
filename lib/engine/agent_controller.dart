@@ -675,19 +675,7 @@ class AgentController extends ChangeNotifier {
         return const SendResult(SendOutcome.handledLocally);
       }
 
-      if (intent.kind == MessageKind.greetingOnly) {
-        workspace.add(threadKey, text, me: true, origin: 'local', state: 'local');
-        workspace.add(
-          threadKey,
-          workspace.greetingCheckIn(),
-          source: 'Creator manager',
-          origin: 'local',
-          state: 'local',
-        );
-        workspace.save();
-        notifyListeners();
-        return const SendResult(SendOutcome.handledLocally);
-      }
+      // A plain greeting goes to the AI like any other message.
     }
 
     // Everything else goes to the creator's chosen AI.
