@@ -10,6 +10,7 @@ import 'package:sqlite3/sqlite3.dart';
 import '../engine/intent.dart';
 import '../ui/live_sky.dart' show sunElevation;
 import '../engine/upgrade_backup.dart';
+import 'memory_vocabulary.dart';
 
 part 'post_reviews.dart';
 part 'continuity.dart';
