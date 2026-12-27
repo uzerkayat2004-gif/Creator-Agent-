@@ -26,7 +26,7 @@ class ModelChoice {
   bool owns(String model) =>
       model == ref ||
       variants.containsValue(model) ||
-      (ref.isEmpty && model == openAiDefaultModel);
+      (ref == openAiDefaultModel && model.isEmpty);
 
   /// The level [model] runs at, or the creator's ChatGPT [thinking] setting.
   String? levelOf(String model, String thinking) {
@@ -73,7 +73,7 @@ List<ModelChoice> buildModelCatalog(List<EngineModel> models) {
     if (m.provider != 'google') {
       out.add(
         ModelChoice(
-          ref: m.id == 'default' ? '' : '$openAiPrefix${m.id}',
+          ref: '$openAiPrefix${m.id}',
           provider: 'openai',
           label: m.label ?? m.id,
           levels: [...m.levels]..sort((a, b) => _rank(a).compareTo(_rank(b))),

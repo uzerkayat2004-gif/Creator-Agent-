@@ -47,6 +47,7 @@ void main() {
     expect(list[3].ref, '${googlePrefix}claude-opus-4-6-thinking');
     expect(list.first.owns(''), isTrue);
     expect(list.first.owns(openAiDefaultModel), isTrue);
+    expect(list.first.ref, openAiDefaultModel);
     expect(thinkingLabel('xhigh'), 'Extra high');
   });
 
@@ -118,6 +119,8 @@ void main() {
     await t.tap(find.text('ChatGPT default'));
     await t.pumpAndSettle();
     expect(ws.thinkingMode, 'auto');
+    // The saved name is one that scheduled work accepts.
+    expect(ctrl.activeModel, openAiDefaultModel);
 
     await t.tap(find.text('Accounts'));
     await t.pumpAndSettle();
