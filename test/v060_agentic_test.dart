@@ -107,11 +107,13 @@ void main() {
           (roleIndex: 6, instruction: 'Suggest cover titles'),
         ],
       );
-      expect(seq, 0);
-      expect(ws.delegations, isEmpty);
+      expect(seq, 1);
+      expect(ws.delegations.length, 1);
+      expect(ws.delegations.single['toThread'], '${p["id"]}/1');
+      expect(ws.delegations.single['status'], 'completed');
       expect(p['team'], [0]);
 
-      p['team'] = [0, 1, 6];
+      p['team'] = [0, 6];
       await ctrl.delegateParallel(
         fromThread: '${p["id"]}/0',
         projectId: p['id'].toString(),
@@ -120,7 +122,7 @@ void main() {
           (roleIndex: 6, instruction: 'Suggest cover titles'),
         ],
       );
-      expect(ws.delegations.length, 2);
+      expect(ws.delegations.length, 3);
       expect(ws.delegations.every((d) => d['status'] == 'completed'), true);
       final pmMsgs = ws.messages('${p["id"]}/0').map((m) => m['source']).toList();
       expect(pmMsgs, contains('Researcher report'));

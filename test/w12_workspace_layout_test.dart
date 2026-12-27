@@ -215,7 +215,10 @@ void main() {
         expect(find.byKey(const ValueKey('workspace-model-chip')), findsNothing);
         expect(find.text('Chats'), findsOneWidget);
         expect(find.byKey(ValueKey('workspace-thread-$pid-0')), findsOneWidget);
-        expect(find.byKey(ValueKey('workspace-thread-$pid-5')), findsOneWidget);
+        expect(find.byKey(ValueKey('workspace-thread-$pid-1')), findsOneWidget);
+        for (final role in [2, 3, 4, 5, 6]) {
+          expect(find.byKey(ValueKey('workspace-thread-$pid-$role')), findsNothing);
+        }
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('workspace-chats')),

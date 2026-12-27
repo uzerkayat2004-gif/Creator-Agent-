@@ -126,6 +126,14 @@ void main() {
       ws.messages('home').lastWhere((m) => m['me'] == true)['via'],
       'call',
     );
+    expect(
+      ws.messages('home').lastWhere(
+        (m) =>
+            m['me'] != true &&
+            m['body']?.toString().trim().isNotEmpty == true,
+      )['via'],
+      'call',
+    );
   });
 
   test('VOX-02 speaking over the reply stops it, and its own voice does not', () async {
@@ -145,6 +153,14 @@ void main() {
     await until(() => !app.isBusy('home'));
     expect(
       ws.messages('home').lastWhere((m) => m['me'] == true)['via'],
+      'call',
+    );
+    expect(
+      ws.messages('home').lastWhere(
+        (m) =>
+            m['me'] != true &&
+            m['body']?.toString().trim().isNotEmpty == true,
+      )['via'],
       'call',
     );
     await call.end();

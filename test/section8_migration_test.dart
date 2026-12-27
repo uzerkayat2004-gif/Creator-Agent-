@@ -95,6 +95,25 @@ void main() {
     },
   );
 
+  test('optional Researcher is active only when the project enables it', () {
+    final enabled = ws.create('Research enabled', 'Synthetic goal', 0);
+    final enabledId = enabled['id'] as String;
+    expect(enabled['team'], [0]);
+    expect(isHistoricalSpecialistThread(ws, '$enabledId/1'), isFalse);
+
+    final disabled = ws.create('Research disabled', 'Synthetic goal', 1);
+    final disabledId = disabled['id'] as String;
+    disabled['team'] = [0, 1];
+    disabled['policy'] = WorkspacePolicy.fromLegacyProject(disabled)
+        .copyWith(
+          optionalResearchEnabled: false,
+          visibleRoles: [0, 1],
+          retiredRoles: [],
+        )
+        .toJson();
+    expect(isHistoricalSpecialistThread(ws, '$disabledId/1'), isTrue);
+  });
+
   test('similar projects stay separate; one video maps with original bytes and ambiguous work stays private', () {
     final first = legacy('History shorts');
     final second = legacy('Older project')..['name'] = 'History Shorts';

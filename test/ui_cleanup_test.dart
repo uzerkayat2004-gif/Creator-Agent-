@@ -14,6 +14,57 @@ void configureView(WidgetTester tester, Size size, {double scale = 1}) {
 }
 
 void main() {
+  testWidgets('call messages collapse into one expandable Voice call card', (tester) async {
+    final workspace = Workspace(sqlite3.openInMemory());
+    final approval = workspace.createApproval(
+      action: 'review',
+      destination: 'YouTube',
+      contentVersion: 'call-review',
+      preview: 'Call-created review',
+    );
+    for (final (index, body) in [
+      (0, 'First question from the call'),
+      (1, 'First answer from the manager'),
+      (2, 'Second question from the call'),
+      (3, 'Second answer from the manager'),
+    ]) {
+      final message = workspace.add(
+        'home',
+        body,
+        me: index.isEven,
+        source: index.isEven ? null : 'Creator manager',
+        clientMessageId: 'call-${index + 1}',
+        origin: 'local',
+        state: 'complete',
+        approvalId: index == 1 ? approval['id'].toString() : null,
+      );
+      message['via'] = 'call';
+    }
+    workspace.add('home', 'An ordinary typed message', me: true, origin: 'local');
+
+    configureView(tester, const Size(1280, 720));
+    await tester.pumpWidget(CreatorApp(workspace));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('voice-call-card-call-1')), findsOneWidget);
+    expect(find.text('Voice call · 2 questions'), findsOneWidget);
+    expect(find.text('First question from the call'), findsNothing);
+    expect(find.text('First answer from the manager'), findsNothing);
+    expect(find.text('An ordinary typed message'), findsOneWidget);
+    expect(find.text('Approve'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('voice-call-card-call-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('First question from the call'), findsOneWidget);
+    expect(find.text('First answer from the manager'), findsOneWidget);
+    expect(find.text('Second question from the call'), findsOneWidget);
+    expect(find.text('Second answer from the manager'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox());
+    workspace.dispose();
+  });
+
   testWidgets('home navigation and top bar contain only the requested controls', (tester) async {
     configureView(tester, const Size(1280, 720));
     final workspace = Workspace(sqlite3.openInMemory());
@@ -72,6 +123,21 @@ void main() {
     final workspace = Workspace(sqlite3.openInMemory());
     final project = workspace.create('Smoke workspace', 'Six items', 0);
     final emptyProject = workspace.create('Empty workspace', 'No items', 0);
+    final managerOnly = workspace.create('Manager-only workspace', 'No research', 1);
+    for (final role in [1, 4, 5, 6]) {
+      workspace.add(
+        '${project['id']}/$role',
+        'Legacy role $role thread',
+        source: roles[role],
+        origin: 'local',
+      );
+      workspace.add(
+        '${managerOnly['id']}/$role',
+        'Legacy role $role thread',
+        source: roles[role],
+        origin: 'local',
+      );
+    }
     for (var i = 1; i <= 7; i++) {
       workspace.create('Other project $i', 'Test project', 0);
     }
@@ -92,7 +158,33 @@ void main() {
     expect(find.byTooltip('Back to projects'), findsOneWidget);
     expect(find.text('Chats'), findsOneWidget);
     expect(find.byKey(ValueKey('workspace-thread-${project['id']}-0')), findsOneWidget);
+    expect(find.byKey(ValueKey('workspace-thread-${project['id']}-1')), findsOneWidget);
+    for (final role in [4, 5, 6]) {
+      expect(find.byKey(ValueKey('workspace-thread-${project['id']}-$role')), findsNothing);
+    }
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('workspace-chats')),
+        matching: find.text('Project manager'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('workspace-chats')),
+        matching: find.text('Researcher'),
+      ),
+      findsOneWidget,
+    );
+    expect(workspace.messages('${project['id']}/5').single['body'], 'Legacy role 5 thread');
     expect(find.text('Smoke workspace'), findsOneWidget);
+    await tester.tap(
+      find.byKey(ValueKey('workspace-thread-${project['id']}-1')),
+    );
+    await tester.pumpAndSettle();
+    expect((tester.state(find.byType(Desk)) as dynamic).agent, 1);
+    desk.enter(project);
+    await tester.pumpAndSettle();
     expect(
       find.descendant(of: sidebar, matching: find.text('Projects')),
       findsNothing,
@@ -111,10 +203,36 @@ void main() {
     desk.enter(emptyProject);
     await tester.pumpAndSettle();
     expect(
+      find.byKey(ValueKey('workspace-thread-${emptyProject['id']}-1')),
+      findsOneWidget,
+    );
+    expect(workspace.messages('${emptyProject['id']}/1'), isEmpty);
+    expect(
+      find.text('I find credible evidence, audience signals, and angles we can make our own.'),
+      findsOneWidget,
+    );
+    expect(
       find.descendant(of: sidebar, matching: find.text('Items')),
       findsNothing,
     );
     expect(find.text('No items yet'), findsNothing);
+    desk.enter(managerOnly);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(ValueKey('workspace-thread-${managerOnly['id']}-0')),
+      findsOneWidget,
+    );
+    for (final role in [1, 4, 5, 6]) {
+      expect(find.byKey(ValueKey('workspace-thread-${managerOnly['id']}-$role')), findsNothing);
+    }
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('workspace-chats')),
+        matching: find.text('Researcher'),
+      ),
+      findsNothing,
+    );
+    expect(workspace.messages('${managerOnly['id']}/1').single['body'], 'Legacy role 1 thread');
     desk.enter(project);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Back to projects'));

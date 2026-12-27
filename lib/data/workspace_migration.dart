@@ -559,6 +559,13 @@ String prepareDowngrade(Workspace ws) =>
     WorkspaceMigrator(ws).snapshotForDowngrade();
 bool recoverForward(Workspace ws) => WorkspaceMigrator(ws).resumeForward();
 
+bool researcherEnabledForProject(Data project) {
+  final policy = WorkspacePolicy.fromLegacyProject(project);
+  return project['closed'] != true &&
+      policy.optionalResearchEnabled &&
+      !policy.retiredRoles.contains(1);
+}
+
 bool isHistoricalSpecialistThread(Workspace ws, String threadKey) {
   final parts = threadKey.split('/');
   if (parts.length != 2) return false;
@@ -566,6 +573,7 @@ bool isHistoricalSpecialistThread(Workspace ws, String threadKey) {
   final project = ws.find(parts.first);
   if (project == null || role == null || role < 1 || role > 6) return false;
   final policy = WorkspacePolicy.fromLegacyProject(project);
+  if (role == 1) return !researcherEnabledForProject(project);
   return policy.retiredRoles.contains(role) ||
       project['closed'] == true ||
       !(project['team'] as List? ?? []).contains(role) ||

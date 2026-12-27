@@ -79,22 +79,18 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Content'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Previous work'));
-      await t.pumpAndSettle();
-      await t.tap(
-        find.descendant(
-          of: find.byType(Dialog),
-          matching: find.text('Researcher'),
-        ),
-      );
-      await t.pumpAndSettle();
-      await t.enterText(find.widgetWithText(TextFormField, 'Search this history'), 'Research note 42.');
-      await t.pumpAndSettle();
-      expect(find.text('Research note 42. Keep this evidence in the Researcher thread.'), findsOneWidget);
-      expect(find.text('Research note 41. Keep this evidence in the Researcher thread.'), findsNothing);
       await t.tap(find.byTooltip('Close').last);
       await t.pumpAndSettle();
-      expect(managerList().offset, closeTo(500, 1));
+      final sidebarOpen = find.byKey(const ValueKey('workspace-sidebar-open-button'));
+      if (sidebarOpen.evaluate().isNotEmpty) {
+        await t.tap(sidebarOpen);
+        await t.pumpAndSettle();
+      }
+      await t.tap(
+        find.byKey(ValueKey('workspace-thread-${manager.split('/').first}-1')),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Research note 54. Keep this evidence in the Researcher thread.'), findsWidgets);
       await t.tap(find.text('Main chat'));
       await t.pumpAndSettle();
       expect(find.widgetWithText(TextButton, 'Activity'), findsNothing);

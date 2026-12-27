@@ -26,6 +26,7 @@ extension _WorkspaceViews on _DeskState {
     final pid = project['id'] as String;
     final items = ws.itemsForWorkspace(pid);
     final selected = _activeWorkspaceItem(project);
+    final showResearcher = researcherEnabledForProject(project);
     return Builder(
       builder: (sidebarContext) {
         void closeDrawer() {
@@ -113,13 +114,8 @@ extension _WorkspaceViews on _DeskState {
                         child: railCard([
                           cardTitle(Icons.chat_bubble_outline_rounded, 'Chats'),
                           _buildAgentRow(pid, 0, afterTap: closeDrawer),
-                          for (final threadKey
-                              in historicalSpecialistThreads(ws, pid))
-                            _buildAgentRow(
-                              pid,
-                              int.parse(threadKey.split('/').last),
-                              afterTap: closeDrawer,
-                            ),
+                          if (showResearcher)
+                            _buildAgentRow(pid, 1, afterTap: closeDrawer),
                         ]),
                       ),
                       if (items.isNotEmpty) ...[

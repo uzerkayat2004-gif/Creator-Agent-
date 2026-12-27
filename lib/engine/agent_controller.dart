@@ -1760,7 +1760,10 @@ class AgentController extends ChangeNotifier {
     }
     final p = workspace.find(projectId);
     if (p == null) return {'ok': false, 'error': 'Project not found.'};
-    if (p['closed'] == true || !(p['team'] as List).contains(roleIndex)) {
+    final assigned = roleIndex == 1
+        ? researcherEnabledForProject(p)
+        : (p['team'] as List).contains(roleIndex);
+    if (p['closed'] == true || !assigned) {
       return {'ok': false, 'error': 'That role is not assigned to an active workspace.'};
     }
     if (isBlockedContent(instruction) || workspace.carriesForgotten(instruction)) {
@@ -1855,9 +1858,13 @@ class AgentController extends ChangeNotifier {
       // The wait can outlast a change: the project archived or deleted, the
       // role removed, the asking chat stopped, or the reply hidden or removed.
       final now_ = workspace.find(projectId);
+      final roleStillAssigned = now_ != null &&
+          (roleIndex == 1
+              ? researcherEnabledForProject(now_)
+              : (now_['team'] as List).contains(roleIndex));
       final gone = now_ == null ||
           now_['closed'] == true ||
-          !(now_['team'] as List).contains(roleIndex) ||
+          !roleStillAssigned ||
           fromThread != 'home' && workspace.find(fromThread.split('/').first) == null ||
           asker != null && (asker.cancelled || _activeRuns[fromThread] != asker);
       final unusable = latest != null &&

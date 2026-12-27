@@ -138,6 +138,13 @@ void main() {
         'For anything not in the briefing, and for anything about project details, drafts, videos, channels, memory, accounts, results, or any request to do, change, research, create or check something, call ask_creator_manager with the creator\'s request in their own words. Do not answer those from your own knowledge.',
       ),
     );
+    expect(
+      ElevenLabs.prompt,
+      contains(
+        'Never ask the creator for permission to check or whether to ask the manager.',
+      ),
+    );
+    expect(ElevenLabs.prompt, contains('One sec.'));
   });
 
   test('briefing stays within the maximum character budget', () {

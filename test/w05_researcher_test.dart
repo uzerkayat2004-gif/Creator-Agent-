@@ -137,6 +137,23 @@ void main() {
     },
   );
 
+  test('project-manager delegation can target the optional researcher', () async {
+    final projectId = project['id'] as String;
+    expect(project['team'], [0]);
+    await ctrl.delegateParallel(
+      fromThread: '$projectId/0',
+      projectId: projectId,
+      tasks: [
+        (
+          roleIndex: 1,
+          instruction: 'Find two credible sources for the Roman bridge.',
+        ),
+      ],
+    );
+    expect(ws.delegations.single['toThread'], '$projectId/1');
+    expect(ws.delegations.single['status'], 'failed');
+  });
+
   for (final state in [
     'obsolete',
     'archived',

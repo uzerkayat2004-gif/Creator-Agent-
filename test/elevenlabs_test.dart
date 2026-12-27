@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:creator_agent/data/secret_vault.dart';
 import 'package:creator_agent/engine/elevenlabs.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -205,6 +206,36 @@ void main() {
       expect((workspaceData['voice'] as Map).containsKey('agent'), isFalse);
     },
   );
+
+  test('a changed call prompt patches an existing agent', () async {
+    await configure();
+    final oldPrompt = ElevenLabs.prompt.replaceFirst(
+      'Call ask_creator_manager immediately whenever the rules above require it. Never ask the creator for permission to check or whether to ask the manager. One short filler such as "One sec." is fine. Then say the manager\'s answer in natural spoken form, without reading out links, file paths, IDs or markdown.',
+      'Before calling it, say a short phrase such as "One moment, checking." Then say the manager\'s answer in natural spoken form, without reading out links, file paths, IDs or markdown.',
+    );
+    final oldHash = sha256
+        .convert(
+          utf8.encode(
+            '$oldPrompt\nvoice-a\neleven_flash_v2\n${jsonEncode(ElevenLabs.toolConfig)}',
+          ),
+        )
+        .toString();
+    workspaceData['voice'] = {
+      'agent': {
+        'agentId': 'existing-agent',
+        'toolId': 'existing-tool',
+        'configHash': oldHash,
+      },
+    };
+
+    await api().ensureAgent(voiceId: 'voice-a', creatorName: 'Creator');
+
+    expect(patches, 1);
+    expect(
+      (workspaceData['voice'] as Map)['agent']['configHash'],
+      isNot(oldHash),
+    );
+  });
 
   test('listed client tool is patched and reused without another POST', () async {
     await configure();

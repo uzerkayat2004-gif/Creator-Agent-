@@ -243,6 +243,7 @@ class _DeskState extends State<Desk> {
   final focus = FocusNode();
   final Map<String, ScrollController> _scrolls = {};
   final _messageMarkdownCache = MainChatMarkdownCache();
+  final _expandedVoiceCallCards = <String>{};
   Future<List<ProjectOutputFile>>? _projectFiles;
   String? _projectFilesDir;
   Future<ProjectVisualOutputs>? _visualOutputs;
@@ -1268,7 +1269,9 @@ class _DeskState extends State<Desk> {
       if (mentioned.isNotEmpty && target != null && rest.isNotEmpty) {
         final pid = target['id'].toString();
         if (mentioned.any((role) =>
-            !(target['team'] as List).contains(role) ||
+            (role == 1
+                ? !researcherEnabledForProject(target)
+                : !(target['team'] as List).contains(role)) ||
             ((ws.data['migrationState'] as Map?)?['status'] == 'completed' &&
                 isHistoricalSpecialistThread(ws, '$pid/$role')))) {
           tell('That role is not assigned to this workspace. Ask the workspace manager instead.');
@@ -2194,7 +2197,7 @@ class _DeskState extends State<Desk> {
         index: i,
         preview: last?['body']?.toString().isNotEmpty == true
             ? stripMarkdown(last!['body'].toString())
-            : '',
+            : duties[i],
         time: last != null ? clock(last['at'].toString()) : null,
         stateLabel: stateLabel,
         stateColor: stateColor,
@@ -2890,12 +2893,144 @@ class _DeskState extends State<Desk> {
     );
   }
 
+  String _voiceCallId(List<Data> messages) =>
+      messages.first['id']?.toString() ??
+      messages.first['at']?.toString() ??
+      'voice-call';
+
+  bool _hasCallActions(Data message) =>
+      message['approvalId'] != null ||
+      message['post'] != null ||
+      message['specialistThread'] != null ||
+      message['actionSummary']?.toString().isNotEmpty == true ||
+      message['changeNote']?.toString().isNotEmpty == true ||
+      message['artifactPath']?.toString().isNotEmpty == true ||
+      (message['steps'] is List && (message['steps'] as List).isNotEmpty) ||
+      (message['sourceCards'] is List &&
+          (message['sourceCards'] as List).isNotEmpty) ||
+      (message['signIns'] is List && (message['signIns'] as List).isNotEmpty) ||
+      _liveBrowsers.containsKey(message['id']?.toString());
+
+  Widget _voiceCallRow(List<Data> messages) {
+    final id = _voiceCallId(messages);
+    final expanded = _expandedVoiceCallCards.contains(id);
+    final questionCount = messages.where((message) => message['me'] == true).length;
+    final time = clock(messages.last['at'].toString());
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Material(
+            color: tone(0xFCFFFFFF, 0xF02A2F3A),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: BorderSide(color: glassEdge),
+            ),
+            child: Column(
+              children: [
+                InkWell(
+                  key: ValueKey('voice-call-card-$id'),
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: () => setState(() {
+                    expanded
+                        ? _expandedVoiceCallCards.remove(id)
+                        : _expandedVoiceCallCards.add(id);
+                  }),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.call_outlined, size: 18, color: iris),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: Text(
+                            'Voice call · $questionCount questions',
+                            style: label.copyWith(fontSize: 14),
+                          ),
+                        ),
+                        Text(time, style: caption.copyWith(fontSize: 11)),
+                        const SizedBox(width: 8),
+                        Icon(
+                          expanded
+                              ? Icons.expand_less_rounded
+                              : Icons.expand_more_rounded,
+                          size: 19,
+                          color: muted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (expanded) ...[
+                  Divider(height: 1, color: glassEdge),
+                  for (final message in messages)
+                    if (message['body']?.toString().trim().isNotEmpty == true)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    message['me'] == true
+                                        ? 'You'
+                                        : (message['source'] ??
+                                                  'Project manager')
+                                              .toString(),
+                                    style: caption.copyWith(color: dim),
+                                  ),
+                                ),
+                                Text(
+                                  clock(message['at'].toString()),
+                                  style: caption.copyWith(fontSize: 11),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            RichMessageBody(
+                              message['body'].toString(),
+                              color: ink,
+                              fontSize: compact ? 14 : 15,
+                              parseCache: _messageMarkdownCache,
+                              onOpenUrl: openUrl,
+                            ),
+                          ],
+                        ),
+                      ),
+                ],
+              ],
+            ),
+          ),
+          for (final message in messages.where(_hasCallActions))
+            bubble(message, showMessageText: false),
+        ],
+      ),
+    );
+  }
+
   Widget conversation() {
     final k = thread;
     final m = ws.messages(k);
     final busy = ctrl.isBusy(k);
     final sc = _scrollFor(k);
     final surroundingScroll = ScrollConfiguration.of(context);
+    final displayRows = <({int start, int end})>[];
+    for (var i = 0; i < m.length;) {
+      var end = i + 1;
+      if (m[i]['via'] == 'call') {
+        while (end < m.length && m[end]['via'] == 'call') {
+          end++;
+        }
+      }
+      displayRows.add((start: i, end: end));
+      i = end;
+    }
     // Hide conversation chrome without changing scroll physics or nesting.
     final history = ScrollConfiguration(
       behavior: surroundingScroll.copyWith(scrollbars: false),
@@ -2904,16 +3039,28 @@ class _DeskState extends State<Desk> {
         controller: sc,
         padding: EdgeInsets.only(top: isHome ? _headerSpace : 12, bottom: 14),
         reverse: true,
-        itemCount: m.length,
+        itemCount: displayRows.length,
         itemBuilder: (ctx, index) {
-          final i = m.length - 1 - index;
-          final before = i == 0 ? null : m[i - 1];
-          final at = DateTime.tryParse(m[i]['at'].toString());
+          final rowIndex = displayRows.length - 1 - index;
+          final displayRow = displayRows[rowIndex];
+          final firstMessage = m[displayRow.start];
+          final before = displayRow.start == 0
+              ? null
+              : m[displayRow.start - 1];
+          final at = DateTime.tryParse(firstMessage['at'].toString());
           final last = DateTime.tryParse(before?['at']?.toString() ?? '');
           final newDay = at != null && (last == null || day(at) != day(last));
-          final row = bubble(m[i], before: newDay ? null : before);
+          final callMessages = m.sublist(displayRow.start, displayRow.end);
+          final isCall = firstMessage['via'] == 'call';
+          final row = isCall
+              ? _voiceCallRow(callMessages)
+              : bubble(firstMessage, before: newDay ? null : before);
           return ScrollConfiguration(
-            key: ValueKey(m[i]['id'] ?? i),
+            key: ValueKey(
+              isCall
+                  ? 'voice-call-${_voiceCallId(callMessages)}'
+                  : firstMessage['id'] ?? displayRow.start,
+            ),
             behavior: surroundingScroll,
             child: newDay
                 ? Column(
@@ -3222,8 +3369,10 @@ class _DeskState extends State<Desk> {
   String _draftText(Data post) =>
       '### X\n\n${(post["X"] as List).last}\n\n### LinkedIn\n\n${(post["LinkedIn"] as List).last}';
 
-  Widget bubble(Data m, {Data? before}) {
-    if (!isHome && m['source'] == 'Project log') return _logLine(m);
+  Widget bubble(Data m, {Data? before, bool showMessageText = true}) {
+    if (showMessageText && !isHome && m['source'] == 'Project log') {
+      return _logLine(m);
+    }
     final me = m['me'] == true;
     final p = ws.find(m['project']);
     final post = ws.rows('posts').where((x) => x['id'] == m['post']).firstOrNull;
@@ -3238,7 +3387,7 @@ class _DeskState extends State<Desk> {
     final actionSummary = m['actionSummary']?.toString();
     final state = m['state']?.toString();
     final errDetail = m['errorDetail']?.toString();
-    final bodyText = m['body']?.toString() ?? '';
+    final bodyText = showMessageText ? (m['body']?.toString() ?? '') : '';
     final isPlainBubble = state != 'error' && appr == null;
     final steps = m['steps'] is List ? (m['steps'] as List).cast<Data>() : const <Data>[];
     final live = _liveBrowsers[m['id']?.toString()];
@@ -3269,7 +3418,11 @@ class _DeskState extends State<Desk> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: me ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       children: [
-            if (!isHome && !me && state != 'error' && !sameSender)
+            if (showMessageText &&
+                !isHome &&
+                !me &&
+                state != 'error' &&
+                !sameSender)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8, left: 2),
                 child: Row(
@@ -3288,7 +3441,11 @@ class _DeskState extends State<Desk> {
                   ],
                 ),
               )
-            else if (isHome && sender != null && sender != recipient && !sameSender)
+            else if (showMessageText &&
+                isHome &&
+                sender != null &&
+                sender != recipient &&
+                !sameSender)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8, left: 10),
                 child: Container(
@@ -3354,7 +3511,10 @@ class _DeskState extends State<Desk> {
                     ws.save();
                   }),
                 ),
-            Container(
+            if (showMessageText ||
+                (appr != null && appr['status'] == 'pending') ||
+                m['changeNote']?.toString().isNotEmpty == true)
+              Container(
               padding: splitBubbles
                   ? EdgeInsets.zero
                   : const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
@@ -3422,7 +3582,7 @@ class _DeskState extends State<Desk> {
                       startedAt: isLiveMsg ? activeRun.startedAt : null,
                       onStop: isLiveMsg ? () => unawaited(ctrl.cancelRun(thread)) : null,
                     ),
-                  if (errDetail != null && errDetail.isNotEmpty) ...[
+                  if (showMessageText && errDetail != null && errDetail.isNotEmpty) ...[
                     const SizedBox(height: 6),
                     SelectableText(
                       errDetail,
@@ -3437,7 +3597,9 @@ class _DeskState extends State<Desk> {
                       style: small.copyWith(color: m['changeState'] == 'done' || m['changeState'] == 'notDone' ? muted : coral),
                     ),
                   ],
-                  if (!me && (state == 'error' || state == 'aborted'))
+                  if (showMessageText &&
+                      !me &&
+                      (state == 'error' || state == 'aborted'))
                     Builder(builder: (_) {
                       final threadList = ws.messages(thread);
                       final idx = threadList.indexWhere(
@@ -3533,7 +3695,7 @@ class _DeskState extends State<Desk> {
                 ],
               ),
             ),
-            if (metaTag != null && bodyText.isNotEmpty)
+            if (showMessageText && metaTag != null && bodyText.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 5, 8, 0),
                 child: Text(
@@ -3560,7 +3722,7 @@ class _DeskState extends State<Desk> {
                 onTap: () => enter(specProject, role: specRole),
                 lightSurface: true,
               ),
-            if (p != null && specProject == null)
+            if (showMessageText && p != null && specProject == null)
               inlineActionCard(
                 icon: Icons.folder_outlined,
                 title: p['name'].toString(),
@@ -3614,14 +3776,14 @@ class _DeskState extends State<Desk> {
         time: clock(m['at'].toString()),
         showTime: compact && !sameSender,
         enter: sentAt != null && DateTime.now().difference(sentAt).inSeconds < 2,
-        onCopy: me || bodyText.isEmpty
+        onCopy: !showMessageText || me || bodyText.isEmpty
             ? null
             : () async {
                 await Clipboard.setData(ClipboardData(text: bodyText));
                 tell('Copied reply.');
               },
         reviewTip: 'Ask ${ctrl.otherModel?.name} to check this reply. Only this text is sent.',
-        onReview: me || m['id'] == null || state != 'complete' || m['reviewOf'] != null ||
+        onReview: !showMessageText || me || m['id'] == null || state != 'complete' || m['reviewOf'] != null ||
                 ctrl.otherModel == null || ctrl.isReviewing('${m["id"]}')
             ? null
             : () async {
