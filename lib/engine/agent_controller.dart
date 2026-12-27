@@ -716,6 +716,10 @@ class AgentController extends ChangeNotifier {
     String? messageId,
     String? model,
   }) async {
+    // Pause All holds automated turns; the creator's own message still goes.
+    if (automated && allPaused) {
+      return const SendResult(SendOutcome.failed, message: 'You paused all work here. Resume it in Activity, then retry.');
+    }
     final text = rawText.trim();
     if (text.isEmpty) {
       return const SendResult(SendOutcome.failed, message: 'Message is empty.');
