@@ -8,6 +8,7 @@ const signInSites = <String, String>{
   'instagram': 'Instagram',
   'facebook': 'Facebook',
   'tiktok': 'TikTok',
+  'threads': 'Threads',
 };
 
 const _hosts = <String, String>{
@@ -19,6 +20,7 @@ const _hosts = <String, String>{
   'instagram.com': 'instagram',
   'facebook.com': 'facebook',
   'tiktok.com': 'tiktok',
+  'threads.net': 'threads',
 };
 
 final _signInPage = RegExp(

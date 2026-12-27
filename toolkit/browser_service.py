@@ -152,6 +152,7 @@ SIGN_IN_SITES: dict[str, tuple[str, str, frozenset[str]]] = {
     "instagram": ("https://www.instagram.com/accounts/login/", "https://www.instagram.com", frozenset({"sessionid"})),
     "facebook": ("https://www.facebook.com/login", "https://www.facebook.com", frozenset({"c_user"})),
     "tiktok": ("https://www.tiktok.com/login", "https://www.tiktok.com", frozenset({"sessionid"})),
+    "threads": ("https://www.threads.net/login/", "https://www.threads.net", frozenset({"sessionid"})),
 }
 
 # Sign-in windows the creator has open, by the folder that keeps the sign-ins.

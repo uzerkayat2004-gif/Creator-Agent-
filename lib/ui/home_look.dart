@@ -43,29 +43,6 @@ extension _HomeLook on _DeskState {
     ),
   );
 
-  Widget linkTile(String title, String detail, IconData icon, VoidCallback? onTap) => Padding(
-    padding: const EdgeInsets.only(top: 6),
-    child: innerTile(
-      onTap: onTap,
-      child: Row(
-        children: [
-          Icon(icon, size: 20, color: iris),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: label.copyWith(fontSize: 14.5, fontWeight: FontWeight.w500)),
-                Text(detail, style: caption, maxLines: 1, overflow: TextOverflow.ellipsis),
-              ],
-            ),
-          ),
-          if (onTap != null) Icon(Icons.chevron_right_rounded, size: 18, color: dim),
-        ],
-      ),
-    ),
-  );
-
   Widget weatherCard() {
     final place = ws.place;
     if (place == null) {

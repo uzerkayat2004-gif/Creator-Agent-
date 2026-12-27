@@ -94,6 +94,25 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
 
+  Future<void> creatorMessage(
+    DateTime at, {
+    String threadKey = 'home',
+    String text = 'Plan the next video',
+    bool automated = false,
+    Data? project,
+  }) async {
+    bot.timeNow = () => at;
+    await bot.sendMessage(
+      rawText: text,
+      threadKey: threadKey,
+      project: project,
+      forceAi: true,
+      automated: automated,
+      deviceOnly: true,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+
   List<Map<String, dynamic>> sends() =>
       link.sent.where((f) => f['method'] == 'chat.send').toList();
   List<Data> home([String source = '']) => ws
@@ -102,6 +121,7 @@ void main() {
         (m) => m['me'] != true && (source.isEmpty || m['source'] == source),
       )
       .toList();
+  bool firstBrief(DateTime at) => ws.checkIn(at, onFirstMessage: true);
   // Each schedule has its own project chat, so one turn never waits on another.
   Data daily(
     String title, {
@@ -137,30 +157,59 @@ void main() {
   final mon = DateTime(2026, 6, 8); // a Monday
 
   group('Clock and duplicate callbacks', () {
-    test('the controller clock drives the checks, and repeated or overlapping callbacks add nothing', () async {
+    test('scheduled checks do not post a morning brief', () async {
       ws.data['offerDailyBrief'] = true;
-      var now = mon.add(const Duration(hours: 8, minutes: 59));
-      bot.timeNow = () => now;
-      await check();
-      expect(home('Scheduled brief'), isEmpty, reason: 'before 09:00');
-      now = mon.add(const Duration(hours: 9));
-      daily('Report', minute: 540);
-      await Future.wait([bot.runChecks(), bot.runChecks(), bot.runChecks()]);
-      await check();
-      now = now.add(const Duration(seconds: 30));
-      await check();
-      expect(home('Scheduled brief'), hasLength(1));
-      expect(sends(), hasLength(1));
-      expect(
-        ws.automationRuns.where((r) => r['automation'] == 'morning'),
-        hasLength(1),
+      await Future.wait([
+        bot.runChecks(mon.add(const Duration(hours: 8, minutes: 59))),
+        bot.runChecks(mon.add(const Duration(hours: 9))),
+        bot.runChecks(mon.add(const Duration(hours: 9, seconds: 30))),
+      ]);
+      expect(home('Morning brief'), isEmpty);
+      expect(ws.automationRuns.where((r) => r['automation'] == 'morning'), isEmpty);
+    });
+
+    test('the first home message posts one Morning brief before its reply', () async {
+      ws.data['offerDailyBrief'] = true;
+      ws.data['dailyMinute'] = 540;
+      ws.data['quietHoursStart'] = 22;
+      ws.data['quietHoursEnd'] = 7;
+      final at = mon.add(const Duration(hours: 2));
+
+      await creatorMessage(at);
+
+      final briefs = home('Morning brief');
+      expect(briefs, hasLength(1));
+      expect('${briefs.single["body"]}', isNot(contains('Last brief run')));
+      final messages = ws.messages('home');
+      final briefIndex = messages.indexOf(briefs.single);
+      expect(messages.first['me'], true);
+      expect(briefIndex, greaterThan(0));
+      expect(briefIndex, lessThan(messages.length - 1));
+      expect(ws.lastRun('morning')?['trigger'], 'The first home message of the day.');
+
+      await creatorMessage(at, text: 'Plan another video');
+      expect(home('Morning brief'), hasLength(1));
+    });
+
+    test('automated and project-thread messages do not trigger a Morning brief', () async {
+      ws.data['offerDailyBrief'] = true;
+      final at = mon.add(const Duration(hours: 10));
+      await creatorMessage(at, automated: true);
+      final project = ws.create('Video project', 'Plan a video', 0);
+      await creatorMessage(
+        at,
+        threadKey: '${project['id']}/0',
+        project: project,
       );
-      final run = ws.lastRun('morning')!;
-      expect([
-        run['trigger'],
-        run['checked'],
-        run['changed'],
-      ], everyElement(isNotEmpty));
+      expect(home('Morning brief'), isEmpty);
+    });
+
+    test('Pause All suppresses the first-message brief', () async {
+      ws.data['offerDailyBrief'] = true;
+      final at = mon.add(const Duration(hours: 10));
+      await bot.pauseAll();
+      await creatorMessage(at);
+      expect(home('Morning brief'), isEmpty);
     });
 
     test(
@@ -220,7 +269,7 @@ void main() {
         ws.data['localAlerts'] = true;
         ws.data['ideaPrompt'] = true;
         await check(mon.add(const Duration(hours: 17, minutes: 30)));
-        expect(home('Scheduled brief'), hasLength(1));
+        expect(home('Morning brief'), isEmpty, reason: 'runChecks does not post briefs');
         expect(
           home().where(
             (m) => '${m["body"]}'.startsWith('What is one real thing'),
@@ -234,12 +283,12 @@ void main() {
       },
     );
 
-    test('a paused automation stays quiet while the others run, and a snooze ends by itself', () async {
+    test('the morning automation remains opt-out-able without a timer post', () async {
       ws.data['offerDailyBrief'] = true;
       ws.data['ideaPrompt'] = true;
       ws.pauseAutomation('morning');
       await check(mon.add(const Duration(hours: 17, minutes: 5)));
-      expect(home('Scheduled brief'), isEmpty);
+      expect(home('Morning brief'), isEmpty);
       expect(home('Creator manager'), hasLength(1));
       ws.resumeAutomation('morning');
       ws.pauseAutomation(
@@ -247,9 +296,9 @@ void main() {
         until: mon.add(const Duration(days: 1, hours: 12)),
       );
       await check(mon.add(const Duration(days: 1, hours: 9, minutes: 5)));
-      expect(home('Scheduled brief'), isEmpty);
+      expect(home('Morning brief'), isEmpty);
       await check(mon.add(const Duration(days: 1, hours: 12, minutes: 5)));
-      expect(home('Scheduled brief'), hasLength(1));
+      expect(home('Morning brief'), isEmpty);
     });
 
     test(
@@ -265,7 +314,7 @@ void main() {
       },
     );
 
-    test('quiet hours hold the brief and alerts; the morning after has one of each', () async {
+    test('quiet hours hold alerts while runChecks never posts the brief', () async {
       ws.data['offerDailyBrief'] = true;
       ws.data['localAlerts'] = true;
       ws.task('Film intro', due: DateTime(2026, 6, 8));
@@ -274,18 +323,18 @@ void main() {
       expect(home(), isEmpty);
       await check(mon.add(const Duration(days: 1, hours: 9, minutes: 1)));
       await check(mon.add(const Duration(days: 1, hours: 9, minutes: 2)));
-      expect(home('Scheduled brief'), hasLength(1));
-      expect(home().length, 2);
+      expect(home('Morning brief'), isEmpty);
+      expect(home().length, 1);
     });
   });
 
   group('Restart', () {
-    test('the brief and the evening prompt are not repeated after a restart the same day', () async {
+    test('the evening prompt is not repeated after a restart the same day', () async {
       ws.data['offerDailyBrief'] = true;
       ws.data['ideaPrompt'] = true;
       await check(mon.add(const Duration(hours: 17, minutes: 1)));
       final before = home().length;
-      expect(before, 2);
+      expect(before, 1);
       await restart();
       await check(mon.add(const Duration(hours: 17, minutes: 40)));
       expect(home().length, before);
@@ -343,9 +392,9 @@ void main() {
       await check(t.add(const Duration(minutes: 1)));
       expect(sends(), isEmpty);
       expect(
-        home('Scheduled brief'),
-        hasLength(1),
-        reason: 'one report, not one per missed day',
+        home('Morning brief'),
+        isEmpty,
+        reason: 'missed schedules do not create a timer-driven brief',
       );
       expect(decisions(t), hasLength(1));
       expect(
@@ -416,15 +465,15 @@ void main() {
       );
       await check(DateTime.utc(2026, 6, 8, 8)); // 10:00 in Berlin
       expect(sends(), hasLength(2));
-      expect(home('Scheduled brief'), hasLength(1));
+      expect(home('Morning brief'), isEmpty);
       ws.data['timeZoneOffsetMinutes'] = -420; // Los Angeles
       await check(DateTime.utc(2026, 6, 8, 17)); // 10:00 there, same date
       await check(DateTime.utc(2026, 6, 8, 17, 1));
       expect(sends(), hasLength(2));
-      expect(home('Scheduled brief'), hasLength(1));
+      expect(home('Morning brief'), isEmpty);
       await check(DateTime.utc(2026, 6, 9, 17)); // the next local day
       expect(sends(), hasLength(4));
-      expect(home('Scheduled brief'), hasLength(2));
+      expect(home('Morning brief'), isEmpty);
     });
 
     test('flying east past midnight runs the new day once', () async {
@@ -464,7 +513,7 @@ void main() {
         await check(DateTime.utc(2026, 11, 1, 6)); // 01:00 again
         await check(DateTime.utc(2026, 11, 1, 6, 30)); // 01:30 again
         expect(sends(), hasLength(3));
-        expect(home('Scheduled brief'), hasLength(1));
+        expect(home('Morning brief'), isEmpty);
         await check(DateTime.utc(2026, 11, 2, 6)); // 01:00 the next day
         expect(sends(), hasLength(4));
       },
@@ -491,20 +540,23 @@ void main() {
     test('month end: the monthly and Sunday reviews come once, and daily work crosses the month', () async {
       ws.data['offerDailyBrief'] = true;
       daily('Report', asOf: DateTime(2027, 1, 29, 12));
-      await check(DateTime(2027, 1, 30, 9, 1)); // Saturday
-      final first = home('Scheduled brief').length;
+      await check(DateTime(2027, 1, 30, 9, 1));
+      expect(firstBrief(DateTime(2027, 1, 30, 9, 1)), isTrue);
+      final first = home('Morning brief').length;
       // The app stays closed over Sunday the 31st and opens on Monday the 1st.
       await restart();
       await check(DateTime(2027, 2, 1, 9, 1));
       await check(DateTime(2027, 2, 1, 9, 2));
-      final reports = home('Scheduled brief');
+      expect(firstBrief(DateTime(2027, 2, 1, 9, 1)), isTrue);
+      final reports = home('Morning brief');
       expect(reports.length, first + 1);
       final body = '${reports.last["body"]}';
       expect('Weekly review'.allMatches(body), hasLength(1), reason: body);
       expect('Monthly review'.allMatches(body), hasLength(1), reason: body);
       await check(DateTime(2027, 2, 2, 9, 1));
       await check(DateTime(2027, 2, 2, 9, 2));
-      final next = '${home('Scheduled brief').last["body"]}';
+      expect(firstBrief(DateTime(2027, 2, 2, 9, 1)), isTrue);
+      final next = '${home('Morning brief').last["body"]}';
       expect(next, isNot(contains('Monthly review')));
       expect(next, isNot(contains('Weekly review')));
       expect(
@@ -566,9 +618,9 @@ void main() {
         count: 120,
         source: 'manual',
       );
-      await check(mon.add(const Duration(hours: 9, minutes: 1)));
+      expect(firstBrief(mon.add(const Duration(hours: 9, minutes: 1))), isTrue);
       expect(
-        '${home('Scheduled brief').single["body"]}',
+        '${home('Morning brief').single["body"]}',
         contains('120 views'),
       );
       expect(sends(), isEmpty);
@@ -576,8 +628,8 @@ void main() {
 
     test('an empty channel says so and claims nothing', () async {
       ws.data['offerDailyBrief'] = true;
-      await check(mon.add(const Duration(hours: 9, minutes: 1)));
-      final body = '${home('Scheduled brief').single["body"]}';
+      expect(firstBrief(mon.add(const Duration(hours: 9, minutes: 1))), isTrue);
+      final body = '${home('Morning brief').single["body"]}';
       expect(body, contains('No data recorded yet'));
       expect(body, isNot(contains('vs previous day')));
       expect(body, contains('### Next action'));
@@ -596,8 +648,8 @@ void main() {
         count: 900,
         source: 'manual',
       );
-      await check(mon.add(const Duration(hours: 9, minutes: 1)));
-      final body = '${home('Scheduled brief').single["body"]}';
+      expect(firstBrief(mon.add(const Duration(hours: 9, minutes: 1))), isTrue);
+      final body = '${home('Morning brief').single["body"]}';
       final yesterday = body.split('## Weekly review').first;
       expect(
         yesterday,
@@ -613,11 +665,11 @@ void main() {
     });
 
     test(
-      'the brief asked for later the same day is the morning report',
+      'the brief asked for later the same day is the Morning brief',
       () async {
         ws.data['offerDailyBrief'] = true;
-        await check(mon.add(const Duration(hours: 9, minutes: 1)));
-        final morning = '${home('Scheduled brief').single["body"]}';
+        expect(firstBrief(mon.add(const Duration(hours: 9, minutes: 1))), isTrue);
+        final morning = '${home('Morning brief').single["body"]}';
         expect(
           morning,
           startsWith(ws.todayReport(mon.add(const Duration(hours: 15)))),
@@ -678,7 +730,7 @@ void main() {
       await check(t);
       await check(t.add(const Duration(minutes: 1)));
       expect(sends(), isEmpty, reason: 'no late schedule, routine or retry');
-      expect(home('Scheduled brief'), isEmpty);
+      expect(home('Morning brief'), isEmpty);
       expect(
         home().where(
           (m) => '${m["body"]}'.startsWith('What is one real thing'),
@@ -695,7 +747,7 @@ void main() {
       // Positive control: the next day everything runs again.
       await check(mon.add(const Duration(days: 1, hours: 9)));
       expect(sends(), hasLength(2));
-      expect(home('Scheduled brief'), hasLength(1));
+      expect(home('Morning brief'), isEmpty);
     });
 
     test('pressed while a routine is being sent: the rest of the pass sends nothing', () async {

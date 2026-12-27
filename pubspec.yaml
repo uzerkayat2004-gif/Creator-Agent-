@@ -64,6 +64,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/fonts/OFL.txt
+    - assets/app_icon.png
   fonts:
     - family: Inter
       fonts:
@@ -99,6 +100,5 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
-
 
 

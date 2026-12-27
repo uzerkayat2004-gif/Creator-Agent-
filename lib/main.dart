@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 
 import 'engine/upgrade_backup.dart';
 import 'engine/accounts.dart';
-import 'ui/activity_panel.dart';
 import 'engine/agent_controller.dart';
 import 'engine/research_assignment.dart';
 import 'data/workspace_contracts.dart'
@@ -423,6 +422,7 @@ class _DeskState extends State<Desk> {
   }
 
   void go(Scene where, {Data? item, int role = 0, bool direct = false}) {
+    if (where == Scene.activity) where = Scene.chat;
     focus.unfocus();
     _projectHover?.cancel();
     final sameProject = scene == Scene.project &&
@@ -1503,7 +1503,7 @@ class _DeskState extends State<Desk> {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        for (final s in [Scene.chat, Scene.list, Scene.activity])
+        for (final s in [Scene.chat, Scene.list])
           TextButton(
             onPressed: () => go(s),
             style: TextButton.styleFrom(
@@ -1521,7 +1521,7 @@ class _DeskState extends State<Desk> {
                   switch (s) {
                     Scene.chat => 'Chat',
                     Scene.list => 'Projects',
-                    _ => 'Activity',
+                    _ => 'Chat',
                   },
                   style: const TextStyle(
                     fontWeight: FontWeight.w500,
@@ -1529,24 +1529,6 @@ class _DeskState extends State<Desk> {
                     letterSpacing: -.3,
                   ),
                 ),
-                if (s == Scene.activity && ctrl.activeRunCount > 0) ...[
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0A7F5A),
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: Text(
-                      '${ctrl.activeRunCount}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
@@ -1556,17 +1538,19 @@ class _DeskState extends State<Desk> {
 
   Widget _avatar() => IconButton(
     onPressed: settings,
-    tooltip: 'Settings (Ctrl+,)',
+    tooltip: 'Settings',
     padding: EdgeInsets.zero,
     constraints: const BoxConstraints.tightFor(width: 44, height: 44),
     icon: CircleAvatar(
-      radius: 21,
-      backgroundColor: const Color(0xFFE9690B),
-      child: Text(
-        (ws.profile['name'] as String? ?? '').trim().isEmpty
-            ? 'U'
-            : ws.profile['name'].toString().characters.first.toUpperCase(),
-        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500, fontSize: 18),
+      radius: 18,
+      backgroundColor: Colors.transparent,
+      child: ClipOval(
+        child: Image.asset(
+          'assets/app_icon.png',
+          width: 36,
+          height: 36,
+          fit: BoxFit.cover,
+        ),
       ),
     ),
   );
@@ -1579,14 +1563,12 @@ class _DeskState extends State<Desk> {
         children: [
           Row(
             children: [
-              roundButton(Icons.search_rounded, 'Search', search, size: 42),
-              const SizedBox(width: 6),
               Expanded(
                 child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: _switcher())),
               ),
               const SizedBox(width: 6),
               if (isHome && Platform.isWindows)
-                roundButton(Icons.language_rounded, 'Open browser', () => _showBrowser(), size: 38),
+                roundButton(Icons.web_rounded, 'Open browser', () => _showBrowser(), size: 38),
               _avatar(),
             ],
           ),
@@ -1648,7 +1630,7 @@ class _DeskState extends State<Desk> {
           const SizedBox(width: 8),
         ],
         if (isHome && Platform.isWindows && !_browserOpen) ...[
-          roundButton(Icons.language_rounded, 'Open browser', () => _showBrowser()),
+          roundButton(Icons.web_rounded, 'Open browser', () => _showBrowser()),
           const SizedBox(width: 8),
         ],
         roundButton(
@@ -1660,8 +1642,6 @@ class _DeskState extends State<Desk> {
           'Sky: ${ws.skyMode == "auto" ? "Auto ($_lastSkyPhase)" : _lastSkyPhase} — click to change',
           cycleSky,
         ),
-        const SizedBox(width: 8),
-        roundButton(Icons.search_rounded, 'Search (Ctrl+K)', search),
         const SizedBox(width: 8),
         _avatar(),
       ],
@@ -1704,22 +1684,7 @@ class _DeskState extends State<Desk> {
         ? conversation()
         : Padding(
             padding: EdgeInsets.only(top: compact ? 58 : 66),
-            child: scene == Scene.activity
-                ? EdgeFade(
-                    top: 16,
-                    child: ActivityPanel(
-                      workspace: ws,
-                      controller: ctrl,
-                      onOpenThread: _openThreadKey,
-                      onOpenItem: _openWorkspaceItem,
-                      onOpenLink: openDeepLink,
-                      onOpenTools: tools,
-                      onOpenModels: modelSettings,
-                      onOpenApprovals: approvalsDialog,
-                      onChanged: refresh,
-                    ),
-                  )
-                : compact
+            child: compact
                 ? projectList(listedProjects)
                 : overview(listedProjects),
           );
@@ -1744,7 +1709,7 @@ class _DeskState extends State<Desk> {
                       children: [
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: isHome || scene == Scene.activity
+                          child: isHome
                               ? EdgeFade(top: 58, topInset: 18, bottom: 26, child: today())
                               : Padding(
                                   padding: const EdgeInsets.only(top: 78, bottom: 16),
@@ -1794,24 +1759,12 @@ class _DeskState extends State<Desk> {
     );
   }
 
-  String get _routineSummary {
-    final saved = ws.memoryItems.where((m) => m['status'] == 'active').length;
-    final on = ws.routines.where((r) => r['enabled'] == true).length +
-        ctrl.schedules.where((r) => r['enabled'] == true).length +
-        (ws.dailyEnabled ? 1 : 0);
-    return '$saved saved · $on ${on == 1 ? "routine" : "routines"}';
-  }
-
   Widget today() {
     final open = ws.tasks.where((t) => t['done'] != true).toList()
       ..sort(
         (a, b) => (a['due'] ?? '9999').toString().compareTo(b['due'] ?? '9999'),
       );
     final waiting = ws.pendingApprovals;
-    final reviews = ws.dueChecks(DateTime.now()).length;
-    final posts = ws.releases.length;
-    final entries = ws.rows('metrics').length;
-    final stories = ws.rows('posts').length;
     return SmoothScroll(builder: (scroll) => ListView(controller: scroll,
       padding: const EdgeInsets.only(top: 78, bottom: 22),
       children: [
@@ -1852,20 +1805,14 @@ class _DeskState extends State<Desk> {
               padding: const EdgeInsets.only(bottom: 6),
               child: innerTile(padding: const EdgeInsets.symmetric(horizontal: 6), child: checkTask(t)),
             ),
-          managerCard(),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(child: _wideButton('Tasks (${open.length})', tasksDialog)),
-              const SizedBox(width: 6),
-              Expanded(
-                child: _wideButton('My brief', () {
-                  go(Scene.chat);
-                  unawaited(send('/brief'));
-                }),
+          if (open.length > 3)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: tasksDialog,
+                child: Text('All tasks (${open.length})'),
               ),
-            ],
-          ),
+            ),
         ]),
         gap,
         railCard([
@@ -1909,44 +1856,6 @@ class _DeskState extends State<Desk> {
               ),
             ),
           _wideButton('View projects', () => go(Scene.list)),
-        ]),
-        gap,
-        railCard([
-          cardTitle(Icons.auto_awesome_outlined, 'Your work'),
-          linkTile(
-            'Channel review',
-            reviews > 0
-                ? '$reviews post ${reviews == 1 ? "review" : "reviews"} due'
-                : '$posts ${posts == 1 ? "post" : "posts"} · $entries daily ${entries == 1 ? "entry" : "entries"}',
-            Icons.insights_rounded,
-            metrics,
-          ),
-          linkTile(
-            'Private drafts',
-            '$stories ${stories == 1 ? "story" : "stories"}',
-            Icons.edit_note_rounded,
-            draftLibrary,
-          ),
-          linkTile(
-            'Memory & routines',
-            _routineSummary,
-            Icons.auto_awesome_motion_outlined,
-            memoryAndRoutines,
-          ),
-          if (Platform.isWindows)
-            linkTile(
-              'Local video',
-              cut == null ? 'Assemble a Short' : 'Rendering…',
-              Icons.movie_creation_outlined,
-              cuts,
-            ),
-          if (ctrl.activeRunCount > 0)
-            linkTile(
-              '${ctrl.activeRunCount} active ${ctrl.activeRunCount == 1 ? "reply" : "replies"}',
-              'Working now',
-              Icons.hourglass_top_rounded,
-              null,
-            ),
         ]),
       ],
     ));
@@ -2189,7 +2098,7 @@ class _DeskState extends State<Desk> {
             ),
             child: Row(
               children: [
-                action(Icons.chevron_left, 'Back to projects', back),
+                action(Icons.chevron_left, 'Back to chat', () => go(Scene.chat)),
                 symbol(agent, size: 34),
                 const SizedBox(width: 11),
                 Expanded(
@@ -2253,7 +2162,7 @@ class _DeskState extends State<Desk> {
                   const SizedBox(width: 6),
                 ],
                 action(
-                  Icons.language_rounded,
+                  Icons.web_rounded,
                   '$recipient browser',
                   () => _browserOpen ? _hideBrowser() : _showBrowser(),
                   color: _browserOpen ? iris : dim,
@@ -2296,6 +2205,8 @@ class _DeskState extends State<Desk> {
       child: SafeArea(
         child: Row(
           children: [
+            if (MediaQuery.sizeOf(context).width >= 1000)
+              SizedBox(width: 264, child: _workspaceSidebar(p)),
             Expanded(child: !_browserOpen && !wide && details ? inspection() : talk),
             if (!_browserOpen && wide && details) SizedBox(width: 316, child: inspection()),
           ],
@@ -3265,7 +3176,6 @@ class _DeskState extends State<Desk> {
               runSpacing: 8,
               children: [
                 if (isHome) ...[
-                  chip(Icons.wb_twilight, 'My brief', () => unawaited(send('/brief'))),
                   chip(Icons.lightbulb_outline, 'Ideas', ideasDialog),
                   chip(Icons.create_new_folder_outlined, 'New project', newProject),
                   chip(Icons.hub_outlined, 'Models', modelSettings),

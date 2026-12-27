@@ -22,7 +22,7 @@ void main() {
     expect(tester.getSize(shortBody).width, lessThan(100));
     expect(tester.getSize(find.byType(MainChatComposer)).width, 640);
     expect(find.widgetWithText(TextButton, 'Projects'), findsOneWidget);
-    expect(find.widgetWithText(TextButton, 'Activity'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, 'Activity'), findsNothing);
     expect(find.byTooltip('Jump to latest message'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());

@@ -50,15 +50,15 @@ ElevenLabsTransport _fakeElevenLabsTransport(
 }
 
 Future<void> _openElevenLabsPanel(WidgetTester tester) async {
-  await tester.ensureVisible(find.text('ElevenLabs'));
-  await tester.tap(find.text('ElevenLabs').first);
+  await tester.ensureVisible(find.text('Voice'));
+  await tester.tap(find.text('Voice').first);
   await tester.pumpAndSettle();
 }
 
 Future<void> _openVoiceSettings(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('Settings (Ctrl+,)'));
+  await tester.tap(find.byTooltip('Settings'));
   await tester.pumpAndSettle();
-  await tester.ensureVisible(find.text('VOICE'));
+  await tester.ensureVisible(find.text('PHONE'));
   await _openElevenLabsPanel(tester);
 }
 
@@ -102,10 +102,10 @@ void main() {
       try {
         await tester.pumpWidget(CreatorApp(ws, controller: ctrl));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Settings (Ctrl+,)'));
+        await tester.tap(find.byTooltip('Settings'));
         await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('VOICE'));
-        expect(find.text('ElevenLabs'), findsOneWidget);
+        await tester.ensureVisible(find.text('Voice'));
+        expect(find.text('Voice'), findsOneWidget);
         expect(find.text('Not set up'), findsOneWidget);
         expect(tester.takeException(), isNull);
       } finally {

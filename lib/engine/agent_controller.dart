@@ -443,6 +443,7 @@ class AgentController extends ChangeNotifier {
     final asked = workspace.findMessageById(threadKey, requestId) ??
         (workspace.add(threadKey, text, me: true, origin: 'local', state: 'sending', clientMessageId: requestId)
           ..['automated'] = automated);
+    _maybeFirstMessageBrief(threadKey: threadKey, automated: automated);
     final RunInfo saved;
     try {
       final earlier = runs.latest(requestId);
@@ -815,7 +816,10 @@ class AgentController extends ChangeNotifier {
       done.add((ask: ask, latest: !thread.sublist(i + 1).any((x) => x['me'] != true)));
     }
     void say(String body, {bool ok = true, List<Data>? steps}) {
-      if (chosen == null) workspace.add(threadKey, text, me: true, clientMessageId: messageId, origin: 'local', state: 'sent');
+      if (chosen == null) {
+        workspace.add(threadKey, text, me: true, clientMessageId: messageId, origin: 'local', state: 'sent');
+        _maybeFirstMessageBrief(threadKey: threadKey, automated: false);
+      }
       workspace.add(threadKey, body, source: 'Creator manager', origin: 'local', state: ok ? 'complete' : 'error', steps: steps);
       workspace.save();
       notifyListeners();
@@ -912,6 +916,7 @@ class AgentController extends ChangeNotifier {
       );
     }
     workspace.add(threadKey, text, me: true, clientMessageId: messageId, origin: 'local', state: 'local')['noRecall'] = true;
+    _maybeFirstMessageBrief(threadKey: threadKey, automated: false);
     final res = await _runSaved(threadKey, look.tool, look.args, 'offline');
     final ok = res['ok'] == true;
     workspace.add(
@@ -933,6 +938,34 @@ class AgentController extends ChangeNotifier {
     workspace.save();
     notifyListeners();
     return const SendResult(SendOutcome.handledLocally);
+  }
+
+  void _maybeFirstMessageBrief({
+    required String threadKey,
+    required bool automated,
+  }) {
+    if (automated ||
+        threadKey != 'home' ||
+        phoneLink.isReader ||
+        allPaused) {
+      return;
+    }
+    final time = workspace.creatorLocal(timeNow());
+    if (workspace.heldReason('morning', time, quiet: false) != null ||
+        !workspace.checkIn(time, onFirstMessage: true)) {
+      return;
+    }
+    final step = workspace.rankedSteps(time).firstOrNull;
+    workspace.logAutomation(
+      'morning',
+      occurrence: day(time),
+      at: time,
+      trigger: 'The first home message of the day.',
+      checked: 'Saved channel numbers, tasks, approvals and blockers. Nothing was fetched.',
+      changed: 'Added one report to Main chat.',
+      remains: step?.say ?? '',
+      owner: step == null ? '' : step.why.join(' '),
+    );
   }
 
   /// Single unified conversation dispatch pipeline used by Enter, Send button,
@@ -995,6 +1028,7 @@ class AgentController extends ChangeNotifier {
           origin: 'local',
           state: 'local',
         );
+        _maybeFirstMessageBrief(threadKey: threadKey, automated: automated);
         workspace.save();
         notifyListeners();
         return const SendResult(
@@ -1007,6 +1041,7 @@ class AgentController extends ChangeNotifier {
       if (intent.kind != MessageKind.chat &&
           intent.kind != MessageKind.greetingOnly) {
         workspace.add(threadKey, text, me: true, origin: 'local');
+        _maybeFirstMessageBrief(threadKey: threadKey, automated: automated);
         workspace.respond(text, threadKey, project, roleIdx);
         workspace.save();
         notifyListeners();
@@ -1023,6 +1058,7 @@ class AgentController extends ChangeNotifier {
         final pick = _pick(text, asked.options);
         if (pick != null && asksRepeatTomorrow(asked.text)) {
           workspace.add(threadKey, text, me: true, clientMessageId: messageId, origin: 'local', state: 'sent');
+          _maybeFirstMessageBrief(threadKey: threadKey, automated: automated);
           return _repeatTomorrow(asked.text, threadKey, messageId, chosen: pick);
         }
         text = pick == null ? '${asked.text}\n\n$text' : '${asked.text}\n\n(The creator confirmed this is about “$pick”.)';
@@ -1033,6 +1069,7 @@ class AgentController extends ChangeNotifier {
         if (ref.ask) {
           _unclear[threadKey] = (text: text, options: ref.options);
           workspace.add(threadKey, text, me: true, clientMessageId: messageId, origin: 'local', state: 'sent');
+          _maybeFirstMessageBrief(threadKey: threadKey, automated: automated);
           workspace.add(threadKey, ref.question, source: 'Creator manager', origin: 'local', state: 'complete');
           workspace.save();
           notifyListeners();
@@ -1131,6 +1168,7 @@ class AgentController extends ChangeNotifier {
       final existingUser = workspace.findMessageById(threadKey, clientMsgId);
       if (existingUser != null) existingUser['state'] = 'sending';
     }
+    _maybeFirstMessageBrief(threadKey: threadKey, automated: automated);
 
     final RunInfo saved;
     try {

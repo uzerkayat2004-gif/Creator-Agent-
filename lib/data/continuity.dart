@@ -454,13 +454,14 @@ extension Continuity on Workspace {
     return nextAction(DateTime.now());
   }
 
-  bool checkIn(DateTime time) {
+  bool checkIn(DateTime time, {bool onFirstMessage = false}) {
     final local = creatorLocal(time);
-    if (!dailyEnabled || local.hour * 60 + local.minute < dailyMinute) {
+    if (!dailyEnabled ||
+        !onFirstMessage && local.hour * 60 + local.minute < dailyMinute) {
       return false;
     }
     // Opened late at night, the report waits; tomorrow has its own.
-    if (inQuietHours(local)) return false;
+    if (!onFirstMessage && inQuietHours(local)) return false;
     final today = day(local);
     if ((data['dailyBriefShownDate'] ?? '').toString().compareTo(today) >= 0) {
       return false;
@@ -484,8 +485,10 @@ extension Continuity on Workspace {
     data['dailyReport'] = {'day': today, 'body': summary.join('\n\n')};
     add(
       'home',
-      '${summary.join('\n\n')}\n\nLast brief run · ${day(time)} ${time.hour.toString().padLeft(2, "0")}:${time.minute.toString().padLeft(2, "0")}',
-      source: 'Scheduled brief',
+      onFirstMessage
+          ? summary.join('\n\n')
+          : '${summary.join('\n\n')}\n\nLast brief run · ${day(time)} ${time.hour.toString().padLeft(2, "0")}:${time.minute.toString().padLeft(2, "0")}',
+      source: onFirstMessage ? 'Morning brief' : 'Scheduled brief',
       origin: 'local',
       state: 'local',
     );

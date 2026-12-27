@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -10,14 +9,12 @@ import 'google_panel.dart';
 import '../engine/agent_controller.dart';
 import 'design.dart';
 import '../engine/model_record.dart';
-import '../engine/engine.dart';
 import '../data/workspace.dart';
 import 'smooth_scroll.dart';
 
 /// Models control panel.
 ///
-/// Keeps provider sign-in, model choice and the last successful reply separate,
-/// so being signed in is never mistaken for a working model.
+/// Keeps provider sign-in and the last successful reply separate.
 class ModelPanel extends StatefulWidget {
   const ModelPanel({
     super.key,
@@ -41,12 +38,10 @@ class _ModelPanelState extends State<ModelPanel> {
   bool loadingRefresh = false;
   SignInSession? _login;
   String? _loginNotice;
-  late TextEditingController _modelField;
 
   @override
   void initState() {
     super.initState();
-    _modelField = TextEditingController(text: ctrl.activeModel);
     ctrl.addListener(_onCtrlUpdate);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_refreshAll());
@@ -57,7 +52,6 @@ class _ModelPanelState extends State<ModelPanel> {
   void dispose() {
     ctrl.removeListener(_onCtrlUpdate);
     _login?.dispose();
-    _modelField.dispose();
     // The Google panel below has already stopped any check it was running,
     // so ask again for the message box's model list.
     unawaited(ctrl.refreshStatus());
@@ -77,20 +71,6 @@ class _ModelPanelState extends State<ModelPanel> {
     }
   }
 
-  String _phaseLabel(EnginePhase p) => switch (p) {
-    EnginePhase.ready => 'Ready',
-    EnginePhase.starting => 'Starting…',
-    EnginePhase.missing => 'Setup needed',
-    EnginePhase.offline => 'Offline',
-    EnginePhase.stopped => 'Stopped',
-  };
-
-  Color _phaseColor(EnginePhase p) => switch (p) {
-    EnginePhase.ready => mint,
-    EnginePhase.starting || EnginePhase.missing => amber,
-    _ => muted,
-  };
-
   void _startOpenAiLogin() {
     _login?.dispose();
     final session = SignInSession(Account.codex, widget.backend);
@@ -99,7 +79,7 @@ class _ModelPanelState extends State<ModelPanel> {
       setState(() {
         if (session.finished) {
           _loginNotice = session.phase == SignPhase.connected
-              ? 'Signed in. Choose Use ChatGPT to answer with it.'
+              ? 'Signed in. ChatGPT is available for sending.'
               : session.issue ?? 'Sign-in did not complete.';
         }
       });
@@ -129,17 +109,10 @@ class _ModelPanelState extends State<ModelPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final p = ctrl.phase;
     final auth = ctrl.authStatus;
+    final hasAnyAuth = auth?.hasOpenAi == true || auth?.hasGoogle == true;
     final login = _login;
     final openAiLoginActive = login != null && !login.finished;
-    final models = [
-      for (final m in ctrl.availableModels)
-        if (m.provider == 'openai') m,
-    ];
-    const openAiRef = openAiDefaultModel;
-    final hasAnyAuth = auth?.hasOpenAi == true;
-    final googleActive = ctrl.activeModel.startsWith(googlePrefix);
     final verified = const {ModelProof.answered, ModelProof.usedTools}.contains(
       ctrl.engine.records.proof(ctrl.activeModel),
     );
@@ -166,7 +139,7 @@ class _ModelPanelState extends State<ModelPanel> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Models',
+                          'AI accounts',
                           style: TextStyle(
                             fontSize: 21,
                             fontWeight: FontWeight.w600,
@@ -174,10 +147,7 @@ class _ModelPanelState extends State<ModelPanel> {
                           ),
                         ),
                         SizedBox(height: 2),
-                        Text(
-                          'Choose which AI answers in chat',
-                          style: small,
-                        ),
+                        Text('Connect and check ChatGPT and Google', style: small),
                       ],
                     ),
                   ),
@@ -195,7 +165,7 @@ class _ModelPanelState extends State<ModelPanel> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Provider auth stays first. Local engine controls are under Advanced.
+                      // Provider sign-in and status.
 
                       pane(
                         Column(
@@ -291,20 +261,6 @@ class _ModelPanelState extends State<ModelPanel> {
                                 spacing: 8,
                                 runSpacing: 6,
                                 children: [
-                                  if (hasAnyAuth)
-                                    FilledButton(
-                                      onPressed: ctrl.activeRunCount > 0
-                                          ? null
-                                          : () {
-                                              _modelField.text = openAiRef;
-                                              ws.data['activeOpenClawModel'] =
-                                                  openAiRef;
-                                              ws.save();
-                                              widget.onChanged();
-                                              setState(() {});
-                                            },
-                                      child: const Text('Use ChatGPT'),
-                                    ),
                                   OutlinedButton.icon(
                                     onPressed: ctrl.activeRunCount > 0
                                         ? null
@@ -334,122 +290,12 @@ class _ModelPanelState extends State<ModelPanel> {
                           accountChanged: () => unawaited(_refreshAll()),
                           active: ctrl.activeModel,
                           locked: ctrl.activeRunCount > 0 || openAiLoginActive,
-                          select: (v) {
-                            _modelField.text = v;
-                            ws.data['activeOpenClawModel'] = v;
-                            ws.save();
-                            widget.onChanged();
-                            setState(() {});
-                          },
+                          showModels: false,
+                          select: (_) {},
                         ),
                         gap,
                       ],
-                      // 3. Model availability & selection
-                      pane(
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    'Model',
-                                    style: label,
-                                  ),
-                                ),
-                                statusBadge(
-                                  !ctrl.isConnected
-                                      ? 'Not connected'
-                                      : models.isEmpty
-                                      ? (googleActive
-                                            ? 'Antigravity'
-                                            : 'No models listed')
-                                      : '${models.length} available',
-                                  color: !ctrl.isConnected
-                                      ? muted
-                                      : models.isEmpty
-                                      ? amber
-                                      : mint,
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            if (googleActive)
-                              Text(
-                                'Using the Google model selected above. Choose a different route to switch away from Antigravity.',
-                                style: small,
-                              )
-                            else if (hasAnyAuth &&
-                                ctrl.isConnected &&
-                                models.isEmpty)
-                              Text(
-                                'Signed in, but no models are listed. Check your plan or model access.',
-                                style: small.copyWith(color: amber),
-                              )
-                            else
-                              Text(
-                                'Leave this blank for the default, or enter a provider/model name. It never switches to a paid model on its own.',
-                                style: small,
-                              ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _modelField,
-                              enabled: ctrl.activeRunCount == 0,
-                              readOnly: googleActive,
-                              inputFormatters: [
-                                TextInputFormatter.withFunction(
-                                  (old, next) =>
-                                      RegExp(
-                                        r'^(?!sk-|AIza)[a-zA-Z0-9_.:/-]{0,144}$',
-                                      ).hasMatch(next.text)
-                                      ? next
-                                      : old,
-                                ),
-                              ],
-                              autocorrect: false,
-                              enableSuggestions: false,
-                              decoration: InputDecoration(
-                                labelText: 'Model name (optional)',
-                                hintText:
-                                    'ChatGPT default',
-                                suffixIcon: models.isNotEmpty
-                                    ? PopupMenuButton<String>(
-                                        tooltip: 'Available models',
-                                        onSelected: (v) {
-                                          _modelField.text = v;
-                                          ws.data['activeOpenClawModel'] = v;
-                                          ws.save();
-                                          widget.onChanged();
-                                          setState(() {});
-                                        },
-                                        itemBuilder: (_) => [
-                                          const PopupMenuItem(
-                                            value: '',
-                                            child: Text('ChatGPT default'),
-                                          ),
-                                          for (final m in models)
-                                            PopupMenuItem(
-                                              value: m.ref,
-                                              child: Text(m.label ?? m.ref),
-                                            ),
-                                        ],
-                                      )
-                                    : null,
-                              ),
-                              onChanged: (v) {
-                                setState(() {});
-                                ws.data['activeOpenClawModel'] = v.trim();
-                                ws.save();
-                                widget.onChanged();
-                              },
-                            ),
-                          ],
-                        ),
-                        color: studioCard,
-                      ),
-                      gap,
-
-                      // 4. Last successful request (distinct from sign-in!)
+                      // Last successful request (distinct from sign-in).
                       pane(
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -523,72 +369,8 @@ class _ModelPanelState extends State<ModelPanel> {
                       ),
                       gap,
 
-                      Material(
-                        color: studioCard,
-                        borderRadius: BorderRadius.circular(16),
-                        child: ExpansionTile(
-                          title: const Text('Advanced / Diagnostics'),
-                          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text('Built-in engine', style: label),
-                                ),
-                                statusBadge(
-                                  _phaseLabel(p),
-                                  color: _phaseColor(p),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              ctrl.engine.lastError ??
-                                  'Runs inside Creator Agent and talks directly to Google and ChatGPT. No separate server.',
-                              style: small,
-                            ),
-                            const SizedBox(height: 10),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 6,
-                              children: [
-                                OutlinedButton.icon(
-                                  onPressed: ctrl.bootstrapping
-                                      ? null
-                                      : () => ctrl.restartEngine(),
-                                  icon: const Icon(Icons.restart_alt, size: 17),
-                                  label: const Text('Restart'),
-                                ),
-                                TextButton.icon(
-                                  onPressed: () => unawaited(
-                                    _copyText(ctrl.engineLogs(), 'Engine logs'),
-                                  ),
-                                  icon: const Icon(Icons.copy, size: 16),
-                                  label: const Text('Copy logs'),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      gap,
-
                       Row(
                         children: [
-                          TextButton.icon(
-                            onPressed: () {
-                              final diag = const JsonEncoder.withIndent('  ')
-                                  .convert(ctrl.diagnostics());
-                              unawaited(
-                                _copyText(diag, 'Sanitized diagnostics'),
-                              );
-                            },
-                            icon: const Icon(
-                              Icons.bug_report_outlined,
-                              size: 17,
-                            ),
-                            label: const Text('Copy sanitized diagnostics'),
-                          ),
                           const Spacer(),
                           FilledButton(
                             onPressed: () => Navigator.pop(context),

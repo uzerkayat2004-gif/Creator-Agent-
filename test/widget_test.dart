@@ -115,9 +115,7 @@ void main() {
         await t.tap(find.byTooltip('Close details'));
         await t.pumpAndSettle();
       }
-      await t.tap(find.byTooltip('Workspace views'));
-      await t.pumpAndSettle();
-      await t.tap(find.text('Main chat'));
+      await t.tap(find.byTooltip('Back to chat'));
       await t.pumpAndSettle();
       expect(find.text('Keep this note'), findsOneWidget);
       await t.pumpWidget(const SizedBox());

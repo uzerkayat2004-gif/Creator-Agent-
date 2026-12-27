@@ -1150,7 +1150,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
                 child: Row(
                   children: [
                     Icon(
-                      Icons.language_rounded,
+                      Icons.web_rounded,
                       color: widget.accentColor,
                       size: 18,
                     ),

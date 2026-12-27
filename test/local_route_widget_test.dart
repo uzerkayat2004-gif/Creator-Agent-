@@ -61,7 +61,7 @@ void main() {
       await type('Offline only: what tasks do I have?');
       expect(review, findsNothing);
       expect(sent(), 0);
-      expect(ws.messages('home').length, before + 2);
+      expect(ws.messages('home').length, before + 3);
       expect(ws.messages('home').last['origin'], 'local');
       expect(ws.messages('home').last['body'], contains('Film the intro'));
       expect(find.textContaining('Film the intro', findRichText: true), findsWidgets);
