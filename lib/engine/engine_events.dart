@@ -45,9 +45,14 @@ class EngineModel {
 }
 
 class ChatSendAck {
-  const ChatSendAck({required this.runId, required this.status});
+  const ChatSendAck({required this.runId, required this.status, this.model, this.effort});
   final String runId;
   final String status; // started | ok
+
+  /// The model and thinking level the reply really runs at, when the engine
+  /// on this PC started it. `auto` is the model's own usual level.
+  final String? model;
+  final String? effort;
 }
 
 class EngineException implements Exception {
