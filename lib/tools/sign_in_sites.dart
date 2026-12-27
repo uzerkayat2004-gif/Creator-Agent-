@@ -21,6 +21,11 @@ const _hosts = <String, String>{
   'tiktok.com': 'tiktok',
 };
 
+final _signInPage = RegExp(
+  r'^/(login|i/flow/login|i/jf/onboarding|uas/login|authwall|accounts/login|v3/signin|signin|ServiceLogin)\b',
+  caseSensitive: false,
+);
+
 /// The site a page belongs to, or null when it is not one of [signInSites].
 String? signInSiteFor(String url) {
   final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
@@ -41,12 +46,16 @@ Map<String, dynamic>? signInAsked(
   final asked = result['signIn'];
   if (asked is Map && signInSites.containsKey(asked['site']))
     return Map<String, dynamic>.from(asked);
-  if (!tool.startsWith('ca_browser_') || result['needsUser'] != true)
-    return null;
-  if (!(result['blockerReason']?.toString() ?? '').startsWith('Sign-in'))
-    return null;
-  final site = signInSiteFor(result['url']?.toString() ?? '');
+  if (!tool.startsWith('ca_browser_')) return null;
+  final url = result['url']?.toString() ?? '';
+  final site = signInSiteFor(url);
   if (site == null) return null;
+  // Some sign-in pages show no password box at first, so the address counts too.
+  final wall =
+      result['needsUser'] == true &&
+      (result['blockerReason']?.toString() ?? '').startsWith('Sign-in');
+  if (!wall && !_signInPage.hasMatch(Uri.tryParse(url)?.path ?? ''))
+    return null;
   return {
     'site': site,
     'projectId': result['projectId']?.toString() ?? project,

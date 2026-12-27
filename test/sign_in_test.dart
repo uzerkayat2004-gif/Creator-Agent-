@@ -97,6 +97,17 @@ void main() {
       }),
       isNull,
     );
+    expect(
+      signInAsked('ca_browser_open', {
+        'ok': true,
+        'url': 'https://x.com/i/jf/onboarding/web?mode=login',
+      })?['site'],
+      'x',
+    );
+    expect(
+      signInAsked('ca_browser_open', {'ok': true, 'url': 'https://x.com/home'}),
+      isNull,
+    );
   });
 
   testWidgets(
