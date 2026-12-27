@@ -246,6 +246,7 @@
       "version": 1,
       "roles": [
         "creator-manager",
+        "project-manager",
         "social-manager",
         "producer"
       ],
@@ -323,6 +324,7 @@
       "version": 1,
       "roles": [
         "creator-manager",
+        "project-manager",
         "social-manager"
       ],
       "tools": [

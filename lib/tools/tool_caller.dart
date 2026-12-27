@@ -13,6 +13,8 @@ class ToolCaller {
 
   bool get isManager => projectId == null;
 
+  ToolCaller inWorkspace(String id) => ToolCaller._(thread, agentId, role, id);
+
   /// Null when the chat, project or role is unknown, or when the claimed role
   /// does not match the chat. Nothing is assumed: no match means no access.
   static ToolCaller? resolve(Workspace workspace, Map caller) {

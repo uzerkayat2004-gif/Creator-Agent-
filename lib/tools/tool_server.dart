@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import '../engine/role_capabilities.dart';
+import '../engine/capability_policy.dart';
 import 'tool_catalog.g.dart';
 
 typedef ToolRunner = Future<Map<String, dynamic>> Function(
@@ -19,14 +19,18 @@ typedef ToolRunner = Future<Map<String, dynamic>> Function(
 /// secret address key, and that key alone decides who is asking, so a model
 /// cannot claim another role or chat. It answers this PC only.
 class ToolServer {
-  ToolServer(this._run);
+  ToolServer(this._run, {this.resolveGrant});
 
   static const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
   static const _maxBody = 2 * 1024 * 1024;
 
   final ToolRunner _run;
-  final _chats = <String, ({String sessionKey, String agentId})>{};
+  final CapabilityGrant? Function(String sessionKey, String roleId)? resolveGrant;
+  final _chats = <String, ({String sessionKey, CapabilityGrant grant})>{};
   HttpServer? _server;
+
+  CapabilityGrant? currentGrant(String sessionKey, String roleId) =>
+      resolveGrant == null ? CapabilityGrant(roleId: roleId) : resolveGrant!(sessionKey, roleId);
 
   Uri? get address => _server == null ? null : Uri.parse('http://127.0.0.1:${_server!.port}/mcp');
 
@@ -44,11 +48,14 @@ class ToolServer {
   }
 
   /// A key for one chat. Opening the chat again replaces its earlier key.
-  String open(String sessionKey, String agentId) {
+  String open(String sessionKey, String agentId, {CapabilityGrant? grant}) {
     close(sessionKey);
     final random = Random.secure();
     final token = base64Url.encode(List.generate(32, (_) => random.nextInt(256))).replaceAll('=', '');
-    _chats[token] = (sessionKey: sessionKey, agentId: agentId);
+    final current = currentGrant(sessionKey, agentId);
+    if (current != null && (grant == null || grant.stamp == current.stamp)) {
+      _chats[token] = (sessionKey: sessionKey, grant: current);
+    }
     return token;
   }
 
@@ -57,6 +64,14 @@ class ToolServer {
       _chats.removeWhere((_, chat) => !except.contains(chat.sessionKey));
 
   void close(String sessionKey) => _chats.removeWhere((_, chat) => chat.sessionKey == sessionKey);
+
+  bool _current(String token) {
+    final chat = _chats[token];
+    if (chat == null) return false;
+    if (currentGrant(chat.sessionKey, chat.grant.roleId)?.stamp == chat.grant.stamp) return true;
+    _chats.remove(token);
+    return false;
+  }
 
   Future<void> _handle(HttpRequest request) async {
     final response = request.response;
@@ -79,7 +94,7 @@ class ToolServer {
       final auth = request.headers.value(HttpHeaders.authorizationHeader) ?? '';
       final token = auth.startsWith('Bearer ') ? auth.substring(7) : '';
       final chat = _chats[token];
-      if (chat == null) return await reply(HttpStatus.unauthorized);
+      if (chat == null || !_current(token)) return await reply(HttpStatus.unauthorized);
       if (request.method != 'POST') return await reply(HttpStatus.methodNotAllowed);
 
       final bytes = BytesBuilder(copy: false);
@@ -97,7 +112,7 @@ class ToolServer {
         return await reply(HttpStatus.badRequest, _error(null, -32600, 'Invalid request.'));
       }
       // The key may have been ended while the request was being read.
-      if (!_chats.containsKey(token)) return await reply(HttpStatus.unauthorized);
+      if (!_current(token)) return await reply(HttpStatus.unauthorized);
       if (!message.containsKey('id')) return await reply(HttpStatus.accepted);
       await reply(HttpStatus.ok, await _answer(chat, message));
     } catch (_) {
@@ -115,7 +130,7 @@ class ToolServer {
     'error': {'code': code, 'message': message},
   };
 
-  Future<Map<String, Object?>> _answer(({String sessionKey, String agentId}) chat, Map message) async {
+  Future<Map<String, Object?>> _answer(({String sessionKey, CapabilityGrant grant}) chat, Map message) async {
     final id = message['id'];
     final params = message['params'] is Map ? message['params'] as Map : const {};
     Map<String, Object?> ok(Object result) => {'jsonrpc': '2.0', 'id': id, 'result': result};
@@ -133,7 +148,7 @@ class ToolServer {
         return ok({
           'tools': [
             for (final t in toolCatalog.values)
-              if (canRoleUseTool(chat.agentId, t.id))
+              if (chat.grant.tools.contains(t.id))
                 {
                   'name': t.id,
                   'title': t.label,
@@ -148,7 +163,9 @@ class ToolServer {
         if (name is! String || args is! Map) return _error(id, -32602, 'Invalid tool call.');
         Map<String, dynamic> result;
         try {
-          result = await _run(chat.sessionKey, name, Map<String, dynamic>.from(args));
+          result = resolveGrant != null && !chat.grant.tools.contains(name)
+              ? {'ok': false, 'error': 'The current assignment does not have permission for "$name".'}
+              : await _run(chat.sessionKey, name, Map<String, dynamic>.from(args));
         } catch (_) {
           result = {
             'ok': false,

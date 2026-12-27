@@ -113,7 +113,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Save private draft pair',
     description: 'Save genuinely distinct private X and LinkedIn drafts with repetition checking. Never publishes.',
     effect: ToolEffect.write,
-    roles: ['creator-manager', 'social-manager'],
+    roles: ['creator-manager', 'project-manager', 'social-manager'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['source', 'xText', 'linkedInText'], 'properties': {'source': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'xText': {'type': 'string', 'minLength': 1, 'maxLength': 1000}, 'linkedInText': {'type': 'string', 'minLength': 1, 'maxLength': 5000}, 'projectId': {'type': 'string', 'maxLength': 4000}, 'angle': {'type': 'string', 'maxLength': 4000}}},
   ),
   'ca_revise_draft': ToolSpec(
@@ -121,7 +121,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Revise one draft',
     description: 'Add a new version of one channel of a private draft. The other channel and all older versions stay unchanged. Read the draft first and pass the version number you edited. Never publishes.',
     effect: ToolEffect.write,
-    roles: ['creator-manager', 'social-manager'],
+    roles: ['creator-manager', 'project-manager', 'social-manager'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['postId', 'channel', 'text', 'baseVersion'], 'properties': {'postId': {'type': 'string', 'minLength': 1, 'maxLength': 200}, 'channel': {'type': 'string', 'enum': ['X', 'LinkedIn']}, 'text': {'type': 'string', 'minLength': 1, 'maxLength': 5000}, 'baseVersion': {'type': 'integer', 'minimum': 1, 'maximum': 10000}, 'reason': {'type': 'string', 'maxLength': 500}}},
   ),
   'ca_list_recent_drafts': ToolSpec(
@@ -129,7 +129,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'List recent drafts',
     description: 'Inspect recent private drafts and angles to avoid repetitive promotions. Pass postId to read every version of one draft and why it changed.',
     effect: ToolEffect.read,
-    roles: ['creator-manager', 'social-manager'],
+    roles: ['creator-manager', 'project-manager', 'social-manager'],
     input: {'type': 'object', 'additionalProperties': false, 'properties': {'limit': {'type': 'integer', 'minimum': 1, 'maximum': 30}, 'postId': {'type': 'string', 'minLength': 1, 'maxLength': 200}}},
   ),
   'ca_memory_search': ToolSpec(
@@ -185,7 +185,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Fetch readable web page',
     description: 'Fetch a public http(s) URL and extract clean readable text/markdown (SSRF-safe). Set renderJs=true to use headless Playwright Chromium.',
     effect: ToolEffect.network,
-    roles: ['creator-manager', 'researcher', 'social-manager'],
+    roles: ['creator-manager', 'project-manager', 'researcher', 'social-manager'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['url'], 'properties': {'url': {'type': 'string', 'minLength': 8, 'maxLength': 2000}, 'maxChars': {'type': 'integer', 'minimum': 500, 'maximum': 30000}, 'renderJs': {'type': 'boolean'}}},
   ),
   'ca_youtube_search': ToolSpec(
@@ -241,7 +241,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Save project source',
     description: 'Record a verified, disputed, or unverified source URL and claim inside a project.',
     effect: ToolEffect.write,
-    roles: ['researcher', 'producer'],
+    roles: ['project-manager', 'researcher', 'producer'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['title'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'title': {'type': 'string', 'minLength': 1, 'maxLength': 200}, 'url': {'type': 'string', 'maxLength': 4000}, 'claim': {'type': 'string', 'maxLength': 4000}, 'status': {'type': 'string', 'enum': ['verified', 'disputed', 'unverified']}, 'note': {'type': 'string', 'maxLength': 4000}}},
   ),
   'ca_get_shots': ToolSpec(
@@ -257,7 +257,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Save project shot list',
     description: 'Save an ordered scene/shot plan with durations, visuals, narration, captions, and asset status.',
     effect: ToolEffect.write,
-    roles: ['producer', 'editor'],
+    roles: ['project-manager', 'producer', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['shots'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'shots': {'type': 'array', 'items': {'type': 'object', 'properties': {'durationSec': {'type': 'number'}, 'visual': {'type': 'string', 'maxLength': 4000}, 'narration': {'type': 'string', 'maxLength': 4000}, 'caption': {'type': 'string', 'maxLength': 4000}, 'assetStatus': {'type': 'string', 'enum': ['needed', 'ready', 'optional']}}, 'additionalProperties': false}, 'maxItems': 200}}},
   ),
   'ca_add_experiment': ToolSpec(
@@ -265,7 +265,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Log channel experiment',
     description: 'Save an observation, clearly labeled hypothesis, and testable creator experiment.',
     effect: ToolEffect.write,
-    roles: ['analyst'],
+    roles: ['project-manager', 'analyst'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['channel', 'experiment'], 'properties': {'channel': {'type': 'string', 'enum': ['X', 'LinkedIn', 'YouTube']}, 'observation': {'type': 'string', 'maxLength': 4000}, 'hypothesis': {'type': 'string', 'maxLength': 4000}, 'experiment': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'successSignal': {'type': 'string', 'maxLength': 4000}}},
   ),
   'ca_tts_generate': ToolSpec(
@@ -273,7 +273,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Generate voiceover audio (edge-tts)',
     description: 'Generate a free neural MP3 narration track via edge-tts and attach it as a project artifact.',
     effect: ToolEffect.media,
-    roles: ['producer', 'editor'],
+    roles: ['project-manager', 'producer', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['text'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'text': {'type': 'string', 'minLength': 1, 'maxLength': 5000}, 'voice': {'type': 'string', 'maxLength': 4000}, 'rate': {'type': 'string', 'maxLength': 4000}, 'fileName': {'type': 'string', 'maxLength': 4000}}},
   ),
   'ca_transcribe_audio': ToolSpec(
@@ -281,7 +281,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Transcribe audio/video (Whisper)',
     description: 'Run local faster-whisper speech-to-text on an audio/video file inside Creator Agent outputs to produce SRT captions.',
     effect: ToolEffect.media,
-    roles: ['producer', 'editor'],
+    roles: ['project-manager', 'producer', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['path'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'path': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'model': {'type': 'string', 'enum': ['tiny', 'base', 'small']}}},
   ),
   'ca_media_probe': ToolSpec(
@@ -289,7 +289,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Probe local media file',
     description: 'Inspect duration, dimensions, and audio stream presence of a local video or audio file via FFmpeg.',
     effect: ToolEffect.read,
-    roles: ['editor'],
+    roles: ['project-manager', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['path'], 'properties': {'path': {'type': 'string', 'minLength': 1, 'maxLength': 4000}}},
   ),
   'ca_extract_frames': ToolSpec(
@@ -297,7 +297,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Extract video keyframes (FFmpeg)',
     description: 'Extract evenly spaced JPG review frames from a local video file via FFmpeg.',
     effect: ToolEffect.media,
-    roles: ['editor', 'designer'],
+    roles: ['project-manager', 'editor', 'designer'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['path'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'path': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'count': {'type': 'integer', 'minimum': 1, 'maximum': 10}}},
   ),
   'ca_generate_cover': ToolSpec(
@@ -305,7 +305,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Generate Shorts cover / thumbnail PNG',
     description: 'Design a crisp 1080x1920 vertical Shorts cover or 1280x720 landscape thumbnail PNG locally via Pillow and save it as a project cover option.',
     effect: ToolEffect.media,
-    roles: ['designer'],
+    roles: ['project-manager', 'designer'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['title'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'title': {'type': 'string', 'minLength': 1, 'maxLength': 120}, 'subtitle': {'type': 'string', 'maxLength': 200}, 'badge': {'type': 'string', 'maxLength': 40}, 'format': {'type': 'string', 'enum': ['short', 'landscape']}, 'palette': {'type': 'string', 'enum': ['twilight', 'crimson', 'emerald', 'paper']}, 'backgroundImage': {'type': 'string', 'maxLength': 4000}}},
   ),
   'ca_render_hyperframes': ToolSpec(
@@ -313,7 +313,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Render HyperFrames 9:16 MP4',
     description: 'Render a deterministic animated 1080x1920 MP4 Short from the project\'s shots (or provided shots) using HTML/CSS + Playwright Chromium + FFmpeg, optionally muxing voiceover audio.',
     effect: ToolEffect.media,
-    roles: ['editor'],
+    roles: ['project-manager', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'title': {'type': 'string', 'maxLength': 4000}, 'theme': {'type': 'string', 'enum': ['twilight', 'editorial', 'emerald']}, 'audioPath': {'type': 'string', 'maxLength': 4000}, 'fps': {'type': 'integer', 'minimum': 8, 'maximum': 30}, 'shots': {'type': 'array', 'items': {'type': 'object', 'properties': {'durationSec': {'type': 'number'}, 'visual': {'type': 'string', 'maxLength': 4000}, 'narration': {'type': 'string', 'maxLength': 4000}, 'caption': {'type': 'string', 'maxLength': 4000}}, 'additionalProperties': false}, 'maxItems': 200}}},
   ),
   'ca_scaffold_remotion': ToolSpec(
@@ -329,7 +329,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Assemble 1080x1920 Short timeline',
     description: 'Build a real 1080x1920 cut from scene assets, narration audio, and timed SRT captions using bundled FFmpeg. Prefer this for history Shorts.',
     effect: ToolEffect.media,
-    roles: ['producer', 'editor'],
+    roles: ['project-manager', 'producer', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'audioPath': {'type': 'string', 'maxLength': 4000}, 'srtPath': {'type': 'string', 'maxLength': 4000}, 'scenes': {'type': 'array', 'items': {'type': 'object', 'properties': {'path': {'type': 'string', 'maxLength': 4000}, 'durationSec': {'type': 'number'}}, 'additionalProperties': false}, 'maxItems': 200}}},
   ),
   'ca_computer_observe': ToolSpec(
@@ -385,7 +385,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Ask the creator to sign in',
     description: 'Put a \'Sign in to <site>\' button in this chat so the creator can sign in by hand to the exact account they want. Use it when a site needs an account or the creator asks to connect one. If the creator is already signed in, it says so and you continue. Never ask for passwords or codes.',
     effect: ToolEffect.browser,
-    roles: ['creator-manager', 'project-manager', 'researcher', 'analyst', 'social-manager', 'producer', 'editor', 'designer'],
+    roles: ['creator-manager', 'project-manager'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['site'], 'properties': {'site': {'type': 'string', 'enum': ['x', 'linkedin', 'youtube', 'google', 'instagram', 'facebook', 'tiktok']}}},
   ),
   'ca_media_search': ToolSpec(
@@ -393,7 +393,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Public-domain image search',
     description: 'Search royalty-free Wikimedia Commons & Openverse images (zero API key) for Shorts B-roll and history visuals.',
     effect: ToolEffect.network,
-    roles: ['researcher', 'producer', 'editor', 'designer'],
+    roles: ['project-manager', 'researcher', 'producer', 'editor', 'designer'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['query'], 'properties': {'query': {'type': 'string', 'minLength': 1, 'maxLength': 200}, 'maxResults': {'type': 'integer', 'minimum': 1, 'maximum': 12}}},
   ),
   'ca_download_asset': ToolSpec(
@@ -401,7 +401,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Download public asset into project',
     description: 'Download a public image/audio/subtitle asset strictly inside the active project\'s output folder (SSRF-safe, 12MB max).',
     effect: ToolEffect.network,
-    roles: ['researcher', 'producer', 'editor', 'designer'],
+    roles: ['project-manager', 'researcher', 'producer', 'editor', 'designer'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['url'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'url': {'type': 'string', 'minLength': 8, 'maxLength': 4000}, 'fileName': {'type': 'string', 'maxLength': 4000}}},
   ),
   'ca_list_shared_folder': ToolSpec(
@@ -457,7 +457,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'FFmpeg video edit',
     description: 'Run real local FFmpeg edits: trim, reframe_vertical (1080x1920), burn_captions (.srt), or normalize_audio.',
     effect: ToolEffect.media,
-    roles: ['editor'],
+    roles: ['project-manager', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['operation', 'path'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'operation': {'type': 'string', 'enum': ['trim', 'reframe_vertical', 'burn_captions', 'normalize_audio']}, 'path': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'startSec': {'type': 'number'}, 'durationSec': {'type': 'number'}, 'srtPath': {'type': 'string', 'maxLength': 4000}}},
   ),
   'ca_render_diagram': ToolSpec(
@@ -465,7 +465,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Render visual diagram or chart PNG',
     description: 'Render a crisp 1280x720 or 1080x1920 explainer diagram or data chart PNG via Chromium.',
     effect: ToolEffect.media,
-    roles: ['analyst', 'producer', 'designer'],
+    roles: ['project-manager', 'analyst', 'producer', 'designer'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['title', 'items'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'title': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'subtitle': {'type': 'string', 'maxLength': 4000}, 'format': {'type': 'string', 'enum': ['landscape', 'short']}, 'items': {'type': 'array', 'maxItems': 200, 'items': {'type': ['object', 'string']}}}},
   ),
   'ca_github_activity': ToolSpec(

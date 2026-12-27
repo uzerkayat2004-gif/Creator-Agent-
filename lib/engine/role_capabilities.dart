@@ -1,5 +1,6 @@
 import '../tools/tool_catalog.g.dart';
 import '../data/workspace.dart' show duties, roleAgentIds, roles;
+import 'capability_policy.dart';
 
 /// Canonical per-agent capability matrix & PRD role rules (ROL-01..05, VID-01..04).
 /// Shared across CreatorBridgeServer enforcement, the tool server, prompts and UI.
@@ -8,10 +9,7 @@ const String creatorContractVersion = toolContractVersion;
 /// The tools each agent may use, from contracts/tools/tools.json.
 final Map<String, List<String>> roleToolAllowlist = {
   for (final agent in ['creator-manager', ...roleAgentIds])
-    agent: [
-      for (final t in toolCatalog.values)
-        if (t.roles.contains(agent)) t.id,
-    ],
+    agent: CapabilityPolicy.contractTools(agent).toList(),
 };
 
 /// Human-friendly descriptions for the tool guide and UI chips.

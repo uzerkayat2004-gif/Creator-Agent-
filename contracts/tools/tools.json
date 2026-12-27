@@ -387,6 +387,7 @@
       "effect": "write",
       "roles": [
         "creator-manager",
+        "project-manager",
         "social-manager"
       ],
       "input": {
@@ -431,6 +432,7 @@
       "effect": "write",
       "roles": [
         "creator-manager",
+        "project-manager",
         "social-manager"
       ],
       "input": {
@@ -479,6 +481,7 @@
       "effect": "read",
       "roles": [
         "creator-manager",
+        "project-manager",
         "social-manager"
       ],
       "input": {
@@ -787,6 +790,7 @@
       "effect": "network",
       "roles": [
         "creator-manager",
+        "project-manager",
         "researcher",
         "social-manager"
       ],
@@ -1034,6 +1038,7 @@
       "description": "Record a verified, disputed, or unverified source URL and claim inside a project.",
       "effect": "write",
       "roles": [
+        "project-manager",
         "researcher",
         "producer"
       ],
@@ -1103,6 +1108,7 @@
       "description": "Save an ordered scene/shot plan with durations, visuals, narration, captions, and asset status.",
       "effect": "write",
       "roles": [
+        "project-manager",
         "producer",
         "editor"
       ],
@@ -1159,6 +1165,7 @@
       "description": "Save an observation, clearly labeled hypothesis, and testable creator experiment.",
       "effect": "write",
       "roles": [
+        "project-manager",
         "analyst"
       ],
       "input": {
@@ -1203,6 +1210,7 @@
       "description": "Generate a free neural MP3 narration track via edge-tts and attach it as a project artifact.",
       "effect": "media",
       "roles": [
+        "project-manager",
         "producer",
         "editor"
       ],
@@ -1243,6 +1251,7 @@
       "description": "Run local faster-whisper speech-to-text on an audio/video file inside Creator Agent outputs to produce SRT captions.",
       "effect": "media",
       "roles": [
+        "project-manager",
         "producer",
         "editor"
       ],
@@ -1279,6 +1288,7 @@
       "description": "Inspect duration, dimensions, and audio stream presence of a local video or audio file via FFmpeg.",
       "effect": "read",
       "roles": [
+        "project-manager",
         "editor"
       ],
       "input": {
@@ -1302,6 +1312,7 @@
       "description": "Extract evenly spaced JPG review frames from a local video file via FFmpeg.",
       "effect": "media",
       "roles": [
+        "project-manager",
         "editor",
         "designer"
       ],
@@ -1335,6 +1346,7 @@
       "description": "Design a crisp 1080x1920 vertical Shorts cover or 1280x720 landscape thumbnail PNG locally via Pillow and save it as a project cover option.",
       "effect": "media",
       "roles": [
+        "project-manager",
         "designer"
       ],
       "input": {
@@ -1390,6 +1402,7 @@
       "description": "Render a deterministic animated 1080x1920 MP4 Short from the project's shots (or provided shots) using HTML/CSS + Playwright Chromium + FFmpeg, optionally muxing voiceover audio.",
       "effect": "media",
       "roles": [
+        "project-manager",
         "editor"
       ],
       "input": {
@@ -1478,6 +1491,7 @@
       "description": "Build a real 1080x1920 cut from scene assets, narration audio, and timed SRT captions using bundled FFmpeg. Prefer this for history Shorts.",
       "effect": "media",
       "roles": [
+        "project-manager",
         "producer",
         "editor"
       ],
@@ -1789,13 +1803,7 @@
       "effect": "browser",
       "roles": [
         "creator-manager",
-        "project-manager",
-        "researcher",
-        "analyst",
-        "social-manager",
-        "producer",
-        "editor",
-        "designer"
+        "project-manager"
       ],
       "input": {
         "type": "object",
@@ -1825,6 +1833,7 @@
       "description": "Search royalty-free Wikimedia Commons & Openverse images (zero API key) for Shorts B-roll and history visuals.",
       "effect": "network",
       "roles": [
+        "project-manager",
         "researcher",
         "producer",
         "editor",
@@ -1856,6 +1865,7 @@
       "description": "Download a public image/audio/subtitle asset strictly inside the active project's output folder (SSRF-safe, 12MB max).",
       "effect": "network",
       "roles": [
+        "project-manager",
         "researcher",
         "producer",
         "editor",
@@ -2088,6 +2098,7 @@
       "description": "Run real local FFmpeg edits: trim, reframe_vertical (1080x1920), burn_captions (.srt), or normalize_audio.",
       "effect": "media",
       "roles": [
+        "project-manager",
         "editor"
       ],
       "input": {
@@ -2135,6 +2146,7 @@
       "description": "Render a crisp 1280x720 or 1080x1920 explainer diagram or data chart PNG via Chromium.",
       "effect": "media",
       "roles": [
+        "project-manager",
         "analyst",
         "producer",
         "designer"

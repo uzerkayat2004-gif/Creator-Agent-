@@ -11,6 +11,7 @@ import '../tools/creator_bridge.dart';
 import '../tools/sign_in_sites.dart';
 import '../tools/creator_toolkit.dart';
 import 'accounts.dart';
+import 'capability_policy.dart';
 import 'desktop_request.dart';
 import '../platform/gateway_client.dart';
 import 'provider.dart';
@@ -32,6 +33,7 @@ import 'role_capabilities.dart';
 import 'tool_routing.dart';
 import 'turn_policy.dart';
 import '../data/workspace.dart';
+import '../data/workspace_contracts.dart';
 import 'run_store.dart';
 import '../tools/skill.dart';
 import '../tools/tool_catalog.g.dart';
@@ -66,6 +68,7 @@ class ActiveThreadRun {
 
   /// The saved run this reply belongs to.
   String? record;
+  CapabilityGrant? capabilityGrant;
   String route = 'ChatGPT default';
   String? story;
   String? projectId;
@@ -123,6 +126,7 @@ class AgentController extends ChangeNotifier {
     DateTime Function()? clock,
     this.autoStart = true,
     this.computer,
+    ContentItem? Function(String thread)? assignmentItem,
   }) : clock = clock ?? DateTime.now, // Saved keys were always kept in this folder, so it stays their home.
        vault = SecretVault('$dataDir${Platform.pathSeparator}vault')
          ..importFrom(SecretVault('$dataDir${Platform.pathSeparator}openclaw')),
@@ -147,6 +151,7 @@ class AgentController extends ChangeNotifier {
       onSave: () => notifyListeners(),
       onDelegate: _handleDelegation,
       computer: computer,
+      assignmentItem: assignmentItem,
       allowDesktop: (thread) => !_disposed && _activeRuns[thread]?.desktopRequested == true &&
           _activeRuns[thread]?.cancelled == false,
       allowTools: (thread) => _activeRuns[thread]?.toolsDisabled != true,
@@ -169,7 +174,10 @@ class AgentController extends ChangeNotifier {
   final DateTime Function() clock;
   late final PublishingService publishing;
   late final RunStore runs;
-  late final _tools = ToolServer(runProviderTool);
+  late final _tools = ToolServer(
+    runProviderTool,
+    resolveGrant: (session, role) => bridge?.capabilityGrant(session, role),
+  );
   final UpdateService updates = UpdateService();
   final bool autoStart;
   final ComputerUse? computer;
@@ -1151,6 +1159,7 @@ class AgentController extends ChangeNotifier {
         plan.tools.contains('ca_computer_observe') && ownerAsksForDesktop(text);
     bridge?.computer.end(threadKey);
     run.record = saved.id;
+    run.capabilityGrant = bridge?.capabilityGrant(sessionKey, route.agentId);
     run.skills = skillsFor(route.agentId, text);
     if (run.skills.isNotEmpty) {
       placeholder['skills'] = [for (final s in run.skills) s.title];
@@ -1938,6 +1947,10 @@ class AgentController extends ChangeNotifier {
     if (_disposed || run == null || msg == null || run.cancelled || _activeRuns[run.threadKey] != run) {
       return stop('No reply is in progress in this chat, so nothing was run.');
     }
+    final grant = run.capabilityGrant;
+    if (grant != null && bridge?.capabilityGrant(sessionKey, run.agentId)?.stamp != grant.stamp) {
+      return stop('The capability grant changed. Start a new assignment.');
+    }
     // A request that is not allowed is still recorded, so the reply shows
     // what was asked for and not run.
     Map<String, dynamic> refuse(String why, {bool end = false}) {
@@ -1992,7 +2005,7 @@ class AgentController extends ChangeNotifier {
         'sessionKey': sessionKey,
         'agentId': run.agentId,
         'run': ?run.record,
-      }),
+      }, grant: grant),
       onLate: () => {
         'ok': false,
         'stop': true,

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:creator_agent/data/workspace.dart' show contentHash;
 import 'package:creator_agent/engine/accounts.dart';
+import 'package:creator_agent/engine/capability_policy.dart';
 import 'package:creator_agent/engine/engine.dart';
 import 'package:creator_agent/engine/engine_events.dart';
 import 'package:creator_agent/engine/model_catalog.dart';
@@ -234,6 +235,41 @@ void main() {
     await ask('two');
     expect(starts(), hasLength(2));
     expect(resumed(starts().last), isFalse);
+  });
+
+  test('Providers register current assignment tools and discard a stale warm grant', () async {
+    var stage = WorkflowStage.planning;
+    final server = ToolServer(
+      (session, tool, args) async => {'ok': true},
+      resolveGrant: (session, role) => CapabilityGrant(
+        roleId: role, profile: WorkspaceProfile.general, stage: stage,
+      ),
+    );
+    await server.start();
+    addTearDown(server.stop);
+    engine.tools = server;
+    final config = File('${scratch(home).path}/.agents/mcp_config.json');
+    Map googleTools() => (jsonDecode(config.readAsStringSync()) as Map)['mcpServers']['creator'] as Map;
+
+    await ask('one');
+    final old = googleTools();
+    expect((old['tools'] as Map).keys, contains('ca_record_draft'));
+    stage = WorkflowStage.researchOnly;
+    expect(await callTool(Uri.parse('${old['serverUrl']}'), '${old['headers']['Authorization']}'), 401);
+    expect(engine.remembers(home, high), isFalse);
+
+    await ask('two');
+    expect(starts(), hasLength(2));
+    expect(resumed(starts().last), isFalse);
+    final expected = CapabilityPolicy.allowedTools(
+      roleId: 'creator-manager', profile: WorkspaceProfile.general, stage: stage,
+    );
+    expect((googleTools()['tools'] as Map).keys.toSet(), expected);
+
+    await ask('three', model: chatGpt);
+    const prefix = 'mcp_servers.creator.enabled_tools=';
+    final entry = (starts().last['args'] as List).cast<String>().singleWhere((a) => a.startsWith(prefix));
+    expect((jsonDecode(entry.substring(prefix.length)) as List).toSet(), expected);
   });
 
   test('After a restart a chat resumes only under the same account, owner and role', () async {

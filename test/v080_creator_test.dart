@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/engine/capability_policy.dart';
 import 'package:creator_agent/tools/creator_bridge.dart';
 import 'package:creator_agent/ui/channel_panel.dart';
 import 'package:creator_agent/data/workspace.dart';
@@ -17,7 +18,7 @@ class _Media extends CreatorBridgeServer {
       );
   bool fail = false;
   @override
-  Future<Data> dispatch(String tool, Data args, Data caller) async {
+  Future<Data> dispatch(String tool, Data args, Data caller, {CapabilityGrant? grant}) async {
     if (fail &&
         (tool == 'ca_render_hyperframes' || tool == 'ca_assemble_timeline')) {
       return {'ok': false};

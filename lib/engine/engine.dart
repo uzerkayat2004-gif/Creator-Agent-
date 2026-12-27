@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'accounts.dart';
+import 'capability_policy.dart';
 import 'engine_events.dart';
 import 'role_capabilities.dart';
 import '../data/secret_vault.dart';
@@ -197,7 +198,8 @@ class CreatorEngine extends ChangeNotifier {
   /// False once the account, privacy settings or owner changed, or the chat was
   /// forgotten, after this reply started. Such a reply saves nothing to resume.
   bool _live(_Turn turn) =>
-      turn.bound == _bound(turn.provider, turn.agentId, turn.model) && turn.cut == _cut(turn.sessionKey);
+      turn.bound == _bound(turn.provider, turn.agentId, turn.model) && turn.cut == _cut(turn.sessionKey) &&
+      turn.grant?.stamp == _capabilityGrant(turn.sessionKey, turn.agentId)?.stamp;
 
   /// Names the signed-in account behind a model. It changes when the account does.
   String accountMark(String model) {
@@ -311,10 +313,12 @@ class CreatorEngine extends ChangeNotifier {
     final found = entry?[provider.name];
     if (found == null) return null;
     final want = _binding(provider, agentId, model);
+    final grant = _capabilityGrant(sessionKey, agentId);
     final off = [
       for (final f in _boundBy)
         if (entry!['${provider.name}.$f'] != want[f]) f,
       if (!roleFitsSession(sessionKey, agentId)) 'thread',
+      if (entry!['${provider.name}.capability'] != (grant?.scoped == true ? grant!.stamp : null)) 'capability',
       if (!_conversationId.hasMatch(found)) 'id',
     ];
     if (off.isEmpty) return found;
@@ -434,7 +438,10 @@ class CreatorEngine extends ChangeNotifier {
 
   static final _effort = RegExp(r'^[a-z]{2,12}$');
 
-  bool _offersTools(String agentId) => agentId != reviewerAgentId && tools?.address != null;
+  CapabilityGrant? _capabilityGrant(String sessionKey, String roleId) =>
+      tools?.currentGrant(sessionKey, roleId);
+
+  bool _offersTools(CapabilityGrant? grant) => grant != null && grant.tools.isNotEmpty && tools?.address != null;
 
   static Account? providerFor(String model) => model.startsWith(googlePrefix)
       ? Account.google
@@ -460,10 +467,19 @@ class CreatorEngine extends ChangeNotifier {
     if (conversation == null || !_conversationId.hasMatch(conversation) || !_live(turn)) return;
     final entry = _sessions[turn.sessionKey] ??= {}, name = turn.provider.name;
     final want = _binding(turn.provider, turn.agentId, turn.model);
-    if (entry[name] == conversation && _boundBy.every((f) => entry['$name.$f'] == want[f])) return;
+    final capability = turn.grant?.scoped == true ? turn.grant!.stamp : null;
+    if (entry[name] == conversation && entry['$name.capability'] == capability &&
+        _boundBy.every((f) => entry['$name.$f'] == want[f])) {
+      return;
+    }
     entry[name] = conversation;
     for (final f in _boundBy) {
       entry['$name.$f'] = want[f]!;
+    }
+    if (capability == null) {
+      entry.remove('$name.capability');
+    } else {
+      entry['$name.capability'] = capability;
     }
     _saveSessions();
   }
@@ -588,6 +604,7 @@ class CreatorEngine extends ChangeNotifier {
       agentId,
       _bound(provider, agentId, model),
       _cut(sessionKey),
+      _capabilityGrant(sessionKey, agentId),
     );
     _turns[sessionKey] = turn;
     final prompt = _conversation(sessionKey, provider, agentId, model) != null
@@ -597,6 +614,7 @@ class CreatorEngine extends ChangeNotifier {
       if (provider == Account.google) {
         final chat = await _googleChat(sessionKey, agentId, model);
         if (turn.done) return ChatSendAck(runId: turn.id, status: 'started', model: model, effort: used);
+        if (!_live(turn)) throw const EngineException('The assignment changed. Please retry.');
         chat.usedAt = DateTime.now();
         chat.process.stdin.writeln(jsonEncode({
           'event': 'user',
@@ -631,15 +649,19 @@ class CreatorEngine extends ChangeNotifier {
     final open = _google[sessionKey];
     if (open != null) {
       final chat = await open;
-      if (!chat.closed && chat.model == model && chat.stamp == _bound(Account.google, agentId, model)) return chat;
+      if (!chat.closed && chat.model == model && chat.stamp == _bound(Account.google, agentId, model) &&
+          chat.capabilityStamp == _capabilityGrant(sessionKey, agentId)?.stamp) {
+        return chat;
+      }
       await _closeGoogle(sessionKey);
     }
-    final next = _openGoogle(sessionKey, agentId, model);
+    final next = _openGoogle(sessionKey, agentId, model, _capabilityGrant(sessionKey, agentId));
     _google[sessionKey] = next;
     try {
       final chat = await next;
       // The account or privacy settings changed while the program was starting.
-      if (chat.stamp != _bound(Account.google, agentId, model) && _google[sessionKey] == next) {
+      if ((chat.stamp != _bound(Account.google, agentId, model) ||
+          chat.capabilityStamp != _capabilityGrant(sessionKey, agentId)?.stamp) && _google[sessionKey] == next) {
         await _closeGoogle(sessionKey);
         return await _googleChat(sessionKey, agentId, model);
       }
@@ -676,18 +698,18 @@ class CreatorEngine extends ChangeNotifier {
     ];
   }
 
-  Future<_GoogleChat> _openGoogle(String sessionKey, String agentId, String model) async {
+  Future<_GoogleChat> _openGoogle(String sessionKey, String agentId, String model, CapabilityGrant? grant) async {
     final conversation = _conversation(sessionKey, Account.google, agentId, model);
     final stamp = _bound(Account.google, agentId, model);
     final watch = Stopwatch()..start();
     final directory = _workDir(sessionKey);
-    _writeGoogleTools(directory, sessionKey, agentId);
+    _writeGoogleTools(directory, sessionKey, agentId, grant);
     final process = await backend.start(
       Account.google,
-      googleArguments(model, conversation: conversation, tools: _offersTools(agentId)),
+      googleArguments(model, conversation: conversation, tools: _offersTools(grant)),
       directory: directory,
     );
-    final chat = _GoogleChat(process, model, stamp);
+    final chat = _GoogleChat(process, model, stamp, grant?.stamp);
     chat.job.attach(process);
     process.stdout
         .transform(const Utf8Decoder(allowMalformed: true))
@@ -712,10 +734,10 @@ class CreatorEngine extends ChangeNotifier {
 
   /// The program reads its tool servers from this folder. The key changes each
   /// time and stops working when the chat closes.
-  void _writeGoogleTools(String directory, String sessionKey, String agentId) {
+  void _writeGoogleTools(String directory, String sessionKey, String agentId, CapabilityGrant? grant) {
     final file = File([directory, '.agents', 'mcp_config.json'].join(Platform.pathSeparator));
     final server = tools, address = server?.address;
-    if (server == null || address == null || !_offersTools(agentId)) {
+    if (server == null || address == null || grant == null || !_offersTools(grant)) {
       if (file.existsSync()) file.deleteSync();
       return;
     }
@@ -727,10 +749,10 @@ class CreatorEngine extends ChangeNotifier {
         'mcpServers': {
           _toolServer: {
             'serverUrl': '$address',
-            'headers': {'Authorization': 'Bearer ${server.open(sessionKey, agentId)}'},
+            'headers': {'Authorization': 'Bearer ${server.open(sessionKey, agentId, grant: grant)}'},
             'timeoutSeconds': 240,
             'tools': {
-              for (final t in roleToolAllowlist[agentId] ?? const <String>[]) t: {'eager': true},
+              for (final t in grant.tools) t: {'eager': true},
             },
           },
         },
@@ -860,10 +882,11 @@ class CreatorEngine extends ChangeNotifier {
     String? effort,
   ) async {
     final directory = _workDir(turn.sessionKey);
-    final toolAddress = _offersTools(agentId) ? tools?.address : null;
+    final toolAddress = _offersTools(turn.grant) ? tools?.address : null;
     // An open Google program holds this chat's earlier key, which opening replaces.
     if (toolAddress != null) await _closeGoogle(turn.sessionKey);
-    final key = toolAddress == null ? null : tools!.open(turn.sessionKey, agentId);
+    if (!_live(turn)) throw const EngineException('The assignment changed. Please retry.');
+    final key = toolAddress == null ? null : tools!.open(turn.sessionKey, agentId, grant: turn.grant);
     if (key != null) _keys[Account.codex]!.add(turn.sessionKey);
     final process = await backend.start(
       Account.codex,
@@ -873,7 +896,7 @@ class CreatorEngine extends ChangeNotifier {
         conversation: _conversation(turn.sessionKey, Account.codex, agentId, model),
         effort: effort,
         toolAddress: toolAddress,
-        toolNames: roleToolAllowlist[agentId] ?? const [],
+        toolNames: turn.grant?.tools.toList() ?? const [],
       ),
       directory: directory,
       extra: {_toolKey: ?key},
@@ -1114,10 +1137,11 @@ class CreatorEngine extends ChangeNotifier {
 }
 
 class _GoogleChat {
-  _GoogleChat(this.process, this.model, this.stamp);
+  _GoogleChat(this.process, this.model, this.stamp, this.capabilityStamp);
 
   final Process process;
   final String model;
+  final String? capabilityStamp;
 
   /// The owner, role, account, model and privacy settings this program was started under.
   String stamp;
@@ -1142,7 +1166,7 @@ class _GoogleChat {
 }
 
 class _Turn {
-  _Turn(this.id, this.sessionKey, this.model, this.provider, this.agentId, this.bound, this.cut);
+  _Turn(this.id, this.sessionKey, this.model, this.provider, this.agentId, this.bound, this.cut, this.grant);
 
   final String id;
   final String sessionKey;
@@ -1153,6 +1177,7 @@ class _Turn {
   /// What held when this reply started. See [CreatorEngine._live].
   String bound;
   final int cut;
+  final CapabilityGrant? grant;
   final age = Stopwatch()..start();
   Process? process;
   Timer? silence;
