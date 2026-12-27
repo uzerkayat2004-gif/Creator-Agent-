@@ -9,6 +9,17 @@ extension WorkspaceItems on Workspace {
   List<Data> get _variants => rows('contentVariants');
   List<Data> get _revisions => rows('contentRevisions');
   List<Data> get _assets => rows('workspaceAssets');
+  List<Data> get _releaseIntents => rows('releaseIntents');
+
+  List<ReleaseIntent> get releaseIntents =>
+      _releaseIntents.map(ReleaseIntent.fromJson).toList(growable: false);
+
+  ReleaseIntent? releaseIntent(String intentId) {
+    final row = _record(_releaseIntents, intentId);
+    return row == null ? null : ReleaseIntent.fromJson(row);
+  }
+
+  void putReleaseIntent(ReleaseIntent intent) => _put(_releaseIntents, intent.toJson());
 
   Data? _record(List<Data> list, String id) =>
       list.where((row) => row['id'] == id).firstOrNull;

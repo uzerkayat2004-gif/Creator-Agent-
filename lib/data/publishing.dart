@@ -6,10 +6,11 @@ import 'package:crypto/crypto.dart';
 import '../platform/gateway_client.dart';
 import 'secret_vault.dart';
 import 'workspace.dart';
+import 'workspace_contracts.dart';
 
-/// Account registry, approval-bound publication queue, receipts, and incidents.
-/// Official APIs run only after an exact approval. Simulated destinations are
-/// used in tests.
+part 'release_coordinator.dart';
+
+/// Account registry and legacy approval queue. Destination writes are simulated only.
 class PublishingService {
   PublishingService({
     required this.workspace,
@@ -228,6 +229,9 @@ class PublishingService {
     String? projectId,
     String? mediaPath,
   }) {
+    if (workspace.releaseIntent(approvalId) != null) {
+      throw StateError('Item releases must use their own approval and dispatch.');
+    }
     final approval = workspace.approvals
         .where((a) => a['id'] == approvalId)
         .firstOrNull;
@@ -349,11 +353,16 @@ class PublishingService {
       workspace.save();
       return {'ok': false, 'error': 'Publishing is paused.'};
     }
+    if (!simulate) {
+      job['status'] = 'failed';
+      workspace.save();
+      return {'ok': false, 'error': 'Live publishing is disabled. Use Copy or Export for manual posting.'};
+    }
     job['status'] = 'sending';
     _sending.add(publicationId);
     workspace.save();
     try {
-      if (simulate && simulateTimeout) {
+      if (simulateTimeout) {
         job['status'] = 'unknown';
         workspace.save();
         return {
@@ -362,9 +371,7 @@ class PublishingService {
           'unknown': true,
         };
       }
-      final receipt = simulate
-          ? await _simulate(job)
-          : await _official(job);
+      final receipt = await _simulate(job);
       if (receipt['verified'] != true || receipt['id'] == null) {
         job['status'] = 'unknown';
         workspace.save();
@@ -390,9 +397,7 @@ class PublishingService {
       workspace.save();
       return {'ok': true, 'receipt': receipt};
     } catch (e) {
-      // Only a refusal that came before sending is safe to try again.
-      final sent = e is! _NotSent;
-      job['status'] = sent ? 'unknown' : 'failed';
+      job['status'] = 'unknown';
       job['error'] = e.toString();
       final incident = {
         'id': id(),
@@ -404,7 +409,7 @@ class PublishingService {
       };
       workspace.incidents.insert(0, incident);
       workspace.save();
-      return {'ok': false, 'error': e.toString(), if (sent) 'unknown': true, 'incidentId': incident['id']};
+      return {'ok': false, 'error': e.toString(), 'unknown': true, 'incidentId': incident['id']};
     } finally {
       _sending.remove(publicationId);
     }
@@ -419,36 +424,6 @@ class PublishingService {
       'verified': true,
       'simulated': true,
     };
-  }
-
-  Future<Map<String, dynamic>> _official(Data job) async {
-    final client = gateway;
-    if (client == null || !client.configured) {
-      throw _NotSent(
-        'Official publish needs the owner gateway. Use the labeled handoff instead.',
-      );
-    }
-    final token = vault.read('${job["provider"]}-access-token');
-    if (token == null || token.isEmpty) {
-      throw _NotSent('Connect ${job["provider"]} before publishing.');
-    }
-    final media = job['mediaPath']?.toString();
-    String? mediaBase64;
-    if (media != null && File(media).existsSync()) {
-      mediaBase64 = base64Encode(File(media).readAsBytesSync());
-    }
-    final res = await client.tool('publish', {
-      'provider': job['provider'],
-      'accessToken': token,
-      'body': job['body'],
-      'visibility': job['visibility'],
-      'mediaBase64': mediaBase64,
-      // One id per post: a repeat gets the first receipt, never a second post.
-    }, requestId: 'publish-${job["id"]}');
-    if (res['ok'] != true) {
-      throw StateError(res['error']?.toString() ?? 'Publish failed.');
-    }
-    return Map<String, dynamic>.from(res['receipt'] as Map? ?? res);
   }
 
   String? _ruleProblem(Data rule, Data job) => workspace.ruleProblem(
@@ -507,9 +482,4 @@ class PublishingService {
       projectId: projectId,
     )..['ruleId'] = rule['id'];
   }
-}
-
-/// Raised only when nothing has left this device.
-class _NotSent extends StateError {
-  _NotSent(super.message);
 }
