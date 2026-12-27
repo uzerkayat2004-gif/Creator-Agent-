@@ -515,6 +515,19 @@ final class ContentRevision {
   final String createdAt;
   final bool stale;
 
+  String? checksumForAsset(String path) {
+    final key = WorkspaceContractCompat.canonicalAssetPath(path);
+    String? checksum;
+    for (final entry in assetChecksums.entries) {
+      if (WorkspaceContractCompat.canonicalAssetPath(entry.key) != key) {
+        continue;
+      }
+      if (checksum != null && checksum != entry.value) return null;
+      checksum = entry.value;
+    }
+    return checksum;
+  }
+
   factory ContentRevision.fromJson(Map<String, dynamic> json) =>
       ContentRevision(
         id: json['id'] as String,
@@ -1268,6 +1281,11 @@ abstract final class WorkspaceContractCompat {
 
   static String _nativePath(String path) =>
       Platform.isWindows ? path.replaceAll('/', Platform.pathSeparator) : path;
+
+  static String canonicalAssetPath(String path) {
+    final normalized = path.replaceAll('\\', '/');
+    return Platform.isWindows ? normalized.toLowerCase() : normalized;
+  }
 
   /// Paths below the trusted output root may not redirect through links.
   static bool isCanonicalItemPath(

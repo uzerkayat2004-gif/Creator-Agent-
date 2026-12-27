@@ -108,6 +108,18 @@ void main() {
       ..parent.createSync(recursive: true)
       ..writeAsStringSync('synthetic video bytes');
     final hash = sha256.convert(video.readAsBytesSync()).toString();
+    final mixedPath = video.path
+        .replaceAll('\\', '/')
+        .replaceFirst('/Outputs/', r'\Outputs/');
+    if (Platform.isWindows) {
+      ws.addArtifact(
+        projectId: firstId,
+        role: 5,
+        kind: 'video',
+        title: 'Earlier cut',
+        path: mixedPath,
+      );
+    }
     for (final name in ['version-a.mp4', 'version-b.mp4']) {
       File(folder('source/Outputs/$secondId/$name'))
         ..parent.createSync(recursive: true)
@@ -152,7 +164,18 @@ void main() {
     expect(item.privacy, 'private');
     expect(revision.version, 1);
     expect(revision.approvalState, PublicationState.privateReview);
-    expect(revision.assetChecksums[video.path], hash);
+    expect(revision.assetChecksums, {
+      WorkspaceContractCompat.canonicalAssetPath(video.path): hash,
+    });
+    expect(revision.checksumForAsset(video.path), hash);
+    expect(revision.checksumForAsset(mixedPath), hash);
+    expect(revision.checksumForAsset('${video.path}.missing'), isNull);
+    final oldRevision = ContentRevision.fromJson({
+      ...revision.toJson(),
+      'assetChecksums': {mixedPath: hash},
+    });
+    expect(oldRevision.checksumForAsset(video.path), hash);
+    expect(oldRevision.toJson()['assetChecksums'], {mixedPath: hash});
     expect(video.readAsStringSync(), 'synthetic video bytes');
     expect(
       Directory(folder('source/Outputs/$firstId/items')).existsSync(),

@@ -396,7 +396,8 @@ class WorkspaceMigrator {
         assetChecksums: {
           for (final f in files)
             if (f['sha256'] is String)
-              f['path'] as String: f['sha256'] as String,
+              WorkspaceContractCompat.canonicalAssetPath(f['path'] as String):
+                  f['sha256'] as String,
         },
         verificationResults: {'legacyOutputs': files},
         changeNotes: 'Migrated private video; old outputs are historical, not approved for release.',
@@ -407,10 +408,13 @@ class WorkspaceMigrator {
   }
 
   List<Data> _legacyFiles(String pid, List<Data> artifacts) {
+    String fileKey(String path) => Platform.isWindows
+        ? WorkspaceContractCompat.canonicalAssetPath(path)
+        : path;
     final rows = <String, Data>{
       for (final a in artifacts)
         if (a['path'] case final String path)
-          path: {
+          fileKey(path): {
             'kind': 'file',
             'label': a['title'],
             'path': path,
@@ -437,11 +441,12 @@ class WorkspaceMigrator {
       }
 
       for (final f in oldFiles(root)) {
-        final key = f.absolute.path;
+        final path = f.absolute.path;
         final row = rows.putIfAbsent(
-          key,
-          () => {'kind': 'file', 'label': f.uri.pathSegments.last, 'path': key},
+          fileKey(path),
+          () => {'kind': 'file', 'label': f.uri.pathSegments.last, 'path': path},
         );
+        row['path'] = path;
         row['sha256'] ??= _checksum(f);
       }
     }

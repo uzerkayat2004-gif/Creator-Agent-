@@ -413,8 +413,8 @@ class ReleaseCoordinator {
       }
       final expected =
           entry['sha256'] ??
-          revision.assetChecksums[path] ??
-          revision.assetChecksums[file.uri.pathSegments.last];
+          revision.checksumForAsset(path) ??
+          revision.checksumForAsset(file.uri.pathSegments.last);
       if (expected is! String) return false;
       try {
         if (sha256.convert(file.readAsBytesSync()).toString() != expected) {
