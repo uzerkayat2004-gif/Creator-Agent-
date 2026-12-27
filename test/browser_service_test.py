@@ -17,6 +17,13 @@ import urllib.parse
 import uuid
 from unittest.mock import patch
 
+
+def enter(case, cm):
+    value = cm.__enter__()
+    case.addCleanup(cm.__exit__, None, None, None)
+    return value
+
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "toolkit"))
 import browser_service as b
 
@@ -139,7 +146,7 @@ class BrowserSessions(unittest.TestCase):
                     time.sleep(0.05 * 2 ** attempt)
         self.addCleanup(cleanup)
         self.root = Path(tmp.name)
-        self.enterContext(patch.object(b._ProfileWorker, "_install_route_guard", self.intercept))
+        enter(self, patch.object(b._ProfileWorker, "_install_route_guard", self.intercept))
         self.restart()
 
     def restart(self):
@@ -534,7 +541,7 @@ class OwnerControl(unittest.TestCase):
             if urllib.parse.urlsplit(raw_url or "").netloc in mine:
                 return True, raw_url
             return real(raw_url, allow_blank=allow_blank)
-        self.enterContext(patch.object(b, "is_safe_public_url", safe))
+        enter(self, patch.object(b, "is_safe_public_url", safe))
         self.manager = b.BrowserManager(self.root, max_active=2)
         self.manager.start()
         self.addCleanup(self.manager.shutdown)

@@ -236,7 +236,7 @@ void main() {
   });
 
   test('A shared copy is recovered, while a pre-existing copy is not mistaken for it', () async {
-    final source = Directory.systemTemp.createTempSync('shared-evidence-');
+    final source = (Directory('build')..createSync(recursive: true)).createTempSync('shared-evidence-');
     addTearDown(() => source.deleteSync(recursive: true));
     File('${source.path}${Platform.pathSeparator}notes.md')
         .writeAsStringSync('Original words');
@@ -246,7 +246,7 @@ void main() {
       AgentController bot,
     ) async {
       final project = ws.create('Rome', 'Short', 0);
-      SharedFolder(ws, dataDir: dir.path).share(project, source.path);
+      expect(SharedFolder(ws, dataDir: dir.path).share(project, source.path), isNull);
       ws.save();
       return {'projectId': project['id'], 'file': 'notes.md'};
     }
@@ -673,7 +673,7 @@ void main() {
   });
 
   test('A retried shared copy requires the creator to share the folder again', () async {
-    final source = Directory.systemTemp.createTempSync('shared-revalidate-');
+    final source = (Directory('build')..createSync(recursive: true)).createTempSync('shared-revalidate-');
     addTearDown(() => source.deleteSync(recursive: true));
     File('${source.path}${Platform.pathSeparator}notes.md')
         .writeAsStringSync('Original words');
@@ -683,7 +683,7 @@ void main() {
       beforeEffect: true,
       prepare: (ws, _) async {
         final project = ws.create('Rome', 'Short', 0);
-        SharedFolder(ws, dataDir: dir.path).share(project, source.path);
+        expect(SharedFolder(ws, dataDir: dir.path).share(project, source.path), isNull);
         return {'projectId': project['id'], 'file': 'notes.md'};
       },
     );

@@ -143,7 +143,7 @@ class _World {
         {'id': 's1', 'order': 1, 'durationSec': 4, 'visual': '$mark shot', 'narration': '', 'caption': ''},
       ]);
       ws.add('$pid/1', '$mark chat line', me: true);
-      final folder = Directory('${root.path}/shared-$name')..createSync();
+      final folder = Directory('${root.path}${Platform.pathSeparator}shared-$name')..createSync();
       File('${folder.path}/brief.txt').writeAsStringSync('$mark shared file');
       expect(SharedFolder(ws, dataDir: kit.dataDir).share(project, folder.path), isNull);
     } else {
@@ -297,7 +297,7 @@ void main() {
   bool required(String tool, String field) => ((contract[tool]!['input'] as Map)['required'] as List? ?? const []).contains(field);
 
   late Directory root;
-  setUp(() => root = Directory.systemTemp.createTempSync('matrix-'));
+  setUp(() => root = (Directory('build')..createSync(recursive: true)).createTempSync('matrix-'));
   tearDown(() => root.deleteSync(recursive: true));
 
   test('The contract has 59 tools and 8 roles, and each has sample arguments', () {
