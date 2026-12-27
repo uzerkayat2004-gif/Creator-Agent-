@@ -306,6 +306,97 @@ Map<String, dynamic> verifyToolResult(String tool, Map<String, dynamic> result) 
   return {...result, if (_fileKeys.any((k) => result[k] is String && (result[k] as String).isNotEmpty)) 'verified': 'file on disk'};
 }
 
+Map<String, dynamic> _unverified(String why) => {'ok': false, 'unverified': true, 'error': '$why It is not counted as done.'};
+
+/// Checks a finished step against the saved records, not its own report:
+/// a draft must be saved under that id at that version with that text, a
+/// source must be saved with the link it was given, and a media file must
+/// have a readable length and size. [probe] reads a media file's details.
+Future<Map<String, dynamic>> verifySaved(
+  String tool,
+  Map<String, dynamic> args,
+  Map<String, dynamic> result, {
+  required List<Map<String, dynamic>> posts,
+  required List<Map<String, dynamic>> Function(String projectId) sources,
+  required Future<Map<String, dynamic>> Function(String path) probe,
+}) async {
+  final checked = verifyToolResult(tool, result);
+  if (checked['ok'] != true) return checked;
+  final spec = toolCatalog[tool];
+  if (tool == 'ca_record_draft' || tool == 'ca_revise_draft') {
+    final post = posts.where((p) => p['id'] != null && p['id'] == result['postId']).firstOrNull;
+    if (post == null) return _unverified('No saved draft has the id this step reported.');
+    if (tool == 'ca_revise_draft') {
+      final versions = post[result['channel']] as List? ?? const [];
+      if (versions.length != result['version'] || '${versions.lastOrNull}'.trim() != '${args['text']}'.trim()) {
+        return _unverified('The saved draft is not at the version or text this step reported.');
+      }
+      return {...checked, 'verified': 'draft ${post['id']} ${result['channel']} version ${versions.length} is saved'};
+    }
+    if ('${(post['X'] as List?)?.lastOrNull}'.trim() != '${args['xText']}'.trim()) {
+      return _unverified('The saved draft does not hold the text this step was given.');
+    }
+    return {...checked, 'verified': 'draft ${post['id']} version 1 is saved'};
+  }
+  if (tool == 'ca_add_source') {
+    final got = result['source'], asked = '${args['url'] ?? ''}'.trim();
+    final saved = got is! Map
+        ? null
+        : sources('${args['projectId'] ?? result['projectId'] ?? ''}').where((x) => x['id'] != null && x['id'] == got['id']).firstOrNull;
+    if (saved == null) return _unverified('No saved source matches what this step reported.');
+    final link = '${saved['url'] ?? ''}'.trim();
+    if (asked.isNotEmpty && link != asked) return _unverified('The source was saved without the link it was given.');
+    final real = Uri.tryParse(link);
+    final usable = real != null && real.hasAuthority && (real.scheme == 'https' || real.scheme == 'http');
+    return {...checked, 'verified': usable ? 'source saved with its link' : 'source saved without a usable link', 'hasLink': usable};
+  }
+  if (spec != null && spec.effect == ToolEffect.media) {
+    for (final k in _fileKeys) {
+      final p = result[k];
+      if (p is! String || !RegExp(r'\.(mp4|mov|webm|mkv|mp3|wav|m4a|ogg|flac)$', caseSensitive: false).hasMatch(p)) continue;
+      final info = await probe(p);
+      final format = (info['info'] is Map ? (info['info'] as Map)['format'] : null) as Map? ?? const {};
+      final seconds = double.tryParse('${format['duration']}') ?? 0, bytes = File(p).existsSync() ? File(p).lengthSync() : 0;
+      if (info['ok'] != true || seconds <= 0 || bytes <= 0) {
+        return _unverified('The media file this step reported cannot be read as audio or video: $p.');
+      }
+      return {...checked, 'verified': 'media file readable', 'seconds': seconds, 'bytes': bytes};
+    }
+  }
+  return checked;
+}
+
+const _claims = <(String what, String said, Set<String> tools)>[
+  ('a draft was saved or revised', r'\b(?:saved|recorded|revised|updated|rewrote|stored)\b[^.!?\n]{0,40}\b(?:draft|post|caption|version \d+)\b', {'ca_record_draft', 'ca_revise_draft'}),
+  ('a source was saved', r'\b(?:saved|added|recorded|logged)\b[^.!?\n]{0,40}\bsources?\b', {'ca_add_source'}),
+  (
+    'a video, voice-over or image was made',
+    r'\b(?:rendered|exported|generated|produced|assembled|created|made)\b[^.!?\n]{0,40}\b(?:video|short|cut|voice.?over|narration|audio|cover|thumbnail|mp4|mp3)\b',
+    {'ca_tts_generate', 'ca_generate_cover', 'ca_render_hyperframes', 'ca_scaffold_remotion', 'ca_assemble_timeline', 'ca_video_edit', 'ca_render_diagram', 'ca_extract_frames'},
+  ),
+  ('a task was saved', r'\b(?:added|saved|created|scheduled)\b[^.!?\n]{0,30}\b(?:task|to.?do|reminder)\b', {'ca_add_task', 'ca_reschedule_task'}),
+  ('something was published or sent', r'\b(?:published|posted|sent|uploaded|went live)\b', {'ca_browser_act', 'ca_computer_act'}),
+];
+
+/// What a reply says was done that no finished step of this reply backs up.
+/// Only plain first-person or passive statements of completion count; plans,
+/// offers, questions and negations do not.
+List<String> unprovenClaims(String reply, Set<String> worked) {
+  final out = <String>[];
+  final sentences = unquoted(reply).split(RegExp(r'(?<=[.!?])\s+|\n+'));
+  for (final (what, said, tools) in _claims) {
+    if (worked.any(tools.contains)) continue;
+    final hit = sentences.any((raw) {
+      final s = raw.toLowerCase();
+      if (!RegExp(said).hasMatch(s) || s.trim().endsWith('?')) return false;
+      if (RegExp(r"\b(?:not|never|n't|cannot|can't|couldn't|unable|failed|will|would|could|can|should|shall|want|once|after you|if you|to be|need|let me|ready to)\b").hasMatch(s)) return false;
+      return RegExp(r"\b(?:i|i've|i have|we|we've)\b|\b(?:has|have|is|are|was|were) (?:now |been |already )|^\s*(?:done|all set|finished|complete)\b").hasMatch(s);
+    });
+    if (hit) out.add(what);
+  }
+  return out;
+}
+
 final _refer = RegExp(
   r"\b(?:the (?:first|second|third|fourth|last|other|same) one|(?:this|that) (?:one|video|short|post|draft|cut|script|clip|project|thumbnail|cover|version)"
   r"|the (?:editor|producer|designer|researcher|analyst|social manager|project manager)'?s (?:version|cut|draft|one)|do the same|same (?:again|as (?:before|yesterday|last time)))\b",

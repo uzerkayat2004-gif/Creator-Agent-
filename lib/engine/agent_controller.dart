@@ -1521,7 +1521,15 @@ class AgentController extends ChangeNotifier {
         } else {
           // Reply text is only ever shown. Tools run through [runProviderTool].
           bridge?.computer.end(run.threadKey);
-          msg['body'] = finalBody;
+          // The reply's own word is not proof: say which claims no step backs.
+          final unproven = unprovenClaims(finalBody, run.toolsUsed.toSet());
+          if (unproven.isNotEmpty) {
+            msg['unproven'] = unproven;
+            runs.note(run.record!, 'unproven_claim', unproven.join('; '));
+          }
+          msg['body'] = unproven.isEmpty
+              ? finalBody
+              : '$finalBody\n\n_Not confirmed by the app: this reply says ${unproven.join(', and ')}, but no step in this reply did that. Check before relying on it._';
           msg['state'] = 'complete';
         }
         workspace.data['lastSuccessfulModelAt'] = now();

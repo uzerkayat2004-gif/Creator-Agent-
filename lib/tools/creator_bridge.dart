@@ -179,7 +179,7 @@ class CreatorBridgeServer {
     final (:who, :refusal) = _gate(tool, args, caller);
     if (refusal != null) return refusal;
     final store = runs, run = caller['run'];
-    if (store == null || run is! String) return verifyToolResult(tool, await _run(tool, args, caller, who!));
+    if (store == null || run is! String) return _checked(tool, args, await _run(tool, args, caller, who!), who);
 
     if (store.find(run)?.thread != who!.thread) {
       return {'ok': false, 'stop': true, 'error': 'This run belongs to another chat.'};
@@ -209,13 +209,40 @@ class CreatorBridgeServer {
           'error': 'Tool interrupted. Check its state before retrying.',
         };
         try {
-          return result = verifyToolResult(tool, await _run(tool, args, caller, who));
+          return result = await _checked(tool, args, await _run(tool, args, caller, who), who);
         } finally {
           final screen = spec.effect == ToolEffect.browser || spec.effect == ToolEffect.desktop;
           store.endStep(step.stepId, result, keep: !screen);
         }
     }
   }
+
+  /// A step is done only when the saved record or file agrees with its report.
+  Future<Map<String, dynamic>> _checked(String tool, Map<String, dynamic> args, Map<String, dynamic> result, ToolCaller who) async {
+    final checked = await _verify(tool, args, result, who);
+    if (checked['unverified'] == true) {
+      // Nothing that failed its check stays listed as a project file.
+      final reported = {for (final v in result.values) if (v is String && v.isNotEmpty) v};
+      final before = workspace.artifacts.length;
+      workspace.artifacts.removeWhere((a) => reported.contains(a['path']));
+      if (workspace.artifacts.length != before) workspace.save();
+      workspace.recordAudit(actor: who.agentId, projectId: who.projectId, action: tool, outcome: 'unverified', detail: '${checked['error']}');
+    }
+    return checked;
+  }
+
+  Future<Map<String, dynamic>> _verify(String tool, Map<String, dynamic> args, Map<String, dynamic> result, ToolCaller who) =>
+      verifySaved(
+        tool,
+        {...args, if (args['projectId'] == null && who.projectId != null) 'projectId': who.projectId},
+        result,
+        posts: workspace.rows('posts'),
+        sources: (pid) {
+          final p = workspace.find(pid);
+          return p == null ? const [] : workspace.projectSources(p);
+        },
+        probe: (path) => toolkit.invoke('media_probe', {'path': path}, projectId: who.projectId, timeout: const Duration(seconds: 30)),
+      );
 
   Future<Map<String, dynamic>> _run(
     String tool,
