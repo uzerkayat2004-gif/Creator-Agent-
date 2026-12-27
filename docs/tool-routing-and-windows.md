@@ -44,7 +44,11 @@ Steps asked for by the model, a button in the app, an offline answer, a speciali
 1. The chat's own key, the role's allowed tools, the tools switched on in settings, the input shape, private content, project scope and archived projects.
 2. The limits stated for the reply and the playbook restrictions. Restrictions come from every playbook that matches the request, not only the three shown to the model. The incident and "did it go out?" playbooks are mandatory: no other playbook lifts what they block.
 3. A saved step with its own id, recorded before the work starts. A retry reuses a finished change. An interrupted change is reported as unknown and is not repeated.
-4. The result check. A step that reports a file counts as done only when that file exists on this device and is not empty.
+4. The result check, made against what is saved and not against the step's own report:
+   - A file must exist on this device and not be empty.
+   - A saved or revised draft must be stored under the reported id, at the reported version, with the text that was given.
+   - A source must be stored with the link it was given. A source saved without a usable link is marked as having none.
+   - An audio or video file must have a readable length and size. A file that cannot be read as media is not counted as done and is not listed as a project file.
 
 Fixed limits for one reply. The model cannot raise them.
 
@@ -55,14 +59,27 @@ Fixed limits for one reply. The model cannot raise them.
 | The same call in total | 8 |
 | The same saved change with the same input | Made once. Asking again returns the first result |
 | Refused requests | 6, then tools stop for the reply |
-| Tasks handed to specialists | 4, at most 2 levels deep, one at a time per specialist |
-| Wait for a specialist | 210 seconds. Stopping the reply stops the handed-on work |
+| Tasks handed to specialists | 4, at most 2 levels deep, one at a time per specialist. A chat cannot hand work to itself or to a specialist that is already working. Only the two managers can hand work on |
+| Wait for a specialist | 210 seconds. Stopping the reply stops the handed-on work. A specialist still working after the wait is not stopped; its result appears in its own chat |
 | One step's input | 400,000 characters |
 | One step's result returned to the model | 48,000 characters, shortened with a note |
-| One step's run time | 10 minutes |
-| All steps' run time | 20 minutes |
+| One step's run time | 10 minutes, or what is left of the total if that is less. A step that runs over is left; a saved change left this way is reported as unknown |
+| All steps' run time | 20 minutes, then tools stop for the reply |
 
-A specialist's reply is its own account. The manager also receives the steps and files the app itself recorded for that work, and is told to report only those as done. The reply shown to you lists a step as done only when the app ran it. A model saying "done" without a step shows no completed step.
+A specialist's reply is its own account. The manager also receives the steps and files the app itself recorded for that work, and is told to report only those as done. The reply shown to you lists a step as done only when the app ran it. A model saying "done" without a step shows no completed step. When a reply states that a draft, source, task, media file or publication was done and no finished step of that reply did it, the app adds a "Not confirmed by the app" note under the reply, and a specialist's result of that kind is passed to the manager as unconfirmed. This check reads plain statements of completion in English; it can miss unusual wording.
+
+## What "this", "that" and "the same" point at
+
+Phrases are matched against saved records in the open project (or all active projects from Main Chat), never another project's:
+
+| You say | What it resolves to |
+| --- | --- |
+| this video, that clip | A saved video file that still exists on this device. One shown in this chat wins |
+| that post, this draft | A saved draft, with its id and current versions. One made in this chat in the last day wins |
+| the editor's version (any specialist) | That specialist's newest saved file, or a draft they wrote or revised, with the version number. If they saved nothing, the model is told so |
+| do the same tomorrow | The last request in this chat that finished with a saved change is stored as a dated item for tomorrow in the same project. It is not run again by itself |
+
+When two records fit equally, you get one question naming them and nothing starts until you answer. Offline-only messages, these questions and "do the same tomorrow" are handled on the device and never open the send-to-AI step.
 
 What is not checked: whether a web page or search result is true, whether a browser or Windows action had the effect the model wanted (a fresh look at the page or window is needed), and the content quality of a file that exists.
 
