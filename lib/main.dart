@@ -2186,11 +2186,14 @@ class _DeskState extends State<Desk> {
                             recipient,
                             style: label.copyWith(letterSpacing: -0.3),
                           ),
-                          Text(
-                            '${p["name"]} · ${ctrl.isBusy(thread) ? "Working" : _engineLabel()}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: caption,
+                          Tooltip(
+                            message: ctrl.isBusy(thread) ? 'Working' : _engineLabel(),
+                            child: Text(
+                              p['name'] as String,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: caption,
+                            ),
                           ),
                         ],
                       ),

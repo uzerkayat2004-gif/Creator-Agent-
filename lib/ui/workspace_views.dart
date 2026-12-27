@@ -39,6 +39,11 @@ extension _WorkspaceViews on _DeskState {
                 onPressed: () => _workspaceResearch(project),
                 child: const Text('Research & Insights'),
               ),
+              if (!compact)
+                TextButton(
+                  onPressed: tools,
+                  child: const Text('Built-in tools'),
+                ),
               PopupMenuButton<String>(
                 tooltip: 'Workspace views',
                 onSelected: (view) {
@@ -55,7 +60,7 @@ extension _WorkspaceViews on _DeskState {
                       go(Scene.chat);
                     case 'Activity':
                       go(Scene.activity);
-                    case 'Tools':
+                    case 'Built-in tools':
                       tools();
                   }
                 },
@@ -67,11 +72,12 @@ extension _WorkspaceViews on _DeskState {
                     'Models',
                     'Main chat',
                     'Activity',
-                    'Tools',
+                    if (compact) 'Built-in tools',
                   ])
                     PopupMenuItem(value: view, child: Text(view)),
                 ],
               ),
+              FittedBox(fit: BoxFit.scaleDown, child: _switcher()),
             ],
           ),
           if (selected != null)
