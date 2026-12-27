@@ -1105,6 +1105,10 @@ def _pick_font(size: int, bold: bool = True):
         if bold else
         [r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf"]
     )
+    candidates += [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]
     for c in candidates:
         if Path(c).is_file():
             return ImageFont.truetype(c, size)
@@ -1174,6 +1178,9 @@ def generate_cover(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     title_font = _pick_font(104 if fmt == "short" else 84, bold=True)
     max_chars = 15 if fmt == "short" else 20
     lines = textwrap.wrap(title, width=max_chars)[:5]
+    while max_chars > 1 and any(draw.textlength(line, font=title_font) > w - 160 for line in lines):
+        max_chars -= 1
+        lines = textwrap.wrap(title, width=max_chars)[:5]
     ty = by + bh + 95
     for line in lines:
         draw.text((80, ty), line, font=title_font, fill=text_c)
@@ -1185,7 +1192,7 @@ def generate_cover(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             draw.text((80, ty + 32), line, font=sub_font, fill=sub_c)
             ty += 56 if fmt == "short" else 44
 
-    out_path = out_dir / f"cover-{safe_slug(title)}-{int(time.time())}.png"
+    out_path = out_dir / f"cover-{safe_slug(title)}-{time.time_ns()}.png"
     img.save(str(out_path), "PNG", optimize=True)
     return {"ok": True, "path": str(out_path), "width": w, "height": h, "palette": palette, "title": title}
 
@@ -1894,7 +1901,7 @@ def assemble_timeline(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-an"]
     if srt.is_file():
         esc = str(srt).replace("\\", "/").replace(":", r"\:")
-        cmd += ["-vf", f"subtitles='{esc}':force_style='FontName=Inter,FontSize=28,Bold=1,Outline=3,Alignment=2,MarginV=120'"]
+        cmd += ["-vf", f"subtitles='{esc}':force_style='FontName=Inter,FontSize=12,Bold=1,Outline=1,Alignment=2,MarginV=25'"]
     cmd += ["-movflags", "+faststart", str(mixed)]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
     if proc.returncode != 0 or not mixed.is_file():

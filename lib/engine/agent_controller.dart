@@ -2181,10 +2181,11 @@ class AgentController extends ChangeNotifier {
     required String objective,
     String? itemId,
     String? requestKey,
+    ({String audio, String captions})? preparedNarration,
     ResearchAssignment? independentResearch,
     String researchJustification = '',
   }) => _runWorkspaceGoal(this, project['id'] as String, objective, itemId,
-      requestKey, independentResearch, researchJustification);
+      requestKey, independentResearch, researchJustification, preparedNarration);
 
   void _goalChanged() => notifyListeners();
   void _removeActiveRun(String thread) {

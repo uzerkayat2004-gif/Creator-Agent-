@@ -409,23 +409,36 @@ extension WorkspaceItems on Workspace {
     ];
   }
 
-  String? exportContentItem(String workspaceId, String itemId) {
+  String? exportContentItem(String workspaceId, String itemId, {String? variantId}) {
     final item = _scopedItem(workspaceId, itemId);
     if (item == null) return null;
+    if (variantId != null && !_variants.any((row) =>
+        row['id'] == variantId && row['itemId'] == itemId &&
+        row['workspaceId'] == workspaceId)) {
+      return null;
+    }
     final scoped = {
       'item': item
           .copyWith(
+            activeVariantIds: variantId == null ? item.activeVariantIds : {
+              for (final entry in item.activeVariantIds.entries)
+                if (entry.value == variantId) entry.key: entry.value,
+            },
+            currentRevisionId: variantId == null
+                ? item.currentRevisionId : contentVariant(variantId)?.currentRevisionId,
             sourceRefs: item.sourceRefs.where(_shareableEvidence).toList(),
             evidence: item.evidence.where(_shareableEvidence).toList(),
           )
           .toJson(),
       'variants': [
         for (final row in _variants)
-          if (row['itemId'] == itemId && row['workspaceId'] == workspaceId) row,
+          if (row['itemId'] == itemId && row['workspaceId'] == workspaceId &&
+              (variantId == null || row['id'] == variantId)) row,
       ],
       'revisions': [
         for (final row in _revisions)
-          if (row['itemId'] == itemId && row['workspaceId'] == workspaceId) row,
+          if (row['itemId'] == itemId && row['workspaceId'] == workspaceId &&
+              (variantId == null || row['variantId'] == variantId)) row,
       ],
     };
     return _canShareContent(scoped) ? jsonEncode(scoped) : null;

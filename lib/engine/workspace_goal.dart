@@ -8,6 +8,7 @@ Future<Data> _runWorkspaceGoal(
   String? requestKey,
   ResearchAssignment? independentResearch,
   String researchJustification,
+  ({String audio, String captions})? preparedNarration,
 ) async {
   final ws = ctrl.workspace;
   final workEpoch = ctrl.background.epoch;
@@ -467,11 +468,24 @@ Future<Data> _runWorkspaceGoal(
     steps[index++]['status'] = 'done';
     stage('production');
     final assembled = scenePaths.every((p) => p != null);
+    final preparedPaths = <String>[];
+    if (preparedNarration != null) {
+      final (:audio, :captions) = preparedNarration;
+      if (!assembled ||
+          !const ['.wav', '.mp3'].any(audio.toLowerCase().endsWith) ||
+          !captions.toLowerCase().endsWith('.srt') ||
+          [audio, captions].any((path) =>
+            !WorkspaceContractCompat.isCanonicalItemPath(root, current.id, path) ||
+            !File(path).existsSync() || File(path).lengthSync() == 0)) {
+        return stop('Prepared narration and captions require existing WAV or MP3 and SRT files and approved visuals in this item.');
+      }
+      preparedPaths.addAll([audio, captions]);
+    }
+    final preparedVersion = ws.mediaVersion(preparedPaths);
     final render = assembled ? 'ca_assemble_timeline' : 'ca_render_hyperframes';
     for (final required in [
       render,
-      'ca_tts_generate',
-      'ca_transcribe_audio',
+      if (preparedNarration == null) ...['ca_tts_generate', 'ca_transcribe_audio'],
       'ca_generate_cover',
     ]) {
       if (!grant.tools.contains(required)) {
@@ -480,7 +494,7 @@ Future<Data> _runWorkspaceGoal(
         );
       }
     }
-    final audio = fileFrom(
+    final audio = preparedNarration?.audio ?? fileFrom(
       await tool('ca_tts_generate', {'projectId': pid, 'text': narration}),
       {'.mp3', '.wav'},
     );
@@ -490,7 +504,7 @@ Future<Data> _runWorkspaceGoal(
         error: true,
       );
     }
-    final captions = fileFrom(
+    final captions = preparedNarration?.captions ?? fileFrom(
       await tool('ca_transcribe_audio', {'projectId': pid, 'path': audio}),
       {'.srt'},
       field: 'srtPath',
@@ -555,6 +569,9 @@ Future<Data> _runWorkspaceGoal(
     steps[index++]['status'] = 'done';
     stage('review');
     checkCurrent();
+    if (preparedNarration != null && ws.mediaVersion(preparedPaths) != preparedVersion) {
+      return stop('Prepared narration or captions changed during production. Start a new job.');
+    }
     final quality = QualityGate.evaluateShort(
       width: (cut['width'] as num?)?.toInt(),
       height: (cut['height'] as num?)?.toInt(),
@@ -569,7 +586,17 @@ Future<Data> _runWorkspaceGoal(
         'Quality gate: ${(quality['issues'] as List).join(' ')} Verify the cut duration and media.',
       );
     }
-    final files = [video, firstCover, audio, captions, altCover];
+    String snapshot(String input, String name) => File(input).copySync(
+      '${output.path}${Platform.pathSeparator}$name',
+    ).path;
+    final files = [
+      video, firstCover,
+      if (preparedNarration == null) ...[audio, captions] else ...[
+        snapshot(audio, audio.toLowerCase().endsWith('.wav') ? 'narration.wav' : 'narration.mp3'),
+        snapshot(captions, 'captions.srt'),
+      ],
+      altCover,
+    ];
     final fileVersion = ws.mediaVersion(files);
     if (fileVersion.isEmpty) {
       return stop('A required review file is missing.', error: true);
