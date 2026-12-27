@@ -58,6 +58,9 @@ class _ModelPanelState extends State<ModelPanel> {
     ctrl.removeListener(_onCtrlUpdate);
     _login?.dispose();
     _modelField.dispose();
+    // The Google panel below has already stopped any check it was running,
+    // so ask again for the message box's model list.
+    unawaited(ctrl.refreshStatus());
     super.dispose();
   }
 

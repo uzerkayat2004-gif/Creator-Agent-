@@ -446,15 +446,20 @@ class AgentController extends ChangeNotifier {
     return const SendResult(SendOutcome.sentToAi);
   }
 
+  int _statusAsk = 0;
+
+  /// Only the newest call's answer is kept, so a check that a closing screen
+  /// cut short cannot overwrite a later, complete one.
   Future<void> refreshStatus() async {
     if (_disposed || !Platform.isWindows || !autoStart) return;
+    final ask = ++_statusAsk;
     final status = await engine.accounts();
-    if (_disposed) return;
+    if (_disposed || ask != _statusAsk) return;
     authStatus = status;
     notifyListeners();
     // Google's program takes a few seconds to list its models.
     final models = await engine.models(status);
-    if (_disposed) return;
+    if (_disposed || ask != _statusAsk) return;
     availableModels = models;
     notifyListeners();
   }
