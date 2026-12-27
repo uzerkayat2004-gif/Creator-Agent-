@@ -43,6 +43,7 @@ import '../tools/retry_policy.dart';
 import '../tools/change_evidence.dart';
 
 part 'creator_schedule.dart';
+part 'workspace_goal.dart';
 part 'phone_requests.dart';
 part 'change_outcome.dart';
 
@@ -2164,196 +2165,14 @@ class AgentController extends ChangeNotifier {
     )));
   }
 
-  /// Prepare a private, reviewable short from real project materials.
-  /// Stops at the project's deliverableMode: research, outline, shot_list, or full_cut.
-  Future<Data> runProjectGoal({required Data project,required String objective}) async{
-    final pid=project['id'].toString();
-    final existing=workspace.goals.where((g)=>g['projectId']==pid&&g['status']=='running').firstOrNull;
-    if(existing!=null)return existing;
-    final mode=(project['deliverableMode'] as String?) ?? 'full_cut';
-    final steps=<Data>[
-      {'id':'research','role':'Researcher','title':'Check source evidence','status':'pending'},
-      if(mode!='research'){'id':'script','role':'Producer','title':'Check scenes and narrate','status':'pending'},
-      if(mode=='full_cut'){'id':'render','role':'Editor','title':'Render vertical cut with audio','status':'pending'},
-      if(mode=='full_cut'){'id':'cover','role':'Designer','title':'Generate cover','status':'pending'},
-      {'id':'review','role':'Owner','title':'Review this deliverable','status':'pending'},
-    ];
-    final goal=workspace.createGoal(projectId:pid,title:objective,steps:steps);
-    goal['status']='running';
-    goal['deliverableMode']=mode;
-    var stage=0;
-    void commit(){
-      if(_disposed)return;
-      goal['updatedAt']=now();
-      workspace.save();
-      notifyListeners();
-    }
-    void advance(){
-      steps[stage]['status']='done';
-      if(stage+1<steps.length){
-        steps[++stage]['status']='running';
-      }
-      commit();
-    }
-    Data stop(String why,{bool error=false}){
-      steps[stage]['status']=error?'error':'blocked';
-      goal['status']=error?'failed':'needs_input';
-      goal['reason']=why;
-      goal['stoppedAt']=workspace.productionVersion(project);
-      // Stopping again for the same reason moves the request, not repeats it.
-      workspace.messages('$pid/0').removeWhere((m)=>m['me']!=true&&m['source']=='Project manager'&&m['body']==why);
-      workspace.add('$pid/0',why,source:'Project manager',origin:'local',project:pid);
-      commit();
-      return goal;
-    }
-    Data finishEarly(String message){
-      steps[stage]['status']='done';
-      steps.last['status']='pending';
-      goal['status']='awaiting_review';
-      goal['reason']=message;
-      workspace.add('$pid/0',message,source:'Project manager',origin:'local',project:pid);
-      commit();
-      return goal;
-    }
-    final server=bridge!;
-    Future<Data> tool(int role,String name,Data args){
-      if(allPaused)throw StateError('Paused');
-      return server.dispatch(name,args,
-        {'sessionKey':workspace.sessionKeyFor('$pid/$role'),'agentId':roleAgentIds[role]});
-    }
-    bool valid(Data result,String ext){
-      final file=File(result['path']?.toString()??result['srtPath']?.toString()??'');
-      return result['ok']==true && file.path.toLowerCase().endsWith(ext)&&file.existsSync()&&file.lengthSync()>0;
-    }
-    steps.first['status']='running';
-    commit();
-    try{
-      if(project['closed']==true||![0,4,5].contains(project['kind']))return stop('Choose an active Short, daily content or live stream project to prepare a vertical video.');
-      if(objective.trim().isEmpty||isBlockedContent(objective))return stop('Remove protected details or enter a topic before research.');
-      final sources=workspace.projectSources(project);
-      if(sources.isEmpty){
-        final yt=await tool(1,'ca_youtube_search',{'query':objective,'shortsOnly':project['kind']!=4,'maxResults':4});
-        if(yt['ok']!=true)return stop('Research failed. Add a source in Production or retry the search.',error:true);
-        final cards=extractSourceCards('ca_youtube_search',yt);
-        for(final card in cards.take(3)){
-          final url=card['url']?.toString()??'';
-          if(url.isEmpty||sources.any((s)=>s['url']==url))continue;
-          workspace.addProjectSource(project,title:card['title'].toString(),url:url,claim:card['meta']?.toString()??'',status:'unverified');
-        }
-        if(cards.isNotEmpty)workspace.add('$pid/1','Found possible references. Check the claims before recording.',source:'Researcher',origin:'local',project:pid,sourceCards:cards);
-      }
-      if(!sources.any((s)=>s['status']=='verified'&&s['reviewedByOwner']==true)){
-        return stop('Open Production → Sources. Check a reference against your story, mark it “I checked this”, then run the goal again.');
-      }
-      if(mode=='research'){
-        return finishEarly('Research stop: checked sources are ready. No outline, scenes, or cut were produced.');
-      }
-      advance();
-      if(mode=='outline'){
-        final outline=workspace.projectShots(project);
-        if(outline.isEmpty){
-          return stop('Add an outline or shot notes in Production → Scenes, then run again.');
-        }
-        return finishEarly('Outline stop: ${outline.length} scene notes are saved. No cut was rendered.');
-      }
-      final shots=workspace.projectShots(project);
-      if(shots.isEmpty)return stop('Open Production → Scenes and ask the Producer for a shot plan, or add your own. Review the narration before running again.');
-      if(shots.length>12)return stop('This renderer supports up to 12 scenes. Split the plan into shorter cuts.');
-      if(shots.any((s)=>s['assetStatus']=='needed'))return stop('A scene still needs creator input. Complete the missing shots in Production first.');
-      final narration=shots.map((s)=>s['narration']?.toString().trim()??'').where((s)=>s.isNotEmpty).join(' ');
-      if(narration.isEmpty||narration.contains('Here is the verified angle backed by our research.')||
-          narration.contains('Save this format and review the draft cut before publishing.')) {
-        return stop('Replace the old placeholder scenes with your own narration before recording.');
-      }
-      if(isBlockedContent(narration)||isBlockedContent(project['name']))return stop('Protected text detected. Revise the plan before generating media.');
-      if(mode=='shot_list'){
-        return finishEarly('Shot-list stop: ${shots.length} scenes are ready. No voiceover or cut was produced.');
-      }
-      final version=workspace.productionVersion(project);
-      bool changed()=>project['closed']==true||workspace.productionVersion(project)!=version;
-      const changedMessage='The project or shot plan changed. Check the current version and run again.';
-      final tts=await tool(4,'ca_tts_generate',{'projectId':pid,'text':narration});
-      if(!valid(tts,'.mp3')&&!valid(tts,'.wav'))return stop('Voiceover failed. Check the speech engine in Built-in tools and retry.',error:true);
-      if(changed())return stop(changedMessage);
-      workspace.add('$pid/4','Voiceover ready for ${shots.length} scenes.',source:'Producer',origin:'local',project:pid,artifactPath:tts['path']);
-      final captions=await tool(4,'ca_transcribe_audio',{'projectId':pid,'path':tts['path']});
-      final srtPath=captions['srtPath']?.toString();
-      for(final shot in shots){
-        final existingPath=shot['assetPath']?.toString()??shot['path']?.toString()??'';
-        if(existingPath.isNotEmpty && File(existingPath).existsSync()) continue;
-        final query=shot['visual']?.toString()??shot['caption']?.toString()??objective;
-        final found=await tool(4,'ca_media_search',{'query':query,'maxResults':3});
-        final hits=(found['images'] as List?) ?? (found['results'] as List?) ?? (found['items'] as List?) ?? const [];
-        if(hits.isEmpty) continue;
-        final first=hits.first;
-        final url=first is Map ? (first['url']??first['downloadUrl']??'').toString() : '';
-        if(url.isEmpty) continue;
-        final downloaded=await tool(4,'ca_download_asset',{'projectId':pid,'url':url});
-        if(downloaded['ok']==true && downloaded['path']!=null){
-          shot['assetPath']=downloaded['path'];
-        }
-      }
-      workspace.save();
-      advance();
-      Data cut=await tool(5,'ca_assemble_timeline',{
-        'projectId':pid,
-        'audioPath':tts['path'],
-        'srtPath':srtPath,
-        'scenes':[
-          for(final s in shots){
-            'path': s['assetPath'] ?? s['path'],
-            'durationSec': s['durationSec'] ?? 4,
-          }
-        ],
-      });
-      if(!valid(cut,'.mp4')){
-        cut=await tool(5,'ca_render_hyperframes',{'projectId':pid,'title':project['name'],'theme':'twilight','fps':24,'audioPath':tts['path']});
-      }
-      if(!valid(cut,'.mp4')||cut['hasAudio']!=true)return stop('No complete narrated cut was produced. Check scene assets, FFmpeg and captions in Built-in tools, then retry.',error:true);
-      if(changed())return stop(changedMessage);
-      workspace.add('$pid/5','Vertical review cut · ${cut["durationSec"]}s',source:'Editor',origin:'local',project:pid,artifactPath:cut['path']);
-      advance();
-      final cover=await tool(6,'ca_generate_cover',{'projectId':pid,'title':project['name'],'subtitle':clip(objective,65),'badge':kinds[project['kind'] as int],'format':'short','palette':'twilight'});
-      final alt=await tool(6,'ca_generate_cover',{'projectId':pid,'title':project['name'],'subtitle':'Alternate hook','badge':'B','format':'short','palette':'crimson'});
-      if(!valid(cover,'.png'))return stop('The cover failed. The video remains available in Files. Retry when the design tool is ready.',error:true);
-      if(changed())return stop(changedMessage);
-      workspace.add('$pid/6','Cover A ready${valid(alt,'.png')?' · cover B saved as an alternative':''}.',source:'Designer',origin:'local',project:pid,artifactPath:cover['path']);
-      final gate=QualityGate.evaluateShort(
-        width:(cut['width'] as num?)?.toInt(),
-        height:(cut['height'] as num?)?.toInt(),
-        hasAudio:cut['hasAudio']==true,
-        hasCaptions:srtPath!=null && File(srtPath).existsSync(),
-        durationSec:(cut['durationSec'] as num?)?.toDouble()??0,
-        noveltyHit:workspace.repeated(objective),
-      );
-      goal['qualityGate']=gate;
-      if(gate['ok']!=true){
-        return stop('Quality gate: ${(gate['issues'] as List).join(' ')}');
-      }
-      advance();
-      steps.last['status']='pending';
-      goal['status']='awaiting_review';
-      project..remove('cutReady')..remove('unreadyReason');
-      goal['version']=version;
-      final files=[cut['path'],cover['path'],tts['path'], ?srtPath].cast<String>();
-      goal['files']=files;
-      goal['fileVersion']=workspace.mediaVersion(files.where((p)=>File(p).existsSync()).toList());
-      if(goal['fileVersion']=='') {
-        return stop('A required file is missing. Run the goal again.',error:true);
-      }
-      final approval=workspace.createApproval(action:'review_cut',destination:'Private review',
-        contentVersion:'${goal['id']}-$version-${goal['fileVersion']}',
-        preview:'${project["name"]} · ${shots.length} scenes\n${files.map((s)=>File(s).uri.pathSegments.last).join("\n")}\nReview only. No upload or publication.',
-        projectId:pid,actor:'goal-runner');
-      goal['approvalId']=approval['id'];
-      workspace.add('$pid/0','Your narrated cut and cover are ready. Check Files, then accept or return this version in Activity. Nothing has been published.',source:'Project manager',origin:'local',project:pid,artifactPath:cut['path']);
-      commit();
-      return goal;
-    }catch(_){
-      if(allPaused)return stop('You paused all work here. Resume it in Activity, then retry.');
-      return stop('${steps[stage]["role"]} could not finish. Check Activity for the last tool result and retry.',error:true);
-    }
-  }
+  Future<Data> runProjectGoal({
+    required Data project,
+    required String objective,
+    String? itemId,
+    String? requestKey,
+  }) => _runWorkspaceGoal(this, project['id'] as String, objective, itemId, requestKey);
+
+  void _goalChanged() => notifyListeners();
   /// Strictly sanitized diagnostics bundle (zero secrets, tokens, emails, or private chat text).
   Map<String, dynamic> diagnostics() => {
     'version': creatorAgentVersion,
