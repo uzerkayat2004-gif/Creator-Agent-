@@ -119,7 +119,16 @@ def is_safe_public_url(raw_url: str, *, allow_blank: bool = False) -> tuple[bool
     return True, parsed.geturl()
 
 
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
 def _is_blocked_ip(ip: Any) -> bool:
+    # Some networks reach IPv4 sites through an IPv6 address that carries the
+    # real one in its last four bytes. Judge the address it leads to.
+    if ip.version == 6:
+        inner = ip.ipv4_mapped or (ipaddress.ip_address(int(ip) & 0xFFFFFFFF) if ip in _NAT64 else None)
+        if inner is not None:
+            ip = ipaddress.IPv4Address(int(inner))
     return bool(
         ip.is_private
         or ip.is_loopback

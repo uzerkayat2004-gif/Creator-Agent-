@@ -18,6 +18,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "toolkit"))
 import browser_service as b
 
 
+class Addresses(unittest.TestCase):
+    def test_a_site_reached_through_a_translated_address_opens_and_a_local_one_does_not(self):
+        import ipaddress
+        for text, blocked in (("64:ff9b::ac42:e3", False), ("162.159.140.229", False),
+                              ("64:ff9b::c0a8:1", True), ("64:ff9b::7f00:1", True),
+                              ("::ffff:10.0.0.1", True), ("::ffff:8.8.8.8", False),
+                              ("::1", True), ("192.168.1.1", True), ("fe80::1", True)):
+            self.assertEqual(b._is_blocked_ip(ipaddress.ip_address(text)), blocked, text)
+        answer = [(0, 0, 0, "", ("64:ff9b::ac42:e3", 0, 0, 0)), (0, 0, 0, "", ("162.159.140.229", 0))]
+        with patch.object(b.socket, "getaddrinfo", return_value=answer):
+            self.assertTrue(b.is_safe_public_url("https://x.com/home")[0])
+
+
 class Scheduler(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
