@@ -75,7 +75,7 @@ class ActiveThreadRun {
   bool toolsDisabled = false;
   TurnLimits limits = TurnLimits.none;
   Set<String> blocked = const {};
-  final budget = TurnBudget();
+  TurnBudget budget = TurnBudget();
   List<Skill> skills = const [];
   Future<void>? lastCall;
   String currentPhase = 'Preparing request';
@@ -117,15 +117,17 @@ class AgentController extends ChangeNotifier {
     required this.workspace,
     required this.dataDir,
     CreatorEngine? engine,
+    CreatorToolkit? toolkit,
+    DateTime Function()? clock,
     this.autoStart = true,
-  }) : // Saved keys were always kept in this folder, so it stays their home.
+  }) : clock = clock ?? DateTime.now, // Saved keys were always kept in this folder, so it stays their home.
        vault = SecretVault('$dataDir${Platform.pathSeparator}vault')
          ..importFrom(SecretVault('$dataDir${Platform.pathSeparator}openclaw')),
        engine = engine ?? CreatorEngine(dataDir: dataDir) {
     gateway = GatewayClient(vault: vault);
     this.engine.modelListDue = () => unawaited(refreshStatus());
     phoneLink = PhoneLink(workspace: workspace, vault: vault, gateway: gateway);
-    toolkit = CreatorToolkit(dataDir: dataDir);
+    this.toolkit = toolkit ?? CreatorToolkit(dataDir: dataDir);
     publishing = PublishingService(
       workspace: workspace,
       vault: vault,
@@ -158,6 +160,9 @@ class AgentController extends ChangeNotifier {
   late final GatewayClient gateway;
   late final PhoneLink phoneLink;
   late final CreatorToolkit toolkit;
+
+  /// The time source for run-time limits.
+  final DateTime Function() clock;
   late final PublishingService publishing;
   late final RunStore runs;
   late final _tools = ToolServer(runProviderTool);
@@ -513,9 +518,14 @@ class AgentController extends ChangeNotifier {
     int roleIdx, {
     bool forcePair = false,
     bool isFollowUp = false,
+    TurnLimits? inherited,
   }) {
     final agentId = project == null ? 'creator-manager' : roleAgentIds[roleIdx.clamp(0, roleAgentIds.length - 1)];
     final ctx = <String>[];
+    // Limits from the reply that handed this task on, said in words as well
+    // as enforced.
+    final kept = inherited?.guidance ?? '';
+    if (kept.isNotEmpty) ctx.add('Limits the creator set for this task: $kept');
     final plan = routeCreatorTurn(text, agentId, followUp:isFollowUp);
     final wantsTools = plan.needsTools || _needsToolGuidance(text);
     if (!forcePair && plan.guidance.isNotEmpty) ctx.add(plan.guidance);
@@ -528,8 +538,8 @@ class AgentController extends ChangeNotifier {
                   .where((a) => a['projectId'] == project['id'] && a['path'] is String && File(a['path'] as String).existsSync())
                   .firstOrNull;
         ctx.add(
-          'Reference: the creator most likely means “${clip(ref.target!, 120)}”. Check it against saved items before acting.'
-          '${file == null ? '' : ' Latest saved file that exists on this device: ${file['path']} (${file['kind']}). Reuse it rather than making it again.'}',
+          'Reference: the creator most likely means “${clip(ref.target!, 120)}”${ref.detail.isEmpty ? '' : ' (${ref.detail})'}. Check it against saved items before acting.'
+          '${file == null || ref.detail.isNotEmpty ? '' : ' Latest saved file that exists on this device: ${file['path']} (${file['kind']}). Reuse it rather than making it again.'}',
         );
       }
     }
@@ -688,7 +698,122 @@ class AgentController extends ChangeNotifier {
     openProject: project?['name']?.toString(),
     projects: [for (final p in workspace.active) '${p['name']}'],
     recent: [for (final m in workspace.recallable(threadKey)) '${m['body']}'],
+    saved: _saved(text, project, threadKey),
   );
+
+  /// The saved drafts and files a phrase like "that post" could mean, within
+  /// the open project, or across active projects from the main chat.
+  List<Saved> _saved(String text, Data? project, String threadKey) {
+    final kind = referencedKind(text);
+    if (kind == null) return const [];
+    final scope = project == null ? {for (final p in workspace.active) p['id']} : {project['id']};
+    final agent = routeForThread(threadKey).agentId;
+    bool inScope(Data r) => r['projectId'] == null ? project == null : scope.contains(r['projectId']);
+    bool onDisk(Data a) => a['path'] is String && File(a['path'] as String).existsSync();
+    String draft(Data p) => [
+      'saved draft id ${p['id']}',
+      for (final c in const ['X', 'LinkedIn']) '$c version ${(p[c] as List? ?? const []).length}',
+    ].join(', ');
+    if (kind == 'role') {
+      // A specialist's version: their newest saved file, or a draft they wrote
+      // or revised. Their role is saved with each file and each revision.
+      final role = referencedRole(text)!, name = role.replaceAll('-', ' ');
+      final file = workspace.artifacts.where((a) => inScope(a) && a['role'] == roleAgentIds.indexOf(role) && onDisk(a)).firstOrNull;
+      final found = [
+        if (file != null)
+          Saved('role', '${file['title']}', here: true, detail: "the $name's latest saved file, ${file['path']} on this device"),
+        for (final p in workspace.rows('posts'))
+          if (inScope(p) && _roleVersion(p, role) != null)
+            Saved('role', clip('${p['source']}', 60), here: true, detail: '${draft(p)}, ${_roleVersion(p, role)}'),
+      ];
+      return found.isEmpty && project != null
+          ? [Saved('role', '${project['name']}', detail: 'the $name has no saved version in this project, so say that instead of guessing')]
+          : found;
+    }
+    if (kind == 'post') {
+      final recent = DateTime.now().subtract(const Duration(hours: 24));
+      return [
+        for (final p in workspace.rows('posts'))
+          if (inScope(p))
+            Saved(
+              'post',
+              clip('${p['source']}', 60),
+              here: p['origin'] == agent && (DateTime.tryParse('${p['at']}')?.isAfter(recent) ?? false),
+              detail: draft(p),
+            ),
+      ];
+    }
+    final ext = kind == 'video' ? RegExp(r'\.(mp4|mov|webm|mkv)$', caseSensitive: false) : RegExp(r'\.(png|jpe?g|webp)$', caseSensitive: false);
+    final shown = {for (final m in workspace.messages(threadKey).reversed.take(20)) m['artifactPath']};
+    return [
+      for (final a in workspace.artifacts)
+        if (inScope(a) && onDisk(a) && ext.hasMatch(a['path'] as String))
+          Saved(kind, '${a['title']}', here: shown.contains(a['path']), detail: 'file ${a['path']} on this device'),
+    ];
+  }
+
+  static String? _roleVersion(Data post, String role) {
+    final name = role.replaceAll('-', ' ');
+    final by = [for (final r in (post['revisions'] as List? ?? const []).whereType<Map>()) if (r['by'] == role) r];
+    if (by.isNotEmpty) return "the $name's latest saved version is ${by.last['channel']} version ${by.last['version']}";
+    return post['origin'] == role ? 'the $name wrote version 1 and has not revised it' : null;
+  }
+
+  /// "Do the same tomorrow": the last finished action in this chat is saved as
+  /// an item dated tomorrow, in the same project. No model is involved.
+  Future<SendResult> _repeatTomorrow(String text, String threadKey, String? messageId, {String? chosen}) async {
+    final thread = workspace.messages(threadKey);
+    final done = <({String ask, bool latest})>[];
+    for (var i = thread.length - 1; i > 0 && done.length < 2 && i >= thread.length - 12; i--) {
+      final m = thread[i];
+      final changed = (m['steps'] as List? ?? const []).whereType<Map>().any(
+        (st) => st['status'] == 'done' && st['refused'] != true && (toolCatalog[st['tool']]?.changes ?? false),
+      );
+      if (m['me'] == true || m['state'] != 'complete' || !changed) continue;
+      final before = thread.sublist(0, i).lastWhere((x) => x['me'] == true, orElse: () => const {});
+      final ask = '${before['body'] ?? ''}'.trim();
+      if (ask.isEmpty || asksRepeatTomorrow(ask) || done.any((d) => d.ask == ask)) continue;
+      done.add((ask: ask, latest: !thread.sublist(i + 1).any((x) => x['me'] != true)));
+    }
+    void say(String body, {bool ok = true, List<Data>? steps}) {
+      if (chosen == null) workspace.add(threadKey, text, me: true, clientMessageId: messageId, origin: 'local', state: 'sent');
+      workspace.add(threadKey, body, source: 'Creator manager', origin: 'local', state: ok ? 'complete' : 'error', steps: steps);
+      workspace.save();
+      notifyListeners();
+    }
+
+    if (done.isEmpty) {
+      say('I could not find a finished action in this chat to repeat, so nothing was scheduled. Tell me what to do tomorrow.');
+      return const SendResult(SendOutcome.handledLocally);
+    }
+    final labels = [for (final d in done) clip(d.ask, 60)];
+    var pick = chosen == null ? null : done.where((d) => clip(d.ask, 60) == chosen).firstOrNull;
+    if (pick == null && chosen == null && (done.length == 1 || done.first.latest)) pick = done.first;
+    if (pick == null) {
+      _unclear[threadKey] = (text: text, options: labels);
+      say(Reference.unclear(labels).question);
+      return const SendResult(SendOutcome.handledLocally);
+    }
+    final day = DateTime.now().add(const Duration(days: 1));
+    final due = '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+    final res = await _runSaved(threadKey, 'ca_add_task', {
+      'text': 'Do again: ${clip(pick.ask, 200)}',
+      'due': due,
+      if (threadKey.contains('/')) 'projectId': threadKey.split('/').first,
+    }, 'repeat');
+    final ok = res['ok'] == true;
+    say(
+      ok
+          ? 'Scheduled for tomorrow ($due): “${clip(pick.ask, 200)}”. It is saved as a dated item in ${threadKey.contains('/') ? 'this project' : 'your list'}. '
+                'It has not been run again, and it will not run by itself: ask me tomorrow or open the item.'
+          : 'I could not schedule that: ${res['error'] ?? 'unknown error'}. Nothing was saved.',
+      ok: ok,
+      steps: [
+        {'id': id(), 'tool': 'ca_add_task', 'label': humanizeToolName('ca_add_task', status: ok ? 'done' : 'error'), 'status': ok ? 'done' : 'error'},
+      ],
+    );
+    return const SendResult(SendOutcome.handledLocally);
+  }
 
   static String? _pick(String answer, List<String> options) {
     final low = answer.toLowerCase().trim();
@@ -703,8 +828,9 @@ class AgentController extends ChangeNotifier {
   /// request, 'question' when the app must first ask which target is meant.
   String? localRoute(String text, String threadKey, Data? project) {
     if (TurnLimits.parse(text).offlineOnly) return 'offline';
-    if (_unclear.containsKey(threadKey) || project != null) return null;
-    return _reference(text, null, threadKey).ask ? 'question' : null;
+    if (_unclear.containsKey(threadKey)) return asksRepeatTomorrow(_unclear[threadKey]!.text) ? 'repeat' : null;
+    if (asksRepeatTomorrow(text)) return 'repeat';
+    return _reference(text, project, threadKey).ask ? 'question' : null;
   }
 
   /// Runs one tool under its own saved run, so it has a step id and a retry
@@ -840,9 +966,15 @@ class AgentController extends ChangeNotifier {
       if (asked != null) {
         // The answer to the one question: carry on with the original request.
         final pick = _pick(text, asked.options);
+        if (pick != null && asksRepeatTomorrow(asked.text)) {
+          workspace.add(threadKey, text, me: true, clientMessageId: messageId, origin: 'local', state: 'sent');
+          return _repeatTomorrow(asked.text, threadKey, messageId, chosen: pick);
+        }
         text = pick == null ? '${asked.text}\n\n$text' : '${asked.text}\n\n(The creator confirmed this is about “$pick”.)';
-      } else if (project == null) {
-        final ref = _reference(text, null, threadKey);
+      } else if (asksRepeatTomorrow(text)) {
+        return _repeatTomorrow(text, threadKey, messageId);
+      } else {
+        final ref = _reference(text, project, threadKey);
         if (ref.ask) {
           _unclear[threadKey] = (text: text, options: ref.options);
           workspace.add(threadKey, text, me: true, clientMessageId: messageId, origin: 'local', state: 'sent');
@@ -882,6 +1014,7 @@ class AgentController extends ChangeNotifier {
       roleIdx,
       forcePair: isPairDraft,
       isFollowUp: isFollowUp,
+      inherited: _activeRuns.values.where((r) => parentRun != null && r.record == parentRun).firstOrNull?.limits,
     );
     final earlier = isFollowUp || isPairDraft ? '' : _recentMessages(threadKey);
     if (isBlockedContent(text) || isBlockedContent(scopedPrompt)) {
@@ -986,7 +1119,7 @@ class AgentController extends ChangeNotifier {
       userMessageId: clientMsgId,
       assistantMessageId: assistantMsgId,
       idempotencyKey: idemKey,
-    );
+    )..budget = TurnBudget(clock: clock);
     if (isPairDraft && modelRef.startsWith(googlePrefix)) {
       run.story = text.split('\n\nLesson:').first.replaceFirst('Story:\n', '');
       run.projectId = project?['id']?.toString();
@@ -1401,7 +1534,15 @@ class AgentController extends ChangeNotifier {
         } else {
           // Reply text is only ever shown. Tools run through [runProviderTool].
           bridge?.computer.end(run.threadKey);
-          msg['body'] = finalBody;
+          // The reply's own word is not proof: say which claims no step backs.
+          final unproven = unprovenClaims(finalBody, run.toolsUsed.toSet());
+          if (unproven.isNotEmpty) {
+            msg['unproven'] = unproven;
+            runs.note(run.record!, 'unproven_claim', unproven.join('; '));
+          }
+          msg['body'] = unproven.isEmpty
+              ? finalBody
+              : '$finalBody\n\n_Not confirmed by the app: this reply says ${unproven.join(', and ')}, but no step in this reply did that. Check before relying on it._';
           msg['state'] = 'complete';
         }
         workspace.data['lastSuccessfulModelAt'] = now();
@@ -1436,6 +1577,7 @@ class AgentController extends ChangeNotifier {
   }
 
   static const maxDelegationDepth = 2;
+  static const maxDelegationWait = Duration(seconds: 210);
 
   /// Delegate a scoped task from Creator manager or Project manager to a
   /// persistent specialist session.
@@ -1447,7 +1589,9 @@ class AgentController extends ChangeNotifier {
     required bool waitForReply,
   }) async {
     final toThread = '$projectId/$roleIndex';
-    if (_activeDelegationTargets.contains(toThread)) {
+    // A chat cannot hand work to itself or to one that is already working:
+    // that is how a loop or a second copy of the same job would start.
+    if (toThread == fromThread || _activeDelegationTargets.contains(toThread) || isBusy(toThread)) {
       return {
         'ok': false,
         'error':
@@ -1530,10 +1674,10 @@ class AgentController extends ChangeNotifier {
         };
       }
       // Wait cleanly for the specialist run (including multi-round tool calls) to finish.
-      final deadline = DateTime.now().add(const Duration(seconds: 210));
+      final deadline = clock().add(maxDelegationWait);
       final asker = _activeRuns[fromThread];
-      while (isBusy(toThread) && DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(const Duration(milliseconds: 300));
+      while (isBusy(toThread) && clock().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
         // Stopping the reply that handed this on stops the handed-on work too.
         if (asker != null && (asker.cancelled || _activeRuns[fromThread] != asker)) await cancelRun(toThread);
       }
@@ -1544,8 +1688,11 @@ class AgentController extends ChangeNotifier {
           .firstOrNull;
       final replyText = latest?['body']?.toString() ?? '';
       final ok = latest?['state'] == 'complete' && replyText.isNotEmpty;
+      // A reply that says work was done with no recorded step behind it is
+      // passed on as unconfirmed, never as completed.
+      final unproven = [...?(latest?['unproven'] as List?)];
       del['status'] = ok
-          ? 'completed'
+          ? (unproven.isEmpty ? 'completed' : 'unconfirmed')
           : (isBusy(toThread) ? 'timeout' : 'failed');
       del['summary'] = clip(replyText, 800);
       del['updatedAt'] = now();
@@ -1596,6 +1743,7 @@ class AgentController extends ChangeNotifier {
             if (latest?['artifactPath'] is String && FileSystemEntity.typeSync(latest!['artifactPath'] as String) != FileSystemEntityType.notFound)
               latest['artifactPath'],
           ],
+          if (unproven.isNotEmpty) 'unproven': unproven,
           'note': 'The reply is the specialist\'s own account. Only the steps and files listed here were checked by the app. '
               'Do not report anything else as done.',
         },
@@ -1744,16 +1892,20 @@ class AgentController extends ChangeNotifier {
 
     show();
     final watch = Stopwatch()..start();
-    var result = await bridge!.dispatch(tool, args, {
-      'sessionKey': sessionKey,
-      'agentId': run.agentId,
-      'run': ?run.record,
-    }).timeout(TurnBudget.maxCallTime, onTimeout: () => {
-      'ok': false,
-      'stop': true,
-      'outcomeUnknown': toolCatalog[tool]?.changes == true,
-      'error': 'This step took too long and was left. Check its state before retrying.',
-    });
+    var result = await run.budget.timed(
+      () => bridge!.dispatch(tool, args, {
+        'sessionKey': sessionKey,
+        'agentId': run.agentId,
+        'run': ?run.record,
+      }),
+      onLate: () => {
+        'ok': false,
+        'stop': true,
+        'tookTooLong': true,
+        'outcomeUnknown': toolCatalog[tool]?.changes == true,
+        'error': 'This step took too long and was left. Check its state before retrying.',
+      },
+    );
     if (_disposed || run.cancelled || _activeRuns[run.threadKey] != run) {
       if (!_disposed) {
         _noteLateResult(run, tool, result);
@@ -1763,7 +1915,7 @@ class AgentController extends ChangeNotifier {
     }
     if (isBlockedContent(jsonEncode(result))) result = stop('Private tool output withheld.');
 
-    run.budget.finished(tool, args, contentHash(jsonEncode(result)), watch.elapsed);
+    run.budget.finished(tool, args, contentHash(jsonEncode(result)));
     run.budget.changed(tool, args, result);
     if (['stop', 'outcomeUnknown', 'needsUser', 'pausedByUser'].any((k) => result[k] == true)) {
       run.toolsDisabled = true;

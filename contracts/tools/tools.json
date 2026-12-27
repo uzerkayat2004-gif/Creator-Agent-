@@ -698,7 +698,7 @@
     {
       "id": "ca_delegate_to_role",
       "label": "Delegate to specialist role",
-      "description": "Route a scoped task to a persistent specialist thread inside a project via OpenClaw. Returns verified findings and marks the delegation completed.",
+      "description": "Hand a scoped task to a specialist chat inside a project. Returns the specialist's reply plus an evidence block listing only the steps and files the app itself recorded.",
       "effect": "delegate",
       "roles": [
         "creator-manager",

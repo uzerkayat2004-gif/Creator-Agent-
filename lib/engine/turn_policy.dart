@@ -198,8 +198,39 @@ class TurnBudget {
   static const maxToolTime = Duration(minutes: 20);
   static const maxCallTime = Duration(minutes: 10);
 
+  TurnBudget({DateTime Function()? clock}) : clock = clock ?? DateTime.now;
+
+  /// The time source. Tests pass their own so no test has to wait.
+  final DateTime Function() clock;
+
   int calls = 0, refusals = 0, delegations = 0;
   Duration spent = Duration.zero;
+
+  /// Runs one step and gives it at most [maxCallTime], and no more than what
+  /// is left of [maxToolTime], by [clock]. A step that runs over is left and
+  /// [onLate] supplies its result; the time it used still counts.
+  Future<Map<String, dynamic>> timed(
+    Future<Map<String, dynamic>> Function() step, {
+    required Map<String, dynamic> Function() onLate,
+    Duration poll = const Duration(milliseconds: 200),
+  }) async {
+    final from = clock(), left = maxToolTime - spent, cap = left < maxCallTime ? left : maxCallTime;
+    Map<String, dynamic>? got;
+    Object? failed;
+    StackTrace? trace;
+    final work = step().then<void>((r) => got = r, onError: (Object e, StackTrace t) {
+      failed = e;
+      trace = t;
+    });
+    // A result that has arrived is always used, even at the limit.
+    await Future.any([work, Future<void>.delayed(Duration.zero)]);
+    while (got == null && failed == null && clock().difference(from) < cap) {
+      await Future.any([work, Future<void>.delayed(poll)]);
+    }
+    spent += clock().difference(from);
+    if (failed != null) Error.throwWithStackTrace(failed!, trace!);
+    return got ?? onLate();
+  }
   final _seen = <String, ({int same, int total, String result})>{};
 
   /// Why this call may not start, or null. [stop] means no further tool runs.
@@ -246,8 +277,7 @@ class TurnBudget {
     if (tool == 'ca_delegate_to_role') delegations++;
   }
 
-  void finished(String tool, Map<String, dynamic> args, String resultHash, Duration took) {
-    spent += took;
+  void finished(String tool, Map<String, dynamic> args, String resultHash) {
     final key = sameCallKey(tool, args), before = _seen[key];
     _seen[key] = (
       same: before != null && before.result == resultHash ? before.same + 1 : 1,
@@ -306,19 +336,113 @@ Map<String, dynamic> verifyToolResult(String tool, Map<String, dynamic> result) 
   return {...result, if (_fileKeys.any((k) => result[k] is String && (result[k] as String).isNotEmpty)) 'verified': 'file on disk'};
 }
 
+Map<String, dynamic> _unverified(String why) => {'ok': false, 'unverified': true, 'error': '$why It is not counted as done.'};
+
+/// Checks a finished step against the saved records, not its own report:
+/// a draft must be saved under that id at that version with that text, a
+/// source must be saved with the link it was given, and a media file must
+/// have a readable length and size. [probe] reads a media file's details.
+Future<Map<String, dynamic>> verifySaved(
+  String tool,
+  Map<String, dynamic> args,
+  Map<String, dynamic> result, {
+  required List<Map<String, dynamic>> posts,
+  required List<Map<String, dynamic>> Function(String projectId) sources,
+  required Future<Map<String, dynamic>> Function(String path) probe,
+}) async {
+  final checked = verifyToolResult(tool, result);
+  if (checked['ok'] != true) return checked;
+  final spec = toolCatalog[tool];
+  if (tool == 'ca_record_draft' || tool == 'ca_revise_draft') {
+    final post = posts.where((p) => p['id'] != null && p['id'] == result['postId']).firstOrNull;
+    if (post == null) return _unverified('No saved draft has the id this step reported.');
+    if (tool == 'ca_revise_draft') {
+      final versions = post[result['channel']] as List? ?? const [];
+      if (versions.length != result['version'] || '${versions.lastOrNull}'.trim() != '${args['text']}'.trim()) {
+        return _unverified('The saved draft is not at the version or text this step reported.');
+      }
+      return {...checked, 'verified': 'draft ${post['id']} ${result['channel']} version ${versions.length} is saved'};
+    }
+    if ('${(post['X'] as List?)?.lastOrNull}'.trim() != '${args['xText']}'.trim()) {
+      return _unverified('The saved draft does not hold the text this step was given.');
+    }
+    return {...checked, 'verified': 'draft ${post['id']} version 1 is saved'};
+  }
+  if (tool == 'ca_add_source') {
+    final got = result['source'], asked = '${args['url'] ?? ''}'.trim();
+    final saved = got is! Map
+        ? null
+        : sources('${args['projectId'] ?? result['projectId'] ?? ''}').where((x) => x['id'] != null && x['id'] == got['id']).firstOrNull;
+    if (saved == null) return _unverified('No saved source matches what this step reported.');
+    final link = '${saved['url'] ?? ''}'.trim();
+    if (asked.isNotEmpty && link != asked) return _unverified('The source was saved without the link it was given.');
+    final real = Uri.tryParse(link);
+    final usable = real != null && real.hasAuthority && (real.scheme == 'https' || real.scheme == 'http');
+    return {...checked, 'verified': usable ? 'source saved with its link' : 'source saved without a usable link', 'hasLink': usable};
+  }
+  if (spec != null && spec.effect == ToolEffect.media) {
+    for (final k in _fileKeys) {
+      final p = result[k];
+      if (p is! String || !RegExp(r'\.(mp4|mov|webm|mkv|mp3|wav|m4a|ogg|flac)$', caseSensitive: false).hasMatch(p)) continue;
+      final info = await probe(p);
+      final format = (info['info'] is Map ? (info['info'] as Map)['format'] : null) as Map? ?? const {};
+      final seconds = double.tryParse('${format['duration']}') ?? 0, bytes = File(p).existsSync() ? File(p).lengthSync() : 0;
+      if (info['ok'] != true || seconds <= 0 || bytes <= 0) {
+        return _unverified('The media file this step reported cannot be read as audio or video: $p.');
+      }
+      return {...checked, 'verified': 'media file readable', 'seconds': seconds, 'bytes': bytes};
+    }
+  }
+  return checked;
+}
+
+const _claims = <(String what, String said, Set<String> tools)>[
+  ('a draft was saved or revised', r'\b(?:saved|recorded|revised|updated|rewrote|stored)\b[^.!?\n]{0,40}\b(?:draft|post|caption|version \d+)\b', {'ca_record_draft', 'ca_revise_draft'}),
+  ('a source was saved', r'\b(?:saved|added|recorded|logged)\b[^.!?\n]{0,40}\bsources?\b', {'ca_add_source'}),
+  (
+    'a video, voice-over or image was made',
+    r'\b(?:rendered|exported|generated|produced|assembled|created|made)\b[^.!?\n]{0,40}\b(?:video|short|cut|voice.?over|narration|audio|cover|thumbnail|mp4|mp3)\b',
+    {'ca_tts_generate', 'ca_generate_cover', 'ca_render_hyperframes', 'ca_scaffold_remotion', 'ca_assemble_timeline', 'ca_video_edit', 'ca_render_diagram', 'ca_extract_frames'},
+  ),
+  ('a task was saved', r'\b(?:added|saved|created|scheduled)\b[^.!?\n]{0,30}\b(?:task|to.?do|reminder)\b', {'ca_add_task', 'ca_reschedule_task'}),
+  ('something was published or sent', r'\b(?:published|posted|sent|uploaded|went live)\b', {'ca_browser_act', 'ca_computer_act'}),
+];
+
+/// What a reply says was done that no finished step of this reply backs up.
+/// Only plain first-person or passive statements of completion count; plans,
+/// offers, questions and negations do not.
+List<String> unprovenClaims(String reply, Set<String> worked) {
+  final out = <String>[];
+  final sentences = unquoted(reply).split(RegExp(r'(?<=[.!?])\s+|\n+'));
+  for (final (what, said, tools) in _claims) {
+    if (worked.any(tools.contains)) continue;
+    final hit = sentences.any((raw) {
+      final s = raw.toLowerCase();
+      if (!RegExp(said).hasMatch(s) || s.trim().endsWith('?')) return false;
+      if (RegExp(r"\b(?:not|never|n't|cannot|can't|couldn't|unable|failed|will|would|could|can|should|shall|want|once|after you|if you|to be|need|let me|ready to)\b").hasMatch(s)) return false;
+      return RegExp(r"\b(?:i|i've|i have|we|we've)\b|\b(?:has|have|is|are|was|were) (?:now |been |already )|^\s*(?:done|all set|finished|complete)\b").hasMatch(s);
+    });
+    if (hit) out.add(what);
+  }
+  return out;
+}
+
 final _refer = RegExp(
   r"\b(?:the (?:first|second|third|fourth|last|other|same) one|(?:this|that) (?:one|video|short|post|draft|cut|script|clip|project|thumbnail|cover|version)"
-  r"|the (?:editor|producer|designer|researcher|analyst)'?s (?:version|cut|draft|one)|do the same|same (?:again|as (?:before|yesterday|last time)))\b",
+  r"|the (?:editor|producer|designer|researcher|analyst|social manager|project manager)'?s (?:version|cut|draft|one)|do the same|same (?:again|as (?:before|yesterday|last time)))\b",
   caseSensitive: false,
 );
 const _ordinals = {'first': 0, 'second': 1, 'third': 2, 'fourth': 3};
 
 /// What a phrase like "the second one" points at.
 class Reference {
-  const Reference.none() : target = null, options = const [];
-  const Reference.found(String this.target) : options = const [];
-  const Reference.unclear(this.options) : target = null;
+  const Reference.none() : target = null, options = const [], detail = '';
+  const Reference.found(String this.target, {this.detail = ''}) : options = const [];
+  const Reference.unclear(this.options) : target = null, detail = '';
   final String? target;
+
+  /// Where the target is saved: a draft and its versions, or a file.
+  final String detail;
   final List<String> options;
   bool get ask => options.length > 1;
 
@@ -335,18 +459,70 @@ List<String> _named(String text, List<String> names) {
   return [for (final n in names) if (n.trim().length > 1 && low.contains(n.toLowerCase())) n];
 }
 
-/// Resolves "this video", "that post", "the second one" or "do the same"
-/// against what is actually there: the open project, a list in the last reply,
-/// the projects named recently. Two plausible targets give one question.
+/// One saved record a phrase could point at. [here] marks one made or shown
+/// in this chat recently.
+class Saved {
+  const Saved(this.kind, this.label, {this.detail = '', this.here = false});
+  final String kind, label, detail;
+  final bool here;
+}
+
+final _roleRef = RegExp(
+  r"\bthe (editor|producer|designer|researcher|analyst|social manager|project manager)'?s (version|cut|draft|one)\b",
+  caseSensitive: false,
+);
+
+/// The specialist named in "the editor's version", as a role id, if any.
+String? referencedRole(String input) => _roleRef.firstMatch(unquoted(input))?[1]?.toLowerCase().replaceAll(' ', '-');
+
+/// The kind of saved record a phrase names: 'video', 'post', 'cover', 'role'
+/// for a specialist's latest version of anything, or null.
+String? referencedKind(String input) {
+  final hit = _refer.firstMatch(unquoted(input))?[0]?.toLowerCase();
+  if (hit == null) return null;
+  if (_roleRef.hasMatch(hit)) return 'role';
+  if (RegExp(r'\b(video|short|cut|clip)\b').hasMatch(hit)) return 'video';
+  if (RegExp(r'\b(post|draft|version|script)\b').hasMatch(hit)) return 'post';
+  if (RegExp(r'\b(thumbnail|cover)\b').hasMatch(hit)) return 'cover';
+  return null;
+}
+
+final _repeat = RegExp(
+  r'\b(?:do|run) (?:the same|that|it)(?: thing)?(?: again)? tomorrow\b|\bsame (?:again|thing) tomorrow\b|\brepeat (?:that|this|it) tomorrow\b',
+  caseSensitive: false,
+);
+
+/// "Do the same tomorrow": repeat the last finished action as a dated item.
+bool asksRepeatTomorrow(String input) => _repeat.hasMatch(unquoted(input));
+
+/// Resolves "this video", "that post", "the editor's version", "the second
+/// one" or "do the same" against what is actually saved: drafts and files,
+/// the open project, a list in the last reply, the projects named recently.
+/// Two plausible targets give one question.
 Reference resolveReference(
   String input, {
   String? openProject,
   List<String> projects = const [],
   List<String> recent = const [],
+  List<Saved> saved = const [],
 }) {
   final text = unquoted(input);
   final hit = _refer.firstMatch(text);
   if (hit == null || _url.hasMatch(input)) return const Reference.none();
+  final kind = referencedKind(input);
+  final all = [for (final s in saved) if (s.kind == kind) s];
+  if (all.isNotEmpty) {
+    Reference found(Saved s) => Reference.found(s.label, detail: s.detail);
+    final low = input.toLowerCase();
+    final named = [for (final s in all) if (s.label.trim().length > 1 && low.contains(s.label.toLowerCase())) s];
+    if (named.length == 1) return found(named.single);
+    final here = [for (final s in all) if (s.here) s];
+    if (here.length == 1) return found(here.single);
+    if (all.length == 1) return found(all.single);
+    final labels = <String>{for (final s in here.length > 1 ? here : all) s.label}.take(4).toList();
+    if (labels.length > 1) return Reference.unclear(labels);
+    return found((here.length > 1 ? here : all).first);
+  }
   if (openProject != null) return Reference.found(openProject);
   final here = _named(text, projects);
   if (here.length == 1) return Reference.found(here.single);

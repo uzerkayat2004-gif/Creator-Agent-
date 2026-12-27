@@ -167,7 +167,7 @@ const toolCatalog = <String, ToolSpec>{
   'ca_delegate_to_role': ToolSpec(
     id: 'ca_delegate_to_role',
     label: 'Delegate to specialist role',
-    description: 'Route a scoped task to a persistent specialist thread inside a project via OpenClaw. Returns verified findings and marks the delegation completed.',
+    description: 'Hand a scoped task to a specialist chat inside a project. Returns the specialist\'s reply plus an evidence block listing only the steps and files the app itself recorded.',
     effect: ToolEffect.delegate,
     roles: ['creator-manager', 'project-manager'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['projectId', 'role', 'instruction'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'role': {'type': 'string', 'enum': ['Project manager', 'Researcher', 'Analyst', 'Social manager', 'Producer', 'Editor', 'Designer']}, 'instruction': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'waitForReply': {'type': 'boolean'}}},

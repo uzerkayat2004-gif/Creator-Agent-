@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/tools/creator_toolkit.dart';
 import 'package:creator_agent/engine/role_capabilities.dart';
 import 'package:creator_agent/engine/run_store.dart';
 import 'package:creator_agent/engine/tool_routing.dart';
@@ -39,7 +40,7 @@ class Box {
   Future<Map<String, dynamic>> model(String tool, Map<String, dynamic> args) => ctrl.runProviderTool(session, tool, args);
 }
 
-Future<Box> boot() async {
+Future<Box> boot({CreatorToolkit? toolkit, DateTime Function()? clock}) async {
   final b = Box()
     ..dir = Directory.systemTemp.createTempSync('ca_routing_trial_')
     ..link = FakeLink()
@@ -50,7 +51,7 @@ Future<Box> boot() async {
     }
   };
   final engine = FakeEngine(b.link);
-  b.ctrl = AgentController(workspace: b.ws, dataDir: b.dir.path, engine: engine, autoStart: false);
+  b.ctrl = AgentController(workspace: b.ws, dataDir: b.dir.path, engine: engine, toolkit: toolkit, clock: clock, autoStart: false);
   await engine.connect();
   b.ws.chatMode = chatModeDirect;
   b.ws.data['activeOpenClawModel'] = 'openai/default';
