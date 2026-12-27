@@ -274,6 +274,10 @@ extension Continuity on Workspace {
     final threads = data['threads'] as Map;
     for (final entry in threads.entries) {
       final k = entry.key as String;
+      if (!searchOnly && isHistoricalSpecialistThread(this, k) &&
+          (data['migrationState'] as Map?)?['status'] == 'completed') {
+        continue;
+      }
       final same = key == k;
       if (!main && !same && !k.startsWith('$pid/')) continue;
       final p = k == 'home' ? null : find(k.split('/').first);

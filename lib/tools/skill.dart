@@ -1,3 +1,4 @@
+import '../data/workspace.dart' show resolveLegacyCommandOrMention;
 import 'skill_catalog.g.dart';
 
 /// A reviewed playbook. It can only narrow what a reply may do: [blocks] takes
@@ -33,10 +34,20 @@ class Skill {
 const maxActiveSkills = 3;
 
 /// The playbooks that fit this message and role. Only these reach the model.
-List<Skill> skillsFor(String agentId, String text) => skillCatalog
-    .where((s) => s.roles.contains(agentId) && RegExp(s.trigger, caseSensitive: false).hasMatch(text))
-    .take(maxActiveSkills)
-    .toList();
+List<Skill> _matchingSkills(String agentId, String text) {
+  final legacy = agentId == 'project-manager' ? resolveLegacyCommandOrMention(text) : null;
+  final explicit = legacy?.clarification == null ? legacy?.skillId : null;
+  bool matches(Skill s) => s.roles.contains(agentId) &&
+      RegExp(s.trigger, caseSensitive: false).hasMatch(text);
+  return [
+    ...skillCatalog.where((s) => s.mandatory && matches(s)),
+    ...skillCatalog.where((s) => s.id == explicit && !s.mandatory && s.roles.contains(agentId)),
+    ...skillCatalog.where((s) => s.id != explicit && !s.mandatory && matches(s)),
+  ];
+}
+
+List<Skill> skillsFor(String agentId, String text) =>
+    _matchingSkills(agentId, text).take(maxActiveSkills).toList();
 
 /// Tools these playbooks rule out. A mandatory playbook's blocks always hold.
 /// Any other block is lifted only when another matching playbook needs that
@@ -53,7 +64,5 @@ Set<String> blockedBy(List<Skill> skills) {
 
 /// Every restriction that applies to this message, from all matching
 /// playbooks, including those beyond the [maxActiveSkills] shown to the model.
-Set<String> skillBlocks(String agentId, String text) => blockedBy([
-  for (final s in skillCatalog)
-    if (s.roles.contains(agentId) && RegExp(s.trigger, caseSensitive: false).hasMatch(text)) s,
-]);
+Set<String> skillBlocks(String agentId, String text) =>
+    blockedBy(_matchingSkills(agentId, text));

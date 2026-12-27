@@ -331,12 +331,15 @@ extension _ManagerPanel on _DeskState {
                     contentPadding: EdgeInsets.zero,
                     title: Text(job['name']),
                     subtitle: Text(
-                      '${job["cadence"]} · ${_time(job["minute"])}\n${job["status"]}',
+                      job['status'] == 'paused_migration'
+                          ? 'Paused after upgrade · Create a new schedule with an explicit scope.'
+                          : '${job["cadence"]} · ${_time(job["minute"])}\n${job["status"]}',
                       style: caption,
                     ),
                     value: job['enabled'] == true,
                     onChanged:
-                        job['cadence'] == 'Once' && job['lastDay'] != null ||
+                        job['status'] == 'paused_migration' ||
+                            job['cadence'] == 'Once' && job['lastDay'] != null ||
                             job['model'] != ctrl.activeModel
                         ? null
                         : (v) {
@@ -508,7 +511,15 @@ extension _ManagerPanel on _DeskState {
                 SelectableText(r['text'], style: small),
                 Wrap(
                   children: [
-                    TextButton(
+                    if (isHistoricalSpecialistThread(ws, r['thread'] as String))
+                      TextButton(
+                        onPressed: () {
+                          Navigator.pop(c);
+                          _openThreadKey(r['thread'] as String);
+                        },
+                        child: const Text('Open read-only history'),
+                      )
+                    else TextButton(
                       onPressed: () {
                         Navigator.pop(c);
                         input.text = [
