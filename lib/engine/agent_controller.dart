@@ -70,7 +70,7 @@ class ActiveThreadRun {
   bool toolsDisabled = false;
   TurnLimits limits = TurnLimits.none;
   Set<String> blocked = const {};
-  final budget = TurnBudget();
+  TurnBudget budget = TurnBudget();
   List<Skill> skills = const [];
   Future<void>? lastCall;
   String currentPhase = 'Preparing request';
@@ -112,14 +112,16 @@ class AgentController extends ChangeNotifier {
     required this.workspace,
     required this.dataDir,
     CreatorEngine? engine,
+    CreatorToolkit? toolkit,
+    DateTime Function()? clock,
     this.autoStart = true,
-  }) : // Saved keys were always kept in this folder, so it stays their home.
+  }) : clock = clock ?? DateTime.now, // Saved keys were always kept in this folder, so it stays their home.
        vault = SecretVault('$dataDir${Platform.pathSeparator}vault')
          ..importFrom(SecretVault('$dataDir${Platform.pathSeparator}openclaw')),
        engine = engine ?? CreatorEngine(dataDir: dataDir) {
     gateway = GatewayClient(vault: vault);
     phoneLink = PhoneLink(workspace: workspace, vault: vault, gateway: gateway);
-    toolkit = CreatorToolkit(dataDir: dataDir);
+    this.toolkit = toolkit ?? CreatorToolkit(dataDir: dataDir);
     publishing = PublishingService(
       workspace: workspace,
       vault: vault,
@@ -152,6 +154,9 @@ class AgentController extends ChangeNotifier {
   late final GatewayClient gateway;
   late final PhoneLink phoneLink;
   late final CreatorToolkit toolkit;
+
+  /// The time source for run-time limits.
+  final DateTime Function() clock;
   late final PublishingService publishing;
   late final RunStore runs;
   late final _tools = ToolServer(runProviderTool);
@@ -1141,7 +1146,7 @@ class AgentController extends ChangeNotifier {
       userMessageId: clientMsgId,
       assistantMessageId: assistantMsgId,
       idempotencyKey: idemKey,
-    );
+    )..budget = TurnBudget(clock: clock);
     if (isPairDraft && modelRef.startsWith(googlePrefix)) {
       run.story = text.split('\n\nLesson:').first.replaceFirst('Story:\n', '');
       run.projectId = project?['id']?.toString();
@@ -1570,6 +1575,7 @@ class AgentController extends ChangeNotifier {
   }
 
   static const maxDelegationDepth = 2;
+  static const maxDelegationWait = Duration(seconds: 210);
 
   /// Delegate a scoped task from Creator manager or Project manager to a
   /// persistent specialist session.
@@ -1658,10 +1664,10 @@ class AgentController extends ChangeNotifier {
         };
       }
       // Wait cleanly for the specialist run (including multi-round tool calls) to finish.
-      final deadline = DateTime.now().add(const Duration(seconds: 210));
+      final deadline = clock().add(maxDelegationWait);
       final asker = _activeRuns[fromThread];
-      while (isBusy(toThread) && DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(const Duration(milliseconds: 300));
+      while (isBusy(toThread) && clock().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
         // Stopping the reply that handed this on stops the handed-on work too.
         if (asker != null && (asker.cancelled || _activeRuns[fromThread] != asker)) await cancelRun(toThread);
       }
@@ -1874,20 +1880,20 @@ class AgentController extends ChangeNotifier {
 
     show();
     final watch = Stopwatch()..start();
-    var result = await bridge!.dispatch(tool, args, {
-      'sessionKey': sessionKey,
-      'agentId': run.agentId,
-      'run': ?run.record,
-    }).timeout(TurnBudget.maxCallTime, onTimeout: () => {
-      'ok': false,
-      'stop': true,
-      'outcomeUnknown': toolCatalog[tool]?.changes == true,
-      'error': 'This step took too long and was left. Check its state before retrying.',
-    });
+    var result = await run.budget.timed(
+      () => bridge!.dispatch(tool, args, {'sessionKey': sessionKey, 'agentId': run.agentId, 'run': ?run.record}),
+      onLate: () => {
+        'ok': false,
+        'stop': true,
+        'tookTooLong': true,
+        'outcomeUnknown': toolCatalog[tool]?.changes == true,
+        'error': 'This step took too long and was left. Check its state before retrying.',
+      },
+    );
     if (_disposed || run.cancelled || _activeRuns[run.threadKey] != run) return stop('The creator stopped this reply.');
     if (isBlockedContent(jsonEncode(result))) result = stop('Private tool output withheld.');
 
-    run.budget.finished(tool, args, contentHash(jsonEncode(result)), watch.elapsed);
+    run.budget.finished(tool, args, contentHash(jsonEncode(result)));
     run.budget.changed(tool, args, result);
     if (['stop', 'outcomeUnknown', 'needsUser', 'pausedByUser'].any((k) => result[k] == true)) {
       run.toolsDisabled = true;

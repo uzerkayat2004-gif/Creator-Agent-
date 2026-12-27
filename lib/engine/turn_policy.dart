@@ -198,8 +198,39 @@ class TurnBudget {
   static const maxToolTime = Duration(minutes: 20);
   static const maxCallTime = Duration(minutes: 10);
 
+  TurnBudget({DateTime Function()? clock}) : clock = clock ?? DateTime.now;
+
+  /// The time source. Tests pass their own so no test has to wait.
+  final DateTime Function() clock;
+
   int calls = 0, refusals = 0, delegations = 0;
   Duration spent = Duration.zero;
+
+  /// Runs one step and gives it at most [maxCallTime], and no more than what
+  /// is left of [maxToolTime], by [clock]. A step that runs over is left and
+  /// [onLate] supplies its result; the time it used still counts.
+  Future<Map<String, dynamic>> timed(
+    Future<Map<String, dynamic>> Function() step, {
+    required Map<String, dynamic> Function() onLate,
+    Duration poll = const Duration(milliseconds: 200),
+  }) async {
+    final from = clock(), left = maxToolTime - spent, cap = left < maxCallTime ? left : maxCallTime;
+    Map<String, dynamic>? got;
+    Object? failed;
+    StackTrace? trace;
+    final work = step().then<void>((r) => got = r, onError: (Object e, StackTrace t) {
+      failed = e;
+      trace = t;
+    });
+    // A result that has arrived is always used, even at the limit.
+    await Future.any([work, Future<void>.delayed(Duration.zero)]);
+    while (got == null && failed == null && clock().difference(from) < cap) {
+      await Future.any([work, Future<void>.delayed(poll)]);
+    }
+    spent += clock().difference(from);
+    if (failed != null) Error.throwWithStackTrace(failed!, trace!);
+    return got ?? onLate();
+  }
   final _seen = <String, ({int same, int total, String result})>{};
 
   /// Why this call may not start, or null. [stop] means no further tool runs.
@@ -246,8 +277,7 @@ class TurnBudget {
     if (tool == 'ca_delegate_to_role') delegations++;
   }
 
-  void finished(String tool, Map<String, dynamic> args, String resultHash, Duration took) {
-    spent += took;
+  void finished(String tool, Map<String, dynamic> args, String resultHash) {
     final key = sameCallKey(tool, args), before = _seen[key];
     _seen[key] = (
       same: before != null && before.result == resultHash ? before.same + 1 : 1,
