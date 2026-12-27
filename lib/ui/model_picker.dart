@@ -26,13 +26,23 @@ class ModelChip extends StatelessWidget {
         choice?.label ??
         (model.isEmpty ? 'ChatGPT default' : model.split('/').last);
     final level = ctrl.activeThinking;
+    final full = level.isEmpty ? name : '$name · ${thinkingLabel(level)}';
+    // A narrow window has no room for the name beside the other buttons.
+    if (compact) {
+      return IconButton(
+        tooltip: 'Choose a model · $full',
+        visualDensity: VisualDensity.compact,
+        onPressed: () => showModelPicker(context, ctrl, onManage),
+        icon: Icon(Icons.tune_rounded, size: 20, color: muted),
+      );
+    }
     return Tooltip(
       message: 'Choose a model',
       child: InkWell(
         onTap: () => showModelPicker(context, ctrl, onManage),
         borderRadius: BorderRadius.circular(99),
         child: Container(
-          constraints: BoxConstraints(maxWidth: compact ? 132 : 230),
+          constraints: const BoxConstraints(maxWidth: 230),
           margin: const EdgeInsets.only(bottom: 5),
           padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
           decoration: BoxDecoration(
@@ -45,9 +55,7 @@ class ModelChip extends StatelessWidget {
             children: [
               Flexible(
                 child: Text(
-                  compact || level.isEmpty
-                      ? name
-                      : '$name · ${thinkingLabel(level)}',
+                  full,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: caption.copyWith(
