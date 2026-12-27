@@ -41,7 +41,11 @@ class PhoneSync {
       'state': ended ? ask['status'] : 'working',
       // A private word added after the reply was collected still keeps it here.
       'text': _allowed([text]) ? text : 'This reply has private words, so it stays on your PC.',
-      if (!ended) 'phase': ask['status'] == 'queued' ? 'queued' : 'running',
+      if (!ended) 'phase': switch (ask['status']) {
+        'queued' => 'queued',
+        'review' => 'review',
+        _ => 'running',
+      },
       'for': ask['bind'] ?? bindOf(ask['thread'], ask['text']),
       'try': attempt,
     };
@@ -320,7 +324,12 @@ class PhoneSync {
     if (data['for'] != null && data['for'] != bindOf(asked['askThread'], asked['body'])) return;
     if (data['try'] is int && (data['try'] as int) < ((asked['askTry'] as int?) ?? 1)) return;
     if (data['state'] == 'working') {
-      asked['state'] = data['phase'] == 'queued' ? 'waiting' : 'sent';
+      asked['state'] = {'queued', 'review'}.contains(data['phase']) ? 'waiting' : 'sent';
+      if (data['phase'] == 'review') {
+        asked['askNote'] = 'Waiting for your review';
+      } else {
+        asked.remove('askNote');
+      }
       return;
     }
     asked.remove('ask');

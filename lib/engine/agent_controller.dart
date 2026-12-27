@@ -665,6 +665,7 @@ class AgentController extends ChangeNotifier {
     bool isPairDraft = false,
     bool automated = false,
     bool deviceOnly = false,
+    bool Function(String prompt)? review,
     String? retryUserMessageId,
     String? parentRun,
     String? messageId,
@@ -784,6 +785,9 @@ class AgentController extends ChangeNotifier {
     final assistantMsgId = id();
 
     var messageToSend = earlier.isEmpty ? scopedPrompt : '$earlier\n\n$scopedPrompt';
+    if (review != null && !review(messageToSend)) {
+      return const SendResult(SendOutcome.failed, message: 'Waiting for your review.');
+    }
 
     if (retryUserMessageId == null && workspace.findMessageById(threadKey, clientMsgId) == null) {
       workspace.add(

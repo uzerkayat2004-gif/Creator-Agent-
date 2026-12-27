@@ -58,6 +58,65 @@ extension PhoneRequests on AgentController {
     );
   }
 
+  static const _reviewAction = 'phone_request';
+
+  Iterable<Data> _reviewsFor(String askId) =>
+      workspace.approvals.where((a) => a['action'] == _reviewAction && a['contentVersion'] == askId);
+
+  /// True when the creator approved exactly [prompt] for this request; the
+  /// approval is then used up. Otherwise asks for review of [prompt], replacing
+  /// an earlier request for review that showed something else.
+  bool _reviewed(String askId, String prompt, Data? project, void Function() hold) {
+    const destination = 'Your AI on this PC';
+    final hash = contentHash('$_reviewAction|$destination|$askId|$prompt');
+    final approved = _reviewsFor(askId).where((a) => a['status'] == 'approved' && a['contentHash'] == hash).firstOrNull;
+    if (approved != null) {
+      approved
+        ..['status'] = 'used'
+        ..['usedAt'] = now();
+      return true;
+    }
+    for (final a in _reviewsFor(askId).where((a) => {'pending', 'approved'}.contains(a['status']) && a['contentHash'] != hash)) {
+      a
+        ..['status'] = 'superseded'
+        ..['note'] = 'What would be sent changed. Review the new version.'
+        ..['resolvedAt'] = now();
+    }
+    workspace.createApproval(
+      action: _reviewAction,
+      destination: destination,
+      contentVersion: askId,
+      preview: prompt,
+      projectId: project?['id']?.toString(),
+      actor: 'creator',
+    );
+    hold();
+    return false;
+  }
+
+  /// Requests held for review move on once the creator answers on either device.
+  void _checkReviews(PhoneSync shared, void Function(Data ask, String why) fail) {
+    for (final entry in shared.asks.entries) {
+      final ask = entry.value as Data;
+      if (ask['status'] != 'review') continue;
+      final review = _reviewsFor(entry.key).where((a) => a['status'] != 'superseded').lastOrNull;
+      final exp = DateTime.tryParse('${review?['expiresAt']}');
+      switch (review?['status']) {
+        case 'approved':
+          // The creator's answer is fresh consent, so the queue's age limit starts again.
+          ask
+            ..['status'] = 'queued'
+            ..['at'] = now();
+        case 'pending' when exp == null || exp.isAfter(DateTime.now()):
+          break;
+        case 'denied':
+          fail(ask, 'You chose not to send this.');
+        default:
+          fail(ask, 'The review for this request expired or was removed, so it was not sent. Send it again.');
+      }
+    }
+  }
+
   String? _phoneNote(String run) =>
       runs.events(run).where((e) => e.kind == 'phone').lastOrNull?.detail;
 
@@ -115,6 +174,7 @@ extension PhoneRequests on AgentController {
       }
 
       collect();
+      _checkReviews(shared, fail);
       for (final entry in allPaused ? const <MapEntry<String, dynamic>>[] : shared.readyAsks(DateTime.now())) {
         final ask = entry.value as Data;
         final askId = entry.key;
@@ -171,6 +231,7 @@ extension PhoneRequests on AgentController {
           ..remove('from');
         workspace.save();
         _phoneRuns[askId] = thread;
+        var held = false;
         final had = workspace.findMessageById(thread, askId) != null;
         final before = Set<Data>.identity()..addAll(workspace.messages(thread));
         final res = await sendMessage(
@@ -181,10 +242,19 @@ extension PhoneRequests on AgentController {
           messageId: had ? null : askId,
           retryUserMessageId: had ? askId : null,
           deviceOnly: true,
+          // Review before sending covers a phone request exactly as one typed here.
+          review: workspace.chatMode == chatModeReview
+              ? (prompt) => _reviewed(askId, prompt, target.project, () => held = true)
+              : null,
         );
         if (_disposed) return;
         if (phoneLink.isReader || !phoneLink.sharing) return await _stopPhoneRuns();
-        if (res.outcome == SendOutcome.handledLocally) {
+        if (held) {
+          runs.move(run.id, RunState.failed, error: 'Waiting for your review.');
+          ask['status'] = 'review';
+          _phoneRuns.remove(askId);
+          finished = true;
+        } else if (res.outcome == SendOutcome.handledLocally) {
           // Answered by the app itself: tie what it wrote to this request.
           for (final m in workspace.messages(thread)) {
             if (!before.contains(m) && m['me'] != true) m['record'] = run.id;

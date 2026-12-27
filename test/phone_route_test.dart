@@ -577,4 +577,84 @@ void main() {
     expect(changed['status'], 'pending');
     expect(live['status'], 'approved');
   }, skip: !_hasNode);
+
+  test('With review before sending on the PC, a phone request goes out only after exactly that text is approved', () async {
+    pcWs.chatMode = chatModeReview;
+    Data? review(String id, [String status = 'pending']) =>
+        pcWs.approvals.where((a) => a['contentVersion'] == id && a['status'] == status).firstOrNull;
+
+    await ask('Tell me one idea for a hook', 'ask-review-01');
+    await until(() => review('ask-review-01') != null);
+    await round();
+    expect(sends(), isEmpty);
+    final first = review('ask-review-01')!;
+    expect(first['preview'], contains('Tell me one idea for a hook'));
+    expect(asked('ask-review-01')?['askNote'], 'Waiting for your review');
+    expect(asked('ask-review-01')?['state'], 'waiting');
+
+    // What would be sent changes before the creator approves: the old approval does not cover it.
+    pcWs.profile['name'] = 'Synthetic Creator Nine';
+    expect(pcWs.resolveApproval('${first['id']}', approve: true), isTrue);
+    await until(() => review('ask-review-01') != null);
+    await round();
+    expect(sends(), isEmpty);
+    expect(first['status'], 'superseded');
+    final second = review('ask-review-01')!;
+    expect(second['preview'], contains('Synthetic Creator Nine'));
+
+    // The phone shows the same text and approves it there.
+    await until(() => phoneWs.approvals.any((a) => a['id'] == second['id']));
+    final onPhone = phoneWs.approvals.firstWhere((a) => a['id'] == second['id']);
+    expect(onPhone['preview'], second['preview']);
+    expect(phoneWs.resolveApproval('${onPhone['id']}', approve: true), isTrue);
+    await until(() => answers('ask-review-01').isNotEmpty);
+    expect(answers('ask-review-01').single['state'], 'complete');
+    expect(sends(), hasLength(1));
+    expect(sends().single['params']['message'], second['preview']);
+    expect(second['status'], 'used');
+    expect(pcMine(), hasLength(1));
+
+    // Denied on the PC: nothing is sent and the phone is told.
+    await ask('Tell me one idea for a title', 'ask-review-02');
+    await until(() => review('ask-review-02') != null);
+    pcWs.resolveApproval('${review('ask-review-02')!['id']}', approve: false);
+    await until(() => answers('ask-review-02').isNotEmpty);
+    expect(answers('ask-review-02').single['state'], 'error');
+    expect(answers('ask-review-02').single['body'], contains('chose not to send'));
+    expect(sends(), hasLength(1));
+
+    // Positive control: with direct sending a phone request goes straight out.
+    pcWs.chatMode = chatModeDirect;
+    await ask('Tell me one idea for an ending', 'ask-review-03');
+    await until(() => answers('ask-review-03').isNotEmpty);
+    expect(review('ask-review-03'), isNull);
+    expect(sends(), hasLength(2));
+  }, skip: !_hasNode);
+
+  test('The tool budget of one reply applies to a phone request as it does to a local one', () async {
+    mode = 'hold';
+    Future<List<Map<String, dynamic>>> spend(String session) async => [
+      for (var i = 0; i <= AgentController.maxToolCalls; i++)
+        await pc.runProviderTool(session, 'ca_memory_search', {'query': 'hook idea $i'}),
+    ];
+    void check(List<Map<String, dynamic>> results) {
+      expect(results.first['ok'], isTrue, reason: '${results.first}');
+      expect(results.take(AgentController.maxToolCalls).where((r) => r['stop'] == true), isEmpty);
+      expect(results.last['stop'], isTrue);
+      expect('${results.last['error']}', contains('tool limit'));
+    }
+
+    await ask('Tell me one idea for a hook', 'ask-budget-01');
+    await until(() => sends().isNotEmpty);
+    final session = '${sends().single['params']['sessionKey']}';
+    check(await spend(session));
+    await phone.stopRequest('home', 'ask-budget-01');
+    await until(() => !pc.isBusy('home'));
+    final after = await pc.runProviderTool(session, 'ca_memory_search', {'query': 'after stop'});
+    expect(after['stop'], isTrue, reason: 'no tool runs once the phone request has stopped');
+
+    await pc.sendMessage(rawText: 'Tell me one idea for a title', threadKey: 'home', forceAi: true, messageId: 'local-budget-01', deviceOnly: true);
+    expect(pc.isBusy('home'), isTrue);
+    check(await spend(session));
+  }, skip: !_hasNode);
 }
