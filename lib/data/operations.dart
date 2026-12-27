@@ -9,6 +9,9 @@ class Operations {
   static Future<File> exportWorkspace(Workspace ws, String dataDir) async {
     final copy = jsonDecode(jsonEncode(ws.data)) as Map<String, dynamic>;
     copy.remove('sessionMap');
+    copy.remove('forgotten');
+    // Words the creator removed never leave in an export, wherever they sat.
+    ws.scrubForgotten(copy);
     final profile = copy['profile'];
     if (profile is Map) profile.remove('private');
     final privateBits = <String>[
@@ -62,7 +65,7 @@ class Operations {
       actor: 'creator',
       action: 'workspace_exported',
       outcome: 'ok',
-      detail: file.path,
+      detail: file.uri.pathSegments.last,
     );
     ws.save();
     return file;

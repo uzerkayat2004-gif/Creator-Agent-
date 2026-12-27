@@ -284,7 +284,7 @@ extension Continuity on Workspace {
       final role = int.tryParse(k.split('/').last) ?? 0;
       final title = k == 'home'
           ? 'Main chat'
-          : '${p?["name"] ?? "Project"} · ${roles[role.clamp(0, roles.length - 1)]}';
+          : '${p?["name"] ?? "Project"}${p?['closed'] == true ? ' (archived, read only)' : ''} · ${roles[role.clamp(0, roles.length - 1)]}';
       final list = (entry.value as List).cast<Data>();
       var recent = 0;
       for (var i = list.length - 1; i >= 0; i--) {

@@ -131,12 +131,32 @@ extension PhoneRequests on AgentController {
 
   Future<void> _runPhoneAsks() async {
     if (_asking || _disposed) return;
+    final shared = phoneLink.shared;
+    var staleFinished = false;
+    if (!phoneLink.isReader && !allPaused) {
+      for (final entry in shared.asks.entries.toList()) {
+        final ask = entry.value as Data;
+        if (ask['status'] != 'queued' || !workspace.staleForgotten(ask['text'], ask['at'])) continue;
+        ask
+          ..['status'] = 'failed'
+          ..['text'] = Forgetting.removed
+          ..['reply'] = 'This repeated something you removed after sending it, so your PC did not run it.';
+        staleFinished = true;
+      }
+    }
     // Sharing was turned off or this PC was unlinked: the phone's requests end here.
-    if (phoneLink.isReader || !phoneLink.sharing) return _stopPhoneRuns();
+    if (phoneLink.isReader || !phoneLink.sharing) {
+      await _stopPhoneRuns();
+      if (staleFinished) {
+        workspace.save();
+        await phoneLink.sync(force: true);
+        _scheduleChanged();
+      }
+      return;
+    }
     _asking = true;
-    var finished = false;
+    var finished = staleFinished;
     try {
-      final shared = phoneLink.shared;
       void fail(Data ask, String why) {
         ask['status'] = 'failed';
         ask['reply'] = why;
@@ -182,6 +202,14 @@ extension PhoneRequests on AgentController {
         final target = _phoneTarget(thread);
         if (target == null) {
           fail(ask, 'That project is not open on your PC any more.');
+          continue;
+        }
+        // Sent before the creator removed those words: it does not bring them back.
+        if (workspace.staleForgotten(ask['text'], ask['at'])) {
+          ask['status'] = 'failed';
+          ask['text'] = Forgetting.removed;
+          ask['reply'] = 'This repeated something you removed after sending it, so your PC did not run it.';
+          finished = true;
           continue;
         }
         final bind = '${ask["bind"] ?? PhoneSync.bindOf(thread, ask["text"])}';

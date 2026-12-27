@@ -916,9 +916,15 @@ extension MemoryRecords on Workspace {
   }
 
   String _scopeLabel(Data m) {
-    final project = m['projectId'] == null ? null : find(m['projectId'].toString())?['name'];
+    final projectId = m['projectId']?.toString();
+    final project = projectId == null ? null : find(projectId);
+    final scope = projectId == null
+        ? 'Creator (all projects)'
+        : project == null
+        ? 'Creator'
+        : '${project['name']}${project['closed'] == true ? ' (archived, read only)' : ''}';
     final channel = channelOf(m);
-    return [project ?? 'Creator', ?channel, ?m['account']?.toString()].join(' · ');
+    return [scope, ?channel, ?m['account']?.toString()].join(' · ');
   }
 
   String whyThis(MemoryHit h, {DateTime? at, Set<String> named = const {}, String? pid}) {
@@ -1006,7 +1012,7 @@ extension MemoryRecords on Workspace {
       final role = int.tryParse(k.split('/').last) ?? 0;
       final title = k == 'home'
           ? 'Main chat'
-          : '${p?["name"] ?? "Project"} · ${roles[role.clamp(0, roles.length - 1)]}';
+          : '${p?["name"] ?? "Project"}${p?['closed'] == true ? ' (archived, read only)' : ''} · ${roles[role.clamp(0, roles.length - 1)]}';
       final list = recallable(k);
       for (final (i, m) in list.indexed) {
         final body = m['body'].toString();
