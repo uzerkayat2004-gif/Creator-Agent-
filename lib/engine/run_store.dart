@@ -206,6 +206,23 @@ CREATE TABLE engine_events(
   /// Adds a fact about a run to its history.
   void note(String run, String kind, String detail) => _atomic(() => _event(run, kind, detail: detail));
 
+  /// Saves local evidence to check if a change finished before its result.
+  void saveIntent(String step, Map<String, dynamic> intent) => _atomic(() {
+    final rows = _db.select('SELECT run_id FROM engine_steps WHERE id=?', [step]);
+    if (rows.isEmpty) throw StateError('Cannot save intent for an unknown step.');
+    _event(rows.first['run_id'] as String, 'step_intent', step: step, detail: jsonEncode(intent));
+  });
+
+  /// The latest local evidence saved for [step], if any.
+  Map<String, dynamic>? intentOf(String step) {
+    final rows = _db.select(
+      "SELECT detail FROM engine_events WHERE kind='step_intent' AND step_id=? ORDER BY sequence DESC LIMIT 1",
+      [step],
+    );
+    if (rows.isEmpty || rows.first['detail'] == null) return null;
+    return Map<String, dynamic>.from(jsonDecode(rows.first['detail'] as String) as Map);
+  }
+
   /// How many hand-offs led to this run.
   int depth(String run) => _db.select(
     'WITH RECURSIVE up(id, parent_id, n) AS ('

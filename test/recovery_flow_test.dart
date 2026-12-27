@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:creator_agent/data/shared_folder.dart';
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/agent_controller.dart';
 import 'package:creator_agent/engine/run_store.dart';
@@ -29,8 +30,16 @@ class _ClosingStore extends RunStore {
     bool reuse = false,
   }) {
     final step = super.beginStep(run: run, tool: tool, args: args, changes: changes, reuse: reuse);
-    if (beforeEffect) throw _Closed();
+    if (beforeEffect && !{'ca_write_project_file', 'ca_copy_shared_file'}.contains(tool)) {
+      throw _Closed();
+    }
     return step;
+  }
+
+  @override
+  void saveIntent(String step, Map<String, dynamic> intent) {
+    super.saveIntent(step, intent);
+    if (beforeEffect) throw _Closed();
   }
 
   @override
@@ -73,14 +82,22 @@ void main() {
   Data reply(Workspace ws, String run) => ws.messages('home').firstWhere((m) => m['record'] == run);
 
   /// Runs [tool] for the open reply and closes the app at the chosen point.
-  Future<String> closeDuring(String tool, Map<String, dynamic> args, {required bool beforeEffect}) async {
+  Future<String> closeDuring(
+    String tool,
+    Map<String, dynamic> args, {
+    required bool beforeEffect,
+    Future<Map<String, dynamic>> Function(Workspace, AgentController)? prepare,
+  }) async {
     final (ws, bot, _) = await open();
     final run = await ask(bot);
     final host = CreatorBridgeServer(
       workspace: ws, dataDir: dir.path, runs: _ClosingStore(ws.db, beforeEffect: beforeEffect),
     );
     await expectLater(
-      host.dispatch(tool, args, {'sessionKey': ws.sessionKeyFor('home'), 'run': run}),
+      host.dispatch(tool, prepare == null ? args : await prepare(ws, bot), {
+        'sessionKey': ws.sessionKeyFor('home'),
+        'run': run,
+      }),
       throwsA(isA<_Closed>()),
     );
     bot.dispose();
@@ -120,26 +137,220 @@ void main() {
     ws.dispose();
   });
 
-  test('A change outside the saved workspace has no such proof and waits for the creator', () async {
-    expect(savedWithWorkspace, isNot(contains('ca_write_project_file')));
+  test('A local write after its effect is recovered and reused', () async {
+    const args = {'relativePath': 'notes.txt', 'content': 'intro'};
     final first = await closeDuring(
-      'ca_write_project_file', {'relativePath': 'notes.txt', 'content': 'intro'}, beforeEffect: false,
+      'ca_write_project_file',
+      args,
+      beforeEffect: false,
     );
     final (ws, bot, _) = await open();
-    expect(bot.runs.find(first)!.state, RunState.needsConfirmation);
-    expect(reply(ws, first)['changeState'], 'unknown');
-    expect(reply(ws, first)['changeNote'], contains('may or may not'));
-
-    // Something other than the creator asking again does not repeat it.
-    final auto = await bot.sendMessage(
-      rawText: 'Add the intro to my tasks please', threadKey: 'home', forceAi: true,
-      retryUserMessageId: askedId(ws), automated: true,
+    final file = File(
+      '${bot.toolkit.outputDirFor(null).path}${Platform.pathSeparator}notes.txt',
     );
-    expect(auto.outcome, SendOutcome.failed);
-    expect(bot.runs.latest(askedId(ws))!.state, RunState.needsConfirmation);
+    expect(file.existsSync(), isTrue);
+    expect(file.readAsStringSync(), 'intro');
+    expect(bot.runs.find(first)!.state, RunState.failed);
+    expect(reply(ws, first)['changeState'], 'done');
+
+    await ask(bot, retry: askedId(ws));
+    final again = await bot.runProviderTool(
+      ws.sessionKeyFor('home'),
+      'ca_write_project_file',
+      args,
+    );
+    expect(again['alreadyDone'], isTrue);
+    expect(again['recovered'], isTrue);
+    expect(file.readAsStringSync(), 'intro');
     bot.dispose();
     ws.dispose();
   });
+
+  test('A local write before its effect is retried, including when old content is present', () async {
+    const args = {'relativePath': 'notes.txt', 'content': 'intro'};
+    final first = await closeDuring(
+      'ca_write_project_file',
+      args,
+      beforeEffect: true,
+    );
+    final (ws, bot, _) = await open();
+    var file = File(
+      '${bot.toolkit.outputDirFor(null).path}${Platform.pathSeparator}notes.txt',
+    );
+    expect(file.existsSync(), isFalse);
+    expect(bot.runs.find(first)!.state, RunState.failed);
+    expect(reply(ws, first)['changeState'], 'notDone');
+
+    await ask(bot, retry: askedId(ws));
+    expect(
+      (await bot.runProviderTool(
+        ws.sessionKeyFor('home'),
+        'ca_write_project_file',
+        args,
+      ))['ok'],
+      isTrue,
+    );
+    expect(file.readAsStringSync(), 'intro');
+    bot.dispose();
+    ws.dispose();
+
+    final old = await closeDuring(
+      'ca_write_project_file',
+      args,
+      beforeEffect: true,
+      prepare: (ws, bot) async {
+        final file = File(
+          '${bot.toolkit.outputDirFor(null).path}${Platform.pathSeparator}notes.txt',
+        );
+        file.writeAsStringSync('older content');
+        return args;
+      },
+    );
+    final (oldWs, oldBot, _) = await open();
+    file = File(
+      '${oldBot.toolkit.outputDirFor(null).path}${Platform.pathSeparator}notes.txt',
+    );
+    expect(oldBot.runs.find(old)!.state, RunState.failed);
+    expect(reply(oldWs, old)['changeState'], 'notDone');
+    expect(file.readAsStringSync(), 'older content');
+
+    await ask(oldBot, retry: askedId(oldWs));
+    expect(
+      (await oldBot.runProviderTool(
+        oldWs.sessionKeyFor('home'),
+        'ca_write_project_file',
+        args,
+      ))['ok'],
+      isTrue,
+    );
+    expect(file.readAsStringSync(), 'intro');
+    oldBot.dispose();
+    oldWs.dispose();
+  });
+
+  test('A shared copy is recovered, while a pre-existing copy is not mistaken for it', () async {
+    final source = Directory.systemTemp.createTempSync('shared-evidence-');
+    addTearDown(() => source.deleteSync(recursive: true));
+    File('${source.path}${Platform.pathSeparator}notes.md')
+        .writeAsStringSync('Original words');
+
+    Future<Map<String, dynamic>> prepare(
+      Workspace ws,
+      AgentController bot,
+    ) async {
+      final project = ws.create('Rome', 'Short', 0);
+      SharedFolder(ws, dataDir: dir.path).share(project, source.path);
+      ws.save();
+      return {'projectId': project['id'], 'file': 'notes.md'};
+    }
+
+    final first = await closeDuring(
+      'ca_copy_shared_file',
+      const {},
+      beforeEffect: false,
+      prepare: prepare,
+    );
+    final (ws, bot, _) = await open();
+    final project = ws.projects.single;
+    final output = bot.toolkit.outputDirFor('${project['id']}');
+    var shared = Directory('${output.path}${Platform.pathSeparator}shared');
+    expect(shared.listSync().whereType<File>(), hasLength(1));
+    expect(
+      File(shared.listSync().whereType<File>().single.path).readAsStringSync(),
+      'Original words',
+    );
+    expect(bot.runs.find(first)!.state, RunState.failed);
+    expect(reply(ws, first)['changeState'], 'done');
+
+    final copyArgs = {'projectId': project['id'], 'file': 'notes.md'};
+    await ask(bot, retry: askedId(ws));
+    expect(
+      (await bot.runProviderTool(
+        ws.sessionKeyFor('home'),
+        'ca_copy_shared_file',
+        copyArgs,
+      ))['alreadyDone'],
+      isTrue,
+    );
+    expect(shared.listSync().whereType<File>(), hasLength(1));
+    bot.dispose();
+    ws.dispose();
+
+    final before = await closeDuring(
+      'ca_copy_shared_file',
+      const {},
+      beforeEffect: true,
+      prepare: (ws, bot) async {
+        final args = await prepare(ws, bot);
+        final folder = Directory(
+          '${bot.toolkit.outputDirFor('${args['projectId']}').path}${Platform.pathSeparator}shared',
+        )..createSync(recursive: true);
+        File('${folder.path}${Platform.pathSeparator}notes.md')
+            .writeAsStringSync('Original words');
+        return args;
+      },
+    );
+    final (beforeWs, beforeBot, _) = await open();
+    final beforeProject = beforeWs.projects.single;
+    shared = Directory(
+      '${beforeBot.toolkit.outputDirFor('${beforeProject['id']}').path}${Platform.pathSeparator}shared',
+    );
+    expect(beforeBot.runs.find(before)!.state, RunState.failed);
+    expect(reply(beforeWs, before)['changeState'], 'notDone');
+    expect(shared.listSync().whereType<File>(), hasLength(1));
+
+    await ask(beforeBot, retry: askedId(beforeWs));
+    expect(
+      (await beforeBot.runProviderTool(
+        beforeWs.sessionKeyFor('home'),
+        'ca_copy_shared_file',
+        {'projectId': beforeProject['id'], 'file': 'notes.md'},
+      ))['ok'],
+      isTrue,
+    );
+    expect(shared.listSync().whereType<File>(), hasLength(2));
+    beforeBot.dispose();
+    beforeWs.dispose();
+  });
+
+  test(
+    'A hand-off interrupted before its change waits for the creator',
+    () async {
+      expect(savedWithWorkspace, isNot(contains('ca_delegate_to_role')));
+      final first = await closeDuring(
+        'ca_delegate_to_role',
+        const {},
+        beforeEffect: true,
+        prepare: (ws, _) async {
+          final social = roles.indexOf('Social manager');
+          final project = ws.create('Rome', 'Short', 0)..['team'] = [0, social];
+          ws.save();
+          return {
+            'projectId': project['id'],
+            'role': 'Social manager',
+            'instruction': 'Draft the caption for the Rome short',
+            'waitForReply': true,
+          };
+        },
+      );
+      final (ws, bot, _) = await open();
+      expect(bot.runs.find(first)!.state, RunState.needsConfirmation);
+      expect(reply(ws, first)['changeState'], 'unknown');
+      expect(reply(ws, first)['changeNote'], contains('may or may not'));
+
+      final auto = await bot.sendMessage(
+        rawText: 'Add the intro to my tasks please',
+        threadKey: 'home',
+        forceAi: true,
+        retryUserMessageId: askedId(ws),
+        automated: true,
+      );
+      expect(auto.outcome, SendOutcome.failed);
+      expect(bot.runs.latest(askedId(ws))!.state, RunState.needsConfirmation);
+      bot.dispose();
+      ws.dispose();
+    },
+  );
 
   test('Stopping a reply keeps "stopped" apart from what its last change did', () async {
     final (ws, bot, _) = await open();

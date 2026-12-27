@@ -8,8 +8,9 @@ extension ChangeOutcome on AgentController {
   /// mark in the same save, so the mark tells whether it was saved.
   bool? _savedChange(String stepId, String tool) {
     final marks = workspace.data[openStepsKey];
-    if (marks is! Map || !savedWithWorkspace.contains(tool)) return null;
-    return marks.containsKey(stepId);
+    if (savedWithWorkspace.contains(tool)) return marks is Map && marks.containsKey(stepId);
+    final intent = runs.intentOf(stepId);
+    return intent == null ? null : changeEvidence(tool, intent);
   }
 
   Data? _replyOf(String thread, String run) =>

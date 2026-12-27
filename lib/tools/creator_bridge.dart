@@ -6,6 +6,7 @@ import 'browser_service.dart';
 import 'sign_in_sites.dart';
 import 'computer_use.dart';
 import 'creator_toolkit.dart';
+import 'change_evidence.dart';
 import 'retry_policy.dart';
 import '../engine/run_store.dart';
 import '../engine/role_capabilities.dart';
@@ -225,6 +226,14 @@ class CreatorBridgeServer {
               'It runs again only if the creator retries after checking.',
         };
       case StepRun():
+        final intent = changeIntent(
+          tool,
+          args,
+          workspace: workspace,
+          toolkit: toolkit,
+          scopedProjectId: who.projectId,
+        );
+        if (intent != null) store.saveIntent(step.stepId, intent);
         var result = <String, dynamic>{
           'ok': false,
           'outcomeUnknown': spec.changes,
