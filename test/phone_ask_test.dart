@@ -41,6 +41,12 @@ void main() {
       ws.dispose();
       dir.deleteSync(recursive: true);
     });
+    // A linked phone keeps the id its caller follows, so a call can read the reply aloud.
+    ws.data['phoneLink'] = <String, dynamic>{'reader': true, 'shared': <String, dynamic>{'on': true}};
+    await app.sendMessage(rawText: 'Plan my week', threadKey: 'home', messageId: 'spoken-1', forceAi: true);
+    expect(ws.findMessageById('home', 'spoken-1')?['ask'], isTrue);
+    ws.data.remove('phoneLink');
+    ws.messages('home').clear();
     await app.startEngine();
     final asks = app.phoneLink.shared.asks;
     asks['one'] = <String, dynamic>{

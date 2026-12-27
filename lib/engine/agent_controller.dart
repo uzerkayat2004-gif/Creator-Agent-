@@ -682,7 +682,7 @@ class AgentController extends ChangeNotifier {
     }
 
     if (phoneLink.isReader && phoneLink.sharing) {
-      workspace.add(threadKey, text, me: true, origin: 'local', state: 'waiting')
+      workspace.add(threadKey, text, me: true, origin: 'local', state: 'waiting', clientMessageId: messageId)
         ..['ask'] = true
         ..['askThread'] = threadKey;
       workspace.save();
