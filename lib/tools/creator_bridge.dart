@@ -8,6 +8,7 @@ import 'computer_use.dart';
 import 'creator_toolkit.dart';
 import '../engine/run_store.dart';
 import '../engine/role_capabilities.dart';
+import 'scope_guard.dart';
 import 'tool_caller.dart';
 import 'tool_catalog.g.dart';
 import 'tool_spec.dart';
@@ -145,9 +146,14 @@ class CreatorBridgeServer {
       return refuse('Access denied outside project scope.', 'Project scope mismatch for $tool');
     }
     // An archived project is read-only until the creator reopens it.
-    final target = project.isNotEmpty ? project : who.projectId;
-    if (target != null && spec.writes && workspace.find(target)?['closed'] == true) {
+    // The stored project decides, whether the call names it by id or by name.
+    final aim = ScopeGuard(workspace).target(who, tool, args);
+    if (spec.writes && aim.project?['closed'] == true) {
       return refuse('This project is archived. Reopen it before changing it.', 'Archived project for $tool');
+    }
+    final explicit = '${args['projectId'] ?? args['projectName'] ?? ''}'.trim().isNotEmpty;
+    if (spec.writes && explicit && aim.project == null) {
+      return refuse('Project not found.', 'Unknown project for $tool');
     }
     // Local inputs for a project specialist must resolve within its own folder.
     if (!who.isManager && !_pathsInside(who.projectId!, args)) {
@@ -213,6 +219,11 @@ class CreatorBridgeServer {
     Map<String, dynamic> caller,
     ToolCaller who,
   ) async {
+    // Every wait on the toolkit or browser ends with the gate asked again, so
+    // a project archived or a role removed meanwhile records nothing.
+    final toolkit = RecheckedToolkit(this.toolkit, () => _gate(tool, args, caller).refusal);
+    final browser = RecheckedBrowser(this.browser, () => _gate(tool, args, caller).refusal);
+    final guard = ScopeGuard(workspace);
     final callerThread = who.thread;
     final callerRoleIdx = who.role;
     final inferredAgentId = who.agentId;
@@ -241,11 +252,7 @@ class CreatorBridgeServer {
 
     // A task with no project belongs to Main Chat. A project role gets the
     // same answer for another project's task as for one that does not exist.
-    Data? taskFor(Object? id) {
-      final t = workspace.tasks.where((x) => x['id'] == id).firstOrNull;
-      if (t == null) return null;
-      return isGlobalManager || (t['project'] != null && t['project'] == scopedProjectId) ? t : null;
-    }
+    Data? taskFor(Object? id) => guard.visible(who, workspace.tasks, id);
 
     Map<String, dynamic>? archived(Object? projectId) => workspace.find('$projectId')?['closed'] == true
         ? {'ok': false, 'error': 'This project is archived. Reopen it before changing it.'}
@@ -381,7 +388,7 @@ class CreatorBridgeServer {
           if (!isGlobalManager && t['project'] != scopedProjectId) return false;
           if (pid != null && pid.isNotEmpty && t['project'] != pid) return false;
           return true;
-        }).toList();
+        }).map((t) => {...t, 'scope': guard.marker(ScopeGuard.projectOf(t))}).toList();
         return {'ok': true, 'tasks': list};
 
       case 'ca_add_task':
@@ -418,6 +425,7 @@ class CreatorBridgeServer {
       case 'ca_get_brief':
         final dateStr = args['date']?.toString();
         final when = dateStr != null ? DateTime.tryParse(dateStr) : null;
+        if (!isGlobalManager) return {'ok': false, 'error': 'The brief covers every project, so only Main Chat reads it.'};
         return {'ok': true, 'brief': workspace.brief(when)};
 
       case 'ca_get_metrics':
@@ -441,7 +449,13 @@ class CreatorBridgeServer {
         if (pid != null && !canAccessProject(pid)) {
           return {'ok': false, 'error': 'Access denied outside project scope.'};
         }
-        final repeat = QualityGate.draftNovelty(workspace, source, angle: args['angle']?.toString());
+        // Compare with the drafts this chat may read. A match elsewhere is a
+        // warning without the other project's words.
+        final angle = args['angle']?.toString();
+        final repeat = QualityGate.draftNovelty(workspace, source, angle: angle, where: (x) => guard.seesRecord(who, x)) ??
+            (QualityGate.draftNovelty(workspace, source, angle: angle, where: (x) => !guard.seesRecord(who, x)) == null
+                ? null
+                : 'A similar idea was drafted outside this project recently.');
         final key = callerThread;
         final post = workspace.post(
           source,
@@ -519,6 +533,8 @@ class CreatorBridgeServer {
           return p['projectId'] == scopedProjectId;
         }).take(limit).map((p) => {
               'id': p['id'],
+              'projectId': p['projectId'],
+              'scope': guard.marker(ScopeGuard.projectOf(p)),
               'at': p['at'],
               'source': clip(p['source'].toString(), 200),
               'origin': p['origin'],
@@ -543,7 +559,8 @@ class CreatorBridgeServer {
         );
         final query=args['query']?.toString().trim()??'';
         final searchKey=pid==null?'home':'$pid/0';
-        return {'ok': true, 'items': items.where((m)=>!workspace.containsProtectedContent(m['text'])).take(20).toList(),
+        return {'ok': true, 'items': items.where((m)=>!workspace.containsProtectedContent(m['text'])).take(20)
+            .map((m) => {...m, 'scope': guard.marker(ScopeGuard.projectOf(m))}).toList(),
           if(query.isNotEmpty && (isGlobalManager||scopedProjectId!=null))'conversationMatches':workspace.recall(searchKey,query,searchOnly:true,limit:6)};
 
       case 'ca_memory_save':
@@ -579,7 +596,7 @@ class CreatorBridgeServer {
           if (!isGlobalManager && a['projectId'] != scopedProjectId) return false;
           if (pid != null && pid.isNotEmpty && a['projectId'] != pid) return false;
           return true;
-        }).toList();
+        }).map((a) => {...a, 'scope': guard.marker(ScopeGuard.projectOf(a))}).toList();
         return {'ok': true, 'approvals': list};
 
       case 'ca_request_approval':
@@ -620,16 +637,17 @@ class CreatorBridgeServer {
         if (roleIdx < 0) {
           return {'ok': false, 'error': 'Unknown role: $roleName'};
         }
-        if (!(p['team'] as List).contains(roleIdx)) {
-          (p['team'] as List).add(roleIdx);
-          workspace.sessionKeyFor('$pid/$roleIdx');
-        }
         final instruction = (args['instruction']?.toString() ?? '').trim();
         if (instruction.isEmpty) {
           return {'ok': false, 'error': 'Delegation instruction is required.'};
         }
         if (onDelegate == null) {
           return {'ok': false, 'error': 'Delegation runner is unavailable.'};
+        }
+        // Nothing is changed until every check above has passed.
+        if (!(p['team'] as List).contains(roleIdx)) {
+          (p['team'] as List).add(roleIdx);
+          workspace.sessionKeyFor('$pid/$roleIdx');
         }
         return onDelegate!(
           fromThread: callerThread,
@@ -1109,6 +1127,7 @@ class CreatorBridgeServer {
         final res = tool == 'ca_list_shared_folder'
             ? shared.list(owner, '${args['folder'] ?? ''}')
             : await shared.copy(owner, '${args['file']}', toolkit.outputDirFor('${owner['id']}'));
+        if (_gate(tool, args, caller).refusal case final no?) return {...no, 'stop': true, 'lateResultDiscarded': true};
         return _auditAndReturn(inferredAgentId, '${owner['id']}', tool, res);
 
       case 'ca_list_project_files':

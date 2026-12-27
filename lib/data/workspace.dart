@@ -1594,14 +1594,14 @@ class Workspace {
     }
   }
 
-  String? repeated(String text) {
+  String? repeated(String text, {bool Function(Data post)? where}) {
     Set<String> terms(String s) => s
         .toLowerCase()
         .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
         .where((w) => w.length > 3)
         .toSet();
     final a = terms(text);
-    for (final post in rows('posts').take(20)) {
+    for (final post in rows('posts').where(where ?? (_) => true).take(20)) {
       final b = terms(post['source'].toString());
       if (clean(text).toLowerCase() == clean(post['source'].toString()).toLowerCase() ||
           (a.length >= 3 &&
