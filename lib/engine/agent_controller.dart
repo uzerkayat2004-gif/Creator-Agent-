@@ -924,6 +924,12 @@ class AgentController extends ChangeNotifier {
       }
       run.runId = ack.runId;
       placeholder['runId'] = ack.runId;
+      if (ack.effort != null) {
+        // What the engine really ran at, beside what was asked for.
+        run.effort = ack.effort!;
+        placeholder['askedEffort'] = effort;
+        placeholder['usedEffort'] = ack.effort;
+      }
       placeholder['state'] = ack.status == 'ok' ? 'complete' : 'streaming';
       final userMsg = workspace.findMessageById(threadKey, clientMsgId);
       if (userMsg != null) {
