@@ -571,8 +571,12 @@ extension MemoryRecords on Workspace {
     };
     final words = {...carried.words, ...own, for (final c in askedConcepts) c: 1.0};
     final askedAccounts = {?account?.toLowerCase(), ...accountsNamed(query)};
+    // Naming an account names its channel.
+    final askedChannels = {
+      ...channelsIn(query),
+      for (final a in askedAccounts) ?accountChannel(a),
+    };
     final history = range != null || _historyCue.hasMatch(query);
-    final askedChannels = channelsIn(query);
     final named = pid == null ? projectsNamed(query) : <String>{};
     final wantKinds = {
       for (final e in _kindCues.entries)
@@ -643,7 +647,14 @@ extension MemoryRecords on Workspace {
     final average = eligible.isEmpty ? 1.0 : max(1.0, total / eligible.length);
     double rarity(String w) =>
         log(1 + (eligible.length - (df[w] ?? 0) + 0.5) / ((df[w] ?? 0) + 0.5));
-    final weightAll = words.entries.fold<double>(0, (sum, e) => sum + e.value * rarity(e.key));
+    // A word no record uses counts as an ordinary word, so one filler verb
+    // does not outweigh the subject of the question.
+    final knownWords = words.keys.where((w) => (df[w] ?? 0) > 0).toList();
+    final ordinary = knownWords.isEmpty ? 1.0 : knownWords.fold<double>(0, (sum, w) => sum + rarity(w)) / knownWords.length;
+    final weightAll = words.entries.fold<double>(
+      0,
+      (sum, e) => sum + e.value * ((df[e.key] ?? 0) > 0 ? rarity(e.key) : min(rarity(e.key), ordinary)),
+    );
 
     // A word no record knows is a subject nothing was saved about.
     final unknownSubject = own.keys.any((w) => (df[w] ?? 0) == 0 && !df.keys.any((k) => sameRoot(k, w)));
@@ -1136,6 +1147,22 @@ extension MemoryRecords on Workspace {
     m['projectId'] = projectId;
     m['scope'] = 'project';
     _memoryChanged(m, 'memory_limited_to_project', narrows: true);
+  }
+
+  /// Limits a rule to one account of its channel. An empty [account] lifts
+  /// the limit.
+  void limitMemoryToAccount(String id, String account, {String? channel}) {
+    final m = memoryById(id);
+    if (m == null || m['status'] != 'active') return;
+    final name = clean(account);
+    if (name.isEmpty) {
+      m.remove('account');
+      _memoryChanged(m, 'memory_account_limit_lifted');
+      return;
+    }
+    m['account'] = name;
+    if (channel != null && channels.contains(channel)) m['channel'] = channel;
+    _memoryChanged(m, 'memory_limited_to_account', narrows: true);
   }
 
   void setMemoryPrivate(String id, {bool private = true}) {
