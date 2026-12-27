@@ -390,7 +390,9 @@ Future<Map<String, dynamic>> verifySaved(
       if (info['ok'] != true || seconds <= 0 || bytes <= 0) {
         return _unverified('The media file this step reported cannot be read as audio or video: $p.');
       }
-      return {...checked, 'verified': 'media file readable', 'seconds': seconds, 'bytes': bytes};
+      final streams = info['info'] is Map ? info['info']['streams'] : null;
+      final video = streams is List && streams.whereType<Map>().any((s) => s['codec_type'] == 'video' && (s['width'] ?? 0) > 0);
+      return {...checked, if (video) 'verifiedVideo':true, 'verified': 'media file readable', 'seconds': seconds, 'bytes': bytes};
     }
   }
   return checked;
@@ -401,11 +403,13 @@ const _claims = <(String what, String said, Set<String> tools)>[
   ('a source was saved', r'\b(?:saved|added|recorded|logged)\b[^.!?\n]{0,40}\bsources?\b', {'ca_add_source'}),
   (
     'a video, voice-over or image was made',
-    r'\b(?:rendered|exported|generated|produced|assembled|created|made)\b[^.!?\n]{0,40}\b(?:video|short|cut|voice.?over|narration|audio|cover|thumbnail|mp4|mp3)\b',
-    {'ca_tts_generate', 'ca_generate_cover', 'ca_render_hyperframes', 'ca_scaffold_remotion', 'ca_assemble_timeline', 'ca_video_edit', 'ca_render_diagram', 'ca_extract_frames'},
+    r'\b(?:rendered|exported|generated|produced|assembled|created|made)\b[^.!?\n]{0,40}\b(?:videos?|shorts?|cut|mp4|webm|mov)\b',
+    {'proof:video'},
   ),
+  ('audio was made', r'\b(?:rendered|exported|generated|produced|created|made|recorded)\b[^.!?\n]{0,40}\b(?:voice.?over|narration|audio|mp3|wav)\b', {'proof:audio'}),
+  ('an image was made', r'\b(?:rendered|exported|generated|produced|created|made)\b[^.!?\n]{0,40}\b(?:cover|thumbnail|image|png|jpg)\b', {'proof:image'}),
   ('a task was saved', r'\b(?:added|saved|created|scheduled)\b[^.!?\n]{0,30}\b(?:task|to.?do|reminder)\b', {'ca_add_task', 'ca_reschedule_task'}),
-  ('something was published or sent', r'\b(?:published|posted|sent|uploaded|went live)\b', {'ca_browser_act', 'ca_computer_act'}),
+  ('something was published or sent', r'\b(?:published|posted|sent|uploaded|went live)\b', <String>{}),
 ];
 
 /// What a reply says was done that no finished step of this reply backs up.
@@ -592,4 +596,28 @@ String offlineAnswer(String tool, Map<String, dynamic> result) {
     if (out.isEmpty) out.add('Nothing saved on this device matches that.');
   }
   return '$head\n\n${out.join('\n')}';
+}
+
+String withEvidenceWarning(String text, List<String> missing) => missing.isEmpty
+    ? text
+    : '$text\n\n_Not confirmed by the app: this reply says ${missing.join(', and ')}. Check before relying on it._';
+
+/// Accept only checked files in the current run. A tool name is never a receipt.
+String? mediaProof(String tool, Map<String,dynamic> result) {
+  if (result['ok'] != true || result['verified'] == null) return null;
+  for (final key in _fileKeys) {
+    final path = result[key];
+    if (path is! String) continue;
+    try {
+      if (!File(path).existsSync() || File(path).lengthSync() == 0) continue;
+    } on FileSystemException {continue;}
+    final ext = path.split('.').last.toLowerCase();
+    if (const {'ca_generate_cover','ca_render_diagram'}.contains(tool) &&
+        const {'png','jpg','jpeg','webp'}.contains(ext)) return 'proof:image';
+    if (result['verified'] != 'media file readable') continue;
+    if (tool == 'ca_tts_generate' && const {'mp3','wav','ogg','flac','m4a'}.contains(ext)) return 'proof:audio';
+    if (const {'ca_render_hyperframes','ca_assemble_timeline','ca_video_edit'}.contains(tool) &&
+        const {'mp4','webm','mkv','mov'}.contains(ext) && result['verifiedVideo'] == true) return 'proof:video';
+  }
+  return null;
 }

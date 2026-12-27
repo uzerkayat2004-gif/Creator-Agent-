@@ -79,7 +79,7 @@ extension _WorkspaceHistory on _DeskState {
           TextButton(
             onPressed: () {
               continueWithManager(ws, key, targetItemId: itemId);
-              if (itemId != null) _workspaceItemIds[pid] = itemId!;
+              if (itemId != null) ws.focusContent(pid, itemId);
               Navigator.pop(c);
               enter(project, role: 0);
             },

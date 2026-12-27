@@ -28,6 +28,7 @@ part 'next_step.dart';
 part 'input_requests.dart';
 part 'forgetting.dart';
 part 'workspace_items.dart';
+part 'active_content.dart';
 part 'workspace_migration.dart';
 
 typedef Data = Map<String, dynamic>;
@@ -965,7 +966,7 @@ class Workspace {
     return contentHash(stamps.join('\n'));
   }
   void invalidateCutReviews(Data project,String reason){
-    for(final goal in goals.where((g)=>g['projectId']==project['id']&&g['status']=='awaiting_review'&&g['approvalId']!=null&&(project['closed']==true||g['itemId']==null||g['legacyInputs']==true))){
+    for(final goal in goals.where((g)=>g['projectId']==project['id']&&g['status']=='awaiting_review'&&g['approvalId']!=null&&(project['closed']==true||g['itemId']==null||g['itemId']==project['workingItemId']||g['legacyInputs']==true))){
       goal['status']='needs_input';
       goal['reason']=reason;
       for(final a in pendingApprovals.where((a)=>a['id']==goal['approvalId']).toList()){
@@ -1139,10 +1140,8 @@ class Workspace {
 
   // --- YouTube Short Sources, Shots & Covers (VID-01..04) ---
 
-  List<Data> projectSources(Data p) =>
-      ((p['sources'] ??= <Data>[]) as List).cast<Data>();
-  List<Data> projectShots(Data p) =>
-      ((p['shots'] ??= <Data>[]) as List).cast<Data>();
+  List<Data> projectSources(Data p) => activeInputs(p, 'sourceRefs', 'sources');
+  List<Data> projectShots(Data p) => activeInputs(p, 'shots', 'shots');
   List<Data> projectCovers(Data p) =>
       ((p['covers'] ??= <Data>[]) as List).cast<Data>();
 
@@ -1178,7 +1177,8 @@ class Workspace {
 
   void replaceProjectShots(Data p, List<Data> shots, {String by = 'Creator'}) {
     invalidateCutReviews(p,'Shot list changed. Review a fresh cut.');
-    p['shots'] = shots;
+    final next = List<Data>.from(shots);
+    projectShots(p)..clear()..addAll(next);
     syncShotRequests(p, role: by);
     addArtifact(
       projectId: p['id'].toString(),
@@ -1704,6 +1704,7 @@ class Workspace {
       'LinkedIn': [linked],
     };
     rows('posts').insert(0, p);
+    indexFounderDraft(p);
     if (projectId != null) {
       addArtifact(
         projectId: projectId,

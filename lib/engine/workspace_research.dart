@@ -160,6 +160,7 @@ extension WorkspaceResearch on AgentController {
       final terms = RegExp(r'[a-z0-9]{4,}')
           .allMatches(a.question.toLowerCase())
           .map((m) => m.group(0)!)
+          .where((t)=>!const {'with','that','when','have','from','many','what','were','this','about','only','make','short','research','video','does','there'}.contains(t))
           .toSet();
       var lost = false;
       try {
@@ -195,7 +196,7 @@ extension WorkspaceResearch on AgentController {
           final excerpt = text
               .split(RegExp(r'[\n.!?]+'))
               .map((s) => s.trim())
-              .where((s) => terms.any(s.toLowerCase().contains))
+              .where((s) => terms.isEmpty || RegExp(r'[a-z0-9]+').allMatches(s.toLowerCase()).any((m)=>terms.contains(m[0])))
               .take(2)
               .join('. ');
           if (excerpt.isEmpty ||
@@ -221,6 +222,36 @@ extension WorkspaceResearch on AgentController {
             : (row['toolCalls'] as int) >= a.maxToolCalls
             ? ResearchState.budgetStopped
             : ResearchState.failed;
+        final hosts=links.map((link)=>Uri.parse(link).host.toLowerCase().replaceFirst('www.','')).toSet();
+        final conflicts=<String>[];
+        // Only compare amounts next to the same noun. These are leads,
+        // never proof of an error or an attribution of cause.
+        final numbers=<String,Map<String,Set<int>>>{};
+        for(final (i,text) in observations.indexed){
+          for(final match in RegExp(r'\b(\d+(?:,\d{3})*)\s+([a-z]{3,})\b').allMatches(text.toLowerCase())){
+            ((numbers[match[2]!]??={})[match[1]!]??={}).add(i+1);
+          }
+        }
+        for(final entry in numbers.entries){
+          final counts=entry.value;
+          if(counts.length<2 || counts.values.expand((s)=>s).toSet().length<2)continue;
+          conflicts.add('Check ${entry.key}: ${counts.entries.map((e)=>"${e.key} in source ${e.value.join(", ")}").join(" vs ")}. The figures may refer to different contexts.');
+        }
+        final unique=observations.map((s)=>s.toLowerCase().replaceAll(RegExp(r'\s+'),' ')).toSet().length;
+        final diversity='${hosts.length} source sites, $unique distinct excerpts. Matching wording may come from a single original.';
+        final recommendation=conflicts.isNotEmpty?'Check the differing figures against the original record before scripting.':
+          hosts.length<2 || unique<2?'Find an independent primary source with different supporting evidence.':'Check dates and the original context for each claim before using it in a scene.';
+        const caution='Excerpts are unverified. Publication dates and source independence are unknown.';
+        if(enough){
+          final stamp=this.clock().toUtc();
+          final record=ResearchRecord(id:a.assignmentId,workspaceId:a.workspaceId,itemId:a.itemId,revisionId:a.baseVersion,
+            question:a.question,permittedSources:links,collectedAt:stamp.toIso8601String(),
+            freshUntil:stamp.add(const Duration(days:7)).toIso8601String(),
+            evidence:(row['observations'] as List).cast<Data>(),conflicts:conflicts,
+            observations:observations,inferences:[diversity],uncertainty:caution,
+            recommendation:recommendation,stopReason:'Evidence minimum reached');
+          workspace.rows('researchRecords').add((jsonDecode(jsonEncode(record.toJson())) as Data)..['inputVersion']=row['inputVersion']);
+        }
         return settle(
           state,
           handoff: ResearchEvidenceHandoff(
@@ -229,9 +260,9 @@ extension WorkspaceResearch on AgentController {
             publicationDates: dates,
             observationDates: observed,
             observations: observations,
-            uncertainty: 'Unverified excerpts; publication dates and conflicts were not established.',
-            conflictingEvidence: const [],
-            recommendation: 'The workspace manager must compare and verify sources before use.',
+            uncertainty: '$caution $diversity',
+            conflictingEvidence: conflicts,
+            recommendation: recommendation,
             stopReason: enough
                 ? 'Evidence minimum reached'
                 : lost

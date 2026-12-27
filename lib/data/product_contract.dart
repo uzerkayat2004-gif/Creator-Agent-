@@ -302,6 +302,7 @@ extension ProductContract on Workspace {
         a['resolvedAt'] = now();
       }
     }
+    indexFounderDraft(post);
   }
 
   /// R17: cluster repeated audience requests into one labeled experiment.

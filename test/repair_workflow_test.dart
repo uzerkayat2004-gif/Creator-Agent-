@@ -1,0 +1,131 @@
+import 'dart:io';
+
+import 'package:creator_agent/data/workspace.dart';
+import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/tools/creator_toolkit.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+void main() {
+  late Directory root;
+  late Workspace ws;
+  late AgentController ctrl;
+  late Data project;
+
+  setUp(() {
+    root = (Directory('build')..createSync()).createTempSync('manager-goal-');
+    ws = Workspace(sqlite3.open('${root.path}/owner.sqlite'));
+    final script = File('${root.path}/fixture.py');
+    script.writeAsStringSync(r'''
+import json
+import pathlib
+import sys
+
+req = json.load(sys.stdin)
+command = req["tool"]
+args = req["args"]
+output = pathlib.Path(req["outputDir"])
+result = {"ok": True}
+if command == "youtube_search":
+    result["videos"] = [{"title": "Synthetic source", "url": "https://example.test/reference"}]
+elif command == "media_probe":
+    result["info"] = {"format": {"duration": "30"}}
+else:
+    names = {"tts_generate": "voice.mp3", "transcribe_audio": "captions.srt",
+             "render_hyperframes": "cut.mp4",
+             "assemble_timeline": "cut.mp4",
+             "generate_cover": args.get("palette", "cover") + ".png"}
+    path = output / names[command]
+    path.write_text(str(args), encoding="utf-8")
+    result["path"] = str(path)
+    if command == "transcribe_audio":
+        result["srtPath"] = str(path)
+    if command in ("render_hyperframes", "assemble_timeline"):
+        result.update(width=1080, height=1920, durationSec=30, hasAudio=True)
+''');
+    final toolkit = CreatorToolkit(
+      dataDir: root.absolute.path,
+      scriptOverride: script.absolute.path,
+    );
+    ctrl = AgentController(
+      workspace: ws,
+      dataDir: root.absolute.path,
+      toolkit: toolkit,
+      autoStart: false,
+    );
+    project = ws.create('History', 'Private Shorts', 0);
+  });
+
+  tearDown(() {
+    ctrl.dispose();
+    ws.dispose();
+    root.deleteSync(recursive: true);
+  });
+
+
+  test('Two distinct Start Goal requests from an empty workspace can become two Shorts', () async {
+    final pid = project['id'] as String;
+    expect(ws.itemsForWorkspace(pid), isEmpty);
+    final a = await ctrl.runProjectGoal(project:project,objective:'Research only: make a new Short on Roman bridges', requestKey:'bridges');
+    final b = await ctrl.runProjectGoal(project:project,objective:'Research only: make a different new Short on Egyptian ships',requestKey:'ships');
+    final items=ws.itemsForWorkspace(pid);
+    expect(a['id'],isNotNull);
+    expect(b['id'],isNotNull);
+    expect(items,hasLength(2));
+  });
+  test('Default controller exposes a workspace account broker after initialization', () {
+    expect(ctrl.bridge,isNotNull);
+    expect(ctrl.bridge!.accountBroker,isNotNull);
+  });
+
+  test('Production defaults use a workspace policy even before selecting an item', () {
+    final pid=project['id'] as String;
+    expect(project['policy'],isNotNull);
+    final grant=ctrl.bridge!.capabilityGrant(ws.sessionKeyFor('$pid/0'),'project-manager')!;
+    expect(grant.profile,isNotNull);
+    expect(grant.stage,isNotNull);
+    expect(grant.tools, isNot(contains('ca_video_edit')));
+  });
+
+  test('Founder posts use the same library with independent destinations', () {
+    final p=ws.create('Founder','Founder writing',1);
+    final row=ws.post('Eight steps became three','Eight to three','We shortened onboarding','local','home',projectId:p['id']);
+    final item=ws.itemsForWorkspace(p['id']).single;
+    ws.reviseDraftChannel(row,'X','8 to 3');
+    expect(ws.revisionsForVariant(item.activeVariantIds['x']!).length,2);
+    expect(ws.revisionsForVariant(item.activeVariantIds['linkedin']!).single.content['text'],'We shortened onboarding');
+  });
+  test('Saved grants and focused work survive restart, and revocation is durable',()async{
+    final pid=project['id'] as String;
+    Future<void> say(String text)async{
+      final result=await ctrl.sendMessage(rawText:text,threadKey:'$pid/0',project:project);
+      expect(result.outcome,SendOutcome.handledLocally);
+    }
+    void restart(){
+      ctrl.dispose();
+      ws.dispose();
+      ws=Workspace(sqlite3.open('${root.path}/owner.sqlite'));
+      ctrl=AgentController(workspace:ws,dataDir:root.absolute.path,autoStart:false);
+      project=ws.find(pid)!;
+    }
+    ws.recordMetric(channel:'YouTube',on:DateTime.now(),count:803,source:'manual');
+    await say('New short: Roman bridges');
+    final a=ws.itemForThread('$pid/0')!;
+    ws.addProjectSource(project,title:'Arches');
+    await say('New short: Ships');
+    final b=ws.itemForThread('$pid/0')!;
+    expect(b.sourceRefs,isEmpty);
+    await say('Revise item: Roman bridges');
+    expect(ws.itemForThread('$pid/0')!.id,a.id);
+    await say('Allow local metrics for YouTube');
+    restart();
+    expect(ws.projectSources(project).single['title'],'Arches');
+    expect(ws.contentItem(b.id)!.sourceRefs,isEmpty);
+    await say('Review local metrics');
+    expect(ws.messages('$pid/0').last.toString(),contains('803'));
+    await say('Revoke local metrics');
+    restart();
+    await say('Review local metrics');
+    expect(ws.messages('$pid/0').last.toString(),isNot(contains('803')));
+  });
+}

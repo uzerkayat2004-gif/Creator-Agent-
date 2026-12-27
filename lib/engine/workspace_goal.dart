@@ -30,39 +30,37 @@ Future<Data> _runWorkspaceGoal(
       'reason': 'Enter a topic without protected details.',
     };
   }
-  final legacy = itemId == null;
-  final mode = legacy
-      ? project['deliverableMode'] as String? ?? 'full_cut'
-      : 'full_cut';
-  var item = legacy
-      ? ws.contentItem('${project['legacyGoalItemId']}')
-      : ws.contentItem(itemId);
-  if (!legacy && (item == null || item.workspaceId != pid || item.archived)) {
-    return {
-      'status': 'needs_input',
-      'reason': 'Choose an active item in this workspace.',
-    };
+  if(ctrl.allPaused || ws.carriesForgotten(topic)) {
+    return {'status':'needs_input','reason':'Work is paused or this topic contains removed details.'};
   }
-  if (legacy && (item == null || item.archived || item.workspaceId != pid)) {
-    item = ws.createContentItem(
-      workspaceId: pid,
-      title: project['name'] as String,
-      format: 'Short',
-    );
-    project['legacyGoalItemId'] = item.id;
-    ws.save();
-  }
-  var current = item!;
   final key = requestKey ?? id();
-  final earlier = ws.goals
-      .where(
-        (job) =>
-            job['workspaceId'] == pid &&
-            job['itemId'] == current.id &&
-            job['requestKey'] == key,
-      )
-      .firstOrNull;
-  if (earlier != null) return earlier;
+  final earlier=ws.goals.where((g)=>g['workspaceId']==pid && g['requestKey']==key && (itemId==null ? g['implicitBrief']==true : g['itemId']==itemId)).firstOrNull;
+  if(earlier!=null){
+    if(earlier['title']!=topic || itemId!=null && itemId!=earlier['itemId']) {
+      return {'status':'needs_input','reason':'The request belongs to different work.'};
+    }
+    return earlier;
+  }
+  final mode=itemId==null?project['deliverableMode'] as String? ?? 'full_cut':'full_cut';
+  final stopPoint=mode=='research' || RegExp(r'\bresearch[- ]only\b|\bonly research\b',caseSensitive:false).hasMatch(topic)
+      ?'research_only':mode=='outline'?'outline_only':'private_review';
+  var item=itemId==null?null:ws.contentItem(itemId);
+  if(itemId!=null && (item==null || item.workspaceId!=pid || item.archived)) {
+    return {'status':'needs_input','reason':'Choose an active item in this workspace.'};
+  }
+  if(itemId==null){
+    // Continue a blocked run of the same brief. Never infer revision from a
+    // second request key or reuse sources from an unrelated earlier topic.
+    final selected=ws.itemForThread('$pid/0');
+    if(requestKey==null && selected?.objective==topic && selected?.stopPoint==stopPoint &&
+       ws.goals.any((g)=>g['itemId']==selected!.id && ['running','needs_input','failed','awaiting_review'].contains(g['status']))) {
+      item=selected;
+    }
+    item??=ws.startBrief(project,topic,stop:stopPoint,takeLegacyInputs:true);
+  }
+  var current=item!;
+  // Version checks now use the item's own inputs, including jobs started
+  // without an explicit selection. Switching the visible item is harmless.
   if (ws.goals.any(
     (job) => job['itemId'] == current.id && job['status'] == 'running',
   )) {
@@ -70,20 +68,6 @@ Future<Data> _runWorkspaceGoal(
       'status': 'needs_input',
       'reason': 'This item already has a running job.',
     };
-  }
-  if (legacy) {
-    current = ws.updateContentItem(
-      current.copyWith(
-        objective: topic,
-        sourceRefs: ws.projectSources(project),
-        shots: ws.projectShots(project),
-        stopPoint: mode == 'research'
-            ? 'research_only'
-            : mode == 'outline'
-            ? 'outline_only'
-            : 'private_review',
-      ),
-    );
   }
   final researchOnly =
       current.stopPoint == 'research_only' ||
@@ -135,11 +119,12 @@ Future<Data> _runWorkspaceGoal(
     'baseVersion': baseVersion,
     'inputVersion': ws.goalInputVersion(current),
     'requestKey': key,
+    'implicitBrief': itemId == null,
     'actor': actor,
     'reasoningOwner': actor,
     'deliverableMode': researchOnly ? 'research' : mode,
-    'legacyInputs': legacy,
-    if (legacy) 'legacyVersion': ws.productionVersion(project),
+    'legacyInputs': false,
+
     'reasoningTurns': 0,
     'helperTurns': 0,
     'toolCalls': 0,
@@ -227,8 +212,7 @@ Future<Data> _runWorkspaceGoal(
         !(live['team'] as List).contains(0) ||
         saved.currentRevisionId != baseVersion ||
         saved.stage != job['stage'] ||
-        ws.goalInputVersion(saved) != job['inputVersion'] ||
-        (legacy && ws.productionVersion(live) != job['legacyVersion'])) {
+        ws.goalInputVersion(saved) != job['inputVersion']) {
       throw const _GoalBlocked(
         'The item or its inputs changed. Start a new job for the current version.',
       );
@@ -331,7 +315,11 @@ Future<Data> _runWorkspaceGoal(
         job['researchAssignmentId'] = checkpoint['assignmentId'];
         job['researchState'] = checkpoint['state'];
         if (checkpoint['state'] == ResearchState.completed.name) {
-          post('Independent research is ready for evidence review. Its observations have not been verified or applied to the cut.');
+          final result=checkpoint['handoff'] as Map;
+          post(['Independent research · unverified. No changes to the cut.',
+            for(final (i,entry) in (checkpoint['observations'] as List).indexed)
+              '${i+1}. ${entry["text"]}\n${entry["url"]}',
+            result['uncertainty'], ...result['conflictingEvidence'],result['recommendation']].join('\n'));
         } else if ({ResearchState.budgetStopped.name, ResearchState.failed.name}.contains(checkpoint['state'])) {
           ctrl.requestResearchDecision(independentResearch, 'unavailable-evidence',
               'Supply another approved public source for this research.');
@@ -369,10 +357,6 @@ Future<Data> _runWorkspaceGoal(
             },
       ];
       if (sources.isNotEmpty) {
-        if (legacy) {
-          ws.projectSources(project).addAll(sources);
-          job['legacyVersion'] = ws.productionVersion(project);
-        }
         current = ws.updateContentItem(current.copyWith(sourceRefs: sources));
         job['inputVersion'] = ws.goalInputVersion(current);
       }
@@ -658,7 +642,7 @@ Future<Data> _runWorkspaceGoal(
         ..['itemId'] = current.id
         ..['revisionId'] = revision.id;
     }
-    if (legacy) {
+    if (ws.workingRecord(project)?['id']==current.id) {
       final covers = ws.projectCovers(project);
       for (final (path, hook) in [
         (firstCover, clip(topic, 65)),

@@ -1,0 +1,94 @@
+part of 'agent_controller.dart';
+
+final _projectCommand=RegExp(
+  r'^(?:(?:new (?:short|item)|revise item|/new|/revise)[: ]+\S.+|(?:allow local metrics for|/metrics allow) (?:youtube|linkedin|x)|review local metrics|revoke local metrics|/metrics(?: revoke)?)$',
+  caseSensitive:false,
+);
+
+String _bindingKey(String pid)=>'channel-grant-${contentHash(pid)}';
+
+AccountBroker _localBroker(Workspace ws,SecretVault vault,String path){
+  final device=contentHash(Directory(path).absolute.path);
+  final broker=AccountBroker(ownerId:'local:$device', deviceId:device,localRecordsOnly:true,
+    metrics:(binding,days){
+      final project=ws.find(binding.workspaceId);
+      if(project==null || project['closed']==true ||
+          WorkspacePolicy.fromLegacyProject(project).policyVersion!=binding.policyVersion ||
+          vault.read(_bindingKey(binding.workspaceId))!=jsonEncode(binding.toJson()))return [];
+      final today=DateTime.now();
+      final start=DateTime(today.year,today.month,today.day-days.clamp(1,90)+1);
+      final records=<ResearchMetric>[];
+      for(final row in ws.rows('metrics')){
+        if(row['channel']!=binding.channelId || row['count'] is! int || ws.carriesForgotten(row))continue;
+        final date=DateTime.tryParse('${row["day"]}');
+        if(date==null || date.isBefore(start) || date.isAfter(today))continue;
+        records.add(ResearchMetric(itemId:binding.channelId,format:MetricFormat.channel,
+          unit:binding.channelId=='YouTube'?MetricUnit.views:MetricUnit.impressions,
+          publishedAt:date, observedAt:date,value:row['count'] as int));
+      }
+      return records..sort((a,b)=>a.observedAt.compareTo(b.observedAt));
+    });
+  for(final project in ws.active){
+    final pid=project['id'] as String;
+    final saved=vault.read(_bindingKey(pid));
+    if(saved==null)continue;
+    try{
+      final b=ConnectionBinding.fromJson(jsonDecode(saved) as Data);
+      if(b.workspaceId==pid && b.id=='local-$pid' && b.ownerId==broker.ownerId &&
+          channels.contains(b.channelId) && b.provider==b.channelId.toLowerCase() &&
+          b.purpose=='local totals' && b.permittedOperations.length==1 &&
+          b.allowsOperation('analytics') &&
+          b.policyVersion==WorkspacePolicy.fromLegacyProject(project).policyVersion)broker.bind(b);
+    } on Object {continue;} // Malformed or mismatched grants confer no access.
+  }
+  return broker;
+}
+
+String _managerCommand(AgentController ctrl,Data project,String text){
+  final ws=ctrl.workspace;
+  final pid=project['id'] as String;
+  final command=text.toLowerCase();
+  if(RegExp(r'^(allow |review |revoke |/metrics)').hasMatch(command)){
+    final broker=ctrl.bridge?.accountBroker;
+    if(broker==null || !broker.localRecordsOnly)return 'This manager uses a separate account connection.';
+    final key=_bindingKey(pid);
+    if(command.contains('allow') || command.contains('revoke')){
+      final token='local-$pid';
+      broker.disconnectWorkspace(token,pid);
+      try{
+        ctrl.vault.delete(key);
+        if(command.contains('revoke'))return 'Access to saved channel totals revoked for this project.';
+        final ch=channels.singleWhere((c)=>c.toLowerCase()==command.split(' ').last);
+        final b=ConnectionBinding(id:token,ownerId:broker.ownerId,workspaceId:pid,
+          channelId:ch,provider:ch.toLowerCase(),externalAccountId:'recorded-$ch',
+          permittedOperations:['analytics'],purpose:'local totals',active:true,
+          policyVersion:WorkspacePolicy.fromLegacyProject(project).policyVersion,
+          createdAt:now(),expiresAt:DateTime.now().add(const Duration(days:30)).toUtc().toIso8601String());
+        ctrl.vault.write(key,jsonEncode(b.toJson()));
+        broker.bind(b);
+        return 'This project manager can review saved $ch counts for 30 days. No live account access. Say “Review local metrics” or “Revoke local metrics”.';
+      } on Object {return 'Access is off for this session. I could not save the permission change. Please retry before restarting.';}
+    }
+    final grant=broker.authorize(identity:IdentityKind.platformConnection,actor:AccountActor.workspaceManager,
+      requestDeviceId:broker.deviceId,workspaceId:pid,operation:AccountOperation.analytics);
+    if(grant==null)return 'Choose a saved channel first. Say “Allow local metrics for YouTube”, X or LinkedIn.';
+    final rows=broker.projectMetricsForResearch(grant,days:7);
+    if(rows==null || rows.isEmpty)return 'No saved counts available for the last seven days. Check the grant or add a daily total.';
+    final binding=ConnectionBinding.fromJson(jsonDecode(ctrl.vault.read(key)!) as Data);
+    final delta=(rows.last['metric'] as num)-(rows.first['metric'] as num);
+    return '${binding.channelId} · saved locally, ${rows.length} of 7 days recorded. Latest daily count was ${rows.last["metric"]} ${rows.last["units"]}. '
+        '${rows.length>1?"Change from the first recorded day was $delta. Compare individual posts before attributing that change to a specific edit.":"Add a second day before comparing."}';
+  }
+  final title=text.replaceFirst(RegExp(r'^(?:new (?:short|item)|revise item|/new|/revise)[: ]+',caseSensitive:false),'').trim();
+  if(command.startsWith('revise')||command.startsWith('/revise')){
+    final matches=ws.itemsForWorkspace(pid).where((i)=>i.id==title||i.title.toLowerCase()==title.toLowerCase()).toList();
+    if(matches.length!=1)return 'Select one matching item in the workspace, or use its exact title or ID.';
+    final item=matches.single;
+    if(ws.goals.any((g)=>g['itemId']==item.id && g['status']=='running'))return 'This item is still running. Wait for it to finish before revising.';
+    ws.focusContent(pid,item.id);
+    if(item.stopPoint!='research_only')ws.updateContentItem(item.copyWith(stage:'planning'));
+    return 'Revising “${item.title}”. Earlier versions are preserved. What should change?';
+  }
+  final item=ws.startBrief(project,title);
+  return 'Started “${item.title}” as a separate private item. Tell me what to research or plan first.';
+}

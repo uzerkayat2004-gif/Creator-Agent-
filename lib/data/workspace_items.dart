@@ -30,6 +30,12 @@ extension WorkspaceItems on Workspace {
     if (index < 0) {
       list.add(record);
     } else {
+      // A stage-only update must keep open source/scene editors attached.
+      for (final key in ['sourceRefs','shots']) {
+        if (record[key] is List && jsonEncode(record[key]) == jsonEncode(list[index][key])) {
+          record[key] = list[index][key];
+        }
+      }
       list[index] = record;
     }
   }

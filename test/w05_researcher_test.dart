@@ -99,6 +99,16 @@ void main() {
     justification: 'Compare independently published records',
   );
 
+  test('compares figures, retaining unverified evidence only in this brief',()async{
+    toolkit.wait=(args)async=>{...ResearchToolkit.evidence(args),
+      'text':'The Roman bridge had ${toolkit.started.length+3} arches.'};
+    await run(assignment('dispute'));
+    final record=ResearchRecord.fromJson(ws.rows('researchRecords').single);
+    expect(record.itemId,item.id);
+    expect(record.conflicts.single,contains('arches'));
+    expect(record.evidence,hasLength(2));
+    expect(ws.contentItem(item.id)!.evidence,isEmpty);
+  });
   test(
     'only justified independent and scoped work uses the public fetch worker',
     () async {

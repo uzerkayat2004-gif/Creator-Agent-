@@ -166,7 +166,7 @@ void main() {
     final blocked = await ctrl.sendMessage(rawText: 'Tell me about bluebird', threadKey: 'home', forceAi: true);
     expect(blocked.outcome, SendOutcome.blockedSecret);
     await ctrl.pauseAll();
-    final paused = await ctrl.sendMessage(rawText: 'Plan my week', threadKey: 'home', forceAi: true);
+    final paused = await ctrl.sendMessage(automated: true, rawText: 'Plan my week', threadKey: 'home', forceAi: true);
     expect(paused.outcome, SendOutcome.failed);
     expect(received, isEmpty);
     ws.data['chatRecall'] = false;

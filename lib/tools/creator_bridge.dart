@@ -694,13 +694,14 @@ class CreatorBridgeServer {
       case 'ca_get_metrics':
         final ch = args['channel']?.toString();
         final days = (args['days'] is num) ? (args['days'] as num).toInt().clamp(1, 90) : 7;
-        if (accountBroker case final broker?) {
+        if (accountBroker != null && (!isGlobalManager || !accountBroker!.localRecordsOnly)) {
+          final broker = accountBroker!;
           final access = _accountGrant(who, AccountOperation.analytics, provider: ch?.toLowerCase());
           if (access == null) return _accountDenied;
           final summary = broker.projectMetricsForResearch(access, days: days);
           return summary == null
               ? {'ok': false, 'error': 'No approved metrics summary is available.'}
-              : {'ok': true, 'review': summary};
+              : {'ok': true, 'review': summary, if (broker.localRecordsOnly) 'source':'Saved channel totals on this device, not live platform analytics.'};
         }
         return {
           'ok': true,

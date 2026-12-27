@@ -234,7 +234,6 @@ class _DeskState extends State<Desk> {
     roleAgentIds[agent.clamp(0,roleAgentIds.length-1)];
   String get _browserProject => project?['id']?.toString() ?? _homeBrowserProject ?? 'home';
   String get thread => project == null ? 'home' : '${project!["id"]}/$agent';
-  final _workspaceItemIds = <String, String>{};
   bool details = true;
   bool archive = false;
   String filter = '';
@@ -451,14 +450,8 @@ class _DeskState extends State<Desk> {
   }
 
   void _selectWorkspaceItem(String workspaceId, String? itemId) {
-    setState(() {
-      if (itemId == null) {
-        _workspaceItemIds.remove(workspaceId);
-      } else {
-        _workspaceItemIds[workspaceId] = itemId;
-        details = false;
-      }
-    });
+    ws.focusContent(workspaceId, itemId);
+    setState(() { if (itemId != null) details = false; });
   }
 
   void back() {
@@ -1098,11 +1091,11 @@ class _DeskState extends State<Desk> {
       newProject();
       return;
     }
-    String objective = (requested??p['goal'] ?? '').toString().trim();
+    final focus = _activeWorkspaceItem(p);
+    String objective = (requested ?? focus?.objective ?? p['goal'] ?? '').toString().trim();
     final videoGoal=const [0,4,5].contains(p['kind']);
-    final items = ws.itemsForWorkspace(p['id'] as String)
-        .where((item) => item.id != p['legacyGoalItemId']).toList();
-    String? goalItemId = items.where((item) => item.id == _activeWorkspaceItem(p)?.id).firstOrNull?.id;
+    final items = ws.itemsForWorkspace(p['id'] as String);
+    String? goalItemId = requested == null || objective == focus?.objective ? focus?.id : null;
     var compareSources = false;
     var researchJustification = '';
     final policy = WorkspacePolicy.fromLegacyProject(p);
@@ -1126,9 +1119,9 @@ class _DeskState extends State<Desk> {
             isExpanded: true,
             value: goalItemId ?? '',
             items: [
-              const DropdownMenuItem(value: '', child: Text('Workspace scenes (legacy)')),
+              const DropdownMenuItem(value: '', child: Text('New content item')),
               for (final item in items)
-                DropdownMenuItem(value: item.id, child: Text(item.title, overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: item.id, child: Text('Revise · ${item.title}', overflow: TextOverflow.ellipsis)),
             ],
             onChanged: (value) => u(() {
               goalItemId = value == '' ? null : value;
@@ -1160,7 +1153,7 @@ class _DeskState extends State<Desk> {
         ),
         if(videoGoal)...[
           for (final shot in goalItemId == null
-              ? ws.projectShots(p)
+              ? (items.isEmpty ? ws.projectShots(p) : const <Data>[])
               : ws.contentItem(goalItemId!)?.shots ?? const <Data>[])
             Text('${shot["order"] ?? ""} ${shot["narration"] ?? ""}', style: small),
         ],
@@ -1171,6 +1164,7 @@ class _DeskState extends State<Desk> {
       final obj = objective.trim().isEmpty ? p['name'].toString() : objective.trim();
       if(!videoGoal){await send(obj,true);return;}
       tell('Checking sources and scenes for your cut…');
+      ws.focusContent(p['id'] as String, goalItemId);
       final selected = ws.contentItem(goalItemId ?? '');
       final sources = approvedResearchSources();
       final research = compareSources && selected != null && sources.length >= 2
@@ -1181,7 +1175,7 @@ class _DeskState extends State<Desk> {
               requiredEvidence: 2, revocationGeneration: policy.policyVersion,
             )
           : null;
-      final job = await ctrl.runProjectGoal(project: p, objective: obj, itemId: goalItemId,
+      final job = await ctrl.runProjectGoal(project: p, objective: obj, itemId: goalItemId, requestKey: id(),
           independentResearch: research, researchJustification: researchJustification);
       if (mounted && job['id'] == null && job['reason'] is String) {
         tell(job['reason'] as String);

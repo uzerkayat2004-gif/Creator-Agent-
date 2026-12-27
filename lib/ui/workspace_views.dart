@@ -3,8 +3,7 @@ part of '../main.dart';
 extension _WorkspaceViews on _DeskState {
   ContentItem? _activeWorkspaceItem(Data project) {
     final pid = project['id'] as String;
-    final item = ws.contentItem(_workspaceItemIds[pid] ?? '');
-    return item?.workspaceId == pid && item?.archived == false ? item : null;
+    return ws.itemForThread('$pid/0');
   }
 
   void _openWorkspaceItem(String itemId) {

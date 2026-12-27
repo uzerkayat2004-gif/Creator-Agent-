@@ -245,8 +245,23 @@ void main() {
           '24000',
           raw,
         ]);
-        if (generated.exitCode == 0) {
-          audioMode.add('flite');
+        var speech=generated.exitCode == 0;
+        if(!speech && Platform.isWindows){
+          final voice=await Process.start('powershell.exe',['-NoProfile','-NonInteractive','-Command',r'''
+            $ErrorActionPreference='Stop'
+            Add-Type -AssemblyName System.Speech
+            $voice=New-Object System.Speech.Synthesis.SpeechSynthesizer
+            try {
+              $voice.SetOutputToWaveFile($env:CA_TEST_WAV)
+              $voice.Speak($env:CA_TEST_LINE)
+            } finally { $voice.Dispose() }
+          '''],environment:{'CA_TEST_WAV':File(raw).absolute.path,'CA_TEST_LINE':line});
+          unawaited(voice.stderr.drain<void>());
+          unawaited(voice.stdout.drain<void>());
+          speech=await voice.exitCode.timeout(const Duration(seconds:25),onTimeout:(){voice.kill();return -1;})==0;
+        }
+        if (speech) {
+          audioMode.add(generated.exitCode==0?'flite':'Windows offline speech');
           final spoken = double.parse((await probeDuration(raw)).trim());
           expect(spoken, greaterThan(1));
           final speed = (spoken / (length - .3)).clamp(1, 2);

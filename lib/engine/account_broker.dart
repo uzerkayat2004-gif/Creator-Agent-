@@ -11,7 +11,7 @@ typedef AccountMetrics = List<ResearchMetric> Function(
   int days,
 );
 
-enum MetricFormat { shortVideo, longVideo, post, liveStream }
+enum MetricFormat { shortVideo, longVideo, post, liveStream, channel }
 enum MetricUnit { views, impressions, seconds, engagements }
 
 final class ResearchMetric {
@@ -58,12 +58,14 @@ final class AccountBroker {
     required this.ownerId,
     required this.deviceId,
     this.metrics,
+    this.localRecordsOnly = false,
     DateTime Function()? clock,
   }) : _now = clock ?? DateTime.now;
 
   final String ownerId;
   final String deviceId;
   final AccountMetrics? metrics;
+  final bool localRecordsOnly;
   final DateTime Function() _now;
   final _connections = <String, _Connection>{};
   final _bindings = <(String, String, String), ConnectionBinding>{};
@@ -88,8 +90,13 @@ final class AccountBroker {
     _selectedConnections.putIfAbsent(binding.workspaceId, () => binding.id);
   }
 
-  void disconnectWorkspace(String connectionId, String workspaceId) =>
-      _bindings.removeWhere((key, _) => key.$1 == connectionId && key.$2 == workspaceId);
+  void disconnectWorkspace(String connectionId, String workspaceId) {
+    _bindings.removeWhere((key, _) => key.$1 == connectionId && key.$2 == workspaceId);
+    if (_selectedConnections[workspaceId] == connectionId) {
+      _selectedConnections.remove(workspaceId);
+      _channels.remove(workspaceId);
+    }
+  }
 
   void signOutConnection(String connectionId) => _invalidate(connectionId);
 
