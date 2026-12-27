@@ -71,14 +71,14 @@ void main() {
     }
   });
 
-  test('Live stream and Daily content project kinds infer properly with full specialist teams', () {
+  test('Live stream and Daily content infer correctly and start with a manager', () {
     expect(Workspace.infer('Plan my Friday live stream on OBS'), 4);
     expect(kinds[4], 'Live stream');
-    expect(teams[4], [0, 1, 4, 5, 6]);
+    expect(teams[4], [0]);
 
     expect(Workspace.infer('Build a daily content pipeline automation'), 5);
     expect(kinds[5], 'Daily content');
-    expect(teams[5], [0, 1, 4, 5, 6]);
+    expect(teams[5], [0]);
   });
 
   test('a new conversation starts with the role briefing', () {
