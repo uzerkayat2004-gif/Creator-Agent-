@@ -157,6 +157,12 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
                 time.sleep(2)
             capture(hwnd, root / f'build/{name}-smoke.png')
 
+        # --page=projects|activity opens that page before any scroll timing.
+        if options.get('page') in ('projects', 'activity'):
+            click(switcher + (92 if options['page'] == 'activity' else 0), 42)
+            time.sleep(2)
+            capture(hwnd, root / f"build/{options['page']}-smoke.png")
+
         def hold_pointer():
             # Flutter scrolls whatever is under the real pointer, not the posted position.
             left, top, right, bottom = win32gui.GetWindowRect(child)
