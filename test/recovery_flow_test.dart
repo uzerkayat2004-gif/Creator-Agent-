@@ -625,6 +625,141 @@ void main() {
     ws.dispose();
   });
 
+  test('A retried draft revision checks the latest version before changing it', () async {
+    final first = await closeDuring(
+      'ca_revise_draft',
+      const {},
+      beforeEffect: true,
+      prepare: (ws, _) async {
+        final post = ws.post(
+          'Setup',
+          'Old X',
+          'Old LinkedIn',
+          'test',
+          'home',
+        );
+        ws.save();
+        return {
+          'postId': post['id'],
+          'channel': 'X',
+          'text': 'Retry text',
+          'baseVersion': 1,
+        };
+      },
+    );
+    final (ws, bot, _) = await open();
+    final post = ws.rows('posts').single;
+    expect(bot.runs.find(first)!.state, RunState.failed);
+    ws.reviseDraftChannel(post, 'X', 'Creator text');
+    final versionCount = (post['X'] as List).length;
+
+    await ask(bot, retry: askedId(ws));
+    final refused = await bot.runProviderTool(
+      ws.sessionKeyFor('home'),
+      'ca_revise_draft',
+      {
+        'postId': post['id'],
+        'channel': 'X',
+        'text': 'Retry text',
+        'baseVersion': 1,
+      },
+    );
+    expect(refused['error'], contains('changed since you read it'));
+    expect(refused['currentText'], 'Creator text');
+    expect((post['X'] as List).length, versionCount);
+    expect(post['X'], ['Old X', 'Creator text']);
+    bot.dispose();
+    ws.dispose();
+  });
+
+  test('A retried shared copy requires the creator to share the folder again', () async {
+    final source = Directory.systemTemp.createTempSync('shared-revalidate-');
+    addTearDown(() => source.deleteSync(recursive: true));
+    File('${source.path}${Platform.pathSeparator}notes.md')
+        .writeAsStringSync('Original words');
+    final first = await closeDuring(
+      'ca_copy_shared_file',
+      const {},
+      beforeEffect: true,
+      prepare: (ws, _) async {
+        final project = ws.create('Rome', 'Short', 0);
+        SharedFolder(ws, dataDir: dir.path).share(project, source.path);
+        return {'projectId': project['id'], 'file': 'notes.md'};
+      },
+    );
+    final (ws, bot, _) = await open();
+    final project = ws.projects.single;
+    expect(bot.runs.find(first)!.state, RunState.failed);
+    expect(reply(ws, first)['changeState'], 'notDone');
+    SharedFolder(ws, dataDir: dir.path).stop(project);
+
+    await ask(bot, retry: askedId(ws));
+    final refused = await bot.runProviderTool(
+      ws.sessionKeyFor('home'),
+      'ca_copy_shared_file',
+      {'projectId': project['id'], 'file': 'notes.md'},
+    );
+    expect(refused['needsUser'], isTrue);
+    final shared = Directory(
+      '${bot.toolkit.outputDirFor('${project['id']}').path}${Platform.pathSeparator}shared',
+    );
+    expect(
+      shared.existsSync() ? shared.listSync() : const <FileSystemEntity>[],
+      isEmpty,
+    );
+    bot.dispose();
+    ws.dispose();
+  });
+
+  test('A retry sends to the creator-selected current model', () async {
+    final (ws, bot, link) = await open();
+    const text = 'Suggest one harmless idea for a short video.';
+    ws.data['activeOpenClawModel'] = 'openai/model-A';
+    link.onFrame = (frame) {
+      if (frame['method'] == 'chat.send') {
+        link.push({
+          'type': 'res',
+          'id': frame['id'],
+          'ok': false,
+          'error': {'message': 'model unavailable', 'code': 'INVALID_REQUEST'},
+        });
+      }
+    };
+    final first = await bot.sendMessage(
+      rawText: text,
+      threadKey: 'home',
+      forceAi: true,
+    );
+    expect(first.outcome, SendOutcome.failed);
+    final message = askedId(ws);
+    final firstSend = link.sent.singleWhere((frame) => frame['method'] == 'chat.send');
+    expect((firstSend['params'] as Map)['model'], 'openai/model-A');
+
+    ws.data['activeOpenClawModel'] = 'openai/model-B';
+    link.onFrame = (frame) {
+      if (frame['method'] == 'chat.send') {
+        link.push({
+          'type': 'res',
+          'id': frame['id'],
+          'ok': true,
+          'payload': {'runId': 'retry-run', 'status': 'started'},
+        });
+      }
+    };
+    final retry = await bot.sendMessage(
+      rawText: text,
+      threadKey: 'home',
+      forceAi: true,
+      retryUserMessageId: message,
+    );
+    expect(retry.outcome, SendOutcome.sentToAi);
+    final sends = link.sent.where((frame) => frame['method'] == 'chat.send');
+    expect(sends, hasLength(2));
+    expect((sends.last['params'] as Map)['model'], 'openai/model-B');
+    bot.dispose();
+    ws.dispose();
+  });
+
   test('A saved result for generated media is reused only while its file exists', () async {
     final (ws, bot, _) = await open();
     final editor = roles.indexOf('Editor');
