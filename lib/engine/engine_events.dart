@@ -25,11 +25,21 @@ class EngineChatEvent {
 }
 
 class EngineModel {
-  const EngineModel({required this.id, required this.provider, this.label});
+  const EngineModel({
+    required this.id,
+    required this.provider,
+    this.label,
+    this.levels = const [],
+    this.defaultLevel,
+  });
 
   final String id;
   final String provider;
   final String? label;
+
+  /// Thinking levels the provider lists for this model.
+  final List<String> levels;
+  final String? defaultLevel;
 
   String get ref => id.contains('/') ? id : '$provider/$id';
 }

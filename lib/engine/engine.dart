@@ -131,25 +131,57 @@ class CreatorEngine extends ChangeNotifier {
     return AccountStatus(openAi: results[0], google: results[1]);
   }
 
-  /// ChatGPT models from the program's own list. Google's list has its own panel.
-  Future<List<EngineModel>> models(AccountStatus status) async {
-    if (!status.hasOpenAi) return const [];
+  /// Both providers' models from their own programs' lists.
+  Future<List<EngineModel>> models(AccountStatus status) async => [
+    if (status.hasOpenAi) ...await _openAiModels(),
+    if (status.hasGoogle) ...await _googleModels(),
+  ];
+
+  Future<List<EngineModel>> _googleModels() async => [
+    for (final (id, title) in await backend.googleCatalog()) EngineModel(id: id, provider: 'google', label: title),
+  ];
+
+  Future<List<EngineModel>> _openAiModels() async {
     final out = <EngineModel>[
-      const EngineModel(id: 'default', provider: 'openai', label: 'ChatGPT default'),
+      const EngineModel(
+        id: 'default',
+        provider: 'openai',
+        label: 'ChatGPT default',
+        levels: ['low', 'medium', 'high'],
+      ),
     ];
-    try {
-      final file = File('${backend.codexHome}${Platform.pathSeparator}models_cache.json');
-      final list = (jsonDecode(await file.readAsString()) as Map)['models'];
-      for (final m in (list as List).whereType<Map>()) {
-        final slug = m['slug']?.toString() ?? '';
-        if (!RegExp(r'^[\w.-]{2,100}$').hasMatch(slug) || m['visibility'] == 'hide') continue;
-        out.add(EngineModel(id: slug, provider: 'openai', label: m['display_name']?.toString()));
+    // The app's own profile has no list until its first ChatGPT reply, so the
+    // list ChatGPT's program keeps for this Windows account fills in.
+    final home = Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '';
+    for (final dir in [backend.codexHome, if (home.isNotEmpty) '$home${Platform.pathSeparator}.codex']) {
+      try {
+        final file = File('$dir${Platform.pathSeparator}models_cache.json');
+        final list = (jsonDecode(await file.readAsString()) as Map)['models'];
+        for (final m in (list as List).whereType<Map>()) {
+          final slug = m['slug']?.toString() ?? '';
+          if (!RegExp(r'^[\w.-]{2,100}$').hasMatch(slug) || m['visibility'] == 'hide') continue;
+          final levels = [
+            for (final l in (m['supported_reasoning_levels'] as List? ?? const []).whereType<Map>())
+              if (_effort.hasMatch('${l['effort']}')) '${l['effort']}',
+          ];
+          final usual = m['default_reasoning_level']?.toString();
+          out.add(EngineModel(
+            id: slug,
+            provider: 'openai',
+            label: m['display_name']?.toString(),
+            levels: levels,
+            defaultLevel: levels.contains(usual) ? usual : null,
+          ));
+        }
+        if (out.length > 1) break;
+      } catch (_) {
+        // No list here. The default still works.
       }
-    } catch (_) {
-      // The list appears after the first ChatGPT reply. The default still works.
     }
     return out;
   }
+
+  static final _effort = RegExp(r'^[a-z]{2,12}$');
 
   bool _offersTools(String agentId) => agentId != reviewerAgentId && tools?.address != null;
 
@@ -476,7 +508,7 @@ class CreatorEngine extends ChangeNotifier {
       for (final f in ['shell_tool', 'apps', 'plugins', 'browser_use', 'computer_use']) ...['--disable', f],
       '-C', directory,
       if (id.isNotEmpty && id != 'default') ...['-m', id],
-      if (const {'low', 'medium', 'high'}.contains(effort)) ...['-c', 'model_reasoning_effort="$effort"'],
+      if (effort != null && effort != 'auto' && _effort.hasMatch(effort)) ...['-c', 'model_reasoning_effort="$effort"'],
       if (toolAddress != null) ...[
         '-c', 'mcp_servers.$_toolServer.url="$toolAddress"',
         '-c', 'mcp_servers.$_toolServer.bearer_token_env_var="$_toolKey"',

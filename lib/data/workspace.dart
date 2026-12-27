@@ -397,7 +397,7 @@ class Workspace {
   /// medium for planning/scripts/drafts, and high for deep research/strategy.
   String get thinkingMode => (data['thinkingMode'] as String?) ?? 'auto';
   set thinkingMode(String v) => data['thinkingMode'] =
-      const ['auto', 'low', 'medium', 'high'].contains(v) ? v : 'auto';
+      RegExp(r'^[a-z]{2,12}$').hasMatch(v) ? v : 'auto';
 
   /// Hark-style ambient sky mode: `auto` follows local clock seamlessly
   /// (dawn 5-6, morning 7-11, afternoon 12-16, dusk 17-19, night 20-4).

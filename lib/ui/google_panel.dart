@@ -13,11 +13,15 @@ class GooglePanel extends StatefulWidget {
     required this.active,
     required this.select,
     required this.locked,
+    this.accountChanged,
   });
   final AccountBackend backend;
   final String active;
   final bool locked;
   final ValueChanged<String> select;
+
+  /// Called after a sign-in or sign-out, so other screens list the new models.
+  final VoidCallback? accountChanged;
   @override
   State<GooglePanel> createState() => _GooglePanelState();
 }
@@ -79,6 +83,7 @@ class _GooglePanelState extends State<GooglePanel> {
       note = success ? 'Google confirmed. Choose a model below.' : null;
     });
     unawaited(refresh());
+    widget.accountChanged?.call();
   }
 
   Future<void> signIn() async {

@@ -17,6 +17,7 @@ import 'upgrade_backup.dart';
 import '../data/operations.dart';
 import '../platform/phone_link.dart';
 import 'engine.dart';
+import 'model_catalog.dart';
 import '../data/secret_vault.dart';
 import '../data/proactive.dart';
 import '../platform/device_bridge.dart';
@@ -73,9 +74,10 @@ class ActiveThreadRun {
   String currentPhase = 'Preparing request';
   String effort = 'low';
   String get effortLabel => switch (effort) {
-    'high' => 'Deep',
+    'low' => 'Fast',
     'medium' => 'Balanced',
-    _ => 'Fast',
+    'high' => 'Deep',
+    _ => thinkingLabel(effort),
   };
   final List<String> toolsUsed = [];
   final List<Data> liveSteps = [];
@@ -163,7 +165,7 @@ class AgentController extends ChangeNotifier {
   /// live research/comparisons/strategy/multi-step goals -> `high`.
   String classifyTurnEffort(String text, {bool isPairDraft = false}) {
     final pref = workspace.thinkingMode;
-    if (pref == 'low' || pref == 'medium' || pref == 'high') return pref;
+    if (pref != 'auto') return pref;
     if (isPairDraft) return 'medium';
     final cleanText = text.trim().toLowerCase();
     final words = cleanText.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
@@ -281,15 +283,49 @@ class AgentController extends ChangeNotifier {
   }
 
   /// Google names carry their own thinking level (`…-low`, `…-high`), and its
-  /// program rejects a separate effort setting. Auto keeps the chosen model; an
-  /// explicit speed picks the matching version of it.
-  String _routedModel([String? forThisMessage]) {
-    final model = (forThisMessage ?? activeModel).trim();
-    final speed = workspace.thinkingMode;
-    if (!model.startsWith(googlePrefix) || !const {'low', 'medium', 'high'}.contains(speed)) {
-      return model;
+  /// program rejects a separate effort setting, so the chosen name is used as is.
+  String _routedModel([String? forThisMessage]) => (forThisMessage ?? activeModel).trim();
+
+  /// [effort] when [model] offers it. A level the model lacks would be refused
+  /// by ChatGPT's program, so the model's usual level is used instead.
+  String supportedEffort(String model, String effort) {
+    for (final c in modelCatalog) {
+      if (c.provider == 'openai' && c.owns(model) && c.levels.isNotEmpty && !c.levels.contains(effort)) {
+        return 'auto';
+      }
     }
-    return model.replaceFirst(RegExp(r'-(?:low|medium|high|xhigh)$'), '-$speed');
+    return effort;
+  }
+
+  /// Every model of the connected accounts, once each.
+  List<ModelChoice> get modelCatalog => buildModelCatalog(availableModels);
+
+  ModelChoice? get activeChoice {
+    for (final c in modelCatalog) {
+      if (c.owns(activeModel)) return c;
+    }
+    return null;
+  }
+
+  /// The thinking level in use: Google's is part of the model name, ChatGPT's
+  /// is the creator's setting, where Auto fits it to each message.
+  String get activeThinking =>
+      activeChoice?.levelOf(activeModel, workspace.thinkingMode) ??
+      (activeModel.startsWith(googlePrefix) ? '' : 'auto');
+
+  /// Use [choice] from the next message on, at [level] when it offers one.
+  void chooseModel(ModelChoice choice, {String? level}) {
+    if (choice.provider == 'google') {
+      final model = choice.variants[level] ?? choice.ref;
+      workspace.data['activeOpenClawModel'] = model;
+      workspace.data['lastGoogleModel'] = model;
+    } else {
+      workspace.data['activeOpenClawModel'] = choice.ref;
+      final wanted = level ?? workspace.thinkingMode;
+      workspace.thinkingMode = choice.levels.contains(wanted) ? wanted : 'auto';
+    }
+    workspace.save();
+    notifyListeners();
   }
 
   Future<void> _syncGatewayEnv() async {
@@ -410,12 +446,20 @@ class AgentController extends ChangeNotifier {
     return const SendResult(SendOutcome.sentToAi);
   }
 
+  int _statusAsk = 0;
+
+  /// Only the newest call's answer is kept, so a check that a closing screen
+  /// cut short cannot overwrite a later, complete one.
   Future<void> refreshStatus() async {
     if (_disposed || !Platform.isWindows || !autoStart) return;
+    final ask = ++_statusAsk;
     final status = await engine.accounts();
-    final models = await engine.models(status);
-    if (_disposed) return;
+    if (_disposed || ask != _statusAsk) return;
     authStatus = status;
+    notifyListeners();
+    // Google's program takes a few seconds to list its models.
+    final models = await engine.models(status);
+    if (_disposed || ask != _statusAsk) return;
     availableModels = models;
     notifyListeners();
   }
@@ -665,7 +709,7 @@ class AgentController extends ChangeNotifier {
         .lastOrNull?['route'];
     final isFollowUp = engine.remembers(sessionKey, routedModel) &&
         (lastRoute == null || CreatorEngine.providerFor('$lastRoute') == CreatorEngine.providerFor(routedModel));
-    final effort = classifyTurnEffort(text, isPairDraft: isPairDraft);
+    final effort = supportedEffort(routedModel, classifyTurnEffort(text, isPairDraft: isPairDraft));
 
     final scopedPrompt = buildScopedPrompt(
       text,
