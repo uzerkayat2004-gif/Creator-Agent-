@@ -6,6 +6,7 @@ import 'browser_service.dart';
 import 'sign_in_sites.dart';
 import 'computer_use.dart';
 import 'creator_toolkit.dart';
+import 'retry_policy.dart';
 import '../engine/run_store.dart';
 import '../engine/role_capabilities.dart';
 import 'tool_caller.dart';
@@ -175,16 +176,47 @@ class CreatorBridgeServer {
       return {'ok': false, 'stop': true, 'error': 'This run belongs to another chat.'};
     }
     final spec = toolCatalog[tool]!;
-    final StepStart step;
+    final policy = retryPolicyFor(tool);
+    StepStart step;
     try {
-      step = store.beginStep(run: run, tool: tool, args: args, changes: spec.changes);
+      step = store.beginStep(
+        run: run,
+        tool: tool,
+        args: args,
+        changes: spec.changes,
+        reuse: policy == RetryPolicy.reuseResult,
+      );
     } on StateError {
       return {'ok': false, 'stop': true, 'error': 'This run was stopped.'};
+    }
+    // A saved "done" is not proof that the file it made is still there.
+    if (step case StepReuse(:final result)) {
+      final gone = missingArtifact(result);
+      if (policy == RetryPolicy.reuseResult && (gone != null || artifactPaths(result).isEmpty)) {
+        store.redoStep(step.stepId);
+        step = StepRun(step.stepId);
+      } else if (gone != null) {
+        return {
+          'ok': false,
+          'alreadyDone': true,
+          'error': 'This finished earlier, but its file is no longer there. Tell the creator. '
+              'It is not made again unless they ask for it.',
+        };
+      }
     }
     switch (step) {
       case StepReuse(:final result):
         return {...result, 'alreadyDone': true};
-      case StepUncertain():
+      case StepUncertain(:final underWay):
+        if (underWay) {
+          return {
+            'ok': false,
+            'outcomeUnknown': true,
+            'checking': true,
+            'error': 'Checking previous result: the stopped attempt is still doing this. Do not do it again. '
+                'Tell the creator to retry in a moment.',
+          };
+        }
         store.note(run, 'uncertain_reported', tool);
         return {
           'ok': false,
@@ -198,9 +230,16 @@ class CreatorBridgeServer {
           'outcomeUnknown': spec.changes,
           'error': 'Tool interrupted. Check its state before retrying.',
         };
+        // Saved by the tool's own save together with its change, so a restart
+        // can tell a saved change from one that never happened.
+        final marks = savedWithWorkspace.contains(tool)
+            ? workspace.data.putIfAbsent(openStepsKey, () => <String, dynamic>{}) as Map
+            : null;
+        marks?[step.stepId] = tool;
         try {
           return result = await _run(tool, args, caller, who);
         } finally {
+          marks?.remove(step.stepId);
           final screen = spec.effect == ToolEffect.browser || spec.effect == ToolEffect.desktop;
           store.endStep(step.stepId, result, keep: !screen);
         }

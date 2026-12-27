@@ -31,8 +31,11 @@ import '../data/workspace.dart';
 import 'run_store.dart';
 import '../tools/skill.dart';
 import '../tools/tool_server.dart';
+import '../tools/retry_policy.dart';
+import '../tools/tool_catalog.g.dart';
 
 part 'creator_schedule.dart';
+part 'change_outcome.dart';
 
 /// Tracks an in-flight reply for a single conversation thread.
 /// Kept per-thread so parallel conversations never overwrite each other's
@@ -158,6 +161,7 @@ class AgentController extends ChangeNotifier {
   StreamSubscription<EngineChatEvent>? _chatSub;
 
   final Map<String, ActiveThreadRun> _activeRuns = {};
+  final Map<String, int> _handedOn = {};
   final Set<String> _activeDelegationTargets = {};
   final Set<String> _selecting = {};
 
@@ -442,7 +446,7 @@ class AgentController extends ChangeNotifier {
     final RunInfo saved;
     try {
       final earlier = runs.latest(requestId);
-      if (retryUserMessageId != null && earlier != null && runs.toldUncertain(earlier.id)) runs.allowRepeat(earlier.id);
+      if (retryUserMessageId != null && !automated && earlier != null && runs.toldUncertain(earlier.id)) runs.allowRepeat(earlier.id);
       saved = runs.accept(
         requestId: requestId,
         thread: threadKey,
@@ -849,7 +853,8 @@ class AgentController extends ChangeNotifier {
     final RunInfo saved;
     try {
       final earlierRun = runs.latest(clientMsgId);
-      if (retryUserMessageId != null && earlierRun != null && runs.toldUncertain(earlierRun.id)) {
+      // Only the creator's own retry is an informed choice to repeat a change.
+      if (retryUserMessageId != null && !automated && earlierRun != null && runs.toldUncertain(earlierRun.id)) {
         runs.allowRepeat(earlierRun.id);
       }
       saved = runs.accept(
@@ -1125,6 +1130,7 @@ class AgentController extends ChangeNotifier {
     unawaited(warmThread(threadKey));
     _activeRuns.remove(threadKey);
     _settle(run);
+    _stopChildren(run.record);
     workspace.save();
     notifyListeners();
   }
@@ -1144,6 +1150,7 @@ class AgentController extends ChangeNotifier {
       error: msg?['errorDetail']?.toString(),
     );
     if (!ended) return;
+    _noteOpenChanges(run.threadKey, record);
     final parts = run.threadKey.split('/');
     final plan = '${msg?['route'] ?? run.route}'.startsWith(googlePrefix) ? 'Google' : 'ChatGPT';
     workspace.recordAudit(
@@ -1163,7 +1170,10 @@ class AgentController extends ChangeNotifier {
 
   /// Runs cut off by a shutdown become retryable, and say so in their chat.
   void _recoverRuns() {
-    final cut = runs.recover();
+    final firstUse = workspace.data[openStepsKey] is! Map;
+    final cut = runs.recover(evidence: _savedChange);
+    _noteRecovered();
+    workspace.data[openStepsKey] = <String, dynamic>{};
     for (final run in cut) {
       final messages = workspace.messages(run.thread);
       final reply = messages.where((m) => m['record'] == run.id && m['me'] != true).firstOrNull;
@@ -1176,7 +1186,7 @@ class AgentController extends ChangeNotifier {
       final asked = workspace.findMessageById(run.thread, run.requestId);
       if (asked != null && asked['state'] == 'sending') asked['state'] = 'error';
     }
-    if (cut.isNotEmpty) workspace.save();
+    if (cut.isNotEmpty || runs.settled.isNotEmpty || firstUse) workspace.save();
   }
 
   void _onChatEvent(EngineChatEvent event) {
@@ -1332,6 +1342,11 @@ class AgentController extends ChangeNotifier {
       };
     }
 
+    final childRequest = parent == null ? null : _childRequest(parent, toThread, instruction);
+    if (childRequest != null) {
+      if (_earlierHandOff(childRequest, toThread, roleIndex) case final settled?) return settled;
+    }
+
     final del = workspace.createDelegation(
       fromThread: fromThread,
       projectId: projectId,
@@ -1364,6 +1379,9 @@ class AgentController extends ChangeNotifier {
         rawText: instruction,
         automated:true,
         parentRun: parent,
+        messageId: childRequest,
+        retryUserMessageId:
+            childRequest != null && workspace.findMessageById(toThread, childRequest) != null ? childRequest : null,
         threadKey: toThread,
         project: p,
         roleIdx: roleIndex,
@@ -1560,7 +1578,13 @@ class AgentController extends ChangeNotifier {
       'agentId': run.agentId,
       'run': ?run.record,
     });
-    if (_disposed || run.cancelled || _activeRuns[run.threadKey] != run) return stop('The creator stopped this reply.');
+    if (_disposed || run.cancelled || _activeRuns[run.threadKey] != run) {
+      if (!_disposed) {
+        _noteLateResult(run, tool, result);
+        notifyListeners();
+      }
+      return stop('The creator stopped this reply.');
+    }
     if (isBlockedContent(jsonEncode(result))) result = stop('Private tool output withheld.');
 
     final call = jsonEncode([tool, args]), seen = contentHash(jsonEncode(result));
