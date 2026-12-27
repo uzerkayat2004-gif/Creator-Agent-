@@ -9,7 +9,7 @@ import 'creator_toolkit.dart';
 import 'change_evidence.dart';
 import 'retry_policy.dart';
 import '../engine/run_store.dart';
-import '../engine/role_capabilities.dart';
+import '../engine/capability_policy.dart';
 import 'scope_guard.dart';
 import 'tool_caller.dart';
 import 'tool_catalog.g.dart';
@@ -18,6 +18,7 @@ import '../engine/turn_policy.dart';
 import '../data/quality_gate.dart';
 import '../data/shared_folder.dart';
 import '../data/workspace.dart';
+import '../data/workspace_contracts.dart';
 
 typedef DelegateHandler = Future<Map<String, dynamic>> Function({
   required String fromThread,
@@ -38,6 +39,7 @@ class CreatorBridgeServer {
     this.allowDesktop,
     this.allowTools,
     this.limit,
+    this.assignmentItem,
     required String dataDir,
     this.onSave,
     this.onDelegate,
@@ -57,6 +59,7 @@ class CreatorBridgeServer {
            );
 
   final Workspace workspace;
+  final ContentItem? Function(String thread)? assignmentItem;
   final CreatorToolkit toolkit;
   final BrowserServiceClient browser;
   final ComputerUse computer;
@@ -111,17 +114,73 @@ class CreatorBridgeServer {
     return true;
   }
 
+  CapabilityGrant? capabilityGrant(String sessionKey, String roleId) {
+    final who = ToolCaller.resolve(workspace, {'sessionKey': sessionKey, 'agentId': roleId});
+    return who == null ? null : _grantFor(who);
+  }
+
+  CapabilityGrant _grantFor(ToolCaller who) {
+    final item = assignmentItem?.call(who.thread);
+    final pid = who.projectId ?? item?.workspaceId;
+    final project = workspace.find(pid);
+    if (project == null || !project.containsKey('workspacePolicy')) {
+      if (item != null || pid != null && project == null) {
+        return CapabilityGrant(
+          roleId: who.agentId, workspaceId: pid,
+          profile: WorkspaceProfile.general, stage: WorkflowStage.archived,
+        );
+      }
+      return CapabilityGrant(roleId: who.agentId, workspaceId: pid);
+    }
+    return _workspaceGrant(who.agentId, project, item);
+  }
+
+  CapabilityGrant _workspaceGrant(String roleId, Data project, ContentItem? item) {
+    try {
+      if (project['workspacePolicy'] is! Map) throw const FormatException('Missing scope');
+      final policy = WorkspacePolicy.fromLegacyProject(project);
+      return CapabilityGrant.forWorkspace(
+        roleId: roleId,
+        policy: policy,
+        item: item,
+        archived: project['closed'] == true,
+        retiredRoles: {
+          for (final (index, role) in roleAgentIds.indexed)
+            if (policy.retiredRoles.contains(index) || index == 1 && !policy.optionalResearchEnabled) role,
+        },
+      );
+    } on FormatException {
+      return _closedGrant(roleId, project);
+    } on TypeError {
+      return _closedGrant(roleId, project);
+    }
+  }
+
+  CapabilityGrant _closedGrant(String roleId, Data project) => CapabilityGrant(
+    roleId: roleId, workspaceId: project['id']?.toString(),
+    profile: WorkspaceProfile.general, stage: WorkflowStage.archived,
+  );
+
   /// Checks the caller, role, arguments and project before anything runs.
   ({ToolCaller? who, Map<String, dynamic>? refusal}) _gate(
     String tool,
     Map<String, dynamic> args,
-    Map<String, dynamic> caller,
-  ) {
-    final who = ToolCaller.resolve(workspace, caller);
+    Map<String, dynamic> caller, {
+    CapabilityGrant? grant,
+  }) {
+    final resolved = ToolCaller.resolve(workspace, caller);
+    if (resolved == null) {
+      workspace.recordAudit(actor: 'unknown', action: 'tool_denied', outcome: 'denied', detail: 'Unverified caller for $tool');
+      return (who: null, refusal: {'ok': false, 'error': 'This chat could not be verified, so no tool was run.'});
+    }
+    final current = _grantFor(resolved);
+    final who = resolved.isManager && current.workspaceId != null
+        ? resolved.inWorkspace(current.workspaceId!)
+        : resolved;
     ({ToolCaller? who, Map<String, dynamic>? refusal}) refuse(String why, String detail) {
       workspace.recordAudit(
-        actor: who?.agentId ?? 'unknown',
-        projectId: who?.projectId,
+        actor: who.agentId,
+        projectId: who.projectId,
         action: 'tool_denied',
         outcome: 'denied',
         detail: detail,
@@ -129,15 +188,15 @@ class CreatorBridgeServer {
       return (who: who, refusal: {'ok': false, 'error': why});
     }
 
-    if (who == null) {
-      return refuse('This chat could not be verified, so no tool was run.', 'Unverified caller for $tool');
-    }
     if (allowTools?.call(who.thread) == false) {
       return (who: who, refusal: ComputerUse.blocked('Tools are disabled for this turn.'));
     }
     final spec = toolCatalog[tool];
     if (spec == null) return refuse('Unknown tool: $tool', 'Unknown tool $tool');
-    if (!canRoleUseTool(who.agentId, tool)) {
+    if (grant != null && grant.stamp != current.stamp) {
+      return refuse('The capability grant changed. Start a new assignment.', 'Stale grant for $tool');
+    }
+    if (!current.tools.contains(tool)) {
       return refuse(
         'Role "${who.agentId}" does not have permission for "$tool".',
         '${who.agentId} cannot invoke $tool',
@@ -160,6 +219,9 @@ class CreatorBridgeServer {
     // An archived project is read-only until the creator reopens it.
     // The stored project decides, whether the call names it by id or by name.
     final aim = ScopeGuard(workspace).target(who, tool, args);
+    if (who.isManager && aim.project?['workspacePolicy'] != null && spec.writes) {
+      return refuse('Use a workspace assignment for changes.', 'Missing workspace assignment for $tool');
+    }
     if (spec.writes && aim.project?['closed'] == true) {
       return refuse('This project is archived. Reopen it before changing it.', 'Archived project for $tool');
     }
@@ -182,14 +244,16 @@ class CreatorBridgeServer {
   Future<Map<String, dynamic>> dispatch(
     String tool,
     Map<String, dynamic> args,
-    Map<String, dynamic> caller,
-  ) async {
-    final (:who, :refusal) = _gate(tool, args, caller);
+    Map<String, dynamic> caller, {
+    CapabilityGrant? grant,
+  }) async {
+    final (:who, :refusal) = _gate(tool, args, caller, grant: grant);
     if (refusal != null) return refusal;
+    final accepted = _grantFor(who!);
     final store = runs, run = caller['run'];
-    if (store == null || run is! String) return _checked(tool, args, await _run(tool, args, caller, who!), who);
+    if (store == null || run is! String) return _checked(tool, args, await _run(tool, args, caller, who, accepted), who);
 
-    if (store.find(run)?.thread != who!.thread) {
+    if (store.find(run)?.thread != who.thread) {
       return {'ok': false, 'stop': true, 'error': 'This run belongs to another chat.'};
     }
     final spec = toolCatalog[tool]!;
@@ -262,7 +326,7 @@ class CreatorBridgeServer {
             : null;
         marks?[step.stepId] = tool;
         try {
-          return result = await _checked(tool, args, await _run(tool, args, caller, who), who);
+          return result = await _checked(tool, args, await _run(tool, args, caller, who, accepted), who);
         } finally {
           marks?.remove(step.stepId);
           final screen = spec.effect == ToolEffect.browser || spec.effect == ToolEffect.desktop;
@@ -303,11 +367,12 @@ class CreatorBridgeServer {
     Map<String, dynamic> args,
     Map<String, dynamic> caller,
     ToolCaller who,
+    CapabilityGrant grant,
   ) async {
     // Every wait on the toolkit or browser ends with the gate asked again, so
     // a project archived or a role removed meanwhile records nothing.
-    final toolkit = RecheckedToolkit(this.toolkit, () => _gate(tool, args, caller).refusal);
-    final browser = RecheckedBrowser(this.browser, () => _gate(tool, args, caller).refusal);
+    final toolkit = RecheckedToolkit(this.toolkit, () => _gate(tool, args, caller, grant: grant).refusal);
+    final browser = RecheckedBrowser(this.browser, () => _gate(tool, args, caller, grant: grant).refusal);
     final guard = ScopeGuard(workspace);
     final callerThread = who.thread;
     final callerRoleIdx = who.role;
@@ -346,7 +411,8 @@ class CreatorBridgeServer {
     switch (tool) {
       case 'ca_list_tools':
         final probe = await toolkit.probeCapabilities();
-        final allowed = roleToolAllowlist[inferredAgentId] ?? const <String>[];
+        if (_gate(tool, args, caller, grant: grant).refusal case final no?) return no;
+        final allowed = grant.tools.toList();
         return {
           'ok': true,
           'agentId': inferredAgentId,
@@ -759,10 +825,10 @@ class CreatorBridgeServer {
         if (result['ok']==true && result['engine']=='urllib' &&
             result['status']==200 && (text.isEmpty || (text.length<600 &&
             RegExp(r'enable javascript|requires javascript|javascript is disabled',caseSensitive:false).hasMatch(text))) &&
-            canRoleUseTool(inferredAgentId,'ca_browser_open')) {
+            grant.tools.contains('ca_browser_open') && _gate(tool, args, caller, grant: grant).refusal == null) {
           final rendered = await dispatch('ca_browser_open', {
             'url':args['url'], if(requestedId.isNotEmpty)'projectId':requestedId,
-          },caller);
+          },caller,grant:grant);
           return _auditAndReturn(inferredAgentId,scopedProjectId,tool,
             {...rendered, 'fallback':'ca_browser_open', 'reason':'Static page required rendering.'});
         }
@@ -1219,7 +1285,7 @@ class CreatorBridgeServer {
         final res = tool == 'ca_list_shared_folder'
             ? shared.list(owner, '${args['folder'] ?? ''}')
             : await shared.copy(owner, '${args['file']}', toolkit.outputDirFor('${owner['id']}'));
-        if (_gate(tool, args, caller).refusal case final no?) return {...no, 'stop': true, 'lateResultDiscarded': true};
+        if (_gate(tool, args, caller, grant: grant).refusal case final no?) return {...no, 'stop': true, 'lateResultDiscarded': true};
         return _auditAndReturn(inferredAgentId, '${owner['id']}', tool, res);
 
       case 'ca_list_project_files':
