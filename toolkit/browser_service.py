@@ -163,19 +163,18 @@ _USER_AGENTS: dict[str, str | None] = {}
 
 def find_chromium_exe(*, require_gui: bool = False) -> str | None:
     roots = [Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright"]
+    if os.name != "nt":
+        # Development and test machines only: the app ships for Windows.
+        roots = [Path.home() / ".cache" / "ms-playwright"]
     if os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
         roots.insert(0, Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"]))
     for pw in roots:
         if not pw.is_dir():
             continue
-        patterns = (
-            ("chromium-*/chrome-win64/chrome.exe",)
-            if require_gui
-            else (
-                "chromium-*/chrome-win64/chrome.exe",
-                "chromium_headless_shell-*/chrome-headless-shell-win64/chrome-headless-shell.exe",
-            )
-        )
+        full = "chromium-*/chrome-win64/chrome.exe" if os.name == "nt" else "chromium-*/chrome-linux*/chrome"
+        shell = ("chromium_headless_shell-*/chrome-headless-shell-win64/chrome-headless-shell.exe" if os.name == "nt"
+                 else "chromium_headless_shell-*/chrome-headless-shell-linux*/chrome-headless-shell")
+        patterns = (full,) if require_gui else (full, shell)
         for pattern in patterns:
             hits = sorted(pw.glob(pattern), reverse=True)
             if hits:
