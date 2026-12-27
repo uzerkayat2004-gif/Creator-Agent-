@@ -20,6 +20,33 @@ class PhoneSync {
   Data get _records => (state['records'] ??= <String, dynamic>{}) as Data;
   Data get asks => (state['asks'] ??= <String, dynamic>{}) as Data;
 
+  /// Ties a request's id to what was asked and where, so the id alone never
+  /// fetches the answer to something else.
+  static String bindOf(Object? thread, Object? text) => contentHash('$thread|$text');
+
+  /// What the PC tells the phone about one request.
+  Data _answer(Data ask) {
+    final attempt = ask['try'] ?? 1;
+    if (ask['changed'] != null) {
+      return {
+        'state': 'failed',
+        'text': 'This request changed after it was sent, so your PC did not answer it. Send it again.',
+        'for': ask['changed'],
+        'try': attempt,
+      };
+    }
+    final ended = {'done', 'failed'}.contains(ask['status']);
+    final text = '${ask["reply"] ?? ""}';
+    return {
+      'state': ended ? ask['status'] : 'working',
+      // A private word added after the reply was collected still keeps it here.
+      'text': _allowed([text]) ? text : 'This reply has private words, so it stays on your PC.',
+      if (!ended) 'phase': ask['status'] == 'queued' ? 'queued' : 'running',
+      'for': ask['bind'] ?? bindOf(ask['thread'], ask['text']),
+      'try': attempt,
+    };
+  }
+
   /// The PC shares its work, or this phone sees a PC that does.
   bool get on => state['on'] == true;
 
@@ -67,11 +94,7 @@ class PhoneSync {
               ])
                 if (a[f] != null) f: a[f],
             },
-        for (final e in asks.entries)
-          'reply/${e.key}': {
-            'state': {'done', 'failed'}.contains(e.value['status']) ? e.value['status'] : 'working',
-            'text': e.value['reply'] ?? '',
-          },
+        for (final e in asks.entries) 'reply/${e.key}': _answer(e.value as Data),
       } else ...{
         for (final a in ws.approvals)
           if ({'approved', 'denied'}.contains(a['status']) &&
@@ -82,7 +105,13 @@ class PhoneSync {
               'at': a['resolvedAt'],
             },
         for (final m in _askMessages)
-          'ask/${m["id"]}': {'text': m['body'], 'thread': m['askThread'], 'at': m['at']},
+          'ask/${m["id"]}': {
+            'text': m['body'],
+            'thread': m['askThread'],
+            'at': m['at'],
+            'bind': bindOf(m['askThread'], m['body']),
+            if (m['askTry'] != null) 'try': m['askTry'],
+          },
       },
     };
   }
@@ -206,12 +235,7 @@ class PhoneSync {
       case 'decision' when !reader:
         _decide(rowId, data);
       case 'ask' when !reader:
-        asks.putIfAbsent(rowId, () => <String, dynamic>{
-          'text': '${data["text"]}',
-          'thread': '${data["thread"]}',
-          'at': '${data["at"]}',
-          'status': 'queued',
-        });
+        _acceptAsk(rowId, data);
     }
   }
 
@@ -232,6 +256,59 @@ class PhoneSync {
     }
   }
 
+  /// Takes a request from the phone. A second delivery of the same request
+  /// changes nothing; the same id with other words or another chat is refused;
+  /// a later try runs again only after a failure the phone was told about.
+  void _acceptAsk(String askId, Data data) {
+    final bind = bindOf(data['thread'], data['text']);
+    final attempt = data['try'] is int ? data['try'] as int : 1;
+    final known = asks[askId] as Data?;
+    if (known == null) {
+      asks[askId] = <String, dynamic>{
+        'text': '${data["text"]}',
+        'thread': '${data["thread"]}',
+        'at': '${data["at"]}',
+        'status': 'queued',
+        'bind': bind,
+        'try': attempt,
+      };
+      return;
+    }
+    if ((known['bind'] ?? bindOf(known['thread'], known['text'])) != bind) {
+      if (known['changed'] == bind) return;
+      known['changed'] = bind;
+      if (known['status'] == 'queued') known['status'] = 'failed';
+      ws.recordAudit(
+        actor: 'creator',
+        action: 'phone_request_refused',
+        outcome: 'blocked',
+        detail: 'The same request id arrived with different content.',
+      );
+      return;
+    }
+    if (attempt <= ((known['try'] as int?) ?? 1)) return;
+    known['try'] = attempt;
+    // An answered request keeps its answer; only a failed one goes back in the queue.
+    if (known['status'] == 'failed') {
+      known
+        ..['at'] = '${data["at"]}'
+        ..['status'] = 'queued'
+        ..remove('reply')
+        ..remove('run');
+    }
+  }
+
+  /// This phone was removed by its PC: nothing that still waits will be run.
+  void unlinked() {
+    for (final m in _askMessages.toList()) {
+      m
+        ..remove('ask')
+        ..['state'] = 'error'
+        ..['errorDetail'] = 'Your PC removed this phone before it ran this. Connect again, then send it again.';
+    }
+    state['on'] = false;
+  }
+
   void _reply(String askId, Data data) {
     if (askId == 'pc') {
       state['on'] = true;
@@ -239,19 +316,30 @@ class PhoneSync {
     }
     final asked = _askMessages.where((m) => m['id'] == askId).firstOrNull;
     if (asked == null) return;
+    // An answer to other words, or to an earlier try, is not this request's.
+    if (data['for'] != null && data['for'] != bindOf(asked['askThread'], asked['body'])) return;
+    if (data['try'] is int && (data['try'] as int) < ((asked['askTry'] as int?) ?? 1)) return;
     if (data['state'] == 'working') {
-      asked['state'] = 'sent';
+      asked['state'] = data['phase'] == 'queued' ? 'waiting' : 'sent';
       return;
     }
     asked.remove('ask');
     asked['state'] = 'complete';
+    final thread = '${asked["askThread"]}';
+    final earlier = ws.messages(thread).where((m) => m['replyTo'] == askId).firstOrNull;
+    if (earlier != null) {
+      earlier
+        ..['body'] = '${data["text"]}'
+        ..['state'] = data['state'] == 'done' ? 'complete' : 'error';
+      return;
+    }
     ws.add(
-      '${asked["askThread"]}',
+      thread,
       '${data["text"]}',
       source: 'From your PC',
       origin: 'local',
       state: data['state'] == 'done' ? 'complete' : 'error',
-    );
+    )['replyTo'] = askId;
   }
 
   /// Applies a phone's answer only to the exact version the phone showed.
@@ -260,6 +348,12 @@ class PhoneSync {
     final same = a != null && a['status'] == 'pending' && a['contentHash'] == data['contentHash'];
     if (same && ws.resolveApproval(approvalId, approve: data['approve'] == true, note: 'Answered on your phone')) return;
     if (a?['note'] == 'Answered on your phone') return;
+    // The same stale answer delivered again is reported once.
+    final refused = (state['refused'] ??= <dynamic>[]) as List;
+    final mark = '$approvalId|${data["contentHash"]}|${data["at"]}';
+    if (refused.contains(mark)) return;
+    refused.add(mark);
+    if (refused.length > 200) refused.removeRange(0, refused.length - 200);
     ws.recordAudit(
       actor: 'creator',
       action: 'phone_approval_refused',
@@ -287,16 +381,27 @@ class PhoneSync {
     return asks.entries.where((e) => e.value['status'] == 'queued').toList();
   }
 
-  /// Copies a finished reply back for the phone.
-  void collectReply(Data ask) {
-    final after = ws.messages('${ask["thread"]}').skip(ask['from'] as int).where((m) => m['me'] != true).toList();
-    final ok = after.isNotEmpty && {null, 'complete', 'recovered', 'local'}.contains(after.last['state']);
-    final text = after.map((m) => '${m["body"]}').join('\n\n').trim();
+  /// Copies a finished reply back for the phone. The reply is the one saved
+  /// under this request's own run ([runId]), wherever it sits in the chat.
+  /// [state] is how that run ended: 'completed', 'failed', 'cancelled' or
+  /// 'needsConfirmation'; null when no run was ever saved for it.
+  void collectReply(Data ask, {String? runId, String? state}) {
+    final replies = runId == null
+        ? const <Data>[]
+        : ws.messages('${ask["thread"]}').where((m) => m['me'] != true && m['record'] == runId).toList();
+    final ok = state == 'completed' &&
+        replies.isNotEmpty &&
+        replies.every((m) => {null, 'complete', 'recovered', 'local'}.contains(m['state']));
+    final text = replies.map((m) => '${m["body"]}').join('\n\n').trim();
     ask['status'] = ok && text.isNotEmpty ? 'done' : 'failed';
-    ask['reply'] = !ok || text.isEmpty
-        ? 'This reply did not finish. Open the chat on your PC to try again.'
-        : _allowed([text])
-        ? clip(text, 12000)
-        : 'This reply has private words, so it stays on your PC.';
+    ask['reply'] = ok && text.isNotEmpty
+        ? (_allowed([text]) ? clip(text, 12000) : 'This reply has private words, so it stays on your PC.')
+        : switch (state) {
+            'completed' => 'Your PC finished this, but its reply was not kept. Open the chat on your PC.',
+            'needsConfirmation' =>
+              'Your PC was cut off while it was changing something. Check it on your PC before you ask again.',
+            'cancelled' => 'This was stopped on your PC.',
+            _ => 'This reply did not finish. Open the chat on your PC to try again.',
+          };
   }
 }

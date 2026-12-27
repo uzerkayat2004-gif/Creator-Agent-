@@ -149,11 +149,11 @@ void main() {
     expect(ready.single.value['text'], 'What is next?');
     final work = ready.single.value as Data..['status'] = 'started'..['from'] = 0;
     pcWs.add('home', 'What is next?', me: true);
-    pcWs.add('home', 'Film the opening.', state: 'complete');
+    pcWs.add('home', 'Film the opening.', state: 'complete')['record'] = 'run-1';
     await both();
     expect(pc.shared.readyAsks(DateTime.now()), isEmpty);
     expect(phoneWs.messages('home').last['state'], 'sent');
-    pc.shared.collectReply(work);
+    pc.shared.collectReply(work, runId: 'run-1', state: 'completed');
     await both();
     await both();
     expect(phoneWs.messages('home').where((m) => m['body'] == 'Film the opening.'), hasLength(1));

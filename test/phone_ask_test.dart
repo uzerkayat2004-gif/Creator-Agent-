@@ -45,7 +45,7 @@ void main() {
     ws.data['phoneLink'] = <String, dynamic>{'reader': true, 'shared': <String, dynamic>{'on': true}};
     await app.sendMessage(rawText: 'Plan my week', threadKey: 'home', messageId: 'spoken-1', forceAi: true);
     expect(ws.findMessageById('home', 'spoken-1')?['ask'], isTrue);
-    ws.data.remove('phoneLink');
+    ws.data['phoneLink'] = <String, dynamic>{'shared': <String, dynamic>{'on': true}};
     ws.messages('home').clear();
     await app.startEngine();
     final asks = app.phoneLink.shared.asks;

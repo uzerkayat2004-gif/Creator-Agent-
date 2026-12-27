@@ -282,6 +282,7 @@ class PhoneLink {
 
   Future<String?> _collect() async {
     if ((await status())['linkedToOther'] == false) {
+      shared.unlinked();
       _state.remove('reader');
       workspace.save();
       return 'Your PC removed this phone. Enter a new code to connect again.';
