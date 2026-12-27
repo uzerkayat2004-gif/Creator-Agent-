@@ -299,7 +299,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
                             statusBadge(r.effortLabel, color: mint),
                             statusBadge(clip(r.route, 26), color: muted),
                             if (r.toolRound > 0)
-                              statusBadge('Tool round ${r.toolRound}/3', color: amber),
+                              statusBadge('Tool step ${r.toolRound} of ${AgentController.maxToolCalls}', color: amber),
                           ],
                         ),
                         if (r.liveSteps.isNotEmpty) ...[

@@ -1,10 +1,13 @@
 import 'role_capabilities.dart';
+import 'turn_policy.dart';
 
-/// Advice for the model, scoped to the active role. It never runs a tool.
+/// Advice for the model, scoped to the active role. It never runs a tool and
+/// grants nothing: [limits] are enforced separately where tools run.
 class ToolRoute {
-  const ToolRoute(this.tools, this.instruction);
+  const ToolRoute(this.tools, this.instruction, [this.limits = TurnLimits.none]);
   final List<String> tools;
   final String instruction;
+  final TurnLimits limits;
   bool get needsTools => tools.isNotEmpty;
   String get guidance => tools.isEmpty
       ? instruction
@@ -17,11 +20,26 @@ bool desktopIntent(String text) => RegExp(
   caseSensitive: false,
 ).hasMatch(text);
 
+/// Reads the creator's own words only: quoted text is never a request. The
+/// creator's limits are applied to whatever plan the words suggest.
 ToolRoute routeCreatorTurn(
   String input,
   String agent, {
   bool followUp = false,
 }) {
+  final limits = TurnLimits.parse(input);
+  if (limits.noTools || limits.offlineOnly) return ToolRoute(const [], limits.guidance, limits);
+  final own = unquoted(input).replaceAll(RegExp(r'[ \t]+'), ' ').trim();
+  final plan = _route(own, agent, followUp);
+  if (!limits.any) return plan;
+  return ToolRoute(
+    [for (final t in plan.tools) if (limits.refuses(t) == null) t],
+    [plan.instruction, limits.guidance].where((x) => x.isNotEmpty).join(' '),
+    limits,
+  );
+}
+
+ToolRoute _route(String input, String agent, bool followUp) {
   final text = input.trim().toLowerCase();
   bool has(String pattern) => RegExp(pattern).hasMatch(text);
   bool allowed(String tool) => canRoleUseTool(agent, tool);
@@ -39,14 +57,6 @@ ToolRoute routeCreatorTurn(
     );
   }
 
-  if (has(
-    r"\b(no tools?|without (?:using )?(?:any )?tools?|don.t (?:browse|search|use tools)|do not (?:browse|search|use tools)|offline only|just explain|no web|no browsing|don.t open|do not open)\b",
-  )) {
-    return const ToolRoute(
-      [],
-      'Respect the explicit restriction. Answer from supplied context only. Do not call tools.',
-    );
-  }
   final query = RegExp(
     r'^(?:please )?search (youtube|reddit|the web|x|twitter) for ([^\r\n]+)$',
     caseSensitive: false,

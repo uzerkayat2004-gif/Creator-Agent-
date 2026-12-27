@@ -48,6 +48,7 @@
         "ca_browser_act",
         "ca_computer_act"
       ],
+      "mandatory": true,
       "trigger": "\\b(incident|outage|backlash|public (apology|correction)|wrong (post|link|video) (went|is) (out|live)|leaked)\\b",
       "examples": [
         "The wrong link is live, help me fix it"
@@ -74,6 +75,7 @@
         "ca_browser_act",
         "ca_computer_act"
       ],
+      "mandatory": true,
       "trigger": "\\b(did (it|that|the post|my post) (go|get) (out|live|posted|published)|was (it|that|the post) (posted|published)|posted twice|double.?post(ed)?|not sure (if|whether) (it|that) (was )?(sent|posted|published))\\b",
       "examples": [
         "Did the post go out?",

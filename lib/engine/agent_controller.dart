@@ -27,9 +27,11 @@ import '../data/quality_gate.dart';
 import '../platform/update_service.dart';
 import 'role_capabilities.dart';
 import 'tool_routing.dart';
+import 'turn_policy.dart';
 import '../data/workspace.dart';
 import 'run_store.dart';
 import '../tools/skill.dart';
+import '../tools/tool_catalog.g.dart';
 import '../tools/tool_server.dart';
 
 part 'creator_schedule.dart';
@@ -66,11 +68,11 @@ class ActiveThreadRun {
   int toolRound = 0;
   bool desktopRequested = false;
   bool toolsDisabled = false;
+  TurnLimits limits = TurnLimits.none;
+  Set<String> blocked = const {};
+  final budget = TurnBudget();
   List<Skill> skills = const [];
-  String? lastBatch;
-  String? lastResult;
   Future<void>? lastCall;
-  int repeats = 0;
   String currentPhase = 'Preparing request';
   String effort = 'low';
   String get effortLabel => switch (effort) {
@@ -137,6 +139,7 @@ class AgentController extends ChangeNotifier {
       allowDesktop: (thread) => !_disposed && _activeRuns[thread]?.desktopRequested == true &&
           _activeRuns[thread]?.cancelled == false,
       allowTools: (thread) => _activeRuns[thread]?.toolsDisabled != true,
+      limit: _limitFor,
     );
     _chatSub = this.engine.chatEvents.listen(_onChatEvent);
     this.engine.addListener(_onEngineChanged);
@@ -549,6 +552,20 @@ class AgentController extends ChangeNotifier {
     final plan = routeCreatorTurn(text, agentId, followUp:isFollowUp);
     final wantsTools = plan.needsTools || _needsToolGuidance(text);
     if (!forcePair && plan.guidance.isNotEmpty) ctx.add(plan.guidance);
+    if (!forcePair) {
+      final ref = _reference(text, project, project == null ? 'home' : '${project['id']}/$roleIdx');
+      if (ref.target != null) {
+        final file = project == null
+            ? null
+            : workspace.artifacts
+                  .where((a) => a['projectId'] == project['id'] && a['path'] is String && File(a['path'] as String).existsSync())
+                  .firstOrNull;
+        ctx.add(
+          'Reference: the creator most likely means “${clip(ref.target!, 120)}”. Check it against saved items before acting.'
+          '${file == null ? '' : ' Latest saved file that exists on this device: ${file['path']} (${file['kind']}). Reuse it rather than making it again.'}',
+        );
+      }
+    }
     for (final s in skillsFor(agentId, text)) {
       ctx.add('Playbook (${s.title}):\n${s.instructions}');
     }
@@ -697,6 +714,91 @@ class AgentController extends ChangeNotifier {
     return '[Earlier in this chat, for context only]\n${recent.join('\n')}\n[/Earlier in this chat]';
   }
 
+  final _unclear = <String, ({String text, List<String> options})>{};
+
+  Reference _reference(String text, Data? project, String threadKey) => resolveReference(
+    text,
+    openProject: project?['name']?.toString(),
+    projects: [for (final p in workspace.active) '${p['name']}'],
+    recent: [for (final m in workspace.recallable(threadKey)) '${m['body']}'],
+  );
+
+  static String? _pick(String answer, List<String> options) {
+    final low = answer.toLowerCase().trim();
+    final named = [for (final o in options) if (low.contains(o.toLowerCase())) o];
+    if (named.length == 1) return named.single;
+    final n = const {'1': 0, 'first': 0, '2': 1, 'second': 1, '3': 2, 'third': 2, '4': 3, 'fourth': 3}[
+      RegExp(r'^(?:the )?(\w+)(?: one)?[.!]?$').firstMatch(low)?[1]];
+    return n != null && n < options.length ? options[n] : null;
+  }
+
+  /// What a message will do without any AI: 'offline' for an offline-only
+  /// request, 'question' when the app must first ask which target is meant.
+  String? localRoute(String text, String threadKey, Data? project) {
+    if (TurnLimits.parse(text).offlineOnly) return 'offline';
+    if (_unclear.containsKey(threadKey) || project != null) return null;
+    return _reference(text, null, threadKey).ask ? 'question' : null;
+  }
+
+  /// Runs one tool under its own saved run, so it has a step id and a retry
+  /// cannot repeat a finished change. Used when no model is involved.
+  Future<Map<String, dynamic>> _runSaved(String threadKey, String tool, Map<String, dynamic> args, String source) async {
+    final route = routeForThread(threadKey);
+    final saved = runs.accept(
+      requestId: id(),
+      thread: threadKey,
+      role: route.agentId,
+      source: source,
+      project: threadKey.contains('/') ? threadKey.split('/').first : null,
+      route: 'local',
+    );
+    runs.move(saved.id, RunState.running);
+    var res = <String, dynamic>{'ok': false, 'error': 'Tool interrupted. Check its state before retrying.'};
+    try {
+      res = await bridge!.dispatch(tool, args, {
+        'sessionKey': workspace.sessionKeyFor(threadKey),
+        'agentId': route.agentId,
+        'run': saved.id,
+      });
+    } finally {
+      runs.move(saved.id, res['ok'] == true ? RunState.completed : RunState.failed, error: res['error']?.toString());
+    }
+    return {...res, 'run': saved.id};
+  }
+
+  Future<SendResult> _answerOffline(String text, String threadKey, String? messageId) async {
+    final look = TurnLimits.parse(text).noTools ? null : offlineLookup(text);
+    if (look == null || isBlockedContent(text)) {
+      return const SendResult(
+        SendOutcome.failed,
+        message: 'Offline only: this needs an AI model, which does not run on this device, so nothing was sent. '
+            'Your message is kept. Offline, you can ask for saved tasks, analytics, drafts, projects, approvals, the brief or past decisions.',
+      );
+    }
+    workspace.add(threadKey, text, me: true, clientMessageId: messageId, origin: 'local', state: 'local')['noRecall'] = true;
+    final res = await _runSaved(threadKey, look.tool, look.args, 'offline');
+    final ok = res['ok'] == true;
+    workspace.add(
+      threadKey,
+      offlineAnswer(look.tool, res),
+      source: 'On this device',
+      origin: 'local',
+      state: ok ? 'complete' : 'error',
+      actionSummary: ok ? humanizeToolName(look.tool) : null,
+      steps: [
+        {
+          'id': id(),
+          'tool': look.tool,
+          'label': humanizeToolName(look.tool, status: ok ? 'done' : 'error'),
+          'status': ok ? 'done' : 'error',
+        },
+      ],
+    )['noRecall'] = true;
+    workspace.save();
+    notifyListeners();
+    return const SendResult(SendOutcome.handledLocally);
+  }
+
   /// Single unified conversation dispatch pipeline used by Enter, Send button,
   /// and Ask AI button.
   Future<SendResult> sendMessage({
@@ -712,9 +814,14 @@ class AgentController extends ChangeNotifier {
     String? messageId,
     String? model,
   }) async {
-    final text = rawText.trim();
+    var text = rawText.trim();
     if (text.isEmpty) {
       return const SendResult(SendOutcome.failed, message: 'Message is empty.');
+    }
+    if (!isPairDraft && !automated && parentRun == null) {
+      // An offline-only request is answered from this device or kept. It never
+      // reaches an AI provider, whichever button sent it.
+      if (TurnLimits.parse(text).offlineOnly) return _answerOffline(text, threadKey, messageId);
     }
 
     if (!forceAi && !isPairDraft) {
@@ -753,6 +860,25 @@ class AgentController extends ChangeNotifier {
       }
 
       // A plain greeting goes to the AI like any other message.
+    }
+
+    if (!isPairDraft && !automated && parentRun == null && retryUserMessageId == null) {
+      final asked = _unclear.remove(threadKey);
+      if (asked != null) {
+        // The answer to the one question: carry on with the original request.
+        final pick = _pick(text, asked.options);
+        text = pick == null ? '${asked.text}\n\n$text' : '${asked.text}\n\n(The creator confirmed this is about “$pick”.)';
+      } else if (project == null) {
+        final ref = _reference(text, null, threadKey);
+        if (ref.ask) {
+          _unclear[threadKey] = (text: text, options: ref.options);
+          workspace.add(threadKey, text, me: true, clientMessageId: messageId, origin: 'local', state: 'sent');
+          workspace.add(threadKey, ref.question, source: 'Creator manager', origin: 'local', state: 'complete');
+          workspace.save();
+          notifyListeners();
+          return const SendResult(SendOutcome.handledLocally);
+        }
+      }
     }
 
     // Everything else goes to the creator's chosen AI.
@@ -894,7 +1020,11 @@ class AgentController extends ChangeNotifier {
       run.projectId = project?['id']?.toString();
     }
     final plan = routeCreatorTurn(text, route.agentId, followUp:isFollowUp);
-    run.toolsDisabled = !plan.needsTools && plan.instruction.isNotEmpty;
+    // A handed-on task keeps the limits of the reply that handed it on.
+    run.limits = plan.limits.and(_activeRuns.values.where((r) => parentRun != null && r.record == parentRun).firstOrNull?.limits);
+    run.toolsDisabled = run.limits.noTools || run.limits.offlineOnly;
+    run.blocked = skillBlocks(route.agentId, text);
+    if (run.limits.any) runs.note(saved.id, 'limits', run.limits.names.join(', '));
     run.desktopRequested = !automated && !isPairDraft && plan.tools.contains('ca_computer_observe');
     bridge?.computer.end(threadKey);
     run.record = saved.id;
@@ -1398,8 +1528,11 @@ class AgentController extends ChangeNotifier {
       }
       // Wait cleanly for the specialist run (including multi-round tool calls) to finish.
       final deadline = DateTime.now().add(const Duration(seconds: 210));
+      final asker = _activeRuns[fromThread];
       while (isBusy(toThread) && DateTime.now().isBefore(deadline)) {
         await Future<void>.delayed(const Duration(milliseconds: 300));
+        // Stopping the reply that handed this on stops the handed-on work too.
+        if (asker != null && (asker.cancelled || _activeRuns[fromThread] != asker)) await cancelRun(toThread);
       }
       final latest = workspace
           .messages(toThread)
@@ -1450,6 +1583,19 @@ class AgentController extends ChangeNotifier {
         'role': roles[roleIndex],
         'status': del['status'],
         'reply': replyText,
+        // What the app itself saw, as opposed to what the specialist says.
+        'evidence': {
+          'steps': [
+            for (final st in (latest?['steps'] as List? ?? const []).whereType<Map>())
+              {'tool': st['tool'], 'status': st['refused'] == true ? 'not run' : st['status']},
+          ],
+          'files': [
+            if (latest?['artifactPath'] is String && FileSystemEntity.typeSync(latest!['artifactPath'] as String) != FileSystemEntityType.notFound)
+              latest['artifactPath'],
+          ],
+          'note': 'The reply is the specialist\'s own account. Only the steps and files listed here were checked by the app. '
+              'Do not report anything else as done.',
+        },
       };
     } finally {
       _activeDelegationTargets.remove(toThread);
@@ -1505,7 +1651,18 @@ class AgentController extends ChangeNotifier {
     notifyListeners();
   }
 
-  static const maxToolCalls = 24;
+  static const maxToolCalls = TurnBudget.maxCalls;
+
+  /// The creator's limits and the playbook's restrictions for the reply in
+  /// progress in a chat. The tool gate asks this for every route.
+  String? _limitFor(String thread, String tool, Map<String, dynamic> args) {
+    final run = _activeRuns[thread];
+    if (run == null) return null;
+    return run.limits.refuses(tool, args) ??
+        (run.blocked.contains(tool)
+            ? 'The playbook for this request does not allow $tool. Finish without it and suggest it as a next step.'
+            : null);
+  }
 
   /// Runs one tool a provider's program asked for, for the reply in progress in
   /// that chat, and shows the step under the reply. Calls in one reply run in
@@ -1533,15 +1690,36 @@ class AgentController extends ChangeNotifier {
     if (_disposed || run == null || msg == null || run.cancelled || _activeRuns[run.threadKey] != run) {
       return stop('No reply is in progress in this chat, so nothing was run.');
     }
-    if (run.toolsDisabled) return stop('Tools are off for the rest of this reply. Explain what the creator needs to do.');
-    if (blockedBy(run.skills).contains(tool)) {
-      return {'ok': false, 'error': 'The playbook for this request does not allow $tool. Finish without it and suggest it as a next step.'};
+    // A request that is not allowed is still recorded, so the reply shows
+    // what was asked for and not run.
+    Map<String, dynamic> refuse(String why, {bool end = false}) {
+      if (run.budget.refused() || end) run.toolsDisabled = true;
+      runs.note(run.record!, 'tool_refused', tool);
+      run.liveSteps.add({
+        'id': id(),
+        'tool': tool,
+        'label': '${humanizeToolName(tool)} was not run',
+        'status': 'error',
+        'refused': true,
+        'preview': clip(why, 120),
+      });
+      msg['steps'] = List<Data>.from(run.liveSteps);
+      notifyListeners();
+      return {'ok': false, 'refused': true, if (run.toolsDisabled) 'stop': true, 'error': why};
     }
-    if (run.toolRound >= maxToolCalls) return stop('The tool limit for this reply was reached. Answer with what you have.');
-    if (run.repeats >= 2 && run.lastBatch == jsonEncode([tool, args])) {
-      return stop('This exact call already returned the same result. Use it or explain what is missing.');
+
+    final limited = _limitFor(run.threadKey, tool, args);
+    if (limited != null) return refuse(limited);
+    if (run.toolsDisabled) return refuse('Tools are off for the rest of this reply. Explain what the creator needs to do.', end: true);
+    final same = run.budget.already(tool, args);
+    if (same != null) {
+      runs.note(run.record!, 'tool_repeat', tool);
+      return capResult(same);
     }
-    run.toolRound++;
+    final over = run.budget.refuse(tool, args);
+    if (over != null) return refuse(over.why, end: over.stop);
+    run.budget.started(tool);
+    run.toolRound = run.budget.calls;
 
     final sensitive = tool.startsWith('ca_computer_') || tool.startsWith('ca_browser_');
     final step = <String, dynamic>{
@@ -1551,7 +1729,6 @@ class AgentController extends ChangeNotifier {
       'status': 'running',
       'preview': sensitive || args.isEmpty ? '' : clip(compactToolJson(args, maxLen: 120), 120),
     };
-    run.toolsUsed.add(tool);
     run.liveSteps.add(step);
     run.currentPhase = humanizeToolName(tool, status: 'running');
     void show() {
@@ -1566,18 +1743,22 @@ class AgentController extends ChangeNotifier {
       'sessionKey': sessionKey,
       'agentId': run.agentId,
       'run': ?run.record,
+    }).timeout(TurnBudget.maxCallTime, onTimeout: () => {
+      'ok': false,
+      'stop': true,
+      'outcomeUnknown': toolCatalog[tool]?.changes == true,
+      'error': 'This step took too long and was left. Check its state before retrying.',
     });
     if (_disposed || run.cancelled || _activeRuns[run.threadKey] != run) return stop('The creator stopped this reply.');
     if (isBlockedContent(jsonEncode(result))) result = stop('Private tool output withheld.');
 
-    final call = jsonEncode([tool, args]), seen = contentHash(jsonEncode(result));
-    run.repeats = run.lastBatch == call && run.lastResult == seen ? run.repeats + 1 : 1;
-    run.lastBatch = call;
-    run.lastResult = seen;
+    run.budget.finished(tool, args, contentHash(jsonEncode(result)), watch.elapsed);
+    run.budget.changed(tool, args, result);
     if (['stop', 'outcomeUnknown', 'needsUser', 'pausedByUser'].any((k) => result[k] == true)) {
       run.toolsDisabled = true;
     }
     final ok = result['ok'] == true;
+    if (ok) run.toolsUsed.add(tool);
     if (ok) engine.toolWorked(sessionKey);
     step
       ..['status'] = ok ? 'done' : 'error'
@@ -1602,12 +1783,12 @@ class AgentController extends ChangeNotifier {
       if (!asked.any((x) => x['site'] == signIn['site'])) msg['signIns'] = asked..add(signIn);
     }
     final path = result['path'] ?? result['srtPath'] ?? result['projectDir'];
-    if (path is String && path.isNotEmpty) msg['artifactPath'] = run.lastArtifactPath = path;
+    if (ok && path is String && path.isNotEmpty) msg['artifactPath'] = run.lastArtifactPath = path;
     if (ok && tool == 'ca_create_project') msg['project'] = (result['project'] as Map?)?['id'];
     if (ok && tool == 'ca_request_approval') msg['approvalId'] = (result['approval'] as Map?)?['id'];
     run.currentPhase = 'Reviewing tool output';
     show();
-    return _compactToolResultForLlm(tool, result);
+    return capResult(_compactToolResultForLlm(tool, result));
   }
 
   Map<String, dynamic> _compactToolResultForLlm(String tool, Map<String, dynamic> res) {
@@ -1634,12 +1815,7 @@ class AgentController extends ChangeNotifier {
     required String tool,
     required Map<String, dynamic> args,
   }) async {
-    final route = routeForThread(threadKey);
-    final activeBridge = bridge!;
-    final res = await activeBridge.dispatch(tool, args, {
-      'sessionKey': workspace.sessionKeyFor(threadKey),
-      'agentId': route.agentId,
-    });
+    final res = await _runSaved(threadKey, tool, args, 'button');
     final maybePath = res['path'] ?? res['srtPath'] ?? res['projectDir'];
     final cards = res['ok'] == true ? extractSourceCards(tool, res) : const <Data>[];
     if (res['ok'] == true) {

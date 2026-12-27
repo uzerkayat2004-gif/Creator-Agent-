@@ -36,7 +36,7 @@ const Map<String, String> toolSummaries = {
   'ca_memory_save': 'Save preference, decision, lesson, or fact',
   'ca_list_approvals': 'List pending & resolved owner approvals',
   'ca_request_approval': 'Queue exact versioned human approval',
-  'ca_delegate_to_role': 'Delegate to specialist & receive verified report back',
+  'ca_delegate_to_role': 'Hand a task to a specialist and get its reply plus the steps the app recorded',
   'ca_web_search': 'Live key-free web search (DuckDuckGo + Wikipedia + HN)',
   'ca_web_fetch': 'SSRF-safe web page scraper (HTTP + Playwright Chromium)',
   'ca_youtube_search': 'Live YouTube/Shorts search via yt-dlp (views, URLs)',

@@ -206,7 +206,7 @@ Yes — **3D animation explainers** are strong **evergreen** formats.
       expect(find.text('Searching YouTube…'), findsOneWidget);
       expect(find.text('Searched YouTube'), findsOneWidget);
       expect(find.text('Saving project source'), findsOneWidget);
-      expect(find.text('R2/3'), findsOneWidget);
+      expect(find.text('Step 2'), findsOneWidget);
       expect(find.text('+2 more sources'), findsOneWidget);
       await t.tap(find.text('+2 more sources'));
       await t.pump();

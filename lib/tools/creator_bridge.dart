@@ -11,6 +11,7 @@ import '../engine/role_capabilities.dart';
 import 'tool_caller.dart';
 import 'tool_catalog.g.dart';
 import 'tool_spec.dart';
+import '../engine/turn_policy.dart';
 import '../data/quality_gate.dart';
 import '../data/shared_folder.dart';
 import '../data/workspace.dart';
@@ -33,6 +34,7 @@ class CreatorBridgeServer {
     ComputerUse? computer,
     this.allowDesktop,
     this.allowTools,
+    this.limit,
     required String dataDir,
     this.onSave,
     this.onDelegate,
@@ -57,6 +59,9 @@ class CreatorBridgeServer {
   final ComputerUse computer;
   final bool Function(String thread)? allowDesktop;
   final bool Function(String thread)? allowTools;
+
+  /// Why the reply in progress in this chat may not use a tool, or null.
+  final String? Function(String thread, String tool, Map<String, dynamic> args)? limit;
   final void Function()? onSave;
   final DelegateHandler? onDelegate;
 
@@ -137,6 +142,11 @@ class CreatorBridgeServer {
     }
     final problem = spec.problem(args);
     if (problem != null) return refuse(problem, 'Invalid arguments for $tool');
+    final limited = limit?.call(who.thread, tool, args);
+    if (limited != null) {
+      final out = refuse(limited, 'Limit for this reply refused $tool');
+      return (who: who, refusal: {...out.refusal!, 'refused': true});
+    }
     if (workspace.containsProtectedContent(jsonEncode(args))) {
       return refuse('A private word or possible secret blocked this tool call.', 'Private content in $tool');
     }
@@ -169,7 +179,7 @@ class CreatorBridgeServer {
     final (:who, :refusal) = _gate(tool, args, caller);
     if (refusal != null) return refusal;
     final store = runs, run = caller['run'];
-    if (store == null || run is! String) return _run(tool, args, caller, who!);
+    if (store == null || run is! String) return verifyToolResult(tool, await _run(tool, args, caller, who!));
 
     if (store.find(run)?.thread != who!.thread) {
       return {'ok': false, 'stop': true, 'error': 'This run belongs to another chat.'};
@@ -199,7 +209,7 @@ class CreatorBridgeServer {
           'error': 'Tool interrupted. Check its state before retrying.',
         };
         try {
-          return result = await _run(tool, args, caller, who);
+          return result = verifyToolResult(tool, await _run(tool, args, caller, who));
         } finally {
           final screen = spec.effect == ToolEffect.browser || spec.effect == ToolEffect.desktop;
           store.endStep(step.stepId, result, keep: !screen);
