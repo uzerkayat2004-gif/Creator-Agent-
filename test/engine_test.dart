@@ -187,9 +187,13 @@ void main() {
   });
 
   test('a conversation the provider dropped is forgotten so a retry starts fresh', () async {
-    Directory('${dir.path}/engine').createSync(recursive: true);
-    File('${dir.path}/engine/sessions.json')
-        .writeAsStringSync(jsonEncode({home: {'google': 'lost-conversation', 'google.stamp': '0:?|'}}));
+    // A chat saved the usual way, whose conversation the provider then lost.
+    expect((await ask('hello')).last.state, 'final');
+    await engine.stop();
+    final saved = File('${dir.path}/engine/sessions.json');
+    final all = jsonDecode(saved.readAsStringSync()) as Map;
+    (all[home] as Map)['google'] = 'lost-conversation';
+    saved.writeAsStringSync(jsonEncode(all));
     final next = CreatorEngine(dataDir: dir.path, backend: _FakePrograms(log));
     await next.start();
     final failed = await ask('hello', on: next);

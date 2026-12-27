@@ -6,11 +6,15 @@ import 'browser_service.dart';
 import 'sign_in_sites.dart';
 import 'computer_use.dart';
 import 'creator_toolkit.dart';
+import 'change_evidence.dart';
+import 'retry_policy.dart';
 import '../engine/run_store.dart';
 import '../engine/role_capabilities.dart';
+import 'scope_guard.dart';
 import 'tool_caller.dart';
 import 'tool_catalog.g.dart';
 import 'tool_spec.dart';
+import '../engine/turn_policy.dart';
 import '../data/quality_gate.dart';
 import '../data/shared_folder.dart';
 import '../data/workspace.dart';
@@ -33,6 +37,7 @@ class CreatorBridgeServer {
     ComputerUse? computer,
     this.allowDesktop,
     this.allowTools,
+    this.limit,
     required String dataDir,
     this.onSave,
     this.onDelegate,
@@ -57,6 +62,9 @@ class CreatorBridgeServer {
   final ComputerUse computer;
   final bool Function(String thread)? allowDesktop;
   final bool Function(String thread)? allowTools;
+
+  /// Why the reply in progress in this chat may not use a tool, or null.
+  final String? Function(String thread, String tool, Map<String, dynamic> args)? limit;
   final void Function()? onSave;
   final DelegateHandler? onDelegate;
 
@@ -137,6 +145,11 @@ class CreatorBridgeServer {
     }
     final problem = spec.problem(args);
     if (problem != null) return refuse(problem, 'Invalid arguments for $tool');
+    final limited = limit?.call(who.thread, tool, args);
+    if (limited != null) {
+      final out = refuse(limited, 'Limit for this reply refused $tool');
+      return (who: who, refusal: {...out.refusal!, 'refused': true});
+    }
     if (workspace.containsProtectedContent(jsonEncode(args))) {
       return refuse('A private word or possible secret blocked this tool call.', 'Private content in $tool');
     }
@@ -145,9 +158,14 @@ class CreatorBridgeServer {
       return refuse('Access denied outside project scope.', 'Project scope mismatch for $tool');
     }
     // An archived project is read-only until the creator reopens it.
-    final target = project.isNotEmpty ? project : who.projectId;
-    if (target != null && spec.writes && workspace.find(target)?['closed'] == true) {
+    // The stored project decides, whether the call names it by id or by name.
+    final aim = ScopeGuard(workspace).target(who, tool, args);
+    if (spec.writes && aim.project?['closed'] == true) {
       return refuse('This project is archived. Reopen it before changing it.', 'Archived project for $tool');
+    }
+    // A project id that names nothing never falls back to another place.
+    if ('${args['projectId'] ?? ''}'.trim().isNotEmpty && aim.project == null) {
+      return refuse('Project not found.', 'Unknown project for $tool');
     }
     // Local inputs for a project specialist must resolve within its own folder.
     if (!who.isManager && !_pathsInside(who.projectId!, args)) {
@@ -169,22 +187,53 @@ class CreatorBridgeServer {
     final (:who, :refusal) = _gate(tool, args, caller);
     if (refusal != null) return refusal;
     final store = runs, run = caller['run'];
-    if (store == null || run is! String) return _run(tool, args, caller, who!);
+    if (store == null || run is! String) return _checked(tool, args, await _run(tool, args, caller, who!), who);
 
     if (store.find(run)?.thread != who!.thread) {
       return {'ok': false, 'stop': true, 'error': 'This run belongs to another chat.'};
     }
     final spec = toolCatalog[tool]!;
-    final StepStart step;
+    final policy = retryPolicyFor(tool);
+    StepStart step;
     try {
-      step = store.beginStep(run: run, tool: tool, args: args, changes: spec.changes);
+      step = store.beginStep(
+        run: run,
+        tool: tool,
+        args: args,
+        changes: spec.changes,
+        reuse: policy == RetryPolicy.reuseResult,
+      );
     } on StateError {
       return {'ok': false, 'stop': true, 'error': 'This run was stopped.'};
+    }
+    // A saved "done" is not proof that the file it made is still there.
+    if (step case StepReuse(:final result)) {
+      final gone = missingArtifact(result);
+      if (policy == RetryPolicy.reuseResult && (gone != null || artifactPaths(result).isEmpty)) {
+        store.redoStep(step.stepId);
+        step = StepRun(step.stepId);
+      } else if (gone != null) {
+        return {
+          'ok': false,
+          'alreadyDone': true,
+          'error': 'This finished earlier, but its file is no longer there. Tell the creator. '
+              'It is not made again unless they ask for it.',
+        };
+      }
     }
     switch (step) {
       case StepReuse(:final result):
         return {...result, 'alreadyDone': true};
-      case StepUncertain():
+      case StepUncertain(:final underWay):
+        if (underWay) {
+          return {
+            'ok': false,
+            'outcomeUnknown': true,
+            'checking': true,
+            'error': 'Checking previous result: the stopped attempt is still doing this. Do not do it again. '
+                'Tell the creator to retry in a moment.',
+          };
+        }
         store.note(run, 'uncertain_reported', tool);
         return {
           'ok': false,
@@ -193,19 +242,61 @@ class CreatorBridgeServer {
               'It runs again only if the creator retries after checking.',
         };
       case StepRun():
+        final intent = changeIntent(
+          tool,
+          args,
+          workspace: workspace,
+          toolkit: toolkit,
+          scopedProjectId: who.projectId,
+        );
+        if (intent != null) store.saveIntent(step.stepId, intent);
         var result = <String, dynamic>{
           'ok': false,
           'outcomeUnknown': spec.changes,
           'error': 'Tool interrupted. Check its state before retrying.',
         };
+        // Saved by the tool's own save together with its change, so a restart
+        // can tell a saved change from one that never happened.
+        final marks = savedWithWorkspace.contains(tool)
+            ? workspace.data.putIfAbsent(openStepsKey, () => <String, dynamic>{}) as Map
+            : null;
+        marks?[step.stepId] = tool;
         try {
-          return result = await _run(tool, args, caller, who);
+          return result = await _checked(tool, args, await _run(tool, args, caller, who), who);
         } finally {
+          marks?.remove(step.stepId);
           final screen = spec.effect == ToolEffect.browser || spec.effect == ToolEffect.desktop;
           store.endStep(step.stepId, result, keep: !screen);
         }
     }
   }
+
+  /// A step is done only when the saved record or file agrees with its report.
+  Future<Map<String, dynamic>> _checked(String tool, Map<String, dynamic> args, Map<String, dynamic> result, ToolCaller who) async {
+    final checked = await _verify(tool, args, result, who);
+    if (checked['unverified'] == true) {
+      // Nothing that failed its check stays listed as a project file.
+      final reported = {for (final v in result.values) if (v is String && v.isNotEmpty) v};
+      final before = workspace.artifacts.length;
+      workspace.artifacts.removeWhere((a) => reported.contains(a['path']));
+      if (workspace.artifacts.length != before) workspace.save();
+      workspace.recordAudit(actor: who.agentId, projectId: who.projectId, action: tool, outcome: 'unverified', detail: '${checked['error']}');
+    }
+    return checked;
+  }
+
+  Future<Map<String, dynamic>> _verify(String tool, Map<String, dynamic> args, Map<String, dynamic> result, ToolCaller who) =>
+      verifySaved(
+        tool,
+        {...args, if (args['projectId'] == null && who.projectId != null) 'projectId': who.projectId},
+        result,
+        posts: workspace.rows('posts'),
+        sources: (pid) {
+          final p = workspace.find(pid);
+          return p == null ? const [] : workspace.projectSources(p);
+        },
+        probe: (path) => toolkit.invoke('media_probe', {'path': path}, projectId: who.projectId, timeout: const Duration(seconds: 30)),
+      );
 
   Future<Map<String, dynamic>> _run(
     String tool,
@@ -213,6 +304,11 @@ class CreatorBridgeServer {
     Map<String, dynamic> caller,
     ToolCaller who,
   ) async {
+    // Every wait on the toolkit or browser ends with the gate asked again, so
+    // a project archived or a role removed meanwhile records nothing.
+    final toolkit = RecheckedToolkit(this.toolkit, () => _gate(tool, args, caller).refusal);
+    final browser = RecheckedBrowser(this.browser, () => _gate(tool, args, caller).refusal);
+    final guard = ScopeGuard(workspace);
     final callerThread = who.thread;
     final callerRoleIdx = who.role;
     final inferredAgentId = who.agentId;
@@ -241,11 +337,7 @@ class CreatorBridgeServer {
 
     // A task with no project belongs to Main Chat. A project role gets the
     // same answer for another project's task as for one that does not exist.
-    Data? taskFor(Object? id) {
-      final t = workspace.tasks.where((x) => x['id'] == id).firstOrNull;
-      if (t == null) return null;
-      return isGlobalManager || (t['project'] != null && t['project'] == scopedProjectId) ? t : null;
-    }
+    Data? taskFor(Object? id) => guard.visible(who, workspace.tasks, id);
 
     Map<String, dynamic>? archived(Object? projectId) => workspace.find('$projectId')?['closed'] == true
         ? {'ok': false, 'error': 'This project is archived. Reopen it before changing it.'}
@@ -381,7 +473,7 @@ class CreatorBridgeServer {
           if (!isGlobalManager && t['project'] != scopedProjectId) return false;
           if (pid != null && pid.isNotEmpty && t['project'] != pid) return false;
           return true;
-        }).toList();
+        }).map((t) => {...t, 'scope': guard.marker(ScopeGuard.projectOf(t))}).toList();
         return {'ok': true, 'tasks': list};
 
       case 'ca_add_task':
@@ -418,6 +510,7 @@ class CreatorBridgeServer {
       case 'ca_get_brief':
         final dateStr = args['date']?.toString();
         final when = dateStr != null ? DateTime.tryParse(dateStr) : null;
+        if (!isGlobalManager) return {'ok': false, 'error': 'The brief covers every project, so only Main Chat reads it.'};
         return {'ok': true, 'brief': workspace.brief(when)};
 
       case 'ca_get_metrics':
@@ -441,7 +534,13 @@ class CreatorBridgeServer {
         if (pid != null && !canAccessProject(pid)) {
           return {'ok': false, 'error': 'Access denied outside project scope.'};
         }
-        final repeat = QualityGate.draftNovelty(workspace, source, angle: args['angle']?.toString());
+        // Compare with the drafts this chat may read. A match elsewhere is a
+        // warning without the other project's words.
+        final angle = args['angle']?.toString();
+        final repeat = QualityGate.draftNovelty(workspace, source, angle: angle, where: (x) => guard.seesRecord(who, x)) ??
+            (QualityGate.draftNovelty(workspace, source, angle: angle, where: (x) => !guard.seesRecord(who, x)) == null
+                ? null
+                : 'A similar idea was drafted outside this project recently.');
         final key = callerThread;
         final post = workspace.post(
           source,
@@ -482,14 +581,14 @@ class CreatorBridgeServer {
         }
         workspace.reviseDraftChannel(post, channel, text);
         final reason = clean(args['reason']?.toString() ?? '');
-        if (reason.isNotEmpty) {
-          (post['revisions'] ??= <Data>[]).add(<String, dynamic>{
-            'channel': channel,
-            'version': versions.length,
-            'reason': reason,
-            'at': now(),
-          });
-        }
+        // Who made each version, so "the editor's version" can be found.
+        (post['revisions'] ??= <Data>[]).add(<String, dynamic>{
+          'channel': channel,
+          'version': versions.length,
+          if (reason.isNotEmpty) 'reason': reason,
+          'by': inferredAgentId,
+          'at': now(),
+        });
         workspace.save();
         return {
           'ok': true,
@@ -519,6 +618,8 @@ class CreatorBridgeServer {
           return p['projectId'] == scopedProjectId;
         }).take(limit).map((p) => {
               'id': p['id'],
+              'projectId': p['projectId'],
+              'scope': guard.marker(ScopeGuard.projectOf(p)),
               'at': p['at'],
               'source': clip(p['source'].toString(), 200),
               'origin': p['origin'],
@@ -543,8 +644,14 @@ class CreatorBridgeServer {
         );
         final query=args['query']?.toString().trim()??'';
         final searchKey=pid==null?'home':'$pid/0';
-        return {'ok': true, 'items': items.where((m)=>!workspace.containsProtectedContent(m['text'])).take(20).toList(),
-          if(query.isNotEmpty && (isGlobalManager||scopedProjectId!=null))'conversationMatches':workspace.recall(searchKey,query,searchOnly:true,limit:6)};
+        return {'ok': true, 'items': items.where((m) => !workspace.containsProtectedContent(m['text'])).take(20)
+            .map((m) => {
+              ...m,
+              if (m['scope'] != null) 'memoryScope': m['scope'],
+              'scope': guard.marker(ScopeGuard.projectOf(m)),
+            }).toList(),
+          if(query.isNotEmpty && (isGlobalManager||scopedProjectId!=null))'conversationMatches':workspace.recall(searchKey,query,searchOnly:true,limit:6),
+          if(query.isNotEmpty && (isGlobalManager||scopedProjectId!=null))...workspace.memoryEvidence(isGlobalManager?searchKey:'$scopedProjectId/0',query)};
 
       case 'ca_memory_save':
         final pid = args['projectId']?.toString() ?? scopedProjectId;
@@ -568,8 +675,9 @@ class CreatorBridgeServer {
           expiresAt: args['expiresAt']?.toString(),
           reason: args['reason']?.toString(),
         );
+        workspace.tagAgentMemory(rec, kind: args['kind']?.toString(), channel: args['channel']?.toString(), account: args['account']?.toString());
         workspace.save();
-        return {'ok': true, 'memory': rec};
+        return {'ok': true, 'memory': rec, 'note': 'Saved as your note. It is not the creator\'s decision until the creator confirms it.'};
 
       case 'ca_list_approvals':
         final pid = args['projectId']?.toString() ?? scopedProjectId;
@@ -579,7 +687,7 @@ class CreatorBridgeServer {
           if (!isGlobalManager && a['projectId'] != scopedProjectId) return false;
           if (pid != null && pid.isNotEmpty && a['projectId'] != pid) return false;
           return true;
-        }).toList();
+        }).map((a) => {...a, 'scope': guard.marker(ScopeGuard.projectOf(a))}).toList();
         return {'ok': true, 'approvals': list};
 
       case 'ca_request_approval':
@@ -620,16 +728,17 @@ class CreatorBridgeServer {
         if (roleIdx < 0) {
           return {'ok': false, 'error': 'Unknown role: $roleName'};
         }
-        if (!(p['team'] as List).contains(roleIdx)) {
-          (p['team'] as List).add(roleIdx);
-          workspace.sessionKeyFor('$pid/$roleIdx');
-        }
         final instruction = (args['instruction']?.toString() ?? '').trim();
         if (instruction.isEmpty) {
           return {'ok': false, 'error': 'Delegation instruction is required.'};
         }
         if (onDelegate == null) {
           return {'ok': false, 'error': 'Delegation runner is unavailable.'};
+        }
+        // Nothing is changed until every check above has passed.
+        if (!(p['team'] as List).contains(roleIdx)) {
+          (p['team'] as List).add(roleIdx);
+          workspace.sessionKeyFor('$pid/$roleIdx');
         }
         return onDelegate!(
           fromThread: callerThread,
@@ -724,7 +833,8 @@ class CreatorBridgeServer {
         if (parsed.isEmpty) {
           return {'ok': false, 'error': 'At least one valid shot is required.'};
         }
-        workspace.replaceProjectShots(p, parsed);
+        workspace.replaceProjectShots(p, parsed,
+            by: isGlobalManager ? 'Creator manager' : roles[callerRoleIdx % roles.length]);
         workspace.save();
         return {'ok': true, 'shotsCount': parsed.length, 'shots': parsed};
 
@@ -1109,6 +1219,7 @@ class CreatorBridgeServer {
         final res = tool == 'ca_list_shared_folder'
             ? shared.list(owner, '${args['folder'] ?? ''}')
             : await shared.copy(owner, '${args['file']}', toolkit.outputDirFor('${owner['id']}'));
+        if (_gate(tool, args, caller).refusal case final no?) return {...no, 'stop': true, 'lateResultDiscarded': true};
         return _auditAndReturn(inferredAgentId, '${owner['id']}', tool, res);
 
       case 'ca_list_project_files':

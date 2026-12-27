@@ -103,7 +103,7 @@ void main() {
         'Use my computer to open Notepad',
         'Can you check OBS Studio? I think it is still recording.',
         'Inspect OBS Studio',
-      'My stream starts soon. Open OBS Studio and press Start Recording.',
+        'My stream starts soon. Open OBS Studio and press Start Recording.',
       ]) {
         await say(ask);
         expect((await tool('ca_computer_observe'))['ok'], true, reason: ask);
@@ -166,7 +166,11 @@ void main() {
       expect(res['ok'], false);
       expect(
         res['error'],
-        anyOf(contains('direct owner request'), contains('Tools are disabled')),
+        anyOf(
+          contains('direct owner request'),
+          contains('Tools are disabled'),
+          contains('asked you not to touch the computer'),
+        ),
       );
       expect(
         (await tool('ca_computer_act', {

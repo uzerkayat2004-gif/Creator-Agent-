@@ -10,6 +10,7 @@ import 'package:sqlite3/sqlite3.dart';
 import '../engine/intent.dart';
 import '../ui/live_sky.dart' show sunElevation;
 import '../engine/upgrade_backup.dart';
+import 'memory_vocabulary.dart';
 
 part 'post_reviews.dart';
 part 'continuity.dart';
@@ -17,6 +18,12 @@ part 'product_contract.dart';
 part 'round2.dart';
 part 'attention.dart';
 part 'posting_rules.dart';
+part 'memory_records.dart';
+part 'learning_cycle.dart';
+part 'automations.dart';
+part 'next_step.dart';
+part 'input_requests.dart';
+part 'forgetting.dart';
 
 typedef Data = Map<String, dynamic>;
 
@@ -177,7 +184,10 @@ class Workspace {
       if (decoded is! Map) throw StateError('Unrecognized workspace format');
       data = Map<String, dynamic>.from(decoded);
       _migrate();
+      redactOldAudit();
     }
+    data['auditPolicy'] = 2;
+    applyForgotten();
   }
 
   static Data _defaultState() => {
@@ -809,6 +819,9 @@ class Workspace {
     final m = memoryItems.where((x) => x['id'] == memoryId).firstOrNull;
     if (m == null) return;
     suppressOrigin(m);
+    final linked = m['thread'] is String ? findMessageById(m['thread'], '${m['messageId']}') : null;
+    if (linked != null) linked['body'] = Forgetting.removed;
+    noteForgotten('${m['text']}');
     m['status'] = 'forgotten';
     m['text'] = '[Removed by owner]';
     m['forgottenAt'] = now();
@@ -816,10 +829,8 @@ class Workspace {
     for (final key in ['reason', 'field', 'evidence']) {
       m.remove(key);
     }
-    // Only drafts that could have used it are checked again.
-    for (final post in rows('posts')) {
-      if (m['projectId'] == null || post['projectId'] == m['projectId']) post['needsRecheck'] = true;
-    }
+    purgeForgotten();
+    recheckDependents(m);
     recordAudit(
       actor: 'creator',
       projectId: m['projectId']?.toString(),
@@ -1064,7 +1075,7 @@ class Workspace {
       'destination': ?destination,
       'version': ?version,
       'outcome': outcome,
-      if (detail != null) 'detail': clip(detail, 240),
+      if (detail != null) 'detail': auditSafe(clip(detail, 240)),
       'cost': ?cost,
     });
     if (list.length > 300) {
@@ -1111,9 +1122,10 @@ class Workspace {
     return item;
   }
 
-  void replaceProjectShots(Data p, List<Data> shots) {
+  void replaceProjectShots(Data p, List<Data> shots, {String by = 'Creator'}) {
     invalidateCutReviews(p,'Shot list changed. Review a fresh cut.');
     p['shots'] = shots;
+    syncShotRequests(p, role: by);
     addArtifact(
       projectId: p['id'].toString(),
       role: 4,
@@ -1468,7 +1480,7 @@ class Workspace {
     }
     final samples=evidenceSummary(asOf:today,from:DateTime(today.year,today.month,today.day-1),limit:3);
     if(samples.isNotEmpty)out.add('\n### Recent post checks · manual\n$samples');
-    out.add('\n### Next action\n${nextAction(today)}');
+    out.addAll(reportTail(today));
     return out.join('\n');
   }
 
@@ -1550,7 +1562,7 @@ class Workspace {
         );
         return 'status';
       case MessageKind.brief:
-        add(key, brief(), source: 'Daily brief', origin: 'local');
+        add(key, todayReport(DateTime.now()), source: 'Daily brief', origin: 'local');
         return 'brief';
       case MessageKind.help:
         add(
@@ -1594,14 +1606,14 @@ class Workspace {
     }
   }
 
-  String? repeated(String text) {
+  String? repeated(String text, {bool Function(Data post)? where}) {
     Set<String> terms(String s) => s
         .toLowerCase()
         .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
         .where((w) => w.length > 3)
         .toSet();
     final a = terms(text);
-    for (final post in rows('posts').take(20)) {
+    for (final post in rows('posts').where(where ?? (_) => true).take(20)) {
       final b = terms(post['source'].toString());
       if (clean(text).toLowerCase() == clean(post['source'].toString()).toLowerCase() ||
           (a.length >= 3 &&

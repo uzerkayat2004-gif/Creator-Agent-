@@ -63,6 +63,7 @@ extension PostReviews on Workspace {
     double? viewed,
     String lesson = '',
     DateTime? asOf,
+    bool imported = false,
   }) {
     if (observed.isBefore(publishedAt(r)) ||
         observed.isAfter(asOf ?? DateTime.now())) {
@@ -83,7 +84,7 @@ extension PostReviews on Workspace {
       'responses': ?responses,
       'viewed': ?viewed,
       'lesson': clean(lesson),
-      'source': 'manual',
+      'source': imported ? 'import' : 'manual',
     };
     final points = checks(r);
     points.removeWhere((v) => v['at'] == point['at']);
@@ -192,34 +193,6 @@ extension PostReviews on Workspace {
     return lines.join('\n');
   }
 
-  String nextAction(DateTime time) {
-    final due = dueChecks(time);
-    final filmingTomorrow = tasks.where((t) {
-      if (t['done'] == true || t['due'] == null) return false;
-      return t['due'].toString() == day(time.add(const Duration(days: 1))) &&
-          t['text'].toString().toLowerCase().contains('film');
-    }).firstOrNull;
-    if (filmingTomorrow != null && pendingApprovals.isNotEmpty) {
-      return 'Filming is due tomorrow. Clear the script approval before starting another project.';
-    }
-    if (pendingApprovals.isNotEmpty) {
-      return 'Review the pending ${pendingApprovals.first["action"]} decision in Activity.';
-    }
-    if (due.isNotEmpty) {
-      return 'Log the ${nextCheck(due.first, time).label} results for “${clip(due.first["title"], 54)}” in Channel review → Posts.';
-    }
-    final feedback = feedbackItems
-        .where((f) => f['status'] == 'open')
-        .firstOrNull;
-    if (feedback != null) {
-      return 'Check this ${feedback["channel"]} audience ${feedback["kind"]} before planning another post — ${clip(feedback["text"], 95)}';
-    }
-    if (active.where((p) => p['backlog'] != true).length >= 3) {
-      return 'Three productions already fill the available time. Improve one of them before opening a fourth.';
-    }
-    if (tasks.any((t) => t['done'] != true)) {
-      return 'Start with ${tasks.firstWhere((t) => t["done"] != true)["text"]}.';
-    }
-    return 'Track your latest published post in Channel review → Posts to compare it at 24 hours and seven days.';
-  }
+  /// The first of the ranked next steps, as one sentence.
+  String nextAction(DateTime time) => rankedSteps(time).firstOrNull?.say ?? NextSteps.noStep;
 }

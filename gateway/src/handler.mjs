@@ -19,8 +19,10 @@ import {
   pairStatus,
   syncPull,
   syncPush,
+  ownerOf,
   workerTick,
 } from './sync.mjs';
+import { loadStore, saveStore } from './store.mjs';
 import { syncErase, syncExchange } from './shared.mjs';
 
 const installs = new Map();
@@ -45,10 +47,31 @@ export function resetRequestsForTests() {
   answered.clear();
 }
 
+/** Calls that change something outside the gateway: their ids outlive a restart. */
+const lasting = new Set(['publish']);
+const RECEIPT_LIMIT = 4096;
+
+function remember(key, row) {
+  const store = loadStore();
+  const kept = Object.entries(store.requests || {}).filter(([, r]) => Date.now() - r.at < 30 * 86400000).slice(-500);
+  store.requests = Object.fromEntries(kept);
+  if (row) store.requests[key] = row;
+  else delete store.requests[key];
+  saveStore(store);
+}
+
+const unknown = (error) => ({
+  ok: false,
+  outcomeUnknown: true,
+  error: error || 'This was started earlier and its outcome is not known. Check the destination before sending it again.',
+});
+
 /**
  * Runs `work` once per (install, requestId). The same id with the same input
- * gets the first result; the same id with other input is refused. A request
- * without an id runs as before.
+ * and the same owner gets the first result; the same id with anything else is
+ * refused. A known failure may be tried again. A failure after the outside
+ * call began is kept as unknown and is never run again under that id. A
+ * request without an id runs as before.
  */
 async function once(installId, kind, body, work) {
   const id = body.requestId;
@@ -59,22 +82,38 @@ async function once(installId, kind, body, work) {
     throw err;
   }
   const { requestId, ...input } = body;
-  const hash = createHash('sha256').update(kind + JSON.stringify(sorted(input))).digest('hex');
+  // The owner is part of the input: after a link changes, an old id reuses nothing.
+  const owner = ownerOf(loadStore(), installId);
+  const hash = createHash('sha256').update(`${kind}|${owner}|${JSON.stringify(sorted(input))}`).digest('hex');
   const key = `${installId}:${id}`;
+  const keep = kind === 'tool' && lasting.has(String(body.tool || ''));
   const now = Date.now();
   for (const [k, v] of answered) {
     if (now - v.at > REQUEST_TTL_MS || answered.size > REQUEST_LIMIT) answered.delete(k);
     else break;
   }
+  const refuse = () => {
+    const err = new Error('This request id was already used for something else.');
+    err.status = 409;
+    throw err;
+  };
   const seen = answered.get(key);
   if (seen) {
-    if (seen.hash !== hash) {
-      const err = new Error('This request id was already used for something else.');
-      err.status = 409;
+    if (seen.hash !== hash) refuse();
+    const first = await seen.result.catch((err) => {
+      if (err.uncertain) return unknown(err.message);
       throw err;
-    }
-    const first = await seen.result;
+    });
     return { ...first, requestId: id, repeated: true };
+  }
+  if (keep) {
+    const saved = loadStore().requests?.[key];
+    if (saved) {
+      if (saved.hash !== hash) refuse();
+      // Started before a restart: finished with a receipt, or never heard of again.
+      return { ...(saved.result || unknown()), requestId: id, repeated: true };
+    }
+    remember(key, { hash, at: now });
   }
   let full;
   const entry = { hash, at: now, result: null };
@@ -90,9 +129,18 @@ async function once(installId, kind, body, work) {
   try {
     await entry.result;
   } catch (err) {
+    if (err.uncertain) {
+      if (keep) remember(key, { hash, at: now, result: unknown(err.message) });
+      throw err;
+    }
     // A known failure did nothing, so the same id may try again.
     answered.delete(key);
+    if (keep) remember(key, null);
     throw err;
+  }
+  if (keep) {
+    const small = JSON.stringify(full).length <= RECEIPT_LIMIT;
+    remember(key, { hash, at: now, result: small ? full : { ok: false, alreadyDone: true, error: 'This already ran. Its result is no longer kept.' } });
   }
   return { ...full, requestId: id };
 }
@@ -186,6 +234,7 @@ export async function handle(req) {
       const result = await once(installId, 'tool', body, () => runTool(installId, body));
       return json(200, result);
     } catch (err) {
+      if (err.uncertain) return json(502, unknown(err.message));
       return json(err.status || 400, { ok: false, error: err.message });
     }
   }
@@ -612,6 +661,19 @@ async function adapterRender(args) {
   };
 }
 
+/** A send that got no usable answer may still have gone out. */
+async function sendOut(url, init, read = (res) => res.json()) {
+  try {
+    const res = await fetch(url, init);
+    return { res, data: await read(res) };
+  } catch (cause) {
+    throw Object.assign(new Error('The platform did not answer, so this may or may not have been posted.'), {
+      uncertain: true,
+      cause,
+    });
+  }
+}
+
 async function publish(args) {
   const provider = String(args.provider || '');
   const token = String(args.accessToken || '').trim();
@@ -647,12 +709,11 @@ async function publish(args) {
     if (!start.ok) throw new Error(`YouTube upload start HTTP ${start.status}`);
     const location = start.headers.get('location');
     const bytes = Buffer.from(args.mediaBase64, 'base64');
-    const uploaded = await fetch(location, {
+    const { res: uploaded, data } = await sendOut(location, {
       method: 'PUT',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'video/mp4' },
       body: bytes,
     });
-    const data = await uploaded.json();
     if (!uploaded.ok) throw new Error(data.error?.message || `YouTube upload HTTP ${uploaded.status}`);
     return {
       ok: true,
@@ -666,7 +727,7 @@ async function publish(args) {
     };
   }
   if (provider === 'linkedin') {
-    const res = await fetch('https://api.linkedin.com/v2/ugcPosts', {
+    const { res, data } = await sendOut('https://api.linkedin.com/v2/ugcPosts', {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'X-Restli-Protocol-Version': '2.0.0' },
       body: JSON.stringify({
@@ -680,18 +741,16 @@ async function publish(args) {
         },
         visibility: { 'com.linkedin.ugc.MemberNetworkVisibility': 'PUBLIC' },
       }),
-    });
-    const data = await res.json().catch(() => ({}));
+    }, (r) => r.json().catch(() => ({})));
     if (!res.ok) throw new Error(data.message || `LinkedIn HTTP ${res.status}`);
     return { ok: true, receipt: { id: data.id, provider: 'linkedin', verified: true } };
   }
   if (provider === 'x') {
-    const res = await fetch('https://api.twitter.com/2/tweets', {
+    const { res, data } = await sendOut('https://api.twitter.com/2/tweets', {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify({ text: body.slice(0, 280) }),
     });
-    const data = await res.json();
     if (!res.ok) throw new Error(data.detail || data.title || `X HTTP ${res.status}`);
     return { ok: true, receipt: { id: data.data?.id, provider: 'x', verified: true } };
   }

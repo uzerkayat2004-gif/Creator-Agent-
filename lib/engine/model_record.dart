@@ -40,12 +40,24 @@ class ModelRecords {
   void usedTool(String model) => _write(model, {'toolAt': _now()});
   void failed(String model, ModelProof why) => _write(model, {'problem': why.name, 'problemAt': _now()});
 
+  /// Drops what the matching models proved, after their account changed:
+  /// another account's replies and limits say nothing about this one.
+  void forget(bool Function(String model) which) {
+    final before = _all.length;
+    _all.removeWhere((model, _) => which(model));
+    if (_all.length != before) _store();
+  }
+
   static String _now() => DateTime.now().toUtc().toIso8601String();
 
   void _write(String model, Map<String, String> change, {String? clear}) {
     final row = _all[model] ??= {};
     if (clear != null) row.remove(clear);
     row.addAll(change);
+    _store();
+  }
+
+  void _store() {
     try {
       _file.parent.createSync(recursive: true);
       (File('${_file.path}.tmp')..writeAsStringSync(jsonEncode(_all), flush: true)).renameSync(_file.path);

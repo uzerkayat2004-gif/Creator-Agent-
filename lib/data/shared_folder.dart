@@ -105,6 +105,14 @@ class SharedFolder {
     }
   }
 
+  /// Returns the resolved path of an existing file in the shared folder.
+  String? sourceFile(Data project, String file) {
+    final root = _root(project);
+    if (root == null) return null;
+    final resolved = _resolve(root, file);
+    return resolved != null && FileSystemEntity.isFileSync(resolved) ? resolved : null;
+  }
+
   Map<String, dynamic> list(Data project, [String folder = '']) {
     if (of(project) == null) return {..._none};
     final root = _root(project);

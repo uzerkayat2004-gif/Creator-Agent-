@@ -31,7 +31,13 @@ class EngineModel {
     this.label,
     this.levels = const [],
     this.defaultLevel,
+    this.confirmed = true,
   });
+
+  /// False when the model is only known from the list ChatGPT's program keeps
+  /// for this PC, not from the account signed in inside the app. Such an entry
+  /// is shown so it can be chosen. It proves nothing about the account.
+  final bool confirmed;
 
   final String id;
   final String provider;
@@ -45,9 +51,14 @@ class EngineModel {
 }
 
 class ChatSendAck {
-  const ChatSendAck({required this.runId, required this.status});
+  const ChatSendAck({required this.runId, required this.status, this.model, this.effort});
   final String runId;
   final String status; // started | ok
+
+  /// The model and thinking level the reply really runs at, when the engine
+  /// on this PC started it. `auto` is the model's own usual level.
+  final String? model;
+  final String? effort;
 }
 
 class EngineException implements Exception {

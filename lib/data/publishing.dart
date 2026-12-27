@@ -443,7 +443,8 @@ class PublishingService {
       'body': job['body'],
       'visibility': job['visibility'],
       'mediaBase64': mediaBase64,
-    });
+      // One id per post: a repeat gets the first receipt, never a second post.
+    }, requestId: 'publish-${job["id"]}');
     if (res['ok'] != true) {
       throw StateError(res['error']?.toString() ?? 'Publish failed.');
     }

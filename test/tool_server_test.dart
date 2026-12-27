@@ -72,6 +72,26 @@ void main() {
     expect(broken['result']['content'].single['text'], contains('outcomeUnknown'));
   });
 
+  test('Reopening a chat rejects its old tool key and runs once with the new one', () async {
+    final old = server.open('chat-a', 'researcher');
+    final current = server.open('chat-a', 'researcher');
+    final request = call('tools/call', {
+      'name': 'ca_web_search',
+      'arguments': {'query': 'rome'},
+      'sessionKey': 'claimed-by-the-model',
+    });
+
+    expect((await post(request, token: old)).$1, 401);
+    expect(ran, isEmpty);
+
+    final (status, response) = await post(request, token: current);
+    expect(status, 200);
+    expect(response['result']['isError'], isFalse);
+    expect(ran, hasLength(1));
+    expect(ran.single.$1, 'chat-a');
+    expect(ran.single.$2, 'ca_web_search');
+  });
+
   test('Broken requests run nothing', () async {
     final token = server.open('chat-a', 'researcher');
     expect((await post('{', token: token)).$1, 400);

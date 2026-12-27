@@ -402,7 +402,7 @@ class _AgentStepTimelineState extends State<AgentStepTimeline> {
                         borderRadius: BorderRadius.circular(99),
                       ),
                       child: Text(
-                        'R${widget.toolRound}/3',
+                        'Step ${widget.toolRound}',
                         style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w700,

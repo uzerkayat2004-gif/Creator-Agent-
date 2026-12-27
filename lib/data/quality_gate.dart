@@ -29,12 +29,19 @@ class QualityGate {
     };
   }
 
-  static String? draftNovelty(Workspace ws, String text, {String? angle, String? hook}) {
-    final repeated = ws.repeated(text);
+  /// [where] picks the drafts this reader may see, before the newest 20 are taken.
+  static String? draftNovelty(
+    Workspace ws,
+    String text, {
+    String? angle,
+    String? hook,
+    bool Function(Data post)? where,
+  }) {
+    final repeated = ws.repeated(text, where: where);
     if (repeated != null) return repeated;
     final needle = clean('${angle ?? ''} ${hook ?? ''} $text').toLowerCase();
     if (needle.length < 8) return null;
-    for (final post in ws.rows('posts').take(20)) {
+    for (final post in ws.rows('posts').where(where ?? (_) => true).take(20)) {
       final hay = clean(
         '${post["angle"] ?? ""} ${post["source"] ?? ""} ${((post["X"] as List?)?.lastOrNull ?? "")}',
       ).toLowerCase();

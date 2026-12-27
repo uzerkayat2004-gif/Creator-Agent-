@@ -42,8 +42,14 @@ class StepReuse extends StepStart {
 
 /// An earlier attempt was cut off, so the change may or may not have happened.
 class StepUncertain extends StepStart {
-  const StepUncertain(super.stepId);
+  const StepUncertain(super.stepId, {this.underWay = false});
+
+  /// The earlier attempt is still doing it right now, so its result is coming.
+  final bool underWay;
 }
+
+/// A change whose outcome is not known yet: still under way, or cut off.
+typedef OpenChange = ({String stepId, String run, String thread, String requestId, String tool, StepState state});
 
 typedef RunInfo = ({
   String id,
@@ -120,6 +126,39 @@ CREATE TABLE engine_events(
       'DELETE FROM engine_requests WHERE NOT EXISTS (SELECT 1 FROM engine_runs r '
       'WHERE r.owner=engine_requests.owner AND r.request_id=engine_requests.id)',
     );
+  });
+
+  /// Removes the saved runs of one chat.
+  void eraseThread(String thread) => _atomic(() {
+    const runs = 'SELECT id FROM engine_runs WHERE thread=?';
+    _db.execute('DELETE FROM engine_events WHERE run_id IN ($runs)', [thread]);
+    _db.execute('DELETE FROM engine_steps WHERE run_id IN ($runs)', [thread]);
+    _db.execute('DELETE FROM engine_runs WHERE thread=?', [thread]);
+    _db.execute(
+      'DELETE FROM engine_requests WHERE NOT EXISTS (SELECT 1 FROM engine_runs r '
+      'WHERE r.owner=engine_requests.owner AND r.request_id=engine_requests.id)',
+    );
+  });
+
+  /// Blanks every saved tool result, event detail and error that [carries]
+  /// words the creator removed. A blanked step can no longer be replayed.
+  int scrub(bool Function(Object? text) carries) => _atomic(() {
+    var n = 0;
+    for (final (table, key, column) in const [
+      ('engine_steps', 'id', 'result'),
+      ('engine_events', 'id', 'detail'),
+      ('engine_runs', 'id', 'error'),
+    ]) {
+      for (final row in _db.select('SELECT $key k, $column v FROM $table WHERE $column IS NOT NULL')) {
+        if (!carries(row['v'])) continue;
+        _db.execute('UPDATE $table SET $column=? WHERE $key=?', [
+          column == 'result' ? '{"ok":false,"removed":true,"error":"Removed by owner."}' : 'Removed by owner.',
+          row['k'],
+        ]);
+        n++;
+      }
+    }
+    return n;
   });
 
   T _atomic<T>(T Function() work) {
@@ -200,6 +239,23 @@ CREATE TABLE engine_events(
   /// Adds a fact about a run to its history.
   void note(String run, String kind, String detail) => _atomic(() => _event(run, kind, detail: detail));
 
+  /// Saves local evidence to check if a change finished before its result.
+  void saveIntent(String step, Map<String, dynamic> intent) => _atomic(() {
+    final rows = _db.select('SELECT run_id FROM engine_steps WHERE id=?', [step]);
+    if (rows.isEmpty) throw StateError('Cannot save intent for an unknown step.');
+    _event(rows.first['run_id'] as String, 'step_intent', step: step, detail: jsonEncode(intent));
+  });
+
+  /// The latest local evidence saved for [step], if any.
+  Map<String, dynamic>? intentOf(String step) {
+    final rows = _db.select(
+      "SELECT detail FROM engine_events WHERE kind='step_intent' AND step_id=? ORDER BY sequence DESC LIMIT 1",
+      [step],
+    );
+    if (rows.isEmpty || rows.first['detail'] == null) return null;
+    return Map<String, dynamic>.from(jsonDecode(rows.first['detail'] as String) as Map);
+  }
+
   /// How many hand-offs led to this run.
   int depth(String run) => _db.select(
     'WITH RECURSIVE up(id, parent_id, n) AS ('
@@ -236,6 +292,12 @@ CREATE TABLE engine_events(
       [to.name, error, _now(), run, owner],
     );
     _event(run, to.name, detail: error);
+    // Ending the conversation does not end a change that is still under way.
+    if (to.ended) {
+      for (final open in openChanges(run)) {
+        _event(run, 'change_outstanding', step: open.stepId, detail: open.tool);
+      }
+    }
     return true;
   });
 
@@ -247,6 +309,7 @@ CREATE TABLE engine_events(
     required String tool,
     required Map args,
     required bool changes,
+    bool reuse = false,
   }) => _atomic(() {
     final info = find(run);
     if (info == null || info.state != RunState.running) throw StateError('This run is not active.');
@@ -256,10 +319,20 @@ CREATE TABLE engine_events(
       [run, '${base.replaceAll(r'\', r'\\').replaceAll('_', r'\_').replaceAll('%', r'\%')}|%'],
     ).first['n'] as int;
     final key = '$base|${count + 1}';
+    // A change is held while its outcome is unknown. Work that only costs time
+    // or quota ([reuse]) is taken from a finished attempt and otherwise redone.
     final earlier = changes
         ? _db.select(
             'SELECT s.state, s.result FROM engine_steps s JOIN engine_runs r ON r.id=s.run_id '
             "WHERE r.owner=? AND s.effect_key=? AND (s.state IN ('done','unknown') OR s.state='running' AND s.run_id<>?) "
+            // A known result outranks a copy that was only waiting for it.
+            "ORDER BY s.state='done' DESC, r.attempt DESC LIMIT 1",
+            [owner, key, run],
+          )
+        : reuse
+        ? _db.select(
+            'SELECT s.state, s.result FROM engine_steps s JOIN engine_runs r ON r.id=s.run_id '
+            "WHERE r.owner=? AND s.effect_key=? AND s.state='done' AND s.result IS NOT NULL AND s.run_id<>? "
             'ORDER BY r.attempt DESC LIMIT 1',
             [owner, key, run],
           )
@@ -278,7 +351,7 @@ CREATE TABLE engine_events(
     _event(run, state == StepState.running ? 'step_started' : 'step_reused', step: step, detail: tool);
     return switch (state) {
       StepState.done => StepReuse(step, saved == null ? {'ok': true} : jsonDecode(saved) as Map<String, dynamic>),
-      StepState.unknown => StepUncertain(step),
+      StepState.unknown => StepUncertain(step, underWay: found == StepState.running),
       _ => StepRun(step),
     };
   });
@@ -289,22 +362,69 @@ CREATE TABLE engine_events(
     _ => v,
   };
 
+  /// Saves how a step ended and returns that, or null when the step was
+  /// already settled. A result that arrives after its chat was stopped still
+  /// counts: it also settles the copies later attempts made while waiting.
   /// [keep] is false for results that hold private or screen content.
-  void endStep(String step, Map<String, dynamic> result, {bool keep = true}) => _atomic(() {
-    final rows = _db.select('SELECT run_id, tool, state FROM engine_steps WHERE id=?', [step]);
-    if (rows.isEmpty || rows.first['state'] != StepState.running.name) return;
+  StepState? endStep(String step, Map<String, dynamic> result, {bool keep = true}) => _atomic(() {
+    final rows = _db.select('SELECT run_id, tool, state, effect_key FROM engine_steps WHERE id=?', [step]);
+    if (rows.isEmpty || rows.first['state'] != StepState.running.name) return null;
     final state = result['outcomeUnknown'] == true
         ? StepState.unknown
         : result['ok'] == true ? StepState.done : StepState.failed;
     final text = keep ? jsonEncode(result) : null;
-    _db.execute('UPDATE engine_steps SET state=?, result=?, ended_at=? WHERE id=?', [
-      state.name,
-      text != null && text.length <= _maxResult ? text : null,
-      _now(),
-      step,
-    ]);
-    _event(rows.first['run_id'] as String, 'step_${state.name}', step: step, detail: rows.first['tool'] as String);
+    final saved = text != null && text.length <= _maxResult ? text : null;
+    final run = rows.first['run_id'] as String, tool = rows.first['tool'] as String;
+    _db.execute('UPDATE engine_steps SET state=?, result=?, ended_at=? WHERE id=?', [state.name, saved, _now(), step]);
+    _event(run, 'step_${state.name}', step: step, detail: tool);
+    if (state != StepState.unknown) {
+      final waiting = _db.select(
+        'SELECT s.id, s.run_id FROM engine_steps s JOIN engine_runs r ON r.id=s.run_id '
+        "WHERE r.owner=? AND s.effect_key=? AND s.state='unknown' AND s.id<>?",
+        [owner, rows.first['effect_key'], step],
+      );
+      for (final w in waiting) {
+        _db.execute('UPDATE engine_steps SET state=?, result=?, ended_at=? WHERE id=?', [state.name, saved, _now(), w['id']]);
+        _event(w['run_id'] as String, 'step_settled', step: w['id'] as String, detail: '$tool ${state.name}');
+      }
+    }
+    return state;
   });
+
+  /// Runs a reused step again because what it produced is no longer there.
+  void redoStep(String step) => _atomic(() {
+    final rows = _db.select('SELECT run_id, tool FROM engine_steps WHERE id=?', [step]);
+    if (rows.isEmpty) return;
+    _db.execute("UPDATE engine_steps SET state='running', result=NULL, ended_at=NULL WHERE id=?", [step]);
+    _event(rows.first['run_id'] as String, 'step_redone', step: step, detail: rows.first['tool'] as String);
+  });
+
+  static OpenChange _open(Row r) => (
+    stepId: r['id'] as String,
+    run: r['run_id'] as String,
+    thread: r['thread'] as String,
+    requestId: r['request_id'] as String,
+    tool: r['tool'] as String,
+    state: StepState.values.byName(r['state'] as String),
+  );
+
+  /// The changes of one run whose outcome is still not known. Stopping or
+  /// failing the run does not answer this, so it is asked separately.
+  List<OpenChange> openChanges(String run) => [
+    for (final r in _db.select(
+      'SELECT s.id, s.run_id, s.tool, s.state, r.thread, r.request_id FROM engine_steps s '
+      "JOIN engine_runs r ON r.id=s.run_id WHERE r.owner=? AND s.run_id=? AND s.changes=1 "
+      "AND s.state IN ('running','unknown') ORDER BY s.started_at",
+      [owner, run],
+    ))
+      _open(r),
+  ];
+
+  /// Runs handed on by [run] that have not ended.
+  List<RunInfo> openChildren(String run) => _db
+      .select("$_select r.parent_id=? AND r.state NOT IN ('completed','failed','cancelled')", [owner, run])
+      .map(_info)
+      .toList();
 
   /// True once the creator was told this attempt met a change with an unknown
   /// outcome. Only then can a retry count as an informed choice to repeat it.
@@ -330,24 +450,46 @@ CREATE TABLE engine_events(
     move(run, RunState.failed, error: 'The creator chose to run it again.');
   });
 
+  /// What the last [recover] decided for each change it found cut off.
+  List<OpenChange> settled = const [];
+
   /// Closes runs left open by a crash or shutdown and returns them. A run that
-  /// was in the middle of a change needs the creator to check it first.
-  List<RunInfo> recover() => _atomic(() {
+  /// was in the middle of a change needs the creator to check it first, unless
+  /// [evidence] can tell: true when the change was saved, false when it was
+  /// not, null when nothing proves either.
+  List<RunInfo> recover({bool? Function(String stepId, String tool)? evidence}) => _atomic(() {
+    final found = <OpenChange>[];
+    // Decides one cut-off step and reports whether its outcome stays unknown.
+    bool close(Row s, {required bool note}) {
+      final changed = s['changes'] == 1;
+      final known = changed ? evidence?.call(s['id'] as String, s['tool'] as String) : false;
+      final state = known == null ? StepState.unknown : known ? StepState.done : StepState.failed;
+      _db.execute('UPDATE engine_steps SET state=?, result=?, ended_at=? WHERE id=?', [
+        state.name,
+        state == StepState.done ? jsonEncode(recoveredResult) : null,
+        _now(),
+        s['id'],
+      ]);
+      if (changed) {
+        found.add(_open(s).withState(state));
+        if (note || known != null) {
+          _event(s['run_id'] as String, 'step_${state.name}', step: s['id'] as String, detail: 'after restart');
+        }
+      }
+      return state == StepState.unknown;
+    }
+
+    const cutSteps =
+        'SELECT s.id, s.run_id, s.tool, s.state, s.changes, r.thread, r.request_id FROM engine_steps s '
+        "JOIN engine_runs r ON r.id=s.run_id WHERE r.owner=? AND s.state='running'";
     final open = _db.select(
       "$_select r.state IN ('queued','running','waitingForInput','verifying')",
       [owner],
     ).map(_info).toList();
     for (final run in open) {
-      final cut = _db.select("SELECT id, changes FROM engine_steps WHERE run_id=? AND state='running'", [run.id]);
       var uncertain = run.uncertain;
-      for (final s in cut) {
-        final changed = s['changes'] == 1;
-        uncertain = uncertain || changed;
-        _db.execute('UPDATE engine_steps SET state=?, ended_at=? WHERE id=?', [
-          (changed ? StepState.unknown : StepState.failed).name,
-          _now(),
-          s['id'],
-        ]);
+      for (final s in _db.select('$cutSteps AND s.run_id=?', [owner, run.id])) {
+        if (close(s, note: false)) uncertain = true;
       }
       final to = uncertain ? RunState.needsConfirmation : RunState.failed;
       _db.execute('UPDATE engine_runs SET state=?, error=?, updated_at=? WHERE id=?', [
@@ -360,22 +502,21 @@ CREATE TABLE engine_events(
     }
     // Stopping a chat does not settle a change that was already under way.
     // Its step stays unknown, so a new attempt checks instead of repeating it.
-    final stray = _db.select(
-      'SELECT s.id, s.run_id, s.changes FROM engine_steps s JOIN engine_runs r ON r.id=s.run_id '
-      "WHERE r.owner=? AND s.state='running'",
-      [owner],
-    );
-    for (final s in stray) {
-      final changed = s['changes'] == 1;
-      _db.execute('UPDATE engine_steps SET state=?, ended_at=? WHERE id=?', [
-        (changed ? StepState.unknown : StepState.failed).name,
-        _now(),
-        s['id'],
-      ]);
-      if (changed) _event(s['run_id'] as String, 'step_unknown', step: s['id'] as String, detail: 'after stop');
+    for (final s in _db.select(cutSteps, [owner])) {
+      close(s, note: true);
     }
+    settled = found;
     return [for (final run in open) find(run.id)!];
   });
+
+  /// What a retry is told about a change that evidence showed was saved, when
+  /// the app closed before its own result could be recorded.
+  static const recoveredResult = <String, dynamic>{
+    'ok': true,
+    'recovered': true,
+    'note': 'This was saved just before Creator Agent closed. Its details were not kept, so read the current '
+        'state instead of doing it again.',
+  };
 
   /// Events after [cursor], in order, so a reader can catch up without gaps.
   List<({int sequence, String kind, String? stepId, String? detail})> events(String run, {int cursor = 0}) => [
@@ -391,4 +532,9 @@ CREATE TABLE engine_events(
         detail: r['detail'] as String?,
       ),
   ];
+}
+
+extension on OpenChange {
+  OpenChange withState(StepState to) =>
+      (stepId: stepId, run: run, thread: thread, requestId: requestId, tool: tool, state: to);
 }

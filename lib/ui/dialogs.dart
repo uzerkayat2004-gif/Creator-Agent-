@@ -420,6 +420,37 @@ extension _AppDialogs on _DeskState {
     );
   }
 
+  void _whyMemory(String memoryId) {
+    final e = ws.explainMemory(memoryId);
+    if (e.isEmpty) return;
+    final history = (e['history'] as List).cast<Map>();
+    panel<void>('Why this', (c, u) => [
+      Text(e['private'] == true ? 'Private. Not sent to any AI.' : e['text'].toString()),
+      gap,
+      Text(e['summary'].toString(), style: small),
+      Text('Type: ${e["type"]} · Source: ${e["source"]} · Date: ${e["date"]}${e["until"] == null ? "" : " · Until: ${e["until"]}"}', style: caption),
+      if (e['reason'] != null) Text('Reason: ${e["reason"]}', style: caption),
+      if (e['evidence'] != null) Text('Evidence: ${e["evidence"]}', style: caption),
+      Text(
+        e['sourceThread'] == null
+            ? 'Saved directly, not taken from a chat message.'
+            : e['sourceAvailable'] == true
+            ? 'Taken from a chat message that is still available.'
+            : 'The chat message it came from is no longer available.',
+        style: caption,
+      ),
+      if (history.length > 1) ...[
+        gap,
+        Text('Current and history', style: label),
+        for (final v in history)
+          Text(
+            '${v["standing"] == "current" ? "Current" : v["standing"] == "forgotten" ? "Removed" : "Earlier"} · ${v["from"]}${v["until"] == null ? "" : " to ${v["until"]}"} · ${v["standing"] == "forgotten" ? "words removed" : v["text"]}',
+            style: small,
+          ),
+      ],
+    ]);
+  }
+
   void memoryAndRoutines() {
     var showHistorical = false;
     var query = '';
@@ -437,12 +468,12 @@ extension _AppDialogs on _DeskState {
             OutlinedButton.icon(onPressed:(){Navigator.pop(c);managerSettings();},icon:const Icon(Icons.schedule,size:18),label:const Text('Check-ins')),
           ]),
           SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Conversation recall'),
-             subtitle:Text('Send relevant excerpts from prior shared chats with new requests. Private /note entries stay local.',style:small),
+             subtitle:Text('On: relevant excerpts from earlier shared chats go with new requests. Off: no earlier chat text is sent, not even to a newly connected AI. Your current message and saved memories are still used.',style:small),
              value:ws.recallEnabled,onChanged:(v){ws.data['chatRecall']=v;refresh();u((){});}),
           SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Learn from my messages'),
-             subtitle:Text('Save clear preferences and decisions from sent messages. Correct or forget them below. Saved memories remain available separately.',style:small),
+             subtitle:Text('On: clear preferences and decisions you state are saved as memories. Off: nothing new is saved from chats. Memories already saved stay until you forget them below.',style:small),
              value:ws.learnEnabled,onChanged:(v){ws.data['learnPreferences']=v;refresh();u((){});}),
-          Text('Use /remember for a lasting instruction or /recall to look up past conversations. Forgetting a note also starts your chats fresh with the AI. Google or OpenAI may still keep older messages in your account.',style:caption),
+          Text('These work on their own. /note saves a line on this device and sends nothing. Starting a message with "off the record" sends it once and keeps it out of recall and learning. Private words block any message or reply that holds them. Hiding an exchange keeps it here for you but out of recall, search, handoffs and exports. Forgetting a memory erases its words everywhere here, including the chat lines that held them, and starts your chats fresh with the AI. Use /remember for a lasting instruction or /recall to look up past conversations. Google or OpenAI may still keep older messages in your account.',style:caption),
           gap,
           Wrap(
             spacing: 8,
@@ -455,6 +486,18 @@ extension _AppDialogs on _DeskState {
                 },
                 icon: const Icon(Icons.add, size: 17),
                 label: const Text('Add memory'),
+              ),
+              Tooltip(
+                message: memoryActionEffects['export']!,
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: ws.exportMemory()));
+                    ws.save();
+                    tell('Memory copied. Private and forgotten items were left out.');
+                  },
+                  icon: const Icon(Icons.copy_all_outlined, size: 17),
+                  label: const Text('Export memory'),
+                ),
               ),
               OutlinedButton.icon(
                 onPressed: () async {
@@ -489,14 +532,102 @@ extension _AppDialogs on _DeskState {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       statusBadge(
-                        '${m["category"]}${m["private"] == true ? " · private" : ""}',
+                        '${memoryKinds[ws.kindOf(m)]}${m["private"] == true ? " · private" : ""}',
                         color: m['status'] == 'active' ? iris : muted,
                       ),
+                      if (ws.accountOf(m) != null) statusBadge('${m["account"]} only', color: muted),
                       if (m['status'] != 'active')
                         statusBadge(m['status'].toString(), color: muted),
+                      if (m['status'] == 'active' && ws.standingAt(m, DateTime.now()) == 'expired')
+                        statusBadge('ended', color: muted),
+                      if (m['status'] == 'active' && !ws.ownerConfirmed(m) && ws.kindOf(m) != 'measurement')
+                        statusBadge(ws.kindOf(m) == 'audience_request' ? 'from audience' : 'not confirmed by you', color: muted),
+                      IconButton(
+                        tooltip: 'Why this. ${memoryActionEffects["why"]}',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.info_outline, size: 17),
+                        onPressed: () => _whyMemory(m['id'].toString()),
+                      ),
                       if (m['status'] == 'active') ...[
+                        if (!ws.ownerConfirmed(m) && ws.kindOf(m) != 'audience_request' && ws.kindOf(m) != 'measurement')
+                          IconButton(
+                            tooltip: 'Confirm. ${memoryActionEffects["confirm"]}',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.check_circle_outline, size: 17),
+                            onPressed: () {
+                              ws.confirmMemory(m['id'].toString());
+                              ws.save();
+                              refresh();
+                              u(() {});
+                            },
+                          ),
                         IconButton(
-                          tooltip: 'Replace / correct',
+                          tooltip: 'Use until a date. ${memoryActionEffects["temporary"]}',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.timelapse, size: 17),
+                          onPressed: () async {
+                            final today = DateTime.now();
+                            final picked = await showDatePicker(
+                              context: c,
+                              firstDate: today,
+                              lastDate: today.add(const Duration(days: 730)),
+                              initialDate: today.add(const Duration(days: 7)),
+                            );
+                            if (picked == null) return;
+                            ws.makeMemoryTemporary(m['id'].toString(), DateTime(picked.year, picked.month, picked.day, 23, 59));
+                            ws.save();
+                            refresh();
+                            u(() {});
+                          },
+                        ),
+                        if (m['projectId'] == null && ws.projects.isNotEmpty)
+                          PopupMenuButton<String>(
+                            tooltip: 'Use in one project only. ${memoryActionEffects["project"]}',
+                            icon: const Icon(Icons.folder_outlined, size: 17),
+                            itemBuilder: (_) => [
+                              for (final p in ws.projects)
+                                PopupMenuItem(value: p['id'].toString(), child: Text('Only in ${p["name"]}')),
+                            ],
+                            onSelected: (pid) {
+                              ws.limitMemoryToProject(m['id'].toString(), pid);
+                              ws.save();
+                              refresh();
+                              u(() {});
+                            },
+                          ),
+                        if (m['status'] == 'active')
+                          PopupMenuButton<String>(
+                            tooltip: 'Use for one account only. ${memoryActionEffects["account"]}',
+                            icon: const Icon(Icons.alternate_email, size: 17),
+                            itemBuilder: (_) => [
+                              for (final a in ws.accountNames)
+                                if (a.toLowerCase() != ws.accountOf(m))
+                                  PopupMenuItem(value: 'a:$a', child: Text('Only for $a')),
+                              const PopupMenuItem(value: 'other', child: Text('Another account…')),
+                              if (ws.accountOf(m) != null)
+                                const PopupMenuItem(value: 'all', child: Text('Every account')),
+                            ],
+                            onSelected: (v) async {
+                              var name = v == 'all' ? '' : v.startsWith('a:') ? v.substring(2) : null;
+                              if (name == null) {
+                                var typed = '';
+                                name = await panel<String>('Use for one account only', (c2, u2) => [
+                                  field('Account name', (s) => u2(() => typed = s)),
+                                  FilledButton(
+                                    onPressed: typed.trim().isEmpty ? null : () => Navigator.pop(c2, typed.trim()),
+                                    child: const Text('Save'),
+                                  ),
+                                ]);
+                                if (name == null) return;
+                              }
+                              ws.limitMemoryToAccount(m['id'].toString(), name);
+                              ws.save();
+                              refresh();
+                              u(() {});
+                            },
+                          ),
+                        IconButton(
+                          tooltip: 'Correct. ${memoryActionEffects["correct"]}',
                           visualDensity: VisualDensity.compact,
                           icon: const Icon(Icons.edit_outlined, size: 17),
                           onPressed: () async {
@@ -505,7 +636,7 @@ extension _AppDialogs on _DeskState {
                           },
                         ),
                         IconButton(
-                          tooltip: 'Mark private',
+                          tooltip: 'Mark private. ${memoryActionEffects["private"]}',
                           visualDensity: VisualDensity.compact,
                           icon: const Icon(Icons.lock_outline, size: 17),
                           onPressed: () {
@@ -527,7 +658,7 @@ extension _AppDialogs on _DeskState {
                           },
                         ),
                         IconButton(
-                          tooltip: 'Forget',
+                          tooltip: 'Forget. ${memoryActionEffects["forget"]}',
                           visualDensity: VisualDensity.compact,
                           icon: Icon(Icons.delete_outline, size: 17, color: coral),
                           onPressed: () {
@@ -542,7 +673,7 @@ extension _AppDialogs on _DeskState {
                   const SizedBox(height: 5),
                   Text(m['text'].toString()),
                   Text(
-                    'Source: ${m["source"]} · ${m["scope"]} · ${m["createdAt"] ?? ""}${m["reason"] != null ? " · Why: ${m["reason"]}" : ""}${m["excluded"] == true ? " · excluded" : ""}',
+                    '${ws.explainMemory(m["id"].toString())["summary"]}${m["reason"] != null ? " Why: ${m["reason"]}" : ""}${m["excluded"] == true ? " · excluded" : ""}',
                     style: caption,
                   ),
                 ],
@@ -1306,8 +1437,8 @@ extension _AppDialogs on _DeskState {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Daily idea prompt'),
-          subtitle: const Text('Around 17:00, prepare private drafts if no story arrives. Skip or pause anytime. Nothing is posted.'),
-          value: ws.data['ideaPrompt'] != false,
+          subtitle: const Text('Off unless you turn it on. Around 17:00, asks for one real moment from your day. Nothing is drafted or posted.'),
+          value: ws.data['ideaPrompt'] == true,
           onChanged: (v) {
             ws.data['ideaPrompt'] = v;
             ws.save();

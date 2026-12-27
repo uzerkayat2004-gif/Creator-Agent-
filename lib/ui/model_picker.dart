@@ -267,6 +267,14 @@ class _ModelList extends StatelessWidget {
               ),
             ),
           ),
+          if (!m.confirmed)
+            Tooltip(
+              message: 'Listed by ChatGPT on this PC. Confirmed for this account after its first reply here.',
+              child: Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Text('Not confirmed', style: small),
+              ),
+            ),
           if (selected) Icon(Icons.check_rounded, size: 18, color: mint),
         ],
       ),

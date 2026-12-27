@@ -501,7 +501,7 @@
     {
       "id": "ca_memory_search",
       "label": "Search creator memory",
-      "description": "Search active preferences, historical decisions, and lessons within caller scope.",
+      "description": "Search active preferences, historical decisions, and lessons within caller scope. Evidence lines say who said it, when, and whether it is still in force. If insufficient is true, say nothing is on record.",
       "effect": "read",
       "roles": [
         "creator-manager",
@@ -534,7 +534,7 @@
     {
       "id": "ca_memory_save",
       "label": "Save memory item",
-      "description": "Store a preference, decision, or lesson. Superseded preferences move to historical status.",
+      "description": "Store a preference, decision, or lesson. Superseded preferences move to historical status. What you save is your note until the creator confirms it; an audience comment or your own inference is never the creator's decision.",
       "effect": "write",
       "roles": [
         "creator-manager",
@@ -586,6 +586,33 @@
           "reason": {
             "type": "string",
             "maxLength": 4000
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "preference",
+              "platform_voice",
+              "temporary",
+              "project_decision",
+              "production_version",
+              "audience_request",
+              "measurement",
+              "hypothesis",
+              "rejected_idea",
+              "lesson"
+            ]
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "X",
+              "LinkedIn",
+              "YouTube"
+            ]
+          },
+          "account": {
+            "type": "string",
+            "maxLength": 80
           }
         }
       }
@@ -671,7 +698,7 @@
     {
       "id": "ca_delegate_to_role",
       "label": "Delegate to specialist role",
-      "description": "Route a scoped task to a persistent specialist thread inside a project via OpenClaw. Returns verified findings and marks the delegation completed.",
+      "description": "Hand a scoped task to a specialist chat inside a project. Returns the specialist's reply plus an evidence block listing only the steps and files the app itself recorded.",
       "effect": "delegate",
       "roles": [
         "creator-manager",

@@ -7,6 +7,7 @@ const memory = {
   links: {},
   sync: {},
   jobs: [],
+  requests: {},
 };
 
 function dataDir() {
@@ -31,9 +32,10 @@ export function loadStore() {
       links: parsed.links || {},
       sync: parsed.sync || {},
       jobs: parsed.jobs || [],
+      requests: parsed.requests || {},
     };
   } catch (error) {
-    if (!existsSync(path)) return { oauth: {}, pairs: {}, links: {}, sync: {}, jobs: [] };
+    if (!existsSync(path)) return { oauth: {}, pairs: {}, links: {}, sync: {}, jobs: [], requests: {} };
     // Starting empty here would overwrite every linked device's records.
     throw new Error(`The gateway store could not be read: ${error.message}`);
   }
@@ -53,5 +55,6 @@ export function resetStoreForTests() {
   memory.links = {};
   memory.sync = {};
   memory.jobs = [];
+  memory.requests = {};
   saveStore(memory);
 }

@@ -1188,9 +1188,11 @@ class _DeskState extends State<Desk> {
       activeProjectNames: ws.active.map((p) => p['name'].toString()).toList(),
     );
 
-    final goesToAi = forceAi ||
-        intent.kind == MessageKind.chat ||
-        intent.kind == MessageKind.greetingOnly;
+    // Offline-only requests and a "which one?" question never reach an AI.
+    final goesToAi = (forceAi ||
+            intent.kind == MessageKind.chat ||
+            intent.kind == MessageKind.greetingOnly) &&
+        ctrl.localRoute(s, k, currentProject) == null;
 
     if (goesToAi) {
       // Check secrets/private terms before showing review or sending.
@@ -3534,6 +3536,14 @@ class _DeskState extends State<Desk> {
                     SelectableText(
                       errDetail,
                       style: small.copyWith(color: coral),
+                    ),
+                  ],
+                  // What became of the last change, apart from how the reply ended.
+                  if (m['changeNote'] case final String note when note.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    SelectableText(
+                      note,
+                      style: small.copyWith(color: m['changeState'] == 'done' || m['changeState'] == 'notDone' ? muted : coral),
                     ),
                   ],
                   if (!me && (state == 'error' || state == 'aborted'))
