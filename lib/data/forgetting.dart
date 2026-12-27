@@ -164,6 +164,10 @@ extension Forgetting on Workspace {
               row['needsRecheck'] = true;
             case 'approvals':
               _supersede(row);
+            case 'contentRevisions':
+              row['approvalState'] = PublicationState.stale.toWire();
+              row['approvalFingerprint'] = null;
+              row['stale'] = true;
             case 'routines':
               row['enabled'] = false;
             case 'memory':

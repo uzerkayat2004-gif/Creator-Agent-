@@ -1,8 +1,7 @@
 part of 'workspace.dart';
 
-/// Fixed user-facing project roster for this upgrade (R6, R24–R29).
-/// Analyst and Social manager stay as internal capabilities behind the manager.
-const productRoster = [0, 1, 4, 5, 6];
+/// New workspaces start with the manager visible.
+const productRoster = [0];
 
 const roleAbout = [
   'I run this project’s plan, coordinate specialists, and bring decisions and blockers to you.',

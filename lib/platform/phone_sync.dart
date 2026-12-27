@@ -233,7 +233,15 @@ class PhoneSync {
       case 'task':
         upsert(ws.tasks, () => <String, dynamic>{'at': now()});
       case 'project' when reader:
-        upsert(ws.projects, () => {'team': [0, 1, 4, 5, 6], 'at': now(), 'backlog': false});
+        final fields = {
+          for (final field in const ['name', 'goal', 'kind', 'closed', 'steps'])
+            if (data.containsKey(field)) field: data[field],
+        };
+        final existing = ws.find(rowId);
+        final project = existing ?? {'id': rowId, 'at': now(), 'backlog': false};
+        project.addAll(fields);
+        Workspace.initializeProjectPolicy(project);
+        if (existing == null) ws.projects.insert(0, project);
       case 'approval' when reader:
         upsert(ws.approvals, () => {'requestedBy': 'agent'});
       case 'reply' when reader:

@@ -42,10 +42,10 @@ void main() {
     expect(ws.messages('home').where((m) => m['me'] != true && m['origin'] == 'local'), isEmpty);
   });
 
-  test('R6 every project uses the five-role roster', () {
+  test('R6 every new project starts with the manager', () {
     for (var kind = 0; kind < kinds.length; kind++) {
       final project = ws.create('Project $kind', 'Goal', kind);
-      expect(project['team'], [0, 1, 4, 5, 6]);
+      expect(project['team'], [0]);
     }
   });
 

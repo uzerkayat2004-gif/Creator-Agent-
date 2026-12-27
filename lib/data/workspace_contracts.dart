@@ -178,7 +178,7 @@ final class WorkspacePolicy {
   factory WorkspacePolicy.fromLegacyProject(Map<String, dynamic> project) {
     final id = _nonBlank(project['id']);
     if (id == null) throw const FormatException('Legacy project has no ID');
-    final policy = project['workspacePolicy'];
+    final policy = project['policy'] ?? project['workspacePolicy'];
     if (policy is Map) {
       final stored = WorkspacePolicy.fromJson(
         Map<String, dynamic>.from(policy),

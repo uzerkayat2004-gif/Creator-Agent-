@@ -11,6 +11,7 @@ import '../engine/intent.dart';
 import '../ui/live_sky.dart' show sunElevation;
 import '../engine/upgrade_backup.dart';
 import 'memory_vocabulary.dart';
+import 'workspace_contracts.dart';
 
 part 'post_reviews.dart';
 part 'continuity.dart';
@@ -24,6 +25,7 @@ part 'automations.dart';
 part 'next_step.dart';
 part 'input_requests.dart';
 part 'forgetting.dart';
+part 'workspace_items.dart';
 
 typedef Data = Map<String, dynamic>;
 
@@ -65,15 +67,14 @@ const kinds = [
   'Live stream',
   'Daily content',
 ];
-/// Every project kind uses the same five-role roster: manager, researcher,
-/// producer, editor, designer. Analyst and social drafting stay behind the manager.
+/// Initial visible roles by project kind. Historical roles retain their IDs.
 const teams = [
-  [0, 1, 4, 5, 6],
-  [0, 1, 4, 5, 6],
-  [0, 1, 4, 5, 6],
-  [0, 1, 4, 5, 6],
-  [0, 1, 4, 5, 6],
-  [0, 1, 4, 5, 6],
+  productRoster,
+  productRoster,
+  productRoster,
+  productRoster,
+  productRoster,
+  productRoster,
 ];
 const channels = ['X', 'LinkedIn', 'YouTube'];
 
@@ -193,6 +194,10 @@ class Workspace {
   static Data _defaultState() => {
     'schema': 2,
     'projects': <Data>[],
+    'contentItems': <Data>[],
+    'contentVariants': <Data>[],
+    'contentRevisions': <Data>[],
+    'workspaceAssets': <Data>[],
     'threads': <String, dynamic>{},
     'tasks': <Data>[],
     'drafts': <String, dynamic>{},
@@ -249,6 +254,10 @@ class Workspace {
       throw StateError('Unrecognized workspace format (schema=$schema)');
     }
     data['projects'] ??= <Data>[];
+    data['contentItems'] ??= <Data>[];
+    data['contentVariants'] ??= <Data>[];
+    data['contentRevisions'] ??= <Data>[];
+    data['workspaceAssets'] ??= <Data>[];
     data['threads'] ??= <String, dynamic>{};
     data['tasks'] ??= <Data>[];
     data['drafts'] ??= <String, dynamic>{};
@@ -307,7 +316,7 @@ class Workspace {
     data['dailyBriefShownDate'] ??= '';
     data['lastBriefAt'] ??= '';
     for (final project in projects) {
-      project['team'] = [0, 1, 4, 5, 6];
+      initializeProjectPolicy(project);
     }
     if (data['chatMode'] == null) {
       // Existing workspaces keep review-before-send until the owner changes it.
@@ -583,6 +592,15 @@ class Workspace {
   Data? find(String? i) =>
       i == null ? null : projects.where((p) => p['id'] == i).firstOrNull;
 
+  static void initializeProjectPolicy(Data project) {
+    project['policy'] ??= _mutableWorkspaceRecord(
+      WorkspacePolicy.fromLegacyProject(project).toJson(),
+    );
+    project['team'] ??= [
+      (project['policy'] as Map)['managerRoleId'] as int? ?? 0,
+    ];
+  }
+
   static int infer(String s) {
     if (RegExp(
       r'live\s*stream|livestream|twitch|obs|podcast',
@@ -632,17 +650,15 @@ class Workspace {
       'id': id(),
       'goal': goal.trim(),
       'kind': boundedKind,
-      'team': [0, 1, 4, 5, 6],
+      'team': [...teams[boundedKind]],
       'steps': <Data>[],
       'at': now(),
       'closed': false,
       'backlog': backlog,
     };
+    initializeProjectPolicy(p);
     projects.insert(0, p);
-    // Register stable session mappings for all team roles.
-    for (final int roleIdx in p['team']) {
-      sessionKeyFor('${p['id']}/$roleIdx');
-    }
+    sessionKeyFor('${p['id']}/0');
     add(
       '${p['id']}/0',
       goal.trim().isEmpty
