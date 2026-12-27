@@ -189,7 +189,7 @@ void main() {
   test('a conversation the provider dropped is forgotten so a retry starts fresh', () async {
     Directory('${dir.path}/engine').createSync(recursive: true);
     File('${dir.path}/engine/sessions.json')
-        .writeAsStringSync(jsonEncode({home: {'google': 'lost-conversation'}}));
+        .writeAsStringSync(jsonEncode({home: {'google': 'lost-conversation', 'google.stamp': '0:?|'}}));
     final next = CreatorEngine(dataDir: dir.path, backend: _FakePrograms(log));
     await next.start();
     final failed = await ask('hello', on: next);

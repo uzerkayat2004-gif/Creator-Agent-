@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 
@@ -26,6 +27,11 @@ enum Account {
 }
 
 enum Connection { missing, checking, signedOut, signedIn, failed }
+
+/// Tells the engine a sign-in was started for a provider. Starting one can
+/// replace the signed-in account, so chats stop resuming under the old one.
+final accountSignIns = StreamController<Account>.broadcast();
+
 
 class AccountBackend {
   const AccountBackend({this.testHome});
@@ -133,7 +139,20 @@ class AccountBackend {
     return done.future;
   }
 
-  Future<Connection> status(Account account) async {
+  Future<Connection> status(Account account) async => (await identify(account)).$1;
+
+  /// The connection and, when the program prints one, a fingerprint of the
+  /// signed-in address. The address itself is never kept.
+  Future<(Connection, String?)> identify(Account account) async {
+    String? who;
+    final state = await _status(account, (text) {
+      final mail = RegExp(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+').firstMatch(text)?.group(0);
+      if (mail != null) who = sha256.convert(utf8.encode(mail.toLowerCase())).toString().substring(0, 16);
+    });
+    return (state, state == Connection.signedIn ? who : null);
+  }
+
+  Future<Connection> _status(Account account, void Function(String text) seen) async {
     if (locate(account) == null) return Connection.missing;
     try {
       final p = await start(account, account.check);
@@ -146,6 +165,7 @@ class AccountBackend {
       await p.stdin.close();
       final exit = await _exitWithin(p, const Duration(seconds: 16));
       final text = '${await out}\n${await err}';
+      seen(text);
       if (exit == 0) {
         if (account == Account.codex &&
             !text.contains('Logged in using ChatGPT')) {
@@ -326,6 +346,7 @@ class SignInSession extends ChangeNotifier {
       ),
     );
     try {
+      accountSignIns.add(account);
       final p = await backend.start(account, account.login);
       if (_done) {
         p.kill();

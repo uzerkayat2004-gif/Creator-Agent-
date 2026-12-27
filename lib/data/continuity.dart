@@ -90,6 +90,16 @@ extension Continuity on Workspace {
         ).hasMatch(text);
   }
 
+  /// Changes whenever what a model may be shown changes: recall or learning
+  /// switched, private words edited, an exchange hidden or a memory forgotten.
+  /// A chat a provider still holds is not resumed across such a change.
+  String get privacyStamp => contentHash([
+    recallEnabled,
+    learnEnabled,
+    profile['private'],
+    data['privacyEdits'] ?? 0,
+  ].join('|'));
+
   /// Messages of one chat that may be shown to a model again. A reply goes
   /// with its question: when the question is hidden, so is the answer.
   List<Data> recallable(String key) {
@@ -109,6 +119,7 @@ extension Continuity on Workspace {
     if (i + 1 < thread.length && thread[i + 1]['me'] != true) {
       thread[i + 1]['noRecall'] = true;
     }
+    data['privacyEdits'] = ((data['privacyEdits'] as num?)?.toInt() ?? 0) + 1;
   }
 
   void suppressOrigin(Data m) {

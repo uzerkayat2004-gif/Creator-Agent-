@@ -52,6 +52,10 @@ class ToolServer {
     return token;
   }
 
+  /// Ends every chat's key except those replying right now.
+  void revokeAll({Set<String> except = const {}}) =>
+      _chats.removeWhere((_, chat) => !except.contains(chat.sessionKey));
+
   void close(String sessionKey) => _chats.removeWhere((_, chat) => chat.sessionKey == sessionKey);
 
   Future<void> _handle(HttpRequest request) async {

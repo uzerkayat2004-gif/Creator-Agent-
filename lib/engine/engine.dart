@@ -77,6 +77,7 @@ class CreatorEngine extends ChangeNotifier {
   bool _disposed = false;
   int _runCounter = 0;
   Timer? _reaper;
+  StreamSubscription<Account>? _signIns;
 
   final Map<String, Future<_GoogleChat>> _google = {};
   final Map<String, _Turn> _turns = {};
@@ -108,6 +109,7 @@ class CreatorEngine extends ChangeNotifier {
     }
     log('Ready with ${found.map((a) => a.title).join(' and ')}.');
     _reaper ??= Timer.periodic(const Duration(minutes: 1), (_) => _closeIdle());
+    _signIns ??= accountSignIns.stream.listen((a) => unawaited(signInStarted(a)));
     setPhase(EnginePhase.ready);
   }
 
@@ -125,10 +127,83 @@ class CreatorEngine extends ChangeNotifier {
 
   Future<AccountStatus> accounts() async {
     final results = await Future.wait([
-      backend.status(Account.codex),
-      backend.status(Account.google),
+      backend.identify(Account.codex),
+      backend.identify(Account.google),
     ]);
-    return AccountStatus(openAi: results[0], google: results[1]);
+    await accountSeen(Account.codex, results[0].$1, identity: results[0].$2);
+    await accountSeen(Account.google, results[1].$1, identity: results[1].$2);
+    return AccountStatus(openAi: results[0].$1, google: results[1].$1);
+  }
+
+  static const _accountsKey = '#accounts';
+
+  /// A chat resumes with a provider only under the account and privacy
+  /// settings it was started with. The app sets this from the creator's
+  /// recall, learning and private-word settings and what was hidden or forgotten.
+  String get privacyStamp => _privacy;
+  String _privacy = '';
+  set privacyStamp(String value) {
+    if (value == _privacy) return;
+    _privacy = value;
+    unawaited(_closeIdleGoogle());
+  }
+
+  String _stamp(Account provider) => '${_sessions[_accountsKey]?[provider.name] ?? '0:?'}|$_privacy';
+
+  /// Records what a status check found. A sign-out, another account, or an
+  /// account that can no longer be told apart ends every resume for that
+  /// provider. A check that failed changes nothing.
+  Future<void> accountSeen(Account provider, Connection state, {String? identity}) async {
+    if (state != Connection.signedIn && state != Connection.signedOut) return;
+    final now = _sessions[_accountsKey]?[provider.name] ?? '0:?';
+    final cut = now.indexOf(':');
+    final generation = int.tryParse(now.substring(0, cut < 0 ? 0 : cut)) ?? 0, known = now.substring(cut + 1);
+    final next = state == Connection.signedOut ? 'out' : identity ?? '?';
+    if (next == known) return;
+    // The first sighting of an address for a sign-in already in use is not a change.
+    final same = known == '?' && generation == 0 && state == Connection.signedIn;
+    _setAccount(provider, '${same ? generation : generation + 1}:$next');
+    if (!same) await _accountChanged(provider);
+  }
+
+  /// A sign-in was started in the app, which can replace the account.
+  Future<void> signInStarted(Account provider) async {
+    final now = _sessions[_accountsKey]?[provider.name] ?? '0:?';
+    final generation = int.tryParse(now.split(':').first) ?? 0;
+    _setAccount(provider, '${generation + 1}:pending');
+    await _accountChanged(provider);
+  }
+
+  void _setAccount(Account provider, String value) {
+    (_sessions[_accountsKey] ??= {})[provider.name] = value;
+    _saveSessions();
+  }
+
+  Future<void> _accountChanged(Account provider) async {
+    log('${provider.owner} account changed. Chats start fresh with it.');
+    for (final key in _sessions.keys.where((k) => k != _accountsKey).toList()) {
+      _remember(key, provider, null);
+    }
+    if (provider == Account.google) await _closeIdleGoogle();
+    // Tool keys handed to the old account's programs stop working.
+    tools?.revokeAll(except: _turns.keys.toSet());
+  }
+
+  Future<void> _closeIdleGoogle() async {
+    for (final key in _google.keys.toList()) {
+      if (!_turns.containsKey(key)) await _closeGoogle(key);
+    }
+  }
+
+  /// The provider's own id for this chat, only while the account and privacy
+  /// settings are the ones it was saved under.
+  String? _conversation(String sessionKey, Account provider) {
+    final entry = _sessions[sessionKey];
+    final found = entry?[provider.name];
+    if (found == null) return null;
+    if (entry!['${provider.name}.stamp'] == _stamp(provider)) return found;
+    _remember(sessionKey, provider, null);
+    return null;
   }
 
   /// Both providers' models from their own programs' lists.
@@ -205,13 +280,21 @@ class CreatorEngine extends ChangeNotifier {
 
   void _remember(String sessionKey, Account provider, String? conversation) {
     final entry = _sessions[sessionKey] ??= {};
-    if (entry[provider.name] == conversation) return;
+    final stamp = '${provider.name}.stamp';
+    if (entry[provider.name] == conversation && (conversation == null || entry[stamp] == _stamp(provider))) return;
     if (conversation == null) {
-      entry.remove(provider.name);
+      entry
+        ..remove(provider.name)
+        ..remove(stamp);
     } else {
       if (!RegExp(r'^[\w-]{8,128}$').hasMatch(conversation)) return;
       entry[provider.name] = conversation;
+      entry[stamp] = _stamp(provider);
     }
+    _saveSessions();
+  }
+
+  void _saveSessions() {
     try {
       Directory(rootDir).createSync(recursive: true);
       final temp = File('${_sessionFile.path}.tmp')
@@ -225,7 +308,7 @@ class CreatorEngine extends ChangeNotifier {
   /// Starts every chat fresh with its provider, so it cannot keep using
   /// something the creator removed. A copy may remain with the provider.
   Future<void> forgetConversations() async {
-    for (final key in _sessions.keys.toList()) {
+    for (final key in _sessions.keys.where((k) => k != _accountsKey).toList()) {
       for (final account in Account.values) {
         _remember(key, account, null);
       }
@@ -243,7 +326,7 @@ class CreatorEngine extends ChangeNotifier {
   /// Whether the provider still holds this chat, so context can stay short.
   bool remembers(String sessionKey, String model) {
     final provider = providerFor(model);
-    return provider != null && _sessions[sessionKey]?[provider.name] != null;
+    return provider != null && _conversation(sessionKey, provider) != null;
   }
 
   /// Opens the Google program for a chat ahead of its next message.
@@ -316,7 +399,7 @@ class CreatorEngine extends ChangeNotifier {
     final open = _google[sessionKey];
     if (open != null) {
       final chat = await open;
-      if (!chat.closed && chat.model == model) return chat;
+      if (!chat.closed && chat.model == model && chat.stamp == _stamp(Account.google)) return chat;
       await _closeGoogle(sessionKey);
     }
     final next = _openGoogle(sessionKey, agentId, model);
@@ -356,7 +439,7 @@ class CreatorEngine extends ChangeNotifier {
   }
 
   Future<_GoogleChat> _openGoogle(String sessionKey, String agentId, String model) async {
-    final conversation = _sessions[sessionKey]?[Account.google.name];
+    final conversation = _conversation(sessionKey, Account.google);
     final watch = Stopwatch()..start();
     final directory = _workDir(sessionKey);
     _writeGoogleTools(directory, sessionKey, agentId);
@@ -365,7 +448,7 @@ class CreatorEngine extends ChangeNotifier {
       googleArguments(model, conversation: conversation, tools: _offersTools(agentId)),
       directory: directory,
     );
-    final chat = _GoogleChat(process, model);
+    final chat = _GoogleChat(process, model, _stamp(Account.google));
     chat.job.attach(process);
     process.stdout
         .transform(const Utf8Decoder(allowMalformed: true))
@@ -538,7 +621,7 @@ class CreatorEngine extends ChangeNotifier {
       codexArguments(
         model,
         directory,
-        conversation: _sessions[turn.sessionKey]?[Account.codex.name],
+        conversation: _conversation(turn.sessionKey, Account.codex),
         effort: effort,
         toolAddress: toolAddress,
         toolNames: roleToolAllowlist[agentId] ?? const [],
@@ -758,6 +841,7 @@ class CreatorEngine extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _signIns?.cancel();
     _reaper?.cancel();
     for (final turn in _turns.values.toList()) {
       _finish(turn);
@@ -774,10 +858,13 @@ class CreatorEngine extends ChangeNotifier {
 }
 
 class _GoogleChat {
-  _GoogleChat(this.process, this.model);
+  _GoogleChat(this.process, this.model, this.stamp);
 
   final Process process;
   final String model;
+
+  /// The account and privacy settings this program was started under.
+  final String stamp;
   final job = WindowsJob();
   final errors = StringBuffer();
   DateTime usedAt = DateTime.now();

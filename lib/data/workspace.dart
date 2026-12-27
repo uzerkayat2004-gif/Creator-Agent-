@@ -812,6 +812,7 @@ class Workspace {
     m['status'] = 'forgotten';
     m['text'] = '[Removed by owner]';
     m['forgottenAt'] = now();
+    data['privacyEdits'] = ((data['privacyEdits'] as num?)?.toInt() ?? 0) + 1;
     for (final key in ['reason', 'field', 'evidence']) {
       m.remove(key);
     }

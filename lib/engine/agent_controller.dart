@@ -704,6 +704,7 @@ class AgentController extends ChangeNotifier {
         .messages(threadKey)
         .where((m) => m['me'] != true && m['route'] != null && m['state'] == 'complete')
         .lastOrNull?['route'];
+    engine.privacyStamp = workspace.privacyStamp;
     final isFollowUp = engine.remembers(sessionKey, routedModel) &&
         (lastRoute == null || CreatorEngine.providerFor('$lastRoute') == CreatorEngine.providerFor(routedModel));
     final effort = supportedEffort(routedModel, classifyTurnEffort(text, isPairDraft: isPairDraft));
