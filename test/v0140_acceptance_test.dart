@@ -177,16 +177,21 @@ void main() {
     );
   });
 
-  test('R23 founder prompt prepares private drafts once', () async {
+  // The profile goal is guidance, not something that happened today: the
+  // evening prompt asks for a real moment once and writes no draft from it.
+  test('R23 evening prompt asks once and drafts nothing from the profile', () async {
     ws.data['profile'] = {'founder': 'Share the Android build lesson'};
     ws.data['offerDailyBrief'] = false;
     ws.data['localAlerts'] = false;
     final at = DateTime(2026, 6, 8, 17, 5);
+    final before = ws.messages('home').length;
     await ctrl.runChecks(at);
-    expect(ws.rows('posts'), hasLength(1));
-    expect(ws.messages('home').last['body'], contains('Nothing was posted'));
+    expect(ws.rows('posts'), isEmpty);
+    expect(ws.messages('home'), hasLength(before + 1));
+    expect(ws.messages('home').last['body'], contains('Nothing was drafted or posted'));
     await ctrl.runChecks(at.add(const Duration(minutes: 10)));
-    expect(ws.rows('posts'), hasLength(1));
+    expect(ws.rows('posts'), isEmpty);
+    expect(ws.messages('home'), hasLength(before + 1));
   });
 
   test('R26 step-by-step preference yields three recording requests', () {

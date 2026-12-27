@@ -563,7 +563,11 @@ class AgentController extends ChangeNotifier {
     // drafts from elsewhere can neither leak nor push its own examples out.
     final recentPosts = workspace
         .rows('posts')
-        .where((p) => project == null ? p['projectId'] == null || workspace.find('${p['projectId']}')?['closed'] == false : p['projectId'] == project['id'])
+        .where((p) {
+          if (project != null) return p['projectId'] == project['id'];
+          final from = p['projectId'] == null ? null : workspace.find('${p['projectId']}');
+          return p['projectId'] == null || from != null && from['closed'] != true;
+        })
         .take(2)
         .map((p) => '- ${clip(p["source"].toString(), 90)}');
     if (forcePair) {
