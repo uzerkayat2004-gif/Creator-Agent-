@@ -31,7 +31,13 @@ class EngineModel {
     this.label,
     this.levels = const [],
     this.defaultLevel,
+    this.confirmed = true,
   });
+
+  /// False when the model is only known from the list ChatGPT's program keeps
+  /// for this PC, not from the account signed in inside the app. Such an entry
+  /// is shown so it can be chosen. It proves nothing about the account.
+  final bool confirmed;
 
   final String id;
   final String provider;

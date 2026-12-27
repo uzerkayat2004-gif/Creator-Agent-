@@ -11,7 +11,11 @@ class ModelChoice {
     this.levels = const [],
     this.defaultLevel,
     this.variants = const {},
+    this.confirmed = true,
   });
+
+  /// False while the model is not yet confirmed for the signed-in account.
+  final bool confirmed;
 
   /// What is saved as the model when no level is chosen.
   final String ref;
@@ -78,6 +82,7 @@ List<ModelChoice> buildModelCatalog(List<EngineModel> models) {
           label: m.label ?? m.id,
           levels: [...m.levels]..sort((a, b) => _rank(a).compareTo(_rank(b))),
           defaultLevel: m.defaultLevel,
+          confirmed: m.confirmed,
         ),
       );
       continue;

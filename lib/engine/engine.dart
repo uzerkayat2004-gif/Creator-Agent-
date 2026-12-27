@@ -257,6 +257,15 @@ class CreatorEngine extends ChangeNotifier {
     log('${provider.owner} account changed. Chats start fresh with it.');
     _listed.remove(provider);
     records.forget((model) => providerFor(model) == provider);
+    if (provider == Account.codex) {
+      // The list in the app's own profile was read under the earlier account.
+      try {
+        final list = File('${backend.codexHome}${Platform.pathSeparator}models_cache.json');
+        if (list.existsSync()) list.deleteSync();
+      } on FileSystemException {
+        // In use. ChatGPT's program rewrites it at the next reply.
+      }
+    }
     final touched = <String>{..._keys[provider]!};
     for (final turn in _turns.values.toList()) {
       if (turn.provider != provider) continue;
@@ -323,12 +332,19 @@ class CreatorEngine extends ChangeNotifier {
       }
       final found = provider == Account.codex ? await _openAiModels() : await _googleModels();
       if (account == _account(provider)) {
-        _listed[provider] = ModelListing(account, {for (final m in found) m.id: m.levels});
+        _listed[provider] = ModelListing(account, {
+          for (final m in found)
+            if (m.confirmed) m.id: m.levels,
+        });
       }
       out.addAll(found);
     }
     return out;
   }
+
+  /// Called when the signed-in account's own model list may now exist, so the
+  /// list on screen can be read again.
+  void Function()? modelListDue;
 
   ModelListing? _listing(Account provider) {
     final list = _listed[provider];
@@ -376,9 +392,12 @@ class CreatorEngine extends ChangeNotifier {
         levels: ['low', 'medium', 'high'],
       ),
     ];
-    // Only the app's own ChatGPT profile is read: the list another profile on
-    // this PC keeps may belong to a different account. Sign-in files are never opened.
-    for (final dir in [backend.codexHome]) {
+    // The app's own profile has no list until its first ChatGPT reply. Until
+    // then the list ChatGPT's program keeps for this PC is shown so a model can
+    // be chosen. It may belong to another account, so those entries are marked
+    // unconfirmed and are never used to check a model or to resume a chat.
+    final shared = backend.sharedCodexHome;
+    for (final dir in [backend.codexHome, if (shared.isNotEmpty && shared != backend.codexHome) shared]) {
       try {
         final file = File('$dir${Platform.pathSeparator}models_cache.json');
         final list = (jsonDecode(await file.readAsString()) as Map)['models'];
@@ -396,6 +415,7 @@ class CreatorEngine extends ChangeNotifier {
             label: m['display_name']?.toString(),
             levels: levels,
             defaultLevel: levels.contains(usual) ? usual : null,
+            confirmed: dir == backend.codexHome,
           ));
         }
         if (out.length > 1) break;
@@ -939,6 +959,8 @@ class CreatorEngine extends ChangeNotifier {
     if (turn.done) return;
     _finish(turn);
     records.replied(turn.model);
+    // ChatGPT's program writes this account's model list during its first reply.
+    if (turn.provider == Account.codex && _listing(Account.codex) == null) modelListDue?.call();
     _emit(turn, 'final', message: text);
   }
 

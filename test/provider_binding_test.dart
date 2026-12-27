@@ -6,6 +6,7 @@ import 'package:creator_agent/data/workspace.dart' show contentHash;
 import 'package:creator_agent/engine/accounts.dart';
 import 'package:creator_agent/engine/engine.dart';
 import 'package:creator_agent/engine/engine_events.dart';
+import 'package:creator_agent/engine/model_catalog.dart';
 import 'package:creator_agent/engine/model_record.dart';
 import 'package:creator_agent/engine/role_capabilities.dart';
 import 'package:creator_agent/tools/tool_server.dart';
@@ -26,6 +27,10 @@ class _FakePrograms extends AccountBackend {
   /// What the stand-in Google program lists for the account signed in now.
   List<String> googleList = ['gemini-helium-high', 'gemini-helium-low', 'gemini-neon-high'];
   int listed = 0;
+
+  /// Stands in for the folder ChatGPT's own program keeps outside the app.
+  @override
+  String get sharedCodexHome => '$testHome-shared';
 
   @override
   File? locate(Account account) => File('provider');
@@ -486,6 +491,94 @@ void main() {
       ),
       throwsA(isA<EngineException>()),
     );
+  });
+
+  test('Right after sign-in the picker lists ChatGPT models, unconfirmed until the account has its own list', () async {
+    void write(String home, List<String> slugs) {
+      Directory(home).createSync(recursive: true);
+      File('$home/models_cache.json').writeAsStringSync(
+        jsonEncode({
+          'models': [
+            for (final slug in slugs)
+              {
+                'slug': slug,
+                'display_name': slug.toUpperCase(),
+                'supported_reasoning_levels': [
+                  {'effort': 'low'},
+                  {'effort': 'xhigh'},
+                ],
+                'default_reasoning_level': 'low',
+              },
+          ],
+        }),
+      );
+    }
+
+    const status = AccountStatus(openAi: Connection.signedIn, google: Connection.signedIn);
+    ModelChoice pick(List<ModelChoice> list, String ref) => list.firstWhere((m) => m.ref == ref);
+    write(programs.sharedCodexHome, ['gpt-9-shared', 'gpt-9-both']);
+    File('${programs.sharedCodexHome}/auth.json').writeAsStringSync('{"synthetic":"shared"}');
+
+    // Signed in a moment ago: the app's own profile has no list yet.
+    await engine.accountSeen(Account.codex, Connection.signedIn, identity: 'a');
+    var list = buildModelCatalog(await engine.models(status));
+    expect(
+      [for (final m in list.where((m) => m.provider == 'openai')) m.ref],
+      ['openai/default', 'openai/gpt-9-shared', 'openai/gpt-9-both'],
+    );
+    expect(pick(list, 'openai/default').levels, ['low', 'medium', 'high']);
+    expect(pick(list, 'openai/default').confirmed, isTrue);
+    expect(pick(list, 'openai/gpt-9-shared').confirmed, isFalse);
+    expect(pick(list, 'openai/gpt-9-shared').levels, ['low', 'xhigh']);
+    // One entry per Google model, its levels folded in.
+    expect(list.where((m) => m.provider == 'google').map((m) => m.ref), [high, other]);
+    expect(pick(list, high).levels, ['low', 'high']);
+
+    // The shared list proves nothing: it neither confirms nor refuses a model.
+    expect(engine.lists('openai/gpt-9-shared'), isNull);
+    expect(engine.lists('openai/gpt-not-anywhere'), isNull);
+    expect(engine.records.proof('openai/gpt-9-shared'), ModelProof.untried);
+    expect(engine.remembers(home, 'openai/gpt-9-shared'), isFalse);
+
+    // It can be chosen and used before any reply was sent.
+    var due = 0;
+    engine.modelListDue = () => due++;
+    expect((await ask('hello', model: 'openai/gpt-9-shared')).state, 'final');
+    expect((starts().last['args'] as List).join(' '), contains('-m gpt-9-shared'));
+    expect(due, 1, reason: 'the list is read again after the first ChatGPT reply');
+
+    // The app's own list now exists and replaces the shared one entirely.
+    write(programs.codexHome, ['gpt-9-both', 'gpt-9-own']);
+    list = buildModelCatalog(await engine.models(status));
+    expect(
+      [for (final m in list.where((m) => m.provider == 'openai')) m.ref],
+      ['openai/default', 'openai/gpt-9-both', 'openai/gpt-9-own'],
+    );
+    expect(list.every((m) => m.confirmed), isTrue);
+    expect(engine.lists('openai/gpt-9-own'), isTrue);
+    expect(engine.lists('openai/gpt-9-shared'), isFalse);
+    await expectLater(
+      engine.chatSend(sessionKey: home, agentId: 'creator-manager', message: 'x', model: 'openai/gpt-9-shared'),
+      throwsA(isA<EngineException>()),
+    );
+    due = 0;
+    await ask('again', model: 'openai/gpt-9-own');
+    expect(due, 0);
+
+    // Another account: the earlier account's own list is not carried over.
+    await engine.accountSeen(Account.codex, Connection.signedIn, identity: 'b');
+    expect(File('${programs.codexHome}/models_cache.json').existsSync(), isFalse);
+    list = buildModelCatalog(await engine.models(status));
+    expect(pick(list, 'openai/gpt-9-shared').confirmed, isFalse);
+    expect(list.any((m) => m.ref == 'openai/gpt-9-own'), isFalse);
+    expect(engine.lists('openai/gpt-9-own'), isNull);
+    expect(File('${programs.sharedCodexHome}/auth.json').readAsStringSync(), '{"synthetic":"shared"}');
+
+    // Google's list is read again for the account signed in now.
+    await engine.accountSeen(Account.google, Connection.signedIn, identity: 'g2');
+    programs.googleList = ['gemini-neon-high'];
+    list = buildModelCatalog(await engine.models(status));
+    expect(list.where((m) => m.provider == 'google').map((m) => m.ref), [other]);
   });
 
   test('Saved chat links hold fingerprints only, and an edited one is not trusted', () async {

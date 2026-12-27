@@ -46,6 +46,14 @@ class AccountBackend {
   String get codexHome =>
       testHome ??
       '${Platform.environment["LOCALAPPDATA"]}\\CreatorAgent\\codex-profile';
+
+  /// The folder ChatGPT's own program uses outside this app. Only its public
+  /// model list is ever read from it, for display. Sign-in files are not opened.
+  String get sharedCodexHome {
+    final home = Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '';
+    return home.isEmpty ? '' : '$home${Platform.pathSeparator}.codex';
+  }
+
   File? locate(Account account) {
     if (!Platform.isWindows) return null;
     final env = Platform.environment;

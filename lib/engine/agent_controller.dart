@@ -116,6 +116,7 @@ class AgentController extends ChangeNotifier {
          ..importFrom(SecretVault('$dataDir${Platform.pathSeparator}openclaw')),
        engine = engine ?? CreatorEngine(dataDir: dataDir) {
     gateway = GatewayClient(vault: vault);
+    this.engine.modelListDue = () => unawaited(refreshStatus());
     phoneLink = PhoneLink(workspace: workspace, vault: vault, gateway: gateway);
     toolkit = CreatorToolkit(dataDir: dataDir);
     publishing = PublishingService(
