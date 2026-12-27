@@ -129,8 +129,13 @@ extension CreatorSchedule on AgentController {
           );
           continue;
         }
+        // One fixed id per occurrence: if the app closes between this save and
+        // the request, startup sees no request and makes the turn due again;
+        // if the request exists, sending it twice still gives one run.
+        final occurrence = 'sched-${job['id']}-${day(time)}';
         job['lastDay'] = day(time);
         job['lastAt'] = time.toIso8601String();
+        job['occurrence'] = occurrence;
         if (job['cadence'] == 'Once') job['enabled'] = false;
         job['status'] = 'Dispatching';
         workspace.save();
@@ -144,6 +149,7 @@ extension CreatorSchedule on AgentController {
             roleIdx: roleIdx,
             forceAi: true,
             automated: true,
+            messageId: occurrence,
           );
           if (_disposed) return;
           final slice = workspace.messages(key).skip(start);
@@ -162,6 +168,25 @@ extension CreatorSchedule on AgentController {
       }
     } finally {
       _checking = false;
+    }
+  }
+
+  /// After a restart: a scheduled turn marked as started whose request was
+  /// never saved did not happen, so it becomes due again instead of being lost.
+  void reconcileSchedules() {
+    for (final job in schedules) {
+      final occurrence = job['occurrence']?.toString();
+      if (job['status'] != 'Dispatching' || occurrence == null) continue;
+      final made = runs.latest(occurrence) != null ||
+          workspace.findMessageById(job['thread'].toString(), occurrence) != null;
+      if (made) {
+        job['status'] = 'Interrupted · check chat';
+      } else {
+        job.remove('lastDay');
+        if (job['cadence'] == 'Once') job['enabled'] = true;
+        job['status'] = 'Scheduled';
+      }
+      job.remove('occurrence');
     }
   }
 

@@ -185,10 +185,12 @@ class CreatorBridgeServer {
       case StepReuse(:final result):
         return {...result, 'alreadyDone': true};
       case StepUncertain():
+        store.note(run, 'uncertain_reported', tool);
         return {
           'ok': false,
           'outcomeUnknown': true,
-          'error': 'This may already have happened before the app closed. Check it before trying again.',
+          'error': 'This was interrupted earlier and may already have happened. Tell the creator to check it. '
+              'It runs again only if the creator retries after checking.',
         };
       case StepRun():
         var result = <String, dynamic>{

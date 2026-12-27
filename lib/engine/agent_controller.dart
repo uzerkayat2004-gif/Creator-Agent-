@@ -125,6 +125,7 @@ class AgentController extends ChangeNotifier {
     );
     runs = RunStore(workspace.db);
     _recoverRuns();
+    reconcileSchedules();
     bridge = CreatorBridgeServer(
       runs: runs,
       workspace: workspace,
@@ -776,7 +777,7 @@ class AgentController extends ChangeNotifier {
     final RunInfo saved;
     try {
       final earlierRun = runs.latest(clientMsgId);
-      if (retryUserMessageId != null && earlierRun?.state == RunState.needsConfirmation) {
+      if (retryUserMessageId != null && earlierRun != null && runs.toldUncertain(earlierRun.id)) {
         runs.allowRepeat(earlierRun!.id);
       }
       saved = runs.accept(

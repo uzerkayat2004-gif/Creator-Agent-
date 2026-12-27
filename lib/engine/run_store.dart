@@ -306,11 +306,25 @@ CREATE TABLE engine_events(
     _event(rows.first['run_id'] as String, 'step_${state.name}', step: step, detail: rows.first['tool'] as String);
   });
 
-  /// The creator checked an uncertain change and wants it done again.
+  /// True once the creator was told this attempt met a change with an unknown
+  /// outcome. Only then can a retry count as an informed choice to repeat it.
+  bool toldUncertain(String run) {
+    final info = find(run);
+    if (info == null || !info.uncertain) return false;
+    return info.state == RunState.needsConfirmation ||
+        _db.select("SELECT 1 FROM engine_events WHERE run_id=? AND kind='uncertain_reported' LIMIT 1", [run]).isNotEmpty;
+  }
+
+  /// The creator checked an uncertain change and wants it done again. Clears it
+  /// in every attempt of the same request, so the next attempt runs it once.
   void allowRepeat(String run) => _atomic(() {
     final info = find(run);
-    if (info == null || !info.uncertain || !(info.state == RunState.needsConfirmation || info.state.ended)) return;
-    _db.execute("UPDATE engine_steps SET state='failed' WHERE run_id=? AND state='unknown'", [run]);
+    if (info == null || !toldUncertain(run)) return;
+    _db.execute(
+      "UPDATE engine_steps SET state='failed' WHERE state='unknown' AND run_id IN "
+      '(SELECT id FROM engine_runs WHERE owner=? AND request_id=?)',
+      [owner, info.requestId],
+    );
     _event(run, 'repeat_allowed');
     move(run, RunState.failed, error: 'The creator chose to run it again.');
   });
