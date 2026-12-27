@@ -132,7 +132,7 @@ void main() {
               );
               socket.add(
                 jsonEncode({
-                  'type': 'user_transcription',
+                  'type': 'user_transcript',
                   'user_transcription_event': {
                     'user_transcript': 'I said hello',
                   },

@@ -260,7 +260,7 @@ class ElevenCall extends ChangeNotifier implements CallSession {
           audio.flush();
           _set(CallPhase.listening);
         }
-      case 'user_transcription':
+      case 'user_transcript':
         final transcript = event['user_transcription_event'];
         if (transcript is! Map) return;
         heard = '${transcript['user_transcript'] ?? ''}';
