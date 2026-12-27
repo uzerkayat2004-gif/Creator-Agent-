@@ -498,6 +498,8 @@ class CreatorEngine extends ChangeNotifier {
   ) async {
     final directory = _workDir(turn.sessionKey);
     final toolAddress = _offersTools(agentId) ? tools?.address : null;
+    // An open Google program holds this chat's earlier key, which opening replaces.
+    if (toolAddress != null) await _closeGoogle(turn.sessionKey);
     final key = toolAddress == null ? null : tools!.open(turn.sessionKey, agentId);
     final process = await backend.start(
       Account.codex,

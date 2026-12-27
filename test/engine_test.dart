@@ -233,6 +233,8 @@ void main() {
     expect((await ask('use tool ca_list_tasks')).last.messageText, contains('Film the intro'));
     expect((await ask('use tool ca_list_tasks', model: 'openai/default')).last.messageText, contains('Film the intro'));
     expect(ran, [(home, 'ca_list_tasks'), (home, 'ca_list_tasks')]);
+    // Back on Google after ChatGPT, the tools still answer.
+    expect((await ask('use tool ca_list_tasks')).last.messageText, contains('Film the intro'));
 
     final settings = jsonDecode(
       CreatorEngine.googleArguments(google, tools: true)[4],
