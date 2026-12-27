@@ -91,6 +91,11 @@ void main() {
       );
       await t.pumpAndSettle();
       expect(find.text('Research note 54. Keep this evidence in the Researcher thread.'), findsWidgets);
+      await t.tap(
+        find.byKey(ValueKey('workspace-thread-${manager.split('/').first}-0')),
+      );
+      await t.pumpAndSettle();
+      expect(managerList().offset, closeTo(500, 1));
       await t.tap(find.text('Main chat'));
       await t.pumpAndSettle();
       expect(find.widgetWithText(TextButton, 'Activity'), findsNothing);
