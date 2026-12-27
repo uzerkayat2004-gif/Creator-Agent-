@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.0+27
+
+- One manager per workspace, with separate content items and versions; older projects move over with a backup.
+- Fixes from the engine repair: project and memory privacy, interrupted-action recovery, account changes, phone requests, long-term memory and tool selection.
+- ElevenLabs: add a key in Settings > Voice for natural voiceovers with matching captions and for live calls that ask your manager.
+
 ## 0.15.3+26
 
 - Minimizing keeps Creator Agent in the taskbar. It used to hide in the tray, which looked like the app had closed. The X button still hides it in the tray, and now says so the first time.
