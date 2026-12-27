@@ -9,6 +9,7 @@ import 'creator_toolkit.dart';
 import 'change_evidence.dart';
 import 'retry_policy.dart';
 import '../engine/run_store.dart';
+import '../engine/account_broker.dart';
 import '../engine/capability_policy.dart';
 import 'scope_guard.dart';
 import 'tool_caller.dart';
@@ -40,6 +41,8 @@ class CreatorBridgeServer {
     this.allowTools,
     this.limit,
     this.assignmentItem,
+    this.accountBroker,
+    this.accountActor,
     required String dataDir,
     this.onSave,
     this.onDelegate,
@@ -60,6 +63,8 @@ class CreatorBridgeServer {
 
   final Workspace workspace;
   final ContentItem? Function(String thread)? assignmentItem;
+  final AccountBroker? accountBroker;
+  final AccountActor? Function(String thread)? accountActor;
   final CreatorToolkit toolkit;
   final BrowserServiceClient browser;
   final ComputerUse computer;
@@ -90,6 +95,61 @@ class CreatorBridgeServer {
   }
 
   static const _pathKeys = {'path', 'srtPath', 'audioPath', 'backgroundImage', 'assetPath'};
+
+  AccountGrant? _accountGrant(ToolCaller who, AccountOperation operation, {String? provider}) {
+    final broker = accountBroker;
+    final projectId = who.projectId;
+    if (broker == null || projectId == null || who.agentId != 'project-manager') return null;
+    return broker.authorize(
+      identity: IdentityKind.platformConnection,
+      actor: accountActor?.call(who.thread) ?? AccountActor.workspaceManager,
+      requestDeviceId: broker.deviceId,
+      workspaceId: projectId,
+      operation: operation,
+      provider: provider,
+    );
+  }
+
+  static const _accountDenied = {
+    'ok': false,
+    'error': 'No authorized platform connection for this assignment.',
+  };
+
+  static final _browserPath = RegExp(
+    r'(?:^|[\\/])(?:shared-browser|browser-profiles|site-data)(?:[\\/]|$)',
+    caseSensitive: false,
+  );
+
+  bool _referencesBrowserStorage(Object? value) {
+    if (value is List) return value.any(_referencesBrowserStorage);
+    if (value is! Map) return false;
+    for (final entry in value.entries) {
+      final item = entry.value;
+      if (_referencesBrowserStorage(item)) return true;
+      if (item is! String ||
+          !{..._pathKeys, 'relativePath', 'file', 'folder'}.contains(entry.key)) {
+        continue;
+      }
+      if (_browserPath.hasMatch(item)) return true;
+      try {
+        if (_browserPath.hasMatch(File(item).resolveSymbolicLinksSync())) return true;
+      } on FileSystemException {
+        // The tool validates missing paths.
+      }
+    }
+    return false;
+  }
+
+  bool _browserFileAlias(String? projectId, Map<String, dynamic> args) {
+    final relative = args['relativePath'];
+    if (relative is! String) return false;
+    try {
+      final file = File('${toolkit.outputDirFor(projectId).path}${Platform.pathSeparator}$relative');
+      return _browserPath.hasMatch(file.resolveSymbolicLinksSync());
+    } on FileSystemException {
+      return false;
+    }
+  }
 
   /// Checks every file reference in [value], however deeply nested.
   bool _pathsInside(String projectId, Object? value) {
@@ -123,7 +183,7 @@ class CreatorBridgeServer {
     final item = assignmentItem?.call(who.thread);
     final pid = who.projectId ?? item?.workspaceId;
     final project = workspace.find(pid);
-    if (project == null || !project.containsKey('workspacePolicy')) {
+    if (project == null || !_usesAssignmentPolicy(project)) {
       if (item != null || pid != null && project == null) {
         return CapabilityGrant(
           roleId: who.agentId, workspaceId: pid,
@@ -135,9 +195,15 @@ class CreatorBridgeServer {
     return _workspaceGrant(who.agentId, project, item);
   }
 
+  bool _usesAssignmentPolicy(Data project) =>
+      project['workspacePolicy'] != null ||
+      (assignmentItem != null && project['policy'] != null);
+
   CapabilityGrant _workspaceGrant(String roleId, Data project, ContentItem? item) {
     try {
-      if (project['workspacePolicy'] is! Map) throw const FormatException('Missing scope');
+      if ((project['policy'] ?? project['workspacePolicy']) is! Map) {
+        throw const FormatException('Missing scope');
+      }
       final policy = WorkspacePolicy.fromLegacyProject(project);
       return CapabilityGrant.forWorkspace(
         roleId: roleId,
@@ -202,6 +268,12 @@ class CreatorBridgeServer {
         '${who.agentId} cannot invoke $tool',
       );
     }
+    if (_referencesBrowserStorage(args)) {
+      return refuse('Browser profile storage is private.', 'Private browser storage requested');
+    }
+    if (tool.startsWith('ca_computer_') && (browser.shared || who.agentId == 'researcher')) {
+      return refuse('Desktop tools cannot access a private browser session.', 'Private browser desktop fallback denied');
+    }
     final problem = spec.problem(args);
     if (problem != null) return refuse(problem, 'Invalid arguments for $tool');
     final limited = limit?.call(who.thread, tool, args);
@@ -219,7 +291,12 @@ class CreatorBridgeServer {
     // An archived project is read-only until the creator reopens it.
     // The stored project decides, whether the call names it by id or by name.
     final aim = ScopeGuard(workspace).target(who, tool, args);
-    if (who.isManager && aim.project?['workspacePolicy'] != null && spec.writes) {
+    if (_browserFileAlias(aim.project?['id']?.toString() ?? who.projectId, args)) {
+      return refuse('Browser profile storage is private.', 'Private browser storage requested');
+    }
+    if (who.isManager && aim.project != null &&
+        _usesAssignmentPolicy(aim.project!) &&
+        spec.writes) {
       return refuse('Use a workspace assignment for changes.', 'Missing workspace assignment for $tool');
     }
     if (spec.writes && aim.project?['closed'] == true) {
@@ -330,7 +407,7 @@ class CreatorBridgeServer {
         } finally {
           marks?.remove(step.stepId);
           final screen = spec.effect == ToolEffect.browser || spec.effect == ToolEffect.desktop;
-          store.endStep(step.stepId, result, keep: !screen);
+          store.endStep(step.stepId, result, keep: !screen && !(tool == 'ca_get_metrics' && accountBroker != null));
         }
     }
   }
@@ -373,6 +450,14 @@ class CreatorBridgeServer {
     // a project archived or a role removed meanwhile records nothing.
     final toolkit = RecheckedToolkit(this.toolkit, () => _gate(tool, args, caller, grant: grant).refusal);
     final browser = RecheckedBrowser(this.browser, () => _gate(tool, args, caller, grant: grant).refusal);
+    Map<String, dynamic> browserRequest(Map<String, dynamic> args) =>
+        this.browser.browserRequest({...args, 'fromAgent': true, 'actor_role': who.agentId});
+    Map<String, dynamic> browserResult(Map<String, dynamic> result, String pid) => {
+      ...result,
+      'projectId': pid,
+      'role': who.agentId,
+      if (accountBroker != null || who.agentId == 'researcher') 'anonymous': true,
+    };
     final guard = ScopeGuard(workspace);
     final callerThread = who.thread;
     final callerRoleIdx = who.role;
@@ -582,6 +667,14 @@ class CreatorBridgeServer {
       case 'ca_get_metrics':
         final ch = args['channel']?.toString();
         final days = (args['days'] is num) ? (args['days'] as num).toInt().clamp(1, 90) : 7;
+        if (accountBroker case final broker?) {
+          final access = _accountGrant(who, AccountOperation.analytics, provider: ch?.toLowerCase());
+          if (access == null) return _accountDenied;
+          final summary = broker.projectMetricsForResearch(access, days: days);
+          return summary == null
+              ? {'ok': false, 'error': 'No approved metrics summary is available.'}
+              : {'ok': true, 'review': summary};
+        }
         return {
           'ok': true,
           'review': workspace.channelReview(channel: ch, windowDays: days),
@@ -1128,7 +1221,7 @@ class CreatorBridgeServer {
         final p = resolveProjectArg();
         final pid = p?['id']?.toString() ?? scopedProjectId ?? 'home';
         final outDir = toolkit.outputDirFor(pid).path;
-        final res = await browser.call({
+        final res = await browser.call(browserRequest({
           'action': 'open',
           'projectId': pid,
           'role': inferredAgentId,
@@ -1136,14 +1229,14 @@ class CreatorBridgeServer {
           'newTab': args['newTab'] == true,
           'fromAgent': true,
           'outputDir': outDir,
-        });
-        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, {...res, 'projectId': pid, 'role': inferredAgentId});
+        }));
+        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, browserResult(res, pid));
 
       case 'ca_browser_snapshot':
         final p = resolveProjectArg();
         final pid = p?['id']?.toString() ?? scopedProjectId ?? 'home';
         final outDir = toolkit.outputDirFor(pid).path;
-        final res = await browser.call({
+        final res = await browser.call(browserRequest({
           'action': 'snapshot',
           'projectId': pid,
           'role': inferredAgentId,
@@ -1152,7 +1245,7 @@ class CreatorBridgeServer {
           'includeBase64': false,
           'fromAgent': true,
           'outputDir': outDir,
-        });
+        }));
         if (res['ok'] == true && p != null && res['path'] != null && args['saveArtifact'] != false) {
           workspace.addArtifact(
             projectId: p['id'].toString(),
@@ -1164,7 +1257,7 @@ class CreatorBridgeServer {
           );
           workspace.save();
         }
-        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, {...res, 'projectId': pid, 'role': inferredAgentId});
+        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, browserResult(res, pid));
 
       case 'ca_browser_act':
         const allowedAgentActions = {
@@ -1192,37 +1285,45 @@ class CreatorBridgeServer {
         final p = resolveProjectArg();
         final pid = p?['id']?.toString() ?? scopedProjectId ?? 'home';
         final outDir = toolkit.outputDirFor(pid).path;
-        final res = await browser.call({
+        final res = await browser.call(browserRequest({
           ...args,
           'action': requestedAction,
           'projectId': pid,
           'role': inferredAgentId,
           'fromAgent': true,
           'outputDir': outDir,
-        });
-        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, {...res, 'projectId': pid, 'role': inferredAgentId});
+        }));
+        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, browserResult(res, pid));
 
       case 'ca_browser_tabs':
         final p = resolveProjectArg();
         final pid = p?['id']?.toString() ?? scopedProjectId ?? 'home';
         final res = await browser.call(
-          {
+          browserRequest({
             'action': 'tabs',
             'projectId': pid,
             'role': inferredAgentId,
             'fromAgent': true,
-          },
+          }),
           allowLazyStart: false,
         );
-        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, {...res, 'projectId': pid, 'role': inferredAgentId});
+        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, browserResult(res, pid));
 
       case 'ca_sign_in_request':
         final site = args['site']?.toString() ?? '';
         final name = signInSites[site];
         if (name == null) return {'ok': false, 'error': 'Unknown site.'};
+        if (accountBroker != null) {
+          if (_accountGrant(who, AccountOperation.read, provider: site) == null) return _accountDenied;
+          return {
+            'ok': false,
+            'needsUser': true,
+            'error': 'Verify or renew the platform connection in Accounts. Browser sign-in does not authorize this operation.',
+          };
+        }
         final pid = scopedProjectId ?? 'home';
-        final who = {'projectId': pid, 'role': inferredAgentId};
-        final check = await browser.call({...who, 'action': 'signed_in', 'site': site, 'fromAgent': true});
+        final target = {'projectId': pid, 'role': inferredAgentId};
+        final check = await browser.call({...target, 'action': 'signed_in', 'site': site, 'fromAgent': true});
         final Map<String, dynamic> res = check['ok'] != true
             ? check
             : check['signedIn'] == true
@@ -1231,7 +1332,7 @@ class CreatorBridgeServer {
                 'ok': true,
                 'signedIn': false,
                 'needsUser': true,
-                'signIn': {...who, 'site': site},
+                'signIn': {...target, 'site': site},
                 'message':
                     'A "Sign in to $name" button is now under your reply. Tell the creator in one short sentence to press it and sign in to the account they want. Do not ask for a password or code, and do not say they are signed in.',
               };

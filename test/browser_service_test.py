@@ -15,7 +15,7 @@ import time
 import unittest
 import urllib.parse
 import uuid
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 def enter(case, cm):
@@ -48,6 +48,68 @@ class Scheduler(unittest.TestCase):
         self.root = Path(tmp.name)
         self.manager = b.BrowserManager(self.root, max_active=2)
         self.addCleanup(self.manager.shutdown)
+
+    def test_private_browser_routing_does_not_reuse_existing_profiles(self):
+        owner = self.root / "shared-browser" / "site-data"
+        owner.mkdir(parents=True)
+        (owner / "ca_paused").touch()
+        calls = []
+
+        def inspect(worker, req):
+            storage = worker._storage(req["projectId"], req["role"])
+            calls.append((worker, req, storage))
+            return {"ok": True}
+
+        with patch.object(b._ProfileWorker, "_handle", inspect):
+            for flags in ({}, {"actor_role": "researcher"}, {"anonymous": True}):
+                result = self.manager.dispatch({"action": "open", "shared": True, **flags})
+                self.assertTrue(result["ok"])
+        self.assertTrue(calls[0][0].shared)
+        self.assertEqual(calls[0][2], owner)
+        for worker, request, storage in calls[1:]:
+            self.assertTrue(worker.anonymous)
+            self.assertFalse(request["shared"])
+            self.assertTrue(request["isolated"])
+            self.assertNotEqual(storage, owner)
+            self.assertFalse((storage / "ca_paused").exists())
+        self.manager.shutdown()
+        self.assertFalse(calls[1][2].exists())
+        self.assertTrue((owner / "ca_paused").exists())
+
+    def test_public_browser_cannot_check_or_export_owner_credentials(self):
+        target = {"role": "researcher", "shared": True}
+        for action in ("sign_in", "export_cookies", "reset_profile"):
+            self.assertFalse(self.manager.dispatch({"action": action, **target})["ok"])
+        self.assertFalse(self.manager.dispatch({"action": "signed_in", **target})["signedIn"])
+        self.assertFalse(self.manager.dispatch({
+            "action": "open", "url": "https://example.test/oauth/callback?code=synthetic", **target,
+        })["ok"])
+
+    def test_public_browser_rechecks_server_redirects_before_following(self):
+        worker = b._ProfileWorker(self.root, ("@anonymous/p", "researcher"))
+        self.addCleanup(worker.executor.shutdown)
+        context = Mock()
+        worker._install_route_guard(context)
+        guard = context.route.call_args.args[1]
+
+        for target in ("/article", "/oauth/callback?code=synthetic"):
+            with self.subTest(target=target), patch.object(
+                    b, "is_safe_public_url", side_effect=lambda url, **_: (True, url)):
+                route = Mock()
+                route.request.url = "https://example.test/start"
+                route.request.method = "GET"
+                route.request.is_navigation_request.return_value = True
+                route.fetch.return_value.status = 302
+                route.fetch.return_value.headers = {"location": target}
+                guard(route)
+                route.fetch.assert_called_once_with(max_redirects=0, timeout=20000)
+                route.continue_.assert_not_called()
+                if target == "/article":
+                    route.abort.assert_not_called()
+                    self.assertIn("https://example.test/article", route.fulfill.call_args.kwargs["body"])
+                else:
+                    route.fulfill.assert_not_called()
+                    route.abort.assert_called_once_with("blockedbyclient")
 
     def test_independent_workers_and_ordered_profile(self):
         barrier = threading.Barrier(2, timeout=5)
@@ -184,7 +246,7 @@ class BrowserSessions(unittest.TestCase):
         self.assertIn(f"--user-data-dir={self.root / 'shared-browser' / 'site-data'}", args)
         self.assertFalse([a for a in args if "remote-debugging" in a or "automation" in a])
         # Every agent waits while the creator types, in any project.
-        held = self.manager.dispatch(dict(action="open", projectId="other", role="researcher", shared=True,
+        held = self.manager.dispatch(dict(action="open", projectId="other", role="producer", shared=True,
                                           url=self.origin + "/start", fromAgent=True))
         self.assertTrue(held["pausedByUser"])
         self.assertTrue(self.run_action("status", **target)["signInOpen"])
@@ -718,7 +780,7 @@ class OwnerControl(unittest.TestCase):
     def test_switching_account_invalidates_what_the_agent_saw(self):
         # One shared sign-in, two projects: the account is switched while the other project is working.
         self.where = dict(projectId="p", role="producer", shared=True)
-        other = dict(projectId="q", role="researcher", shared=True, fromAgent=True, screenshot=False)
+        other = dict(projectId="q", role="project-manager", shared=True, fromAgent=True, screenshot=False)
         self.sign_in()
         page = self.home("?poll=1")
         link = self.ref(page, "Lire l'article")

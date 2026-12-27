@@ -89,7 +89,7 @@ void main() {
   });
 
   void policy(String kind, {int generation = 1, List<int> retired = const []}) {
-    project['workspacePolicy'] = WorkspacePolicy(
+    project['policy'] = WorkspacePolicy(
       workspaceId: pid,
       kind: kind,
       policyVersion: generation,
@@ -301,6 +301,7 @@ void main() {
       workspace: ws,
       toolkit: toolkit,
       dataDir: root.absolute.path,
+      assignmentItem: (_) => null,
     );
     final caller = {'sessionKey': session(role), 'agentId': role};
     final readiness = await withoutItem.dispatch('ca_list_tools', {}, caller);

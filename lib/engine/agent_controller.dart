@@ -11,6 +11,7 @@ import '../tools/creator_bridge.dart';
 import '../tools/sign_in_sites.dart';
 import '../tools/creator_toolkit.dart';
 import 'accounts.dart';
+import 'account_broker.dart';
 import 'capability_policy.dart';
 import 'desktop_request.dart';
 import '../platform/gateway_client.dart';
@@ -77,6 +78,7 @@ class ActiveThreadRun {
   int lastSeq = -1;
   int toolRound = 0;
   bool desktopRequested = false;
+  AccountActor? accountActor;
   bool toolsDisabled = false;
   TurnLimits limits = TurnLimits.none;
   Set<String> blocked = const {};
@@ -127,6 +129,7 @@ class AgentController extends ChangeNotifier {
     this.autoStart = true,
     this.computer,
     ContentItem? Function(String thread)? assignmentItem,
+    AccountBroker? accountBroker,
   }) : clock = clock ?? DateTime.now, // Saved keys were always kept in this folder, so it stays their home.
        vault = SecretVault('$dataDir${Platform.pathSeparator}vault')
          ..importFrom(SecretVault('$dataDir${Platform.pathSeparator}openclaw')),
@@ -152,6 +155,8 @@ class AgentController extends ChangeNotifier {
       onDelegate: _handleDelegation,
       computer: computer,
       assignmentItem: assignmentItem,
+      accountBroker: accountBroker,
+      accountActor: (thread) => _activeRuns[thread]?.accountActor,
       allowDesktop: (thread) => !_disposed && _activeRuns[thread]?.desktopRequested == true &&
           _activeRuns[thread]?.cancelled == false,
       allowTools: (thread) => _activeRuns[thread]?.toolsDisabled != true,
@@ -1153,9 +1158,11 @@ class AgentController extends ChangeNotifier {
     // A handed-on task keeps the limits of the reply that handed it on.
     run.limits = plan.limits.and(_activeRuns.values.where((r) => parentRun != null && r.record == parentRun).firstOrNull?.limits);
     run.toolsDisabled = run.limits.noTools || run.limits.offlineOnly;
+    run.accountActor = deviceOnly ? AccountActor.phone
+        : automated || parentRun != null ? AccountActor.delegated : null;
     run.blocked = skillBlocks(route.agentId, text);
     if (run.limits.any) runs.note(saved.id, 'limits', run.limits.names.join(', '));
-    run.desktopRequested = !automated && !isPairDraft && parentRun == null &&
+    run.desktopRequested = !deviceOnly && !automated && !isPairDraft && parentRun == null &&
         plan.tools.contains('ca_computer_observe') && ownerAsksForDesktop(text);
     bridge?.computer.end(threadKey);
     run.record = saved.id;
@@ -1972,7 +1979,8 @@ class AgentController extends ChangeNotifier {
     final limited = _limitFor(run.threadKey, tool, args);
     if (limited != null) return refuse(limited);
     if (run.toolsDisabled) return refuse('Tools are off for the rest of this reply. Explain what the creator needs to do.', end: true);
-    final same = run.budget.already(tool, args);
+    final accountRead = tool == 'ca_get_metrics' && bridge?.accountBroker != null;
+    final same = accountRead ? null : run.budget.already(tool, args);
     if (same != null) {
       runs.note(run.record!, 'tool_repeat', tool);
       return capResult(same);
@@ -2029,7 +2037,7 @@ class AgentController extends ChangeNotifier {
     }
 
     run.budget.finished(tool, args, contentHash(jsonEncode(result)));
-    run.budget.changed(tool, args, result);
+    if (!accountRead) run.budget.changed(tool, args, result);
     if (['stop', 'outcomeUnknown', 'needsUser', 'pausedByUser'].any((k) => result[k] == true)) {
       run.toolsDisabled = true;
     }
@@ -2040,7 +2048,7 @@ class AgentController extends ChangeNotifier {
       ..['status'] = ok ? 'done' : 'error'
       ..['durationMs'] = watch.elapsedMilliseconds
       ..['label'] = humanizeToolName(tool, status: ok ? 'done' : 'error');
-    if (!sensitive) step['raw'] = compactToolJson(result);
+    if (!sensitive && !accountRead) step['raw'] = compactToolJson(result);
     if (!ok) step['preview'] = clip(result['error']?.toString() ?? 'Error', 120);
     final cards = ok ? extractSourceCards(tool, result) : const <Data>[];
     if (cards.isNotEmpty) {

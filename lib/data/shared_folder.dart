@@ -99,7 +99,8 @@ class SharedFolder {
     if (saved == null) return null;
     try {
       // A folder swapped for a link to somewhere else is not what was shared.
-      return _same(Directory(saved).resolveSymbolicLinksSync(), saved) ? saved : null;
+      final real = Directory(saved).resolveSymbolicLinksSync();
+      return _same(real, saved) && !_tooWide(real) ? real : null;
     } on FileSystemException {
       return null;
     }
