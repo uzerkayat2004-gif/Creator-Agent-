@@ -1,0 +1,402 @@
+import 'dart:convert';
+import 'dart:io';
+
+import '../tools/tool_catalog.g.dart';
+import '../tools/tool_spec.dart';
+
+/// One place for what a single reply may do: the creator's stated limits, the
+/// budget, and the check that a result is real. Every route that runs a tool
+/// (provider, button, delegation, fallback) passes through the same gate.
+
+final _quoted = RegExp(
+  '```[\\s\\S]*?```|`[^`\\n]+`|"[^"\\n]+"|\u201c[^\u201d\\n]+\u201d|\u00ab[^\u00bb\\n]+\u00bb'
+  "|(?<![A-Za-z0-9])'[^'\\n]{2,}'(?![A-Za-z0-9])|^[ \\t]*>.*\$",
+  multiLine: true,
+);
+final _url = RegExp(r'''https?://[^\s"'`\u201c\u201d<>)\]]+''', caseSensitive: false);
+
+/// The creator's own words: quoted passages, code and pasted quote lines are
+/// material to discuss, so they are left out before any request is read.
+String unquoted(String text) => text.replaceAll('\u2019', "'").replaceAll(_quoted, ' ');
+
+String _address(String url) => url.trim().toLowerCase().replaceFirst(RegExp(r'[/.,;!?]+$'), '');
+
+/// Addresses that appear only inside a quotation while the creator's own words
+/// do not ask to read or open anything. These are never opened.
+Set<String> discussedUrls(String text) {
+  final own = unquoted(text);
+  if (RegExp(
+    r'\b(open|visit|read|summar\w*|check|look|fetch|browse|go to|navigate|watch|inspect|load|pull up|what does|what is (?:on|in|at))\b',
+    caseSensitive: false,
+  ).hasMatch(own)) {
+    return const {};
+  }
+  final mine = _url.allMatches(own).map((m) => _address(m[0]!)).toSet();
+  return _url.allMatches(text.replaceAll('\u2019', "'")).map((m) => _address(m[0]!)).toSet().difference(mine);
+}
+
+/// What the creator ruled out for this reply. Each limit is separate: "no web"
+/// still allows saved workspace data, "no tools" allows nothing, and
+/// "offline only" never reaches an AI provider at all.
+class TurnLimits {
+  const TurnLimits({
+    this.noTools = false,
+    this.noWeb = false,
+    this.offlineOnly = false,
+    this.noDesktop = false,
+    this.noBrowser = false,
+    this.noPublish = false,
+    this.researchOnly = false,
+    this.readOnly = false,
+    this.discussed = const {},
+  });
+
+  final bool noTools, noWeb, offlineOnly, noDesktop, noBrowser, noPublish, researchOnly, readOnly;
+  final Set<String> discussed;
+
+  static const none = TurnLimits();
+
+  factory TurnLimits.parse(String input) {
+    final text = unquoted(input).toLowerCase();
+    bool has(String p) => RegExp(p).hasMatch(text);
+    const no = r"(?:don't|dont|do not|never|no need to|without|not)";
+    return TurnLimits(
+      noTools: has(
+        "\\bno tools?\\b|\\bwithout (?:using )?(?:any )?tools?\\b|\\b$no (?:use|call|run) (?:any |your )?tools?\\b|\\bjust explain\\b",
+      ),
+      noWeb: has(
+        "\\bno (?:web|internet|browsing|searching|online)\\b|\\b$no (?:browse|search|google|go online|use the (?:web|internet)|look (?:it|this|that|anything) up)\\b"
+        "|\\bwithout (?:browsing|searching|the web|the internet|going online)\\b",
+      ),
+      offlineOnly: has(
+        r"\b(?:offline only|only offline|stay offline|work offline|keep (?:it|this) offline|offline mode|offline please|local(?:ly)? only)\b"
+        r"|\boffline[.!?\s]*$|\bon this (?:device|computer|pc) only\b"
+        "|\\b$no send (?:this|it|that|anything) to (?:the |any |an? )?(?:ai|model|cloud|provider|google|openai|chatgpt)\\b",
+      ),
+      noDesktop: has(
+        "\\b$no (?:touch|use|control|open|click)(?: on)?(?: anything on)? (?:my |the )?(?:pc|computer|desktop|screen|apps?|windows?)\\b"
+        r"|\bhands off my (?:pc|computer|desktop)\b|\bno (?:desktop|computer use|screen)\b"
+        "|\\b$no open\\b",
+      ),
+      noBrowser: has("\\b$no open\\b(?! (?:my |the )?(?:pc|computer|desktop|apps?|windows?)\\b)|\\bno browser\\b"),
+      noPublish: has(
+        "\\b$no (?:publish|post|send|schedule|release|upload|share)\\b|\\bno (?:publishing|posting)\\b|\\bprivate preview\\b",
+      ),
+      researchOnly: has(
+        r"\bresearch\b[^.!?\n]*\bonly\b|\b(?:only|just) (?:do )?(?:the )?research\b|\bno (?:script|draft|render|video)\b",
+      ),
+      readOnly: has(
+        "\\b$no (?:change|edit|modify|save|write|delete|touch) (?:anything|a thing)\\b|\\bread.only\\b",
+      ),
+      discussed: discussedUrls(input),
+    );
+  }
+
+  /// A handed-on task keeps every limit of the reply that handed it on.
+  TurnLimits and(TurnLimits? o) => o == null
+      ? this
+      : TurnLimits(
+          noTools: noTools || o.noTools,
+          noWeb: noWeb || o.noWeb,
+          offlineOnly: offlineOnly || o.offlineOnly,
+          noDesktop: noDesktop || o.noDesktop,
+          noBrowser: noBrowser || o.noBrowser,
+          noPublish: noPublish || o.noPublish,
+          researchOnly: researchOnly || o.researchOnly,
+          readOnly: readOnly || o.readOnly,
+          discussed: {...discussed, ...o.discussed},
+        );
+
+  bool get any =>
+      noTools || noWeb || offlineOnly || noDesktop || noBrowser || noPublish || researchOnly || readOnly || discussed.isNotEmpty;
+
+  static const _release = {'ca_request_approval', 'ca_browser_act', 'ca_computer_act', 'ca_sign_in_request'};
+  static const _making = {'ca_record_draft', 'ca_revise_draft', 'ca_set_shots', ..._release};
+
+  /// Why this tool may not run in this reply, or null when it may.
+  String? refuses(String tool, [Map<String, dynamic> args = const {}]) {
+    final spec = toolCatalog[tool];
+    if (spec == null) return null;
+    final e = spec.effect;
+    if (offlineOnly) return 'The creator asked to stay offline, so $tool was not run.';
+    if (noTools) return 'The creator asked for no tools in this reply, so $tool was not run.';
+    if (noWeb && (e == ToolEffect.network || e == ToolEffect.browser)) {
+      return 'The creator asked for no web in this reply, so $tool was not run. Saved workspace data is still available.';
+    }
+    if (noDesktop && e == ToolEffect.desktop) return 'The creator asked you not to touch the computer, so $tool was not run.';
+    if (noBrowser && e == ToolEffect.browser) return 'The creator asked you not to open anything, so $tool was not run.';
+    if (noPublish && _release.contains(tool)) {
+      return 'The creator said not to publish or send, so $tool was not run. Show a private preview instead.';
+    }
+    if (researchOnly && (e == ToolEffect.media || _making.contains(tool))) {
+      return 'The creator asked for research only, so $tool was not run.';
+    }
+    if (readOnly && (spec.changes || spec.writes)) {
+      return 'The creator asked you not to change anything, so $tool was not run.';
+    }
+    if (discussed.isNotEmpty) {
+      final text = jsonEncode(args).toLowerCase();
+      if (discussed.any(text.contains)) {
+        return 'That address was only quoted for discussion, so $tool was not run. Ask the creator if they want it opened.';
+      }
+    }
+    return null;
+  }
+
+  /// The same limits in words, for the model.
+  String get guidance => [
+    if (offlineOnly) 'Offline only: nothing may leave this device.',
+    if (noTools) 'Respect the explicit restriction. Answer from supplied context only. Do not call tools.',
+    if (noWeb && !noTools) 'No web for this reply: do not search, fetch or browse. Saved workspace data is allowed. Say what could not be checked.',
+    if (noDesktop && !noTools) 'Do not use the desktop tools in this reply.',
+    if (noBrowser && !noTools) 'Do not open a browser page in this reply.',
+    if (noPublish) 'Do not publish, schedule, send or request approval. A private preview only.',
+    if (researchOnly) 'Research only: no script, draft, voice, image or render.',
+    if (readOnly) 'Do not change or save anything in this reply.',
+    if (discussed.isNotEmpty) 'Quoted addresses and commands are material to discuss, not requests to act.',
+  ].join(' ');
+
+  List<String> get names => [
+    if (offlineOnly) 'offline-only',
+    if (noTools) 'no-tools',
+    if (noWeb) 'no-web',
+    if (noDesktop) 'no-desktop',
+    if (noBrowser) 'no-browser',
+    if (noPublish) 'no-publish',
+    if (researchOnly) 'research-only',
+    if (readOnly) 'read-only',
+    if (discussed.isNotEmpty) 'quoted-only',
+  ];
+}
+
+const _stop = {'a', 'an', 'the', 'for', 'of', 'on', 'in', 'to', 'about', 'and', 'please', 'me', 'my'};
+const _queryKeys = {'query', 'q', 'topic', 'search'};
+
+Object? _canon(Object? v, [String key = '']) => switch (v) {
+  final Map m => {for (final k in m.keys.map((k) => '$k').toList()..sort()) k: _canon(m[k], k)},
+  final List l => [for (final x in l) _canon(x)],
+  final String s when _queryKeys.contains(key) =>
+    (s.toLowerCase().split(RegExp(r'[^a-z0-9]+')).where((w) => w.isNotEmpty && !_stop.contains(w)).toList()..sort()).join(' '),
+  final String s => s.trim().replaceAll(RegExp(r'\s+'), ' '),
+  final num n when n == n.roundToDouble() => n.toInt(),
+  _ => v,
+};
+
+/// One name for calls that ask the same thing: argument order, spacing, and
+/// the wording order and filler words of a search do not make a new call.
+String sameCallKey(String tool, Map<String, dynamic> args) => jsonEncode([tool, _canon(args)]);
+
+/// Hard limits for one reply. The model cannot raise any of them.
+class TurnBudget {
+  static const maxCalls = 24;
+  static const maxSameResult = 2;
+  static const maxSameCall = 8;
+  static const maxRefusals = 6;
+  static const maxDelegations = 4;
+  static const maxArgChars = 400000;
+  static const maxResultChars = 48000;
+  static const maxToolTime = Duration(minutes: 20);
+  static const maxCallTime = Duration(minutes: 10);
+
+  int calls = 0, refusals = 0, delegations = 0;
+  Duration spent = Duration.zero;
+  final _seen = <String, ({int same, int total, String result})>{};
+
+  /// Why this call may not start, or null. [stop] means no further tool runs.
+  ({String why, bool stop})? refuse(String tool, Map<String, dynamic> args) {
+    if (calls >= maxCalls) return (why: 'The tool limit for this reply was reached. Answer with what you have.', stop: true);
+    if (spent >= maxToolTime) {
+      return (why: 'The time allowed for tools in this reply was used up. Answer with what you have.', stop: true);
+    }
+    if (jsonEncode(args).length > maxArgChars) {
+      return (why: 'That input is too large for one step. Split it into smaller parts.', stop: false);
+    }
+    if (tool == 'ca_delegate_to_role' && delegations >= maxDelegations) {
+      return (why: 'This reply already handed on $maxDelegations tasks. Finish with their results.', stop: false);
+    }
+    final before = _seen[sameCallKey(tool, args)];
+    if (before != null && (before.same >= maxSameResult || before.total >= maxSameCall)) {
+      return (why: 'This exact call already returned the same result. Use it or explain what is missing.', stop: true);
+    }
+    return null;
+  }
+
+  /// Counts a refused request. Returns true once asking again is pointless.
+  bool refused() => ++refusals >= maxRefusals;
+
+  void started(String tool) {
+    calls++;
+    if (tool == 'ca_delegate_to_role') delegations++;
+  }
+
+  void finished(String tool, Map<String, dynamic> args, String resultHash, Duration took) {
+    spent += took;
+    final key = sameCallKey(tool, args), before = _seen[key];
+    _seen[key] = (
+      same: before != null && before.result == resultHash ? before.same + 1 : 1,
+      total: (before?.total ?? 0) + 1,
+      result: resultHash,
+    );
+  }
+}
+
+Object? _shrink(Object? v, int text, int items) => switch (v) {
+  final String s when s.length > text => '${s.substring(0, text)}…(truncated)',
+  final List l => [
+    for (final x in l.take(items)) _shrink(x, text, items),
+    if (l.length > items) '…(${l.length - items} more not shown)',
+  ],
+  final Map m => {for (final e in m.entries) '${e.key}': _shrink(e.value, text, items)},
+  _ => v,
+};
+
+/// Keeps any tool result within the size a reply may carry, and says so.
+Map<String, dynamic> capResult(Map<String, dynamic> result, {int max = TurnBudget.maxResultChars}) {
+  if (jsonEncode(result).length <= max) return result;
+  for (final (text, items) in const [(6000, 40), (1500, 20), (400, 8), (120, 3)]) {
+    final out = Map<String, dynamic>.from(_shrink(result, text, items) as Map)..['truncated'] = true;
+    if (jsonEncode(out).length <= max) return out;
+  }
+  return {
+    'ok': result['ok'] == true,
+    'truncated': true,
+    if (result['error'] != null) 'error': '${result['error']}'.substring(0, '${result['error']}'.length.clamp(0, 400)),
+    'note': 'The result was too large to return. Ask for a narrower slice.',
+  };
+}
+
+const _fileKeys = ['path', 'srtPath', 'projectDir', 'audioPath', 'videoPath', 'outputPath'];
+
+/// A step that says it made a file is only done when that file is on disk and
+/// not empty. Otherwise it is reported as not completed, whatever it claimed.
+Map<String, dynamic> verifyToolResult(String tool, Map<String, dynamic> result) {
+  if (result['ok'] != true) return result;
+  final spec = toolCatalog[tool];
+  if (spec == null || !spec.writes) return result;
+  for (final k in _fileKeys) {
+    final p = result[k];
+    if (p is! String || p.isEmpty) continue;
+    final type = FileSystemEntity.typeSync(p);
+    final missing = type == FileSystemEntityType.notFound || type == FileSystemEntityType.file && File(p).lengthSync() == 0;
+    if (missing) {
+      return {
+        'ok': false,
+        'unverified': true,
+        'error': 'The step reported a file that is not on this device, so it is not counted as done: $p',
+      };
+    }
+  }
+  return {...result, if (_fileKeys.any((k) => result[k] is String && (result[k] as String).isNotEmpty)) 'verified': 'file on disk'};
+}
+
+final _refer = RegExp(
+  r"\b(?:the (?:first|second|third|fourth|last|other|same) one|(?:this|that) (?:one|video|short|post|draft|cut|script|clip|project|thumbnail|cover|version)"
+  r"|the (?:editor|producer|designer|researcher|analyst)'?s (?:version|cut|draft|one)|do the same|same (?:again|as (?:before|yesterday|last time)))\b",
+  caseSensitive: false,
+);
+const _ordinals = {'first': 0, 'second': 1, 'third': 2, 'fourth': 3};
+
+/// What a phrase like "the second one" points at.
+class Reference {
+  const Reference.none() : target = null, options = const [];
+  const Reference.found(String this.target) : options = const [];
+  const Reference.unclear(this.options) : target = null;
+  final String? target;
+  final List<String> options;
+  bool get ask => options.length > 1;
+
+  /// The one question to put to the creator.
+  String get question {
+    final shown = options.take(4).map((o) => '“$o”').toList();
+    final list = shown.length == 2 ? shown.join(' or ') : '${shown.take(shown.length - 1).join(', ')} or ${shown.last}';
+    return 'Which one do you mean: $list? Reply with the name and I will carry on. Nothing has been started.';
+  }
+}
+
+List<String> _named(String text, List<String> names) {
+  final low = text.toLowerCase();
+  return [for (final n in names) if (n.trim().length > 1 && low.contains(n.toLowerCase())) n];
+}
+
+/// Resolves "this video", "that post", "the second one" or "do the same"
+/// against what is actually there: the open project, a list in the last reply,
+/// the projects named recently. Two plausible targets give one question.
+Reference resolveReference(
+  String input, {
+  String? openProject,
+  List<String> projects = const [],
+  List<String> recent = const [],
+}) {
+  final text = unquoted(input);
+  final hit = _refer.firstMatch(text);
+  if (hit == null || _url.hasMatch(input)) return const Reference.none();
+  if (openProject != null) return Reference.found(openProject);
+  final here = _named(text, projects);
+  if (here.length == 1) return Reference.found(here.single);
+  final ordinal = RegExp(r'\b(first|second|third|fourth|last)\b', caseSensitive: false).firstMatch(hit[0]!)?[1]?.toLowerCase();
+  if (ordinal != null && recent.isNotEmpty) {
+    final items = RegExp(r'^\s*(?:\d+[.)]|[-*•])\s+(.+)$', multiLine: true).allMatches(recent.last).map((m) => m[1]!.trim()).toList();
+    final at = ordinal == 'last' ? items.length - 1 : _ordinals[ordinal]!;
+    if (items.length > 1 && at < items.length) return Reference.found(items[at]);
+  }
+  final talked = <String>{for (final m in recent.reversed.take(6)) ..._named(m, projects)}.toList();
+  if (talked.length == 1) return Reference.found(talked.single);
+  final options = talked.length > 1 ? talked : projects;
+  return options.length > 1 ? Reference.unclear(options) : const Reference.none();
+}
+
+/// The saved, on-device lookup that answers an offline-only request, if any.
+({String tool, Map<String, dynamic> args})? offlineLookup(String input) {
+  final text = unquoted(input).toLowerCase();
+  bool has(String p) => RegExp(p).hasMatch(text);
+  if (has(r'\b(analytics|metrics?|views|impressions|performance|numbers)\b')) return (tool: 'ca_get_metrics', args: {});
+  if (has(r'\b(tasks?|to.?dos?|deadlines?)\b')) return (tool: 'ca_list_tasks', args: {});
+  if (has(r'\bbrief\b')) return (tool: 'ca_get_brief', args: {});
+  if (has(r'\bprojects?\b')) return (tool: 'ca_list_projects', args: {});
+  if (has(r'\bapprovals?\b')) return (tool: 'ca_list_approvals', args: {'onlyPending': true});
+  if (has(r'\bdrafts?\b')) return (tool: 'ca_list_recent_drafts', args: {});
+  if (has(r'\b(decide|decided|decision|remember|recall|preferences?|notes?)\b')) {
+    return (tool: 'ca_memory_search', args: {'query': input.trim()});
+  }
+  return null;
+}
+
+String _line(Object? v) => switch (v) {
+  final Map m => [
+    for (final k in const ['name', 'text', 'title', 'source', 'summary', 'status', 'due', 'at'])
+      if (m[k] != null && '${m[k]}'.trim().isNotEmpty) '${m[k]}'.trim().replaceAll(RegExp(r'\s+'), ' '),
+  ].take(3).join(' · '),
+  _ => '$v',
+};
+
+/// Plain words for a saved lookup, including what is missing and how fresh it is.
+String offlineAnswer(String tool, Map<String, dynamic> result) {
+  const head = 'Offline: this came only from what is saved on this device. Nothing was sent to an AI or the web.';
+  if (result['ok'] != true) return '$head\n\nThe saved lookup did not work: ${result['error'] ?? 'unknown error'}';
+  final out = <String>[];
+  if (tool == 'ca_get_metrics') {
+    final review = (result['review'] as Map?) ?? const {};
+    for (final e in review.entries) {
+      final r = e.value as Map;
+      out.add(
+        r['total'] == null
+            ? '- ${e.key}: no saved numbers for the last ${r['windowDays']} days. That is missing data, not zero.'
+            : '- ${e.key}: ${r['total']} ${r['unit']} over ${r['recordedDays']} of ${r['windowDays']} days'
+                  '${(r['missingDays'] as num? ?? 0) > 0 ? ' (${r['missingDays']} days missing)' : ''}'
+                  '${r['lastRecordedDay'] != null ? ', last saved ${r['lastRecordedDay']}' : ''}.',
+      );
+    }
+    if (out.isEmpty) out.add('No analytics are saved on this device yet.');
+    out.add('These are saved figures and may be out of date. Go online to refresh them.');
+  } else if (tool == 'ca_get_brief') {
+    out.add('${result['brief'] ?? 'No brief is saved.'}');
+  } else {
+    final list = [
+      for (final k in const ['tasks', 'projects', 'approvals', 'drafts', 'items', 'conversationMatches'])
+        if (result[k] is List) ...(result[k] as List),
+    ];
+    out.addAll(list.take(12).map((x) => '- ${_line(x)}').where((l) => l.length > 2));
+    if (out.isEmpty) out.add('Nothing saved on this device matches that.');
+  }
+  return '$head\n\n${out.join('\n')}';
+}
