@@ -40,6 +40,9 @@ class MemoryHit {
   /// current, temporary, history, expired, overridden, unconfirmed or audience.
   String standing;
   String why;
+
+  /// The earlier decision this one replaced, when the question was about it.
+  String? replaced;
   String get id => row['id'].toString();
 }
 
@@ -658,6 +661,7 @@ extension MemoryRecords on Workspace {
 
     // A word no record knows is a subject nothing was saved about.
     final unknownSubject = own.keys.any((w) => (df[w] ?? 0) == 0 && !df.keys.any((k) => sameRoot(k, w)));
+    final rareAt = max(2, eligible.length ~/ 25);
     final hits = <MemoryHit>[];
     final standingRules = <String>{};
     for (final m in eligible) {
@@ -667,6 +671,7 @@ extension MemoryRecords on Workspace {
       var matched = 0.0;
       var matchedWords = 0;
       var exactWords = 0;
+      var rareMatch = false;
       for (final e in words.entries) {
         final tf = body.where((w) => w == e.key).length;
         final inMeta = meta[id]!.contains(e.key);
@@ -679,6 +684,7 @@ extension MemoryRecords on Workspace {
           matched += e.value * idf;
           matchedWords++;
           exactWords++;
+          if ((df[e.key] ?? 0) <= rareAt) rareMatch = true;
         } else if (near || isAbout) {
           score += e.value * idf * 0.7;
           matched += e.value * idf * 0.7;
@@ -702,11 +708,11 @@ extension MemoryRecords on Workspace {
           (channelOf(m) == null || askedChannels.contains(channelOf(m)));
       // A question about the rules of a channel, account or project gets the
       // rules in force there even when it shares no word with them.
-      final inAskedScope = (channelOf(m) != null && askedChannels.contains(channelOf(m))) ||
-          (accountOf(m) != null && askedAccounts.contains(accountOf(m))) ||
-          (project != null && (project == pid || named.contains(project)) && wantKinds.contains(kind));
+      final namedScope = (channelOf(m) != null && askedChannels.contains(channelOf(m))) ||
+          (accountOf(m) != null && askedAccounts.contains(accountOf(m)));
+      final inAskedScope = namedScope ||
+          (!unknownSubject && project != null && (project == pid || named.contains(project)) && wantKinds.contains(kind));
       final prior = matchedWords == 0 &&
-          !unknownSubject &&
           asking &&
           !history &&
           state == 'current' &&
@@ -723,7 +729,8 @@ extension MemoryRecords on Workspace {
         score = 0.5;
       }
       final coverage = weightAll <= 0 ? 0.0 : matched / weightAll;
-      if (matchedWords > 0 && coverage < 0.2 && !applies) continue;
+      // One word that only a few records use is enough in a long message.
+      if (matchedWords > 0 && coverage < 0.2 && !applies && !rareMatch) continue;
       if (pid == null && project != null && !named.contains(project) && (exactWords < 2 || coverage < 0.5)) {
         continue;
       }
@@ -757,6 +764,35 @@ extension MemoryRecords on Workspace {
                 : 'current'
           : state;
       hits.add(MemoryHit(m, score, label, ''));
+    }
+
+    // A question that uses the words of a replaced decision is about what
+    // replaced it: the current record answers, and says what it replaced.
+    if (!history) {
+      final have = {for (final h in hits) h.id};
+      final byId = {for (final m in eligible) m['id'].toString(): m};
+      for (final old in memoryItems) {
+        if (old['status'] != 'historical' || old['supersededBy'] == null) continue;
+        if (old['private'] == true || old['excluded'] == true) continue;
+        if (containsProtectedContent('${old["text"]} ${old["reason"] ?? ""}')) continue;
+        var head = old;
+        final walked = <Object?>{};
+        while (head['supersededBy'] != null && walked.add(head['id'])) {
+          final next = memoryById(head['supersededBy'].toString());
+          if (next == null) break;
+          head = next;
+        }
+        final current = byId[head['id'].toString()];
+        if (current == null || have.contains(current['id'].toString())) continue;
+        final project = current['projectId']?.toString();
+        if (pid == null && project != null && !named.contains(project)) continue;
+        // Only a word the current records do not use points at the old one.
+        final body = searchWords(old['text'].toString()).toSet();
+        final told = own.keys.where((w) => (df[w] ?? 0) == 0 && body.contains(w)).length;
+        if (told == 0) continue;
+        have.add(current['id'].toString());
+        hits.add(MemoryHit(current, 1.0 + told, standing[current['id'].toString()]!, '')..replaced = old['text'].toString());
+      }
     }
 
     // 3. Same subject: the narrowest rule in force wins, then the latest.
@@ -930,6 +966,7 @@ extension MemoryRecords on Workspace {
       if (h.standing == 'history' || h.standing == 'expired') 'applies': 'no longer in force',
       if ((m['reason']?.toString() ?? '').isNotEmpty) 'why': clip(m['reason'].toString(), 140),
       if (nextVisible) 'replaced_by': clip(next['text'].toString(), 120),
+      if (h.replaced != null) 'replaced': clip(h.replaced!, 120),
       'note': clip(m['text'].toString(), 300),
     });
   }
