@@ -1,6 +1,8 @@
 import 'dart:convert';
 
+import '../data/publishing.dart';
 import '../data/workspace.dart';
+import '../data/workspace_contracts.dart';
 
 /// What the PC and a linked phone share, and how changes from the other side
 /// are applied. The gateway only stores records; every decision is made here.
@@ -16,6 +18,18 @@ class PhoneSync {
 
   static const _askLife = Duration(days: 3);
   static const _taskFields = ['text', 'due', 'done', 'project'];
+  static const _releaseFields = [
+    'itemId',
+    'variantId',
+    'revisionId',
+    'revisionVersion',
+    'approvalFingerprint',
+    'destination',
+  ];
+  static const _approvalFields = [
+    'action', ..._releaseFields, 'contentVersion', 'contentHash', 'preview',
+    'status', 'expiresAt', 'projectId', 'createdAt', 'note',
+  ];
 
   Data get _records => (state['records'] ??= <String, dynamic>{}) as Data;
   Data get asks => (state['asks'] ??= <String, dynamic>{}) as Data;
@@ -92,10 +106,7 @@ class PhoneSync {
         for (final a in ws.approvals.take(30))
           if (_allowed([a['preview'], a['destination']]) && '${a["preview"]}'.length <= 8000)
             'approval/${a["id"]}': {
-              for (final f in const [
-                'action', 'destination', 'contentVersion', 'contentHash', 'preview', //
-                'status', 'expiresAt', 'projectId', 'createdAt', 'note',
-              ])
+              for (final f in _approvalFields)
                 if (a[f] != null) f: a[f],
             },
         for (final e in asks.entries) 'reply/${e.key}': _answer(e.value as Data),
@@ -106,6 +117,8 @@ class PhoneSync {
             'decision/${a["id"]}': {
               'approve': a['status'] == 'approved',
               'contentHash': a['contentHash'],
+              for (final f in _releaseFields)
+                if (a[f] != null) f: a[f],
               'at': a['resolvedAt'],
             },
         for (final m in _askMessages)
@@ -243,7 +256,19 @@ class PhoneSync {
         Workspace.initializeProjectPolicy(project);
         if (existing == null) ws.projects.insert(0, project);
       case 'approval' when reader:
-        upsert(ws.approvals, () => {'requestedBy': 'agent'});
+        final approval = ws.approvals.where((a) => a['id'] == rowId).firstOrNull;
+        final fields = {
+          for (final f in _approvalFields)
+            if (data[f] != null) f: data[f],
+        };
+        if (approval == null) {
+          ws.approvals.insert(0, {...fields, 'id': rowId, 'requestedBy': 'agent'});
+        } else {
+          for (final f in _releaseFields) {
+            if (!fields.containsKey(f)) approval.remove(f);
+          }
+          approval.addAll(fields);
+        }
       case 'reply' when reader:
         _reply(rowId, data);
       case 'decision' when !reader:
@@ -364,12 +389,42 @@ class PhoneSync {
   /// Applies a phone's answer only to the exact version the phone showed.
   void _decide(String approvalId, Data data) {
     final a = ws.approvals.where((x) => x['id'] == approvalId).firstOrNull;
-    final same = a != null && a['status'] == 'pending' && a['contentHash'] == data['contentHash'];
-    if (same && ws.resolveApproval(approvalId, approve: data['approve'] == true, note: 'Answered on your phone')) return;
-    if (a?['note'] == 'Answered on your phone') return;
+    final target = WorkspaceContractCompat.parseLegacyPhoneApproval(data);
+    final intent = ws.releaseIntent(approvalId);
+    // Phone requests authorize sending one exact prompt, not a publication.
+    if (intent == null && a?['action'] == 'phone_request' &&
+        a?['destination'] == 'Your AI on this PC' &&
+        asks[a?['contentVersion']]?['status'] == 'review' &&
+        a?['contentHash'] is String && a?['contentHash'] == data['contentHash']) {
+      if (a!['note'] == 'Answered on your phone') return;
+      final expiry = DateTime.tryParse(a['expiresAt']?.toString() ?? '');
+      if (a['status'] == 'pending' && data['approve'] is bool &&
+          expiry != null && expiry.isAfter(DateTime.now()) &&
+          ws.resolveApproval(approvalId, approve: data['approve'] == true,
+              note: 'Answered on your phone')) {
+        return;
+      }
+    }
+    final same = !target.isAmbiguous && a != null && intent != null &&
+        _releaseFields.every((f) => a[f] == data[f]) &&
+        data['variantId'] == intent.variantId && data['revisionVersion'] == intent.revisionVersion &&
+        data['destination'] == intent.destination && target.itemId == intent.itemId &&
+        target.revisionId == intent.revisionId &&
+        target.approvalFingerprint == intent.approvalFingerprint;
+    if (same && a['note'] == 'Answered on your phone') return;
+    if (same && a['status'] == 'pending' && data['approve'] is bool &&
+        ReleaseCoordinator(ws).canApproveReleaseIntent(
+          approvalId, fingerprint: target.approvalFingerprint!,
+        ) &&
+        ws.resolveApproval(approvalId, approve: data['approve'] == true, note: 'Answered on your phone')) {
+      return;
+    }
     // The same stale answer delivered again is reported once.
     final refused = (state['refused'] ??= <dynamic>[]) as List;
-    final mark = '$approvalId|${data["contentHash"]}|${data["at"]}';
+    final mark = _canon([
+      approvalId, for (final f in _releaseFields) data[f],
+      data['contentHash'], data['at'],
+    ]);
     if (refused.contains(mark)) return;
     refused.add(mark);
     if (refused.length > 200) refused.removeRange(0, refused.length - 200);
@@ -377,11 +432,15 @@ class PhoneSync {
       actor: 'creator',
       action: 'phone_approval_refused',
       outcome: 'blocked',
-      detail: '${a?["action"] ?? "approval"} · changed, expired or already answered',
+      detail: target.isAmbiguous
+          ? 'Legacy phone decision has no exact item revision and fingerprint'
+          : 'Phone decision is changed, expired or already answered',
     );
     ws.add(
       'home',
-      'Your phone answered an approval that had changed, expired or already been answered. Nothing was approved. Check Activity for the current version.',
+      target.isAmbiguous
+          ? 'This phone decision did not identify the exact item and revision. Nothing was approved. Review the current version on your PC.'
+          : 'Your phone answered an approval that had changed, expired or already been answered. Nothing was approved. Check Activity for the current version.',
       source: 'Creator manager',
       origin: 'local',
       state: 'local',

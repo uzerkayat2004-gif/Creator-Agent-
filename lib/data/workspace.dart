@@ -11,6 +11,7 @@ import '../engine/intent.dart';
 import '../ui/live_sky.dart' show sunElevation;
 import '../engine/upgrade_backup.dart';
 import 'memory_vocabulary.dart';
+import 'publishing.dart' show ReleaseCoordinator;
 import 'workspace_contracts.dart';
 
 part 'post_reviews.dart';
@@ -198,6 +199,7 @@ class Workspace {
     'contentVariants': <Data>[],
     'contentRevisions': <Data>[],
     'workspaceAssets': <Data>[],
+    'releaseIntents': <Data>[],
     'threads': <String, dynamic>{},
     'tasks': <Data>[],
     'drafts': <String, dynamic>{},
@@ -258,6 +260,7 @@ class Workspace {
     data['contentVariants'] ??= <Data>[];
     data['contentRevisions'] ??= <Data>[];
     data['workspaceAssets'] ??= <Data>[];
+    data['releaseIntents'] ??= <Data>[];
     data['threads'] ??= <String, dynamic>{};
     data['tasks'] ??= <Data>[];
     data['drafts'] ??= <String, dynamic>{};
@@ -959,6 +962,16 @@ class Workspace {
   bool resolveApproval(String approvalId, {required bool approve, String? note}) {
     final a = approvals.where((x) => x['id'] == approvalId).firstOrNull;
     if (a == null || a['status'] != 'pending') return false;
+    final releases = ReleaseCoordinator(this);
+    if (releaseIntent(approvalId) != null) {
+      return approve
+          ? releases.approveReleaseIntent(
+              approvalId,
+              fingerprint: a['approvalFingerprint'] as String? ?? '',
+              note: note,
+            )
+          : releases.denyReleaseIntent(approvalId, note: note);
+    }
     final goal=goals.where((g)=>g['approvalId']==approvalId).firstOrNull;
     if(goal!=null && approve){
       final project=find(goal['projectId']);

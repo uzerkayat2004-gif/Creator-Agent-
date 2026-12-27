@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:creator_agent/data/publishing.dart';
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/agent_controller.dart';
 import 'package:creator_agent/engine/run_store.dart';
@@ -545,21 +546,38 @@ void main() {
   }, skip: !_hasNode);
 
   test('A stale or repeated phone approval approves nothing and is reported once', () async {
-    final live = pcWs.createApproval(action: 'publish', destination: 'X', contentVersion: 'v1', preview: 'First');
-    final expired = pcWs.createApproval(action: 'publish', destination: 'X', contentVersion: 'v2', preview: 'Second');
-    final changed = pcWs.createApproval(action: 'publish', destination: 'X', contentVersion: 'v3', preview: 'Third');
+    final workspaceId = pcWs.create('Phone reviews', 'Drafts', 1)['id'] as String;
+    Data review(String text) {
+      final item = pcWs.createContentItem(workspaceId: workspaceId, title: text);
+      final variant = pcWs.ensureVariant(item.id, 'X');
+      final revision = pcWs.commitRevision(itemId: item.id, variantId: variant.id,
+          content: {'text': text});
+      final intent = ReleaseCoordinator(pcWs).proposeReleaseIntent(
+        ownerId: 'fixture', workspaceId: workspaceId, itemId: item.id,
+        variantId: variant.id, revisionId: revision.id, revisionVersion: revision.version,
+        destination: 'X', operation: 'publish',
+        expiresAt: DateTime.now().add(const Duration(days: 1)).toIso8601String(),
+      );
+      return pcWs.approvals.firstWhere((a) => a['id'] == intent.id);
+    }
+    final live = review('First');
+    final expired = review('Second');
+    final changed = review('Third');
     await until(() => phoneWs.approvals.length == 3);
     for (final a in phoneWs.approvals) {
       expect(phoneWs.resolveApproval('${a['id']}', approve: true), isTrue);
     }
     // Before the answers arrive, one expires on the PC and one is changed there.
-    expired['expiresAt'] = DateTime.now().subtract(const Duration(minutes: 1)).toIso8601String();
-    changed['contentHash'] = contentHash('changed on the PC');
-    final notices = () => pcWs.messages('home').where((m) => '${m['body']}'.contains('Nothing was approved')).length;
+    pcWs.putReleaseIntent(pcWs.releaseIntent(expired['id'] as String)!.copyWith(
+      expiresAt: DateTime.now().subtract(const Duration(minutes: 1)).toIso8601String(),
+    ));
+    pcWs.commitRevision(itemId: changed['itemId'] as String,
+        variantId: changed['variantId'] as String, content: {'text': 'Changed on the PC'});
+    int notices() => pcWs.messages('home').where((m) => '${m['body']}'.contains('Nothing was approved')).length;
     await round();
     await round();
     expect(live['status'], 'approved');
-    expect(expired['status'], 'expired');
+    expect(expired['status'], 'pending');
     expect(changed['status'], 'pending');
     expect(notices(), 2);
 
