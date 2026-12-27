@@ -66,6 +66,8 @@ note('start', args=args)
 if 'exec' in args:
     prompt = sys.stdin.read()
     note('prompt', text=prompt)
+    if prompt.strip().endswith('slow'):
+        time.sleep(1.2)
     say({'type': 'thread.started', 'thread_id': 'codex-thread-1'})
     if 'signed out' in prompt:
         say({'type': 'turn.failed', 'error': {'message': 'Not logged in. Run codex login'}})
