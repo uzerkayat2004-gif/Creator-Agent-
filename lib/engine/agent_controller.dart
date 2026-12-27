@@ -137,6 +137,7 @@ class AgentController extends ChangeNotifier {
     this.computer,
     ContentItem? Function(String thread)? assignmentItem,
     AccountBroker? accountBroker,
+    this.elevenLabsBaseUrl,
   }) : clock = clock ?? DateTime.now, // Saved keys were always kept in this folder, so it stays their home.
        vault = SecretVault('$dataDir${Platform.pathSeparator}vault')
          ..importFrom(SecretVault('$dataDir${Platform.pathSeparator}openclaw')),
@@ -181,6 +182,7 @@ class AgentController extends ChangeNotifier {
   final Workspace workspace;
   final String dataDir;
   final SecretVault vault;
+  final String? elevenLabsBaseUrl;
   final CreatorEngine engine;
   CreatorBridgeServer? bridge;
   late final BackgroundScheduler background;

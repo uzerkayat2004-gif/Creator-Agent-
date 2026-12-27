@@ -92,6 +92,13 @@ class ElevenLabsTts(unittest.TestCase):
                             "character_end_times_seconds": [(i + 1) * 0.08 for i in range(12)],
                         },
                     }).encode())
+                elif owner.status == 403:
+                    self.wfile.write(json.dumps({
+                        "detail": {
+                            "status": "missing_permissions",
+                            "message": "missing permission voices_read",
+                        },
+                    }).encode())
                 else:
                     code = "invalid_api_key" if owner.status == 401 else "quota_exceeded"
                     self.wfile.write(json.dumps({"detail": {"status": code}}).encode())
@@ -149,6 +156,12 @@ class ElevenLabsTts(unittest.TestCase):
     def test_key_errors_are_mapped_without_fallback_or_partial_files(self):
         for status, expected in [
             (401, "ElevenLabs rejected the key."),
+            (
+                403,
+                "This ElevenLabs key is missing the voices_read permission. "
+                "In ElevenLabs → API keys, edit the key and allow Text to Speech, "
+                "Voices, User (read) and ElevenLabs Agents, or turn off key restrictions.",
+            ),
             (402, "ElevenLabs credits are used up."),
             (429, "ElevenLabs is busy; try again shortly."),
         ]:

@@ -980,7 +980,28 @@ def tts_generate(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             }
         except urllib.error.HTTPError as error:
             body = error.read().decode("utf-8", errors="replace").lower()
-            if "api_key_id_used_as_api_key" in body:
+            missing_permission = (
+                error.code in (401, 403)
+                and (
+                    "missing_permissions" in body
+                    or "missing the permission" in body
+                    or "missing permission" in body
+                )
+            )
+            if missing_permission:
+                match = re.search(r"permission[s]?\s+([a-z_]+)", body)
+                if match is None:
+                    match = re.search(
+                        r"(?:missing_permissions|requested_permissions)[^a-z]+([a-z_]+)",
+                        body,
+                    )
+                permission = match.group(1) if match else "required"
+                message = (
+                    f"This ElevenLabs key is missing the {permission} permission. "
+                    "In ElevenLabs → API keys, edit the key and allow Text to Speech, "
+                    "Voices, User (read) and ElevenLabs Agents, or turn off key restrictions."
+                )
+            elif "api_key_id_used_as_api_key" in body:
                 message = "That is the key's ID; paste the key that starts with sk_."
             elif error.code == 401 or "invalid_api_key" in body:
                 message = "ElevenLabs rejected the key."
