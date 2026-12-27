@@ -135,7 +135,7 @@ const toolCatalog = <String, ToolSpec>{
   'ca_memory_search': ToolSpec(
     id: 'ca_memory_search',
     label: 'Search creator memory',
-    description: 'Search active preferences, historical decisions, and lessons within caller scope.',
+    description: 'Search active preferences, historical decisions, and lessons within caller scope. Evidence lines say who said it, when, and whether it is still in force. If insufficient is true, say nothing is on record.',
     effect: ToolEffect.read,
     roles: ['creator-manager', 'project-manager', 'researcher', 'analyst', 'social-manager', 'producer', 'editor', 'designer'],
     input: {'type': 'object', 'additionalProperties': false, 'properties': {'query': {'type': 'string', 'maxLength': 4000}, 'projectId': {'type': 'string', 'maxLength': 4000}, 'includeHistorical': {'type': 'boolean'}}},
@@ -143,10 +143,10 @@ const toolCatalog = <String, ToolSpec>{
   'ca_memory_save': ToolSpec(
     id: 'ca_memory_save',
     label: 'Save memory item',
-    description: 'Store a preference, decision, or lesson. Superseded preferences move to historical status.',
+    description: 'Store a preference, decision, or lesson. Superseded preferences move to historical status. What you save is your note until the creator confirms it; an audience comment or your own inference is never the creator\'s decision.',
     effect: ToolEffect.write,
     roles: ['creator-manager', 'project-manager', 'researcher', 'analyst', 'social-manager', 'producer', 'editor', 'designer'],
-    input: {'type': 'object', 'additionalProperties': false, 'required': ['category', 'text'], 'properties': {'category': {'type': 'string', 'enum': ['preference', 'decision', 'lesson', 'fact']}, 'text': {'type': 'string', 'minLength': 1, 'maxLength': 1500}, 'projectId': {'type': 'string', 'maxLength': 4000}, 'isPrivate': {'type': 'boolean'}, 'supersedesId': {'type': 'string', 'maxLength': 4000}, 'expiresAt': {'type': 'string', 'maxLength': 4000}, 'reason': {'type': 'string', 'maxLength': 4000}}},
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['category', 'text'], 'properties': {'category': {'type': 'string', 'enum': ['preference', 'decision', 'lesson', 'fact']}, 'text': {'type': 'string', 'minLength': 1, 'maxLength': 1500}, 'projectId': {'type': 'string', 'maxLength': 4000}, 'isPrivate': {'type': 'boolean'}, 'supersedesId': {'type': 'string', 'maxLength': 4000}, 'expiresAt': {'type': 'string', 'maxLength': 4000}, 'reason': {'type': 'string', 'maxLength': 4000}, 'kind': {'type': 'string', 'enum': ['preference', 'platform_voice', 'temporary', 'project_decision', 'production_version', 'audience_request', 'measurement', 'hypothesis', 'rejected_idea', 'lesson']}, 'channel': {'type': 'string', 'enum': ['X', 'LinkedIn', 'YouTube']}}},
   ),
   'ca_list_approvals': ToolSpec(
     id: 'ca_list_approvals',

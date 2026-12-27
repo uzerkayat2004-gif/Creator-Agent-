@@ -63,6 +63,7 @@ extension PostReviews on Workspace {
     double? viewed,
     String lesson = '',
     DateTime? asOf,
+    bool imported = false,
   }) {
     if (observed.isBefore(publishedAt(r)) ||
         observed.isAfter(asOf ?? DateTime.now())) {
@@ -83,7 +84,7 @@ extension PostReviews on Workspace {
       'responses': ?responses,
       'viewed': ?viewed,
       'lesson': clean(lesson),
-      'source': 'manual',
+      'source': imported ? 'import' : 'manual',
     };
     final points = checks(r);
     points.removeWhere((v) => v['at'] == point['at']);

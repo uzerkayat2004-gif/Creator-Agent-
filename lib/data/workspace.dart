@@ -17,6 +17,8 @@ part 'product_contract.dart';
 part 'round2.dart';
 part 'attention.dart';
 part 'posting_rules.dart';
+part 'memory_records.dart';
+part 'learning_cycle.dart';
 
 typedef Data = Map<String, dynamic>;
 
