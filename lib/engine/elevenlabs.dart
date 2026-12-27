@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -48,15 +49,71 @@ Keep replies short: one to three sentences. If you did not understand, ask once.
 
   bool get configured => _apiKey != null;
 
+  Future<Data> validateKey(String key) async {
+    final value = key.trim();
+    final formatError = _formatKeyError(value);
+    if (formatError != null) {
+      return {'ok': false, 'error': formatError};
+    }
+    try {
+      final availableVoices = await voices(keyOverride: value);
+      final subscription = await account(keyOverride: value);
+      final subscriptionError = '${subscription['error'] ?? ''}';
+      final missingUserPermission = subscriptionError.contains(
+        'missing the user_read permission',
+      );
+      return {
+        'ok': true,
+        'voices': availableVoices,
+        'account': subscription['ok'] == true ? subscription : null,
+        if (subscription['ok'] != true)
+          'note': missingUserPermission
+              ? 'Credits are hidden because the key has no User read access.'
+              : subscriptionError,
+      };
+    } on FormatException catch (e) {
+      return {'ok': false, 'error': e.message};
+    } on ElevenLabsException catch (e) {
+      return {'ok': false, 'error': e.message};
+    } catch (e) {
+      return {'ok': false, 'error': _displayError(e)};
+    }
+  }
+
   Future<void> saveKey(String key) async {
     final value = key.trim();
-    if (!RegExp(r'^sk_[A-Za-z0-9]{20,}$').hasMatch(value)) {
-      throw const FormatException(
-        'Paste the ElevenLabs API key that starts with sk_.',
-      );
+    final formatError = _formatKeyError(value);
+    if (formatError != null) {
+      throw FormatException(formatError);
     }
     vault.write(keyName, value);
     await SecretVault.settled;
+  }
+
+  static String? _formatKeyError(String value) {
+    if (RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(value)) {
+      return "That is the key's ID; paste the key that starts with sk_.";
+    }
+    if (!RegExp(r'^sk_[A-Za-z0-9_-]{20,}$').hasMatch(value)) {
+      return 'Paste the ElevenLabs API key that starts with sk_.';
+    }
+    return null;
+  }
+
+  static String _displayError(Object error) {
+    if (error is FormatException) {
+      return error.message;
+    }
+    if (error is ElevenLabsException) {
+      return error.message;
+    }
+    if (error is SocketException ||
+        error is HttpException ||
+        error is TimeoutException ||
+        error is HandshakeException) {
+      return 'ElevenLabs could not be reached.';
+    }
+    return error.toString();
   }
 
   Future<void> removeKey() async {
@@ -79,9 +136,13 @@ Keep replies short: one to three sentences. If you did not understand, ask once.
     return created;
   }
 
-  Future<Data> account() async {
+  Future<Data> account({String? keyOverride}) async {
     try {
-      final response = await _request('GET', '/v1/user/subscription');
+      final response = await _request(
+        'GET',
+        '/v1/user/subscription',
+        keyOverride: keyOverride,
+      );
       if (response.status != HttpStatus.ok) {
         return {
           'ok': false,
@@ -96,17 +157,17 @@ Keep replies short: one to three sentences. If you did not understand, ask once.
         'limit': json['character_limit'],
         'resetsAt': json['next_character_count_reset_unix'],
       };
-    } on SocketException {
-      return {'ok': false, 'error': 'ElevenLabs could not be reached.'};
-    } on HttpException {
-      return {'ok': false, 'error': 'ElevenLabs could not be reached.'};
-    } catch (_) {
-      return {'ok': false, 'error': 'ElevenLabs could not be reached.'};
+    } catch (e) {
+      return {'ok': false, 'error': _displayError(e)};
     }
   }
 
-  Future<List<Data>> voices() async {
-    final response = await _request('GET', '/v2/voices?page_size=100');
+  Future<List<Data>> voices({String? keyOverride}) async {
+    final response = await _request(
+      'GET',
+      '/v2/voices?page_size=100',
+      keyOverride: keyOverride,
+    );
     if (response.status != HttpStatus.ok) {
       throw ElevenLabsException(_mappedError(response.status, response.body));
     }
@@ -257,24 +318,28 @@ Keep replies short: one to three sentences. If you did not understand, ask once.
     String method,
     String path, {
     Map<String, dynamic>? body,
+    String? keyOverride,
   }) async {
-    final key = _apiKey;
+    final key = keyOverride ?? _apiKey;
     if (key == null) {
       throw const ElevenLabsException('ElevenLabs key is not set up.');
     }
     final client = HttpClient();
+    client.connectionTimeout = const Duration(seconds: 15);
     try {
-      final request = await client.openUrl(method, _baseUrl.resolve(path));
-      request.headers.set('xi-api-key', key);
-      if (body != null) {
-        request.headers.contentType = ContentType.json;
-        request.write(jsonEncode(body));
-      }
-      final response = await request.close();
-      return _ApiResponse(
-        response.statusCode,
-        await utf8.decoder.bind(response).join(),
-      );
+      return await (() async {
+        final request = await client.openUrl(method, _baseUrl.resolve(path));
+        request.headers.set('xi-api-key', key);
+        if (body != null) {
+          request.headers.contentType = ContentType.json;
+          request.write(jsonEncode(body));
+        }
+        final response = await request.close();
+        return _ApiResponse(
+          response.statusCode,
+          await utf8.decoder.bind(response).join(),
+        );
+      })().timeout(const Duration(seconds: 30));
     } finally {
       client.close(force: true);
     }
@@ -289,6 +354,14 @@ Keep replies short: one to three sentences. If you did not understand, ask once.
 
   static String _mappedError(int status, String body) {
     final normalized = body.toLowerCase();
+    if ((status == HttpStatus.unauthorized ||
+            status == HttpStatus.forbidden) &&
+        (normalized.contains('missing_permissions') ||
+            normalized.contains('missing the permission') ||
+            normalized.contains('missing permission'))) {
+      final permission = _missingPermissionName(body) ?? 'required';
+      return 'This ElevenLabs key is missing the $permission permission. In ElevenLabs → API keys, edit the key and allow Text to Speech, Voices, User (read) and ElevenLabs Agents, or turn off key restrictions.';
+    }
     if (normalized.contains('api_key_id_used_as_api_key')) {
       return "That is the key's ID; paste the key that starts with sk_.";
     }
@@ -302,7 +375,21 @@ Keep replies short: one to three sentences. If you did not understand, ask once.
     if (status == HttpStatus.paymentRequired || normalized.contains('quota')) {
       return 'ElevenLabs credits are used up.';
     }
-    return 'ElevenLabs could not be reached.';
+    return 'ElevenLabs returned an unexpected response.';
+  }
+
+  static String? _missingPermissionName(String body) {
+    final match = RegExp(
+      r'permission[s]?\s+([a-z_]+)',
+      caseSensitive: false,
+    ).firstMatch(body);
+    if (match != null) {
+      return match.group(1)?.toLowerCase();
+    }
+    return RegExp(
+      r'(?:missing_permissions|requested_permissions)[^a-z]+([a-z_]+)',
+      caseSensitive: false,
+    ).firstMatch(body)?.group(1)?.toLowerCase();
   }
 }
 

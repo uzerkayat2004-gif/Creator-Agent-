@@ -847,22 +847,35 @@ extension _AppDialogs on _DeskState {
   }
 
   Future<void> voiceSettings() async {
-    final api = ElevenLabs(ctrl.vault, workspaceData: ws.data);
+    final api = ElevenLabs(
+      ctrl.vault,
+      baseUrl: ctrl.elevenLabsBaseUrl,
+      workspaceData: ws.data,
+    );
     var account = <String, dynamic>{};
     var voices = <Data>[];
     var error = '';
     if (api.configured) {
       account = await api.account();
-      if (account['ok'] == true) {
-        try {
-          voices = await api.voices();
-        } on ElevenLabsException catch (e) {
-          error = e.message;
-        }
-      } else {
+      if (account['ok'] != true) {
         error = '${account['error'] ?? ''}';
-        await api.removeKey();
-        ws.save();
+      }
+      try {
+        voices = await api.voices();
+      } on FormatException catch (e) {
+        error = e.message;
+      } on ElevenLabsException catch (e) {
+        error = e.message;
+      } on SocketException {
+        error = 'ElevenLabs could not be reached.';
+      } on HttpException {
+        error = 'ElevenLabs could not be reached.';
+      } on TimeoutException {
+        error = 'ElevenLabs could not be reached.';
+      } on HandshakeException {
+        error = 'ElevenLabs could not be reached.';
+      } catch (e) {
+        error = e.toString();
       }
     }
     final voice = ws.data['voice'] is Map
@@ -944,57 +957,78 @@ extension _AppDialogs on _DeskState {
         if (!api.configured)
           FilledButton(
             onPressed: () async {
-              final input = TextEditingController();
+              var input = '';
               final key = await panel<String>(
                 'Add ElevenLabs key',
                 (dialog, update) => [
                   const Text('The key is encrypted in the app vault and is never added to workspace data.'),
                   TextField(
-                    controller: input,
                     obscureText: true,
                     autocorrect: false,
                     enableSuggestions: false,
                     decoration: const InputDecoration(labelText: 'API key (starts with sk_)'),
-                    onChanged: (_) => update(() {}),
+                    onChanged: (value) {
+                      input = value;
+                      update(() {});
+                    },
                   ),
                   FilledButton(
-                    onPressed: input.text.trim().isEmpty
+                    onPressed: input.trim().isEmpty
                         ? null
-                        : () => Navigator.pop(dialog, input.text.trim()),
+                        : () => Navigator.pop(dialog, input.trim()),
                     child: const Text('Validate key'),
                   ),
                 ],
               );
-              input.dispose();
               if (key == null || key.isEmpty) {
                 return;
               }
               try {
-                await api.saveKey(key);
-                account = await api.account();
-                if (account['ok'] != true) {
-                  error = '${account['error'] ?? 'ElevenLabs rejected the key.'}';
-                  await api.removeKey();
+                final validation = await api.validateKey(key);
+                if (validation['ok'] != true) {
+                  error = '${validation['error'] ?? 'ElevenLabs rejected the key.'}';
                 } else {
-                  voices = await api.voices();
+                  await api.saveKey(key);
+                  final accountResult = validation['account'];
+                  account = accountResult is Map
+                      ? Map<String, dynamic>.from(accountResult)
+                      : <String, dynamic>{};
+                  voices = (validation['voices'] as List? ?? const [])
+                      .whereType<Map>()
+                      .map((voice) => Map<String, dynamic>.from(voice))
+                      .toList();
+                  error = '${validation['note'] ?? ''}';
                   final data = ws.data['voice'] as Map? ?? <String, dynamic>{};
-                  data['account'] = {
-                    'tier': account['tier'],
-                    'used': account['used'],
-                    'limit': account['limit'],
-                  };
+                  data['account'] = account.isEmpty
+                      ? null
+                      : {
+                          'tier': account['tier'],
+                          'used': account['used'],
+                          'limit': account['limit'],
+                        };
                   if (voices.isNotEmpty) {
                     data['voiceId'] ??= voices.first['id'];
                     data['voiceName'] ??= voices.first['name'];
                   }
                   ws.data['voice'] = data;
+                  ws.save();
                 }
-                ws.save();
-                u(() {});
-              } catch (_) {
+              } on FormatException catch (e) {
+                error = e.message;
+              } on ElevenLabsException catch (e) {
+                error = e.message;
+              } on SocketException {
                 error = 'ElevenLabs could not be reached.';
-                u(() {});
+              } on HttpException {
+                error = 'ElevenLabs could not be reached.';
+              } on TimeoutException {
+                error = 'ElevenLabs could not be reached.';
+              } on HandshakeException {
+                error = 'ElevenLabs could not be reached.';
+              } catch (e) {
+                error = e.toString();
               }
+              u(() {});
             },
             child: const Text('Add ElevenLabs key'),
           )
