@@ -796,27 +796,36 @@ void main() {
     ws.dispose();
   });
 
-  test('Identical tool calls are distinct once, then only reuse the saved count', () async {
+  test('One identical change per reply; a second needs a new creator message', () async {
     final (ws, bot, _) = await open();
     const args = {'text': 'Film the intro'};
     final session = ws.sessionKeyFor('home');
     await ask(bot);
-    expect((await bot.runProviderTool(session, 'ca_add_task', args))['ok'], isTrue);
-    expect((await bot.runProviderTool(session, 'ca_add_task', args))['ok'], isTrue);
-    expect(ws.tasks, hasLength(2));
+    final first = await bot.runProviderTool(session, 'ca_add_task', args);
+    final duplicate = await bot.runProviderTool(session, 'ca_add_task', args);
+    expect(first['ok'], isTrue);
+    expect(duplicate['alreadyDone'], isTrue);
+    expect(ws.tasks, hasLength(1));
 
     await bot.cancelRun('home');
     await ask(bot, retry: askedId(ws));
-    final first = await bot.runProviderTool(session, 'ca_add_task', args);
-    final second = await bot.runProviderTool(session, 'ca_add_task', args);
-    expect(first['alreadyDone'], isTrue);
-    expect(second['alreadyDone'], isTrue);
+    final retriedFirst = await bot.runProviderTool(session, 'ca_add_task', args);
+    expect(retriedFirst['alreadyDone'], isTrue);
+    expect(ws.tasks, hasLength(1));
+
+    await bot.cancelRun('home');
+    await ask(bot);
+    final secondMessage = askedId(ws);
+    final secondChange = await bot.runProviderTool(session, 'ca_add_task', args);
+    expect(secondChange['ok'], isTrue);
+    expect(secondChange['alreadyDone'], isNot(true));
     expect(ws.tasks, hasLength(2));
 
-    final third = await bot.runProviderTool(session, 'ca_add_task', args);
-    expect(third['ok'], isTrue);
-    expect(third['alreadyDone'], isNot(true));
-    expect(ws.tasks, hasLength(3));
+    await bot.cancelRun('home');
+    await ask(bot, retry: secondMessage);
+    final retriedSecond = await bot.runProviderTool(session, 'ca_add_task', args);
+    expect(retriedSecond['alreadyDone'], isTrue);
+    expect(ws.tasks, hasLength(2));
     await bot.cancelRun('home');
     bot.dispose();
     ws.dispose();
