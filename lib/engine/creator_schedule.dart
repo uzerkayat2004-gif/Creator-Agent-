@@ -103,7 +103,7 @@ extension CreatorSchedule on AgentController {
       if (allPaused) return;
       if (!isBusy('home')) {
         // A linked phone gets its brief from the PC's records instead.
-        final brief = !phoneLink.isReader && workspace.heldReason('morning', time) == null && _morning(time);
+        final brief = !phoneLink.isReader && workspace.heldReason('morning', time) == null && _morning(instant, time);
         final alert = workspace.heldReason('alerts', time) == null && workspace.alertIfDue(time);
         final idea = workspace.heldReason('evening', time) == null && _ideaPromptIfDue(time);
         if (brief || alert || idea) _scheduleChanged();
@@ -224,8 +224,9 @@ extension CreatorSchedule on AgentController {
     );
   }
 
-  bool _morning(DateTime time) {
-    if (!workspace.checkIn(time)) return false;
+  /// [instant] is the moment itself; check-in reads it in the creator's zone.
+  bool _morning(DateTime instant, DateTime time) {
+    if (!workspace.checkIn(instant)) return false;
     final step = workspace.rankedSteps(time).firstOrNull;
     workspace.logAutomation('morning', occurrence: day(time), at: time,
         trigger: 'The first check after ${workspace.dailyTime} today.',
