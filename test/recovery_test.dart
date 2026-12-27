@@ -67,6 +67,50 @@ void main() {
     expect(effects, 1);
   });
 
+  test('Evidence settles a cut-off change either way, and none leaves it uncertain', () {
+    for (final (proof, run, stepState) in [
+      (true, RunState.failed, StepState.done),
+      (false, RunState.failed, StepState.failed),
+      (null, RunState.needsConfirmation, StepState.unknown),
+    ]) {
+      final request = 'proof-$proof';
+      final first = attempt(request);
+      final step = begin(first.id);
+      restart();
+      final seen = <String>[];
+      final cut = store.recover(evidence: (id, tool) {
+        seen.add('$id $tool');
+        return proof;
+      });
+      expect(seen, ['${step.stepId} ca_add_task']);
+      expect(cut.single.state, run, reason: request);
+      expect(store.settled.single.state, stepState, reason: request);
+      if (run == RunState.needsConfirmation) continue;
+      final retry = attempt(request);
+      final again = begin(retry.id);
+      expect(again, proof == true ? isA<StepReuse>() : isA<StepRun>(), reason: request);
+      store.endStep(again.stepId, {'ok': true});
+      store.move(retry.id, RunState.failed);
+    }
+  });
+
+  test('A retry made while the stopped attempt is still at work waits, and its late result settles both', () {
+    final first = attempt();
+    final working = begin(first.id);
+    store.move(first.id, RunState.cancelled);
+    expect(store.openChanges(first.id).single.state, StepState.running);
+    final waiting = begin(attempt().id);
+    expect(waiting, isA<StepUncertain>().having((s) => s.underWay, 'underWay', isTrue));
+    expect(store.endStep(working.stepId, {'ok': true, 'id': 7}), StepState.done);
+    expect(store.endStep(working.stepId, {'ok': false}), isNull, reason: 'a second answer changes nothing');
+    expect(store.openChanges(first.id), isEmpty);
+    restart();
+    store.recover();
+    final next = begin(attempt().id);
+    expect(next, isA<StepReuse>().having((s) => s.result['id'], 'id', 7));
+    expect(store.find(first.id)!.state, RunState.cancelled, reason: 'the late answer did not reopen the run');
+  });
+
   test('A crash after the result was saved reuses it', () {
     final first = attempt();
     expect(apply(first.id), isTrue);

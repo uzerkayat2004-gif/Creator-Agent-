@@ -29,7 +29,7 @@ extension ChangeOutcome on AgentController {
       StepState.done => '"$what" finished. Retry will not do it a second time.',
       StepState.failed => '"$what" did not happen. Retry is safe.',
       StepState.unknown =>
-        '"$what" may or may not have happened. Check it first. Retry asks before doing it again.',
+        '"$what" may or may not have happened. Check it before you retry.',
     };
   }
 
@@ -44,6 +44,8 @@ extension ChangeOutcome on AgentController {
   void _noteLateResult(ActiveThreadRun run, String tool, Map<String, dynamic> result) {
     final record = run.record;
     if (record == null || toolCatalog[tool]?.changes != true || result['checking'] == true) return;
+    // A hand-off that did not finish is reported by the specialist's own chat.
+    if (tool == 'ca_delegate_to_role' && result['ok'] != true) return;
     _setChange(
       _replyOf(run.threadKey, record),
       tool,
