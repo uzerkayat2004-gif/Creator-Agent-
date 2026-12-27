@@ -137,18 +137,9 @@ class CreatorEngine extends ChangeNotifier {
     if (status.hasGoogle) ...await _googleModels(),
   ];
 
-  List<EngineModel> _googleList = const [];
-  DateTime? _googleAt;
-
-  /// Asking Google's program takes seconds, so its list is kept for a while.
-  Future<List<EngineModel>> _googleModels() async {
-    final at = _googleAt;
-    if (at != null && DateTime.now().difference(at) < const Duration(minutes: 10)) return _googleList;
-    final list = await backend.googleCatalog();
-    if (list.isEmpty) return _googleList;
-    _googleAt = DateTime.now();
-    return _googleList = [for (final (id, title) in list) EngineModel(id: id, provider: 'google', label: title)];
-  }
+  Future<List<EngineModel>> _googleModels() async => [
+    for (final (id, title) in await backend.googleCatalog()) EngineModel(id: id, provider: 'google', label: title),
+  ];
 
   Future<List<EngineModel>> _openAiModels() async {
     final out = <EngineModel>[
