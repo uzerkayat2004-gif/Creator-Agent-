@@ -305,3 +305,143 @@ test('a known failure can be tried again with the same id, and a bad id is refus
     assert.equal(plain.requestId, undefined);
   });
 });
+
+// The tool route, with a stand-in for the platform. Nothing real is posted.
+async function withPlatform(run) {
+  const keepFetch = globalThis.fetch;
+  let posts = 0;
+  let mode = 'ok';
+  globalThis.fetch = async () => {
+    if (mode === 'refuse') return { ok: false, status: 403, json: async () => ({ detail: 'Not allowed.' }) };
+    posts += 1;
+    if (mode === 'drop') throw new TypeError('socket closed');
+    return { ok: true, json: async () => ({ data: { id: `post-${posts}` } }) };
+  };
+  resetRequestsForTests();
+  try {
+    await run({ posts: () => posts, mode: (v) => { mode = v; } });
+  } finally {
+    globalThis.fetch = keepFetch;
+  }
+}
+
+const tool = async (token, body) => {
+  const out = await handle(req('POST', '/v1/tool', { token, body }));
+  return { status: out.status, ...JSON.parse(out.body) };
+};
+const post = (requestId, text = 'Hello') => ({
+  tool: 'publish',
+  requestId,
+  args: { provider: 'x', accessToken: 'synthetic-token', body: text },
+});
+
+test('a tool call that posts, delivered twice, posts once and returns the same receipt', async () => {
+  await withPlatform(async (platform) => {
+    const token = mintInstallToken('tool-a');
+    const first = await tool(token, post('publish-0001'));
+    const again = await tool(token, post('publish-0001'));
+    assert.equal(first.receipt.id, 'post-1');
+    assert.equal(again.receipt.id, 'post-1');
+    assert.equal(again.repeated, true);
+    assert.equal(platform.posts(), 1);
+    // Positive control: a new id is a new post.
+    assert.equal((await tool(token, post('publish-0002'))).receipt.id, 'post-2');
+  });
+});
+
+test('the same tool id with other input, another install or another owner reuses nothing', async () => {
+  await withPlatform(async (platform) => {
+    const a = mintInstallToken('tool-b');
+    const b = mintInstallToken('tool-c');
+    await tool(a, post('publish-0003'));
+    const changed = await tool(a, post('publish-0003', 'Other words'));
+    assert.equal(changed.status, 409);
+    assert.equal(changed.receipt, undefined);
+    const other = await tool(b, post('publish-0003'));
+    assert.equal(other.receipt.id, 'post-2');
+    assert.equal(other.repeated, undefined);
+    // The install becomes a linked phone of another PC: its old id is no longer its own.
+    const code = (await tool(mintInstallToken('tool-pc'), { tool: 'pair_start', args: {} })).code;
+    assert.equal((await tool(a, { tool: 'pair_complete', args: { code } })).ok, true);
+    const moved = await tool(a, post('publish-0003'));
+    assert.equal(moved.status, 409);
+    assert.equal(platform.posts(), 2);
+    await tool(a, { tool: 'pair_remove', args: {} });
+  });
+});
+
+test('a post with no answer from the platform is unknown and is not sent again under its id', async () => {
+  await withPlatform(async (platform) => {
+    const token = mintInstallToken('tool-d');
+    platform.mode('drop');
+    const lost = await tool(token, post('publish-0004'));
+    assert.equal(lost.ok, false);
+    assert.equal(lost.outcomeUnknown, true);
+    platform.mode('ok');
+    const again = await tool(token, post('publish-0004'));
+    assert.equal(again.outcomeUnknown, true);
+    assert.equal(platform.posts(), 1);
+  });
+});
+
+test('a post the platform refused did nothing and may be tried again with the same id', async () => {
+  await withPlatform(async (platform) => {
+    const token = mintInstallToken('tool-e');
+    platform.mode('refuse');
+    const refused = await tool(token, post('publish-0005'));
+    assert.equal(refused.ok, false);
+    assert.equal(refused.outcomeUnknown, undefined);
+    platform.mode('ok');
+    assert.equal((await tool(token, post('publish-0005'))).receipt.id, 'post-1');
+    assert.equal(platform.posts(), 1);
+  });
+});
+
+test('after a gateway restart a finished post returns its receipt and an unfinished one is unknown', async () => {
+  await withPlatform(async (platform) => {
+    const token = mintInstallToken('tool-f');
+    await tool(token, post('publish-0006'));
+    let release;
+    const keepFetch = globalThis.fetch;
+    globalThis.fetch = () => new Promise((resolve) => { release = () => resolve({ ok: true, json: async () => ({ data: { id: 'late' } }) }); });
+    const hanging = tool(token, post('publish-0007'));
+    await new Promise((r) => setTimeout(r, 5));
+    resetRequestsForTests(); // The process forgets everything it held in memory.
+    globalThis.fetch = keepFetch;
+    const done = await tool(token, post('publish-0006'));
+    assert.equal(done.receipt.id, 'post-1');
+    assert.equal(done.repeated, true);
+    const cut = await tool(token, post('publish-0007'));
+    assert.equal(cut.outcomeUnknown, true);
+    assert.equal((await tool(token, post('publish-0007', 'Other words'))).status, 409);
+    assert.equal(platform.posts(), 1);
+    release();
+    await hanging;
+  });
+});
+
+test('a tool call without an id runs as before, and a read with an id is answered once', async () => {
+  await withPlatform(async () => {
+    const token = mintInstallToken('tool-g');
+    const one = await tool(token, { tool: 'pair_start', args: {} });
+    const two = await tool(token, { tool: 'pair_start', args: {} });
+    assert.notEqual(one.code, two.code);
+    const first = await tool(token, { tool: 'pair_start', args: {}, requestId: 'pairing-0001' });
+    const again = await tool(token, { tool: 'pair_start', args: {}, requestId: 'pairing-0001' });
+    assert.equal(first.code, again.code);
+  });
+});
+
+test('a chat id is not reused after the install is linked to another owner', async () => {
+  await withModel(async (model) => {
+    const token = mintInstallToken('idem-f');
+    await chat(token, { prompt: 'hello', requestId: 'req-00000009' });
+    const code = (await tool(mintInstallToken('idem-pc'), { tool: 'pair_start', args: {} })).code;
+    await tool(token, { tool: 'pair_complete', args: { code } });
+    const moved = await chat(token, { prompt: 'hello', requestId: 'req-00000009' });
+    assert.equal(moved.status, 409);
+    assert.equal(moved.text, undefined);
+    assert.equal(model.calls(), 1);
+    await tool(token, { tool: 'pair_remove', args: {} });
+  });
+});

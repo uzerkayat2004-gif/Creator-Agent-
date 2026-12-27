@@ -37,11 +37,13 @@ class GatewayClient {
     return token;
   }
 
-  Future<Map<String, dynamic>> tool(String name, Map<String, dynamic> args) async {
+  /// [requestId] makes a repeated delivery of a call that changes something
+  /// return the first outcome instead of doing it again.
+  Future<Map<String, dynamic>> tool(String name, Map<String, dynamic> args, {String? requestId}) async {
     final root = url;
     if (root == null) return {'ok': false, 'error': 'Gateway URL is not set.'};
     final token = await ensureToken();
-    return _send('POST', '$root/v1/tool', token: token, body: {'tool': name, 'args': args});
+    return _send('POST', '$root/v1/tool', token: token, body: {'tool': name, 'args': args, 'requestId': ?requestId});
   }
 
   /// [requestId] lets the gateway answer a repeated delivery with the first

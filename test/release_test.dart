@@ -12,11 +12,15 @@ import 'package:sqlite3/sqlite3.dart';
 class _LostAnswer extends GatewayClient {
   _LostAnswer(SecretVault vault) : super(vault: vault, baseUrl: 'https://gateway.invalid');
   int sent = 0;
+  final ids = <String?>[];
   Map<String, dynamic> answer = {'ok': false, 'error': 'timed out'};
 
   @override
-  Future<Map<String, dynamic>> tool(String name, Map<String, dynamic> args) async {
-    if (name == 'publish') sent++;
+  Future<Map<String, dynamic>> tool(String name, Map<String, dynamic> args, {String? requestId}) async {
+    if (name == 'publish') {
+      sent++;
+      ids.add(requestId);
+    }
     return answer;
   }
 }
@@ -103,6 +107,7 @@ void main() {
     await publishing.dispatch('${again['id']}');
     expect(queue(approval, 'Hi')['id'], again['id']);
     expect(gateway.sent, 1);
+    expect(gateway.ids.single, 'publish-${again['id']}', reason: 'the gateway can tell a repeat of this post from a new one');
   });
 
   test('A post cut off by closing the app is checked, not resent', () async {

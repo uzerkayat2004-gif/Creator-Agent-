@@ -16,6 +16,7 @@ import 'intent.dart';
 import 'upgrade_backup.dart';
 import '../data/operations.dart';
 import '../platform/phone_link.dart';
+import '../platform/phone_sync.dart';
 import 'engine.dart';
 import 'model_catalog.dart';
 import '../data/secret_vault.dart';
@@ -35,6 +36,7 @@ import '../tools/tool_catalog.g.dart';
 import '../tools/tool_server.dart';
 
 part 'creator_schedule.dart';
+part 'phone_requests.dart';
 
 /// Tracks an in-flight reply for a single conversation thread.
 /// Kept per-thread so parallel conversations never overwrite each other's
@@ -358,68 +360,16 @@ class AgentController extends ChangeNotifier {
       }
     }
     notifyListeners();
-    if (!phoneLink.isReader && phoneLink.sharing) await runPhoneAsks();
+    if (!phoneLink.isReader) await runPhoneAsks();
   }
 
   bool _asking = false;
 
-  /// Runs each request once. It is marked as started before it is sent, so a
-  /// restart reports it as unfinished instead of running it again.
-  Future<void> runPhoneAsks() async {
-    if (_asking || _disposed || allPaused) return;
-    _asking = true;
-    var finished = false;
-    try {
-      final shared = phoneLink.shared;
-      for (final entry in shared.readyAsks(DateTime.now())) {
-        final ask = entry.value as Data;
-        final thread = '${ask["thread"]}';
-        final parts = thread.split('/');
-        final project = thread == 'home' ? null : workspace.find(parts.first);
-        final role = parts.length == 2 ? int.tryParse(parts.last) ?? -1 : 0;
-        if (thread != 'home' && (project == null || project['closed'] == true || role < 0 || role >= roles.length)) {
-          ask['status'] = 'failed';
-          ask['reply'] = 'That project is not open on your PC any more.';
-          continue;
-        }
-        if (isBusy(thread) || !engine.isReady) continue;
-        ask['status'] = 'started';
-        ask['from'] = workspace.messages(thread).length;
-        workspace.save();
-        final res = await sendMessage(
-          rawText: '${ask["text"]}',
-          threadKey: thread,
-          project: project,
-          roleIdx: role,
-          messageId: entry.key,
-        );
-        if (_disposed) return;
-        if (!{SendOutcome.sentToAi, SendOutcome.handledLocally}.contains(res.outcome)) {
-          ask['status'] = 'failed';
-          ask['reply'] = res.message ?? 'Your PC could not run this.';
-          finished = true;
-        }
-      }
-      for (final entry in shared.asks.entries.toList()) {
-        if (entry.value['status'] != 'stop') continue;
-        await stopRequest('${entry.value["thread"]}', entry.key);
-        shared.asks.remove(entry.key);
-        finished = true;
-      }
-      for (final ask in shared.asks.values) {
-        if (ask['status'] != 'started' || isBusy('${ask["thread"]}')) continue;
-        shared.collectReply(ask as Data);
-        finished = true;
-      }
-      workspace.save();
-    } finally {
-      _asking = false;
-    }
-    if (finished) {
-      await phoneLink.sync(force: true);
-      notifyListeners();
-    }
-  }
+  /// Runs each phone request once. See [PhoneRequests].
+  Future<void> runPhoneAsks() => _runPhoneAsks();
+
+  /// Requests from the phone that are running here, by id, with their chat.
+  final Map<String, String> _phoneRuns = {};
 
   /// The gateway route follows the local one: the request is saved under a
   /// fixed id before anything leaves the device, a repeat reuses that id, and
@@ -439,6 +389,8 @@ class AgentController extends ChangeNotifier {
     if (allPaused) {
       return const SendResult(SendOutcome.failed, message: 'You paused all work here. Resume it in Activity, then retry.');
     }
+    final waits = _waitForDevice(text, threadKey, agentId, messageId: messageId, retryUserMessageId: retryUserMessageId);
+    if (waits != null) return waits;
     final requestId = retryUserMessageId ?? messageId ?? id();
     final asked = workspace.findMessageById(threadKey, requestId) ??
         (workspace.add(threadKey, text, me: true, origin: 'local', state: 'sending', clientMessageId: requestId)
@@ -471,8 +423,13 @@ class AgentController extends ChangeNotifier {
     notifyListeners();
 
     // The prompt is bound to the id, so the id cannot fetch another input's answer.
-    final reply = await gateway.chat(scopedPrompt, requestId: '$requestId.${contentHash(scopedPrompt)}');
+    final wireId = '$requestId.${contentHash(scopedPrompt)}';
+    var reply = await gateway.chat(scopedPrompt, requestId: wireId);
     if (_disposed) return const SendResult(SendOutcome.failed);
+    // An answer that names another request is not this one's answer.
+    if (reply['requestId'] != null && reply['requestId'] != wireId) {
+      reply = {'ok': false, 'error': 'The gateway answered a different request.'};
+    }
     final stillWanted = workspace.findMessageById(threadKey, requestId) != null &&
         runs.find(saved.id)?.state == RunState.running &&
         !allPaused &&
@@ -487,6 +444,7 @@ class AgentController extends ChangeNotifier {
     final body = reply['text']?.toString() ?? '';
     if (reply['ok'] == true && body.trim().isNotEmpty && !isBlockedContent(body)) {
       asked['state'] = 'sent';
+      workspace.learnFromTurn(threadKey, asked);
       workspace.add(
         threadKey,
         body,
@@ -809,6 +767,8 @@ class AgentController extends ChangeNotifier {
     bool forceAi = false,
     bool isPairDraft = false,
     bool automated = false,
+    bool deviceOnly = false,
+    bool Function(String prompt)? review,
     String? retryUserMessageId,
     String? parentRun,
     String? messageId,
@@ -919,17 +879,15 @@ class AgentController extends ChangeNotifier {
     }
 
     if (phoneLink.isReader && phoneLink.sharing) {
-      workspace.add(threadKey, text, me: true, origin: 'local', state: 'waiting', clientMessageId: messageId)
-        ..['ask'] = true
-        ..['askThread'] = threadKey;
+      _askPc(text, threadKey, messageId: messageId, retryUserMessageId: retryUserMessageId);
       workspace.save();
       notifyListeners();
       unawaited(syncPhone(force: true));
       return const SendResult(SendOutcome.sentToAi);
     }
 
-    if (!engine.isReady || !Platform.isWindows && gateway.configured) {
-      if (gateway.configured) {
+    if (!engine.isReady || !deviceOnly && !Platform.isWindows && gateway.configured) {
+      if (gateway.configured && !deviceOnly) {
         return _sendViaOwnerGateway(
           text: text,
           threadKey: threadKey,
@@ -954,8 +912,11 @@ class AgentController extends ChangeNotifier {
     final assistantMsgId = id();
 
     var messageToSend = earlier.isEmpty ? scopedPrompt : '$earlier\n\n$scopedPrompt';
+    if (review != null && !review(messageToSend)) {
+      return const SendResult(SendOutcome.failed, message: 'Waiting for your review.');
+    }
 
-    if (retryUserMessageId == null) {
+    if (retryUserMessageId == null && workspace.findMessageById(threadKey, clientMsgId) == null) {
       workspace.add(
         threadKey,
         text,
@@ -966,10 +927,7 @@ class AgentController extends ChangeNotifier {
         state: 'sending',
       )['automated']=automated||isPairDraft;
     } else {
-      final existingUser = workspace.findMessageById(
-        threadKey,
-        retryUserMessageId,
-      );
+      final existingUser = workspace.findMessageById(threadKey, clientMsgId);
       if (existingUser != null) existingUser['state'] = 'sending';
     }
 
