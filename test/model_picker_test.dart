@@ -128,7 +128,7 @@ void main() {
     await t.tap(find.text('Accounts'));
     await t.pumpAndSettle();
     expect(managed, 1);
-    expect(find.text('ChatGPT default · Auto'), findsOneWidget);
+    expect(find.text('ChatGPT default · High'), findsOneWidget);
     ctrl.dispose();
     ws.dispose();
   });

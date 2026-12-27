@@ -328,6 +328,7 @@ class _ModelPanelState extends State<ModelPanel> {
                       ...[
                         GooglePanel(
                           backend: widget.backend,
+                          accountChanged: () => unawaited(_refreshAll()),
                           active: ctrl.activeModel,
                           locked: ctrl.activeRunCount > 0 || openAiLoginActive,
                           select: (v) {
