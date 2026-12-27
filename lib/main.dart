@@ -1257,6 +1257,14 @@ class _DeskState extends State<Desk> {
       }
       final target = currentProject ?? ws.active.firstOrNull;
       if (mentioned.isNotEmpty && target != null && rest.isNotEmpty) {
+        final pid = target['id'].toString();
+        if (mentioned.any((role) =>
+            !(target['team'] as List).contains(role) ||
+            ((ws.data['migrationState'] as Map?)?['status'] == 'completed' &&
+                isHistoricalSpecialistThread(ws, '$pid/$role')))) {
+          tell('That role is not assigned to this workspace. Ask the workspace manager instead.');
+          return;
+        }
         if (!ctrl.isConnected) {
           tell('No AI is connected. Open Models (Ctrl+M) to connect one.');
           return;
@@ -1269,7 +1277,7 @@ class _DeskState extends State<Desk> {
         unawaited(
           ctrl.delegateParallel(
             fromThread: k,
-            projectId: target['id'].toString(),
+            projectId: pid,
             tasks: [for (final ri in mentioned) (roleIndex: ri, instruction: rest)],
           ),
         );

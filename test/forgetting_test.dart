@@ -810,7 +810,8 @@ void main() {
     test('delegation refuses removed text and second opinion refuses a hidden exchange', () async {
       final h = await open();
       const marker = 'DelegationMarker101';
-      final project = h.workspace.create('Delegation Project', 'Video', 0);
+      final project = h.workspace.create('Delegation Project', 'Video', 0)
+        ..['team'] = [0, 1];
       final memory = h.workspace.saveMemory(category: 'fact', text: marker);
       h.controller.forgetMemory(memory['id']);
       expect(h.workspace.carriesForgotten(marker), isTrue);

@@ -217,26 +217,27 @@ void main() {
       browser: stub,
     );
     try {
-      final researcherA = {
-        'sessionKey': ws.sessionKeyFor('$pidA/1'),
-        'agentId': 'researcher',
+      await stub.useShared(true);
+      final managerA = {
+        'sessionKey': ws.sessionKeyFor('$pidA/0'),
+        'agentId': 'project-manager',
       };
-      final producerB = {
-        'sessionKey': ws.sessionKeyFor('$pidB/4'),
-        'agentId': 'producer',
+      final managerB = {
+        'sessionKey': ws.sessionKeyFor('$pidB/0'),
+        'agentId': 'project-manager',
       };
 
       // Cross-project spoof rejected.
       final denied = await bridge.dispatch(
         'ca_browser_open',
         {'projectId': pidB, 'url': 'https://example.com'},
-        researcherA,
+        managerA,
       );
       expect(denied['ok'], isFalse);
 
       // Admin actions rejected from agents.
       for (final bad in ['reset_profile', 'set_paused', 'pop_out', 'dock', 'sleep_all']) {
-        final r = await bridge.dispatch('ca_browser_act', {'action': bad}, researcherA);
+        final r = await bridge.dispatch('ca_browser_act', {'action': bad}, managerA);
         expect(r['ok'], isFalse, reason: '$bad must be blocked for agents');
       }
 
@@ -244,26 +245,29 @@ void main() {
       final spoofed = await bridge.dispatch(
         'ca_browser_act',
         {'action': 'click', 'ref': 'e1', 'role': 'designer', 'fromAgent': false},
-        researcherA,
+        managerA,
       );
       expect(spoofed['ok'], isFalse);
       expect(stub.calls, isEmpty);
-      final okA = await bridge.dispatch('ca_browser_act', {'action': 'click', 'ref': 'e1'}, researcherA);
+      final okA = await bridge.dispatch('ca_browser_act', {'action': 'click', 'ref': 'e1'}, managerA);
       expect(okA['ok'], isTrue);
       expect(stub.calls.last['projectId'], pidA);
-      expect(stub.calls.last['role'], 'researcher');
+      expect(stub.calls.last['role'], 'project-manager');
       expect(stub.calls.last['fromAgent'], isTrue);
+      expect(stub.calls.last, containsPair('anonymous', true));
 
       final okB = await bridge.dispatch(
         'ca_browser_open',
         {'url': 'https://example.com'},
-        producerB,
+        managerB,
       );
       expect(okB['ok'], isTrue);
       expect(stub.calls.last['projectId'], pidB);
-      expect(stub.calls.last['role'], 'producer');
+      expect(stub.calls.last['role'], 'project-manager');
       expect(stub.calls.last['fromAgent'], isTrue);
+      expect(stub.calls.last, containsPair('shared', false));
     } finally {
+      await stub.useShared(false);
       await bridge.stop();
       ws.dispose();
       try {
@@ -272,7 +276,7 @@ void main() {
     }
   });
 
-  test('A site request offers the browser, and a multi-step browser visit runs as its own role', () async {
+  test('A site request offers the browser and the scoped manager can complete the visit', () async {
     final sock = FakeLink();
     final client = buildFakeEngine(sock);
     final dir = Directory.systemTemp.createTempSync('ca-v0131-auto-');
@@ -281,6 +285,8 @@ void main() {
     ws.data['activeOpenClawModel'] = 'antigravity-cli/gemini-helium-high';
     final p = ws.create('Shorts Research', 'Find evergreen hooks', 0);
     final pid = p['id'].toString();
+    final item = ws.createContentItem(workspaceId: pid, title: 'Browser check');
+    ws.updateContentItem(item.copyWith(stage: 'researchOnly'));
     final stub = _StubBrowserClient(dataDir: dir.path);
     final ctrl = AgentController(
       workspace: ws,
@@ -292,21 +298,26 @@ void main() {
       workspace: ws,
       dataDir: dir.path,
       browser: stub,
+      assignmentItem: (thread) => thread == '$pid/0' ? ws.contentItem(item.id) : null,
     );
     try {
       // Follow-up containing a URL or site check points at the browser.
       final urlFollow = ctrl.buildScopedPrompt(
         'what is shown on https://example.com right now?',
         p,
-        1,
+        0,
         isFollowUp: true,
       );
       expect(urlFollow, contains('ca_browser_open'));
       expect(urlFollow, contains('ca_browser_act'));
-      expect(roleBriefing('researcher'), contains('private browser'));
+      expect(roleBriefing('project-manager'), contains('private browser'));
 
       await client.connect();
-      final session = ws.sessionKeyFor('$pid/1');
+      final session = ws.sessionKeyFor('$pid/0');
+      expect(
+        ctrl.bridge!.capabilityGrant(session, 'project-manager')!.tools,
+        containsAll(['ca_browser_open', 'ca_browser_snapshot', 'ca_browser_act', 'ca_browser_tabs']),
+      );
       sock.onFrame = (frame) async {
         if (frame['method'] != 'chat.send') return;
         sock.push({'type': 'res', 'id': frame['id'], 'ok': true, 'payload': {'runId': 'auto-r', 'status': 'started'}});
@@ -333,15 +344,15 @@ void main() {
       };
       await ctrl.sendMessage(
         rawText: 'check what is on https://example.com',
-        threadKey: '$pid/1',
+        threadKey: '$pid/0',
         project: p,
-        roleIdx: 1,
+        roleIdx: 0,
         forceAi: true,
       );
       await Future<void>.delayed(const Duration(milliseconds: 250));
       expect(stub.calls.map((c) => c['action']).toList(), ['open', 'click', 'back', 'tabs']);
-      expect(stub.calls.every((c) => c['role'] == 'researcher'), isTrue);
-      final lastMsg = ws.messages('$pid/1').last;
+      expect(stub.calls.every((c) => c['role'] == 'project-manager'), isTrue);
+      final lastMsg = ws.messages('$pid/0').last;
       expect(lastMsg['state'], 'complete');
       expect(lastMsg['body'], contains('Done! Checked the page'));
       expect(lastMsg['steps'], hasLength(5));

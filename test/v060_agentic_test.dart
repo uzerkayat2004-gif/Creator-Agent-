@@ -58,7 +58,7 @@ void main() {
     expect(rdCards.single['meta'], 'r/NewTubers');
   });
 
-  test('Hermes-style parallel delegation runs concurrently and posts reports back', () async {
+  test('Parallel delegation only runs explicitly assigned legacy roles', () async {
     final sock = FakeLink();
     final client = buildFakeEngine(sock);
     final dir = Directory.systemTemp.createTempSync('ca-v060-par-');
@@ -99,6 +99,19 @@ void main() {
         }
       };
 
+      await ctrl.delegateParallel(
+        fromThread: '${p["id"]}/0',
+        projectId: p['id'].toString(),
+        tasks: const [
+          (roleIndex: 1, instruction: 'Find Roman bridge facts'),
+          (roleIndex: 6, instruction: 'Suggest cover titles'),
+        ],
+      );
+      expect(seq, 0);
+      expect(ws.delegations, isEmpty);
+      expect(p['team'], [0]);
+
+      p['team'] = [0, 1, 6];
       await ctrl.delegateParallel(
         fromThread: '${p["id"]}/0',
         projectId: p['id'].toString(),

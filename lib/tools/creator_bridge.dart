@@ -921,10 +921,8 @@ class CreatorBridgeServer {
         if (onDelegate == null) {
           return {'ok': false, 'error': 'Delegation runner is unavailable.'};
         }
-        // Nothing is changed until every check above has passed.
         if (!(p['team'] as List).contains(roleIdx)) {
-          (p['team'] as List).add(roleIdx);
-          workspace.sessionKeyFor('$pid/$roleIdx');
+          return {'ok': false, 'error': 'That role is not assigned to this workspace.'};
         }
         return onDelegate!(
           fromThread: callerThread,

@@ -1716,6 +1716,9 @@ class AgentController extends ChangeNotifier {
     }
     final p = workspace.find(projectId);
     if (p == null) return {'ok': false, 'error': 'Project not found.'};
+    if (p['closed'] == true || !(p['team'] as List).contains(roleIndex)) {
+      return {'ok': false, 'error': 'That role is not assigned to an active workspace.'};
+    }
     if (isBlockedContent(instruction) || workspace.carriesForgotten(instruction)) {
       return {'ok': false, 'error': 'The instruction holds something private or removed, so it was not handed on.'};
     }
