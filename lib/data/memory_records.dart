@@ -40,6 +40,9 @@ class MemoryHit {
   /// current, temporary, history, expired, overridden, unconfirmed or audience.
   String standing;
   String why;
+
+  /// The earlier decision this one replaced, when the question was about it.
+  String? replaced;
   String get id => row['id'].toString();
 }
 
@@ -75,44 +78,9 @@ class MemoryRetrieval {
 extension MemoryRecords on Workspace {
   static const defaultBudget = 2400;
   static const _owners = {'owner', 'your chat', 'creator', 'memory'};
-  static const _synonyms = <List<String>>[
-    ['morning', 'mornings', 'am', 'early', 'breakfast', 'sunrise'],
-    ['night', 'nights', 'evening', 'evenings', 'late', 'pm', 'midnight'],
-    ['stream', 'livestream', 'broadcast'],
-    ['thumbnail', 'cover', 'thumb'],
-    ['title', 'headline', 'heading'],
-    ['short', 'shorts', 'reel', 'reels', 'vertical'],
-    ['voice', 'tone', 'style', 'sound', 'register'],
-    ['casual', 'relaxed', 'informal', 'playful', 'chatty'],
-    ['formal', 'professional', 'serious'],
-    ['intro', 'opening', 'hook', 'open'],
-    ['outro', 'ending', 'close', 'closing'],
-    ['publish', 'upload', 'release', 'post', 'posting'],
-    ['schedule', 'cadence', 'timing', 'slot', 'timetable'],
-    ['audience', 'viewer', 'viewers', 'follower', 'followers', 'subscriber', 'subscribers', 'people', 'fans', 'commenters'],
-    ['request', 'ask', 'asking', 'asked', 'want', 'wanted'],
-    ['cost', 'price', 'budget', 'spend', 'spent', 'expense'],
-    ['sponsor', 'sponsorship', 'sponsored', 'advert', 'ads'],
-    ['music', 'soundtrack', 'track', 'song'],
-    ['caption', 'captions', 'subtitle', 'subtitles'],
-    ['length', 'duration', 'runtime', 'long'],
-    ['reject', 'rejected', 'dropped', 'drop', 'scrap', 'scrapped', 'ruled', 'declined'],
-    ['decide', 'decided', 'decision', 'agreed', 'chose', 'chosen', 'settled', 'pick', 'picked'],
-    ['emoji', 'emojis', 'emoticon', 'emoticons'],
-    ['hashtag', 'hashtags', 'tags'],
-    ['narration', 'narrator', 'narrate', 'narrated', 'voiceover', 'voiceovers'],
-    ['microphone', 'mic', 'mics', 'microphones'],
-    ['guest', 'guests', 'interview', 'interviews', 'interviewee'],
-    ['shorten', 'shorter', 'tighter', 'tighten', 'trim', 'trimmed', 'brief', 'concise', 'cut'],
-    ['email', 'newsletter', 'mailing'],
-    ['colour', 'color', 'palette'],
-    ['photo', 'photos', 'picture', 'pictures', 'image', 'images'],
-    ['spelling', 'spell', 'spelt', 'spelled'],
-    ['destination', 'going', 'headed', 'heading', 'travelling', 'traveling'],
-  ];
   static final Map<String, String> _canon = () {
     final map = <String, String>{};
-    for (final group in _synonyms) {
+    for (final group in creatorThesaurus) {
       for (final word in group) {
         map[stem(word)] = stem(group.first);
       }
@@ -166,14 +134,31 @@ extension MemoryRecords on Workspace {
         _canon[stem(m[0]!)] ?? stem(m[0]!),
   ];
 
-  static Set<String> channelsIn(String text) => {
-    if (RegExp(r'(?<![\w@/.])X(?![\w.])|\b(?:twitter|tweets?)\b', caseSensitive: false)
-            .allMatches(text)
-            .any((m) => m[0] != 'x'))
-      'X',
-    if (RegExp(r'\blinked ?in\b', caseSensitive: false).hasMatch(text)) 'LinkedIn',
-    if (RegExp(r'\b(?:youtube|yt)\b', caseSensitive: false).hasMatch(text)) 'YouTube',
+  static final _channelCues = {
+    for (final e in channelAliases.entries) e.key: RegExp(e.value, caseSensitive: false),
   };
+  static final _conceptCues = {
+    for (final e in valueConcepts.entries)
+      e.key: (asked: RegExp(e.value.asked, caseSensitive: false), value: RegExp(e.value.value, caseSensitive: false)),
+  };
+
+  static Set<String> channelsIn(String text) => {
+    // A capital X on its own is the channel; a lower-case x is a letter.
+    if (RegExp(r'(?<![\w@/.])X(?![\w.])').hasMatch(text)) 'X',
+    for (final e in _channelCues.entries)
+      if (e.value.hasMatch(text)) e.key,
+  };
+
+  /// Two search words are the same word in another form.
+  static bool sameRoot(String a, String b) {
+    if (a == b) return true;
+    if (a.length < 5 || b.length < 5) return false;
+    var n = 0;
+    while (n < a.length && n < b.length && a[n] == b[n]) {
+      n++;
+    }
+    return n >= 5 && n >= max(a.length, b.length) - 3;
+  }
 
   String kindOf(Data m) {
     final kind = m['kind']?.toString();
@@ -210,6 +195,41 @@ extension MemoryRecords on Workspace {
       ? 'owner'
       : 'agent';
 
+  /// The account a record is limited to, lower-cased, or null for every account.
+  String? accountOf(Data m) {
+    final a = m['account']?.toString().trim().toLowerCase();
+    return a == null || a.isEmpty ? null : a;
+  }
+
+  /// Accounts the workspace knows: those rules were saved for and those posts
+  /// were tracked on. Value is the channel the account belongs to.
+  Map<String, String?> get knownAccounts => {
+    for (final r in releases)
+      if ((r['account']?.toString() ?? '').isNotEmpty) r['account'].toString().toLowerCase(): r['channel']?.toString(),
+    for (final m in memoryItems)
+      if (accountOf(m) != null && m['status'] != 'forgotten') accountOf(m)!: m['channel']?.toString(),
+  };
+  String? accountChannel(String account) => knownAccounts[account.toLowerCase()];
+
+  Set<String> accountsNamed(String text) {
+    final low = text.toLowerCase();
+    return {
+      for (final a in knownAccounts.keys)
+        if (RegExp('(?<![\\p{L}\\p{N}])${RegExp.escape(a)}(?![\\p{L}\\p{N}])', unicode: true).hasMatch(low)) a,
+    };
+  }
+
+  String _withoutScopeWords(String text) {
+    var out = text;
+    for (final cue in _channelCues.values) {
+      out = out.replaceAll(cue, ' ');
+    }
+    for (final a in accountsNamed(text)) {
+      out = out.replaceAll(RegExp(RegExp.escape(a), caseSensitive: false), ' ');
+    }
+    return out;
+  }
+
   String? channelOf(Data m) {
     final own = m['channel']?.toString();
     if (own != null && own.isNotEmpty) return own;
@@ -243,6 +263,7 @@ extension MemoryRecords on Workspace {
     required String text,
     String? projectId,
     String? channel,
+    String? account,
     String source = 'Owner',
     bool? confirmed,
     DateTime? from,
@@ -268,6 +289,7 @@ extension MemoryRecords on Workspace {
       reason: reason,
     );
     saved['kind'] = kind;
+    if (account != null && clean(account).isNotEmpty) saved['account'] = clean(account);
     if (channel != null) saved['channel'] = channel;
     if (confirmed != null) saved['confirmed'] = confirmed;
     if (topic != null) saved['topic'] = topic;
@@ -284,7 +306,7 @@ extension MemoryRecords on Workspace {
       if (at != null || from != null) {
         old['replacedAt'] = (from ?? at)!.toIso8601String();
       }
-      for (final key in const ['kind', 'channel', 'topic']) {
+      for (final key in const ['kind', 'channel', 'account', 'topic']) {
         if (!saved.containsKey(key) && old[key] != null) saved[key] = old[key];
       }
     }
@@ -534,20 +556,30 @@ extension MemoryRecords on Workspace {
     int limit = 6,
     int budget = defaultBudget,
     bool followUps = true,
+    String? account,
   }) {
     final at = now ?? DateTime.now();
     final pid = key == 'home' ? null : key.split('/').first;
     final range = dateRange(query, at);
     // A written date says when, not what.
     final own = <String, double>{
-      for (final w in searchWords(range == null ? query : query.replaceAll(RegExp(r'\b20\d\d-\d\d-\d\d\b'), ' '))) w: 1.0,
+      for (final w in searchWords(_withoutScopeWords(range == null ? query : query.replaceAll(RegExp(r'\b20\d\d-\d\d-\d\d\b'), ' ')))) w: 1.0,
     };
     final carried = followUps && recallEnabled
         ? _carry(key, query, own.length)
         : (words: const <String, double>{}, resolved: null);
-    final words = {...carried.words, ...own};
+    final askedConcepts = {
+      for (final e in _conceptCues.entries)
+        if (e.value.asked.hasMatch(query)) e.key,
+    };
+    final words = {...carried.words, ...own, for (final c in askedConcepts) c: 1.0};
+    final askedAccounts = {?account?.toLowerCase(), ...accountsNamed(query)};
+    // Naming an account names its channel.
+    final askedChannels = {
+      ...channelsIn(query),
+      for (final a in askedAccounts) ?accountChannel(a),
+    };
     final history = range != null || _historyCue.hasMatch(query);
-    final askedChannels = channelsIn(query);
     final named = pid == null ? projectsNamed(query) : <String>{};
     final wantKinds = {
       for (final e in _kindCues.entries)
@@ -574,6 +606,14 @@ extension MemoryRecords on Workspace {
         final channel = channelOf(m);
         if (channel != null && askedChannels.isNotEmpty && !askedChannels.contains(channel)) continue;
         if (m['kind'] == 'nickname') continue;
+        // A rule for one account is not a rule for another account.
+        final recordAccount = accountOf(m);
+        if (recordAccount != null &&
+            askedAccounts.isNotEmpty &&
+            !askedAccounts.contains(recordAccount) &&
+            askedAccounts.any((a) => accountChannel(a) == null || accountChannel(a) == channel)) {
+          continue;
+        }
         eligible.add(m);
         standing[m['id'].toString()] = state;
       }
@@ -582,27 +622,46 @@ extension MemoryRecords on Workspace {
     // 2. Relevance: term weight by rarity across what is eligible.
     final docs = <String, List<String>>{};
     final meta = <String, Set<String>>{};
+    final subject = <String, Set<String>>{};
     final df = <String, int>{};
     var total = 0;
     for (final m in eligible) {
       final id = m['id'].toString();
       final body = searchWords('${m["text"]} ${m["reason"] ?? ""}');
       final project = m['projectId'] == null ? null : find(m['projectId'].toString());
-      final extra = searchWords(
-        '${memoryKinds[kindOf(m)]} ${channelOf(m) ?? ""} ${project?["name"] ?? ""} ${m["topic"] ?? ""}',
-      ).toSet();
+      final raw = '${m["text"]} ${m["reason"] ?? ""}';
+      // What the record is about: its topic, its type and the form of its value.
+      final about = {
+        ...searchWords('${memoryKinds[kindOf(m)]} ${m["topic"] ?? ""}'),
+        for (final e in _conceptCues.entries)
+          if (e.value.value.hasMatch(raw)) e.key,
+      }..removeAll(body);
+      final extra = searchWords('${channelOf(m) ?? ""} ${project?["name"] ?? ""}').toSet()
+        ..removeAll(body)
+        ..removeAll(about);
       docs[id] = body;
       meta[id] = extra;
+      subject[id] = about;
       total += body.length;
-      for (final w in {...body, ...extra}) {
+      for (final w in {...body, ...extra, ...about}) {
         df[w] = (df[w] ?? 0) + 1;
       }
     }
     final average = eligible.isEmpty ? 1.0 : max(1.0, total / eligible.length);
     double rarity(String w) =>
         log(1 + (eligible.length - (df[w] ?? 0) + 0.5) / ((df[w] ?? 0) + 0.5));
-    final weightAll = words.entries.fold<double>(0, (sum, e) => sum + e.value * rarity(e.key));
+    // A word no record uses counts as an ordinary word, so one filler verb
+    // does not outweigh the subject of the question.
+    final knownWords = words.keys.where((w) => (df[w] ?? 0) > 0).toList();
+    final ordinary = knownWords.isEmpty ? 1.0 : knownWords.fold<double>(0, (sum, w) => sum + rarity(w)) / knownWords.length;
+    final weightAll = words.entries.fold<double>(
+      0,
+      (sum, e) => sum + e.value * ((df[e.key] ?? 0) > 0 ? rarity(e.key) : min(rarity(e.key), ordinary)),
+    );
 
+    // A word no record knows is a subject nothing was saved about.
+    final unknownSubject = own.keys.any((w) => (df[w] ?? 0) == 0 && !df.keys.any((k) => sameRoot(k, w)));
+    final rareAt = max(2, eligible.length ~/ 25);
     final hits = <MemoryHit>[];
     final standingRules = <String>{};
     for (final m in eligible) {
@@ -611,14 +670,24 @@ extension MemoryRecords on Workspace {
       var score = 0.0;
       var matched = 0.0;
       var matchedWords = 0;
+      var exactWords = 0;
+      var rareMatch = false;
       for (final e in words.entries) {
         final tf = body.where((w) => w == e.key).length;
         final inMeta = meta[id]!.contains(e.key);
-        if (tf == 0 && !inMeta) continue;
+        final near = tf == 0 && body.any((w) => sameRoot(w, e.key));
+        final isAbout = tf == 0 && !near && subject[id]!.contains(e.key);
+        if (tf == 0 && !inMeta && !near && !isAbout) continue;
         final idf = rarity(e.key);
         if (tf > 0) {
           score += e.value * idf * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * body.length / average));
           matched += e.value * idf;
+          matchedWords++;
+          exactWords++;
+          if ((df[e.key] ?? 0) <= rareAt) rareMatch = true;
+        } else if (near || isAbout) {
+          score += e.value * idf * 0.7;
+          matched += e.value * idf * 0.7;
           matchedWords++;
         } else {
           score += e.value * idf * 0.35;
@@ -637,7 +706,22 @@ extension MemoryRecords on Workspace {
           (kind == 'temporary' || kind == 'platform_voice' || kind == 'preference') &&
           (project == null || project == pid) &&
           (channelOf(m) == null || askedChannels.contains(channelOf(m)));
-      if (matchedWords == 0 && !(applies && (kind == 'temporary' || channelOf(m) != null || project != null))) {
+      // A question about the rules of a channel, account or project gets the
+      // rules in force there even when it shares no word with them.
+      final namedScope = (channelOf(m) != null && askedChannels.contains(channelOf(m))) ||
+          (accountOf(m) != null && askedAccounts.contains(accountOf(m)));
+      final inAskedScope = namedScope ||
+          (!unknownSubject && project != null && (project == pid || named.contains(project)) && wantKinds.contains(kind));
+      final prior = matchedWords == 0 &&
+          asking &&
+          !history &&
+          state == 'current' &&
+          ownerConfirmed(m) &&
+          ruleKinds.contains(kind) &&
+          inAskedScope;
+      if (prior) {
+        score = 0.4;
+      } else if (matchedWords == 0 && !(applies && (kind == 'temporary' || channelOf(m) != null || project != null))) {
         // A dated question also takes what began on those days.
         final began = range != null && !fromOf(m).isBefore(range.from) && fromOf(m).isBefore(range.to);
         if (!began || m['virtual'] == true) continue;
@@ -645,8 +729,9 @@ extension MemoryRecords on Workspace {
         score = 0.5;
       }
       final coverage = weightAll <= 0 ? 0.0 : matched / weightAll;
-      if (matchedWords > 0 && coverage < 0.2 && !applies) continue;
-      if (pid == null && project != null && !named.contains(project) && (matchedWords < 2 || coverage < 0.5)) {
+      // One word that only a few records use is enough in a long message.
+      if (matchedWords > 0 && coverage < 0.2 && !applies && !rareMatch) continue;
+      if (pid == null && project != null && !named.contains(project) && (exactWords < 2 || coverage < 0.5)) {
         continue;
       }
       if (applies) {
@@ -654,7 +739,7 @@ extension MemoryRecords on Workspace {
         standingRules.add(id);
       }
       if (wantKinds.contains(kind)) score *= 1.3;
-      final tier = temporaryNow ? 4 : project != null ? 3 : channelOf(m) != null ? 2 : 1;
+      final tier = temporaryNow ? 5 : project != null ? 4 : accountOf(m) != null ? 3 : channelOf(m) != null ? 2 : 1;
       score *= 1 + 0.06 * tier;
       if (named.isNotEmpty) score *= project != null && named.contains(project) ? 1.5 : project != null ? 0.4 : 1;
       if (!ownerConfirmed(m) && kind != 'measurement') score *= 0.85;
@@ -681,10 +766,41 @@ extension MemoryRecords on Workspace {
       hits.add(MemoryHit(m, score, label, ''));
     }
 
+    // A question that uses the words of a replaced decision is about what
+    // replaced it: the current record answers, and says what it replaced.
+    if (!history) {
+      final have = {for (final h in hits) h.id};
+      final byId = {for (final m in eligible) m['id'].toString(): m};
+      for (final old in memoryItems) {
+        if (old['status'] != 'historical' || old['supersededBy'] == null) continue;
+        if (old['private'] == true || old['excluded'] == true) continue;
+        if (containsProtectedContent('${old["text"]} ${old["reason"] ?? ""}')) continue;
+        var head = old;
+        final walked = <Object?>{};
+        while (head['supersededBy'] != null && walked.add(head['id'])) {
+          final next = memoryById(head['supersededBy'].toString());
+          if (next == null) break;
+          head = next;
+        }
+        final current = byId[head['id'].toString()];
+        if (current == null || have.contains(current['id'].toString())) continue;
+        final project = current['projectId']?.toString();
+        if (pid == null && project != null && !named.contains(project)) continue;
+        // Only a word the current records do not use points at the old one.
+        final body = searchWords(old['text'].toString()).toSet();
+        final told = own.keys.where((w) => (df[w] ?? 0) == 0 && body.contains(w)).length;
+        if (told == 0) continue;
+        have.add(current['id'].toString());
+        hits.add(MemoryHit(current, 1.0 + told, standing[current['id'].toString()]!, '')..replaced = old['text'].toString());
+      }
+    }
+
     // 3. Same subject: the narrowest rule in force wins, then the latest.
     int tierOf(MemoryHit h) => h.standing == 'temporary'
-        ? 4
+        ? 5
         : h.row['projectId'] != null
+        ? 4
+        : accountOf(h.row) != null
         ? 3
         : channelOf(h.row) != null
         ? 2
@@ -697,7 +813,9 @@ extension MemoryRecords on Workspace {
       // Another project's rule is not a narrower rule for this message.
       final project = h.row['projectId']?.toString();
       if (project != null && project != pid && !named.contains(project)) continue;
-      byTopic.putIfAbsent(topic, () => []).add(h);
+      // Rules for two accounts stand side by side unless one account was named.
+      final acct = askedAccounts.isEmpty ? accountOf(h.row) ?? '' : '';
+      byTopic.putIfAbsent('$topic|${channelOf(h.row) == null ? "" : acct}', () => []).add(h);
     }
     for (final group in byTopic.values) {
       if (group.length < 2) continue;
@@ -709,6 +827,7 @@ extension MemoryRecords on Workspace {
       for (final other in group.skip(1)) {
         final sameStanding = tierOf(other) == tierOf(lead) &&
             other.row['projectId'] == lead.row['projectId'] &&
+            accountOf(other.row) == accountOf(lead.row) &&
             channelOf(other.row) == channelOf(lead.row);
         if (sameStanding &&
             ownerConfirmed(lead.row) &&
@@ -785,7 +904,7 @@ extension MemoryRecords on Workspace {
   String _scopeLabel(Data m) {
     final project = m['projectId'] == null ? null : find(m['projectId'].toString())?['name'];
     final channel = channelOf(m);
-    return [project ?? 'Creator', ?channel].join(' · ');
+    return [project ?? 'Creator', ?channel, ?m['account']?.toString()].join(' · ');
   }
 
   String whyThis(MemoryHit h, {DateTime? at, Set<String> named = const {}, String? pid}) {
@@ -800,6 +919,8 @@ extension MemoryRecords on Workspace {
     };
     final where = m['projectId'] != null
         ? 'for ${find(m["projectId"].toString())?["name"] ?? "this project"}'
+        : accountOf(m) != null
+        ? 'for the ${m["account"]} account${channelOf(m) == null ? "" : " on ${channelOf(m)}"}'
         : channelOf(m) != null
         ? 'for ${channelOf(m)}'
         : 'for all your work';
@@ -845,6 +966,7 @@ extension MemoryRecords on Workspace {
       if (h.standing == 'history' || h.standing == 'expired') 'applies': 'no longer in force',
       if ((m['reason']?.toString() ?? '').isNotEmpty) 'why': clip(m['reason'].toString(), 140),
       if (nextVisible) 'replaced_by': clip(next['text'].toString(), 120),
+      if (h.replaced != null) 'replaced': clip(h.replaced!, 120),
       'note': clip(m['text'].toString(), 300),
     });
   }
@@ -1062,6 +1184,22 @@ extension MemoryRecords on Workspace {
     m['projectId'] = projectId;
     m['scope'] = 'project';
     _memoryChanged(m, 'memory_limited_to_project', narrows: true);
+  }
+
+  /// Limits a rule to one account of its channel. An empty [account] lifts
+  /// the limit.
+  void limitMemoryToAccount(String id, String account, {String? channel}) {
+    final m = memoryById(id);
+    if (m == null || m['status'] != 'active') return;
+    final name = clean(account);
+    if (name.isEmpty) {
+      m.remove('account');
+      _memoryChanged(m, 'memory_account_limit_lifted');
+      return;
+    }
+    m['account'] = name;
+    if (channel != null && channels.contains(channel)) m['channel'] = channel;
+    _memoryChanged(m, 'memory_limited_to_account', narrows: true);
   }
 
   void setMemoryPrivate(String id, {bool private = true}) {

@@ -139,4 +139,17 @@ void main() {
     expect(now.ids, contains(seed.ids['short_captions']));
     expect(after.ids, isNot(contains(seed.ids['short_captions'])));
   });
+
+  test('a question in the words of a replaced decision gets the current one, not the old one', () {
+    final key = seed.thread('Solo Travel');
+    final found = ws.retrieveMemory(key, 'Is Lisbon still the plan?', now: seedNow, followUps: false);
+    expect(found.ids, contains(seed.ids['st_dest']));
+    expect(found.ids, isNot(contains(seed.ids['st_dest_old'])));
+    expect(ws.memoryLine(found.hits.firstWhere((h) => h.id == seed.ids['st_dest'])), contains('Lisbon'), reason: 'it says what it replaced');
+    // From outside the project, without naming it, nothing is returned.
+    expect(ws.retrieveMemory('home', 'Is Lisbon still the plan?', now: seedNow, followUps: false).ids, isNot(contains(seed.ids['st_dest'])));
+    // A replaced record marked private is not used to find anything.
+    ws.setMemoryPrivate(seed.ids['st_dest_old']!);
+    expect(ws.retrieveMemory(key, 'Is Lisbon still the plan?', now: seedNow, followUps: false).ids, isEmpty);
+  });
 }
