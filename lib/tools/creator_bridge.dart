@@ -736,7 +736,8 @@ class CreatorBridgeServer {
         if (parsed.isEmpty) {
           return {'ok': false, 'error': 'At least one valid shot is required.'};
         }
-        workspace.replaceProjectShots(p, parsed);
+        workspace.replaceProjectShots(p, parsed,
+            by: isGlobalManager ? 'Creator manager' : roles[callerRoleIdx % roles.length]);
         workspace.save();
         return {'ok': true, 'shotsCount': parsed.length, 'shots': parsed};
 

@@ -49,7 +49,10 @@ extension _ManagerPanel on _DeskState {
   Widget managerCard() {
     final scheduled = ctrl.schedules.where((j) => j['enabled'] == true).length;
     final topTask = ws.tasks.where((t) => t['done'] != true).firstOrNull;
-    final focus = ws.pendingFocus.trim();
+    // The card shows the step that ranks first, with the reason it does.
+    final step = ws.rankedSteps(DateTime.now()).firstOrNull;
+    final focus = (step?.say ?? ws.pendingFocus).trim();
+    final why = step?.why.firstOrNull ?? '';
     final duplicatesTopTask = topTask != null &&
         focus.toLowerCase().contains(
           clip(topTask['text'].toString(), 24).replaceAll('…', '').toLowerCase(),
@@ -92,6 +95,8 @@ extension _ManagerPanel on _DeskState {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
+                  if (why.isNotEmpty)
+                    Text('Why · $why', style: caption, maxLines: 2, overflow: TextOverflow.ellipsis),
                 ],
                 const SizedBox(height: 5),
                 Text(

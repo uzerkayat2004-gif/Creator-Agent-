@@ -386,7 +386,10 @@ extension Continuity on Workspace {
         // Approvals and stopped goals already have their own message.
         if (a.key.startsWith('task-') && seen[a.key] != date ||
             a.key.startsWith('post-') && !seen.containsKey(a.key))
-          a.key: a.title,
+          a.key: a.title
+        // A missing input and a decision after a restart are told once each.
+        else if ((a.key.startsWith('input-') || a.key.startsWith('decision-')) && !seen.containsKey('${a.key}@${a.seen}'))
+          '${a.key}@${a.seen}': a.title,
     };
     if (notices.isEmpty) return false;
     for (final key in notices.keys) {
@@ -452,6 +455,8 @@ extension Continuity on Workspace {
     if (!dailyEnabled || local.hour * 60 + local.minute < dailyMinute) {
       return false;
     }
+    // Opened late at night, the report waits; tomorrow has its own.
+    if (inQuietHours(local)) return false;
     final today = day(local);
     if ((data['dailyBriefShownDate'] ?? '').toString().compareTo(today) >= 0) {
       return false;
@@ -472,6 +477,7 @@ extension Continuity on Workspace {
     if (needMonthly) data['monthlyBriefShownDate'] = day(time);
     data['dailyBriefShownDate'] = today;
     data['lastBriefAt'] = time.toIso8601String();
+    data['dailyReport'] = {'day': today, 'body': summary.join('\n\n')};
     add(
       'home',
       '${summary.join('\n\n')}\n\nLast brief run · ${day(time)} ${time.hour.toString().padLeft(2, "0")}:${time.minute.toString().padLeft(2, "0")}',

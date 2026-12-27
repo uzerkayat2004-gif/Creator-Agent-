@@ -199,6 +199,12 @@ class CreatorEngine extends ChangeNotifier {
   bool _live(_Turn turn) =>
       turn.bound == _bound(turn.provider, turn.agentId, turn.model) && turn.cut == _cut(turn.sessionKey);
 
+  /// Names the signed-in account behind a model. It changes when the account does.
+  String accountMark(String model) {
+    final provider = providerFor(model);
+    return provider == null ? '' : _account(provider);
+  }
+
   /// Records what a status check found. A sign-out, another account, or an
   /// account that can no longer be told apart ends every resume for that
   /// provider. A check that failed changes nothing.

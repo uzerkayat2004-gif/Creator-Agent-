@@ -209,6 +209,8 @@ class _ActivityPanelState extends State<ActivityPanel> {
                 ),
         ),
         gap,
+        _automations(),
+        gap,
         // 1. Live active runs
         pane(
           Column(
@@ -593,6 +595,23 @@ class _ActivityPanelState extends State<ActivityPanel> {
                       ),
                     ),
                   ),
+                  if (a.key.startsWith('decision-')) ...[
+                    if (a.key != 'decision-interrupted')
+                      TextButton(
+                        onPressed: () async {
+                          await widget.controller.settleDecision(a.key.substring(9), run: true);
+                          widget.onChanged();
+                        },
+                        child: Text(a.key == 'decision-account' ? 'Allow' : 'Run now'),
+                      ),
+                    TextButton(
+                      onPressed: () async {
+                        await widget.controller.settleDecision(a.key.substring(9), run: false);
+                        widget.onChanged();
+                      },
+                      child: Text(a.key == 'decision-interrupted' ? 'Checked' : a.key == 'decision-account' ? 'Keep paused' : 'Skip'),
+                    ),
+                  ],
                   PopupMenuButton<DateTime>(
                     tooltip: 'Remind me later',
                     icon: Icon(Icons.snooze_rounded, size: 18, color: muted),
@@ -614,6 +633,75 @@ class _ActivityPanelState extends State<ActivityPanel> {
       ),
       gapLg,
     ];
+  }
+
+  /// Every automation with what it may do, its last result and its own pause.
+  Widget _automations() {
+    final ws = widget.workspace;
+    final time = DateTime.now();
+    final all = ws.automations();
+    final on = all.where((a) => a.on).length;
+    return pane(
+      Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: EdgeInsets.zero,
+          title: Text('Automations', style: label),
+          subtitle: Text(ws.paused ? 'All paused' : '$on of ${all.length} on', style: caption),
+          children: [
+            for (final a in all)
+              Builder(builder: (_) {
+                final held = ws.heldReason(a.id, time, quiet: false);
+                final last = ws.lastRun(a.id);
+                final builtIn = !a.id.contains(':');
+                final stopped = held != null && held != 'Paused with all work';
+                return ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: Text(a.name, style: small.copyWith(color: ink)),
+                  subtitle: Text(held ?? 'On', style: caption),
+                  trailing: a.id == 'retry' || builtIn && !a.on
+                      ? null
+                      : TextButton(
+                          onPressed: () {
+                            stopped ? ws.resumeAutomation(a.id) : ws.pauseAutomation(a.id);
+                            setState(() {});
+                            widget.onChanged();
+                          },
+                          child: Text(stopped ? 'Resume' : 'Pause'),
+                        ),
+                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                  childrenPadding: const EdgeInsets.only(bottom: 10),
+                  children: [
+                    for (final line in [
+                      'Purpose · ${a.purpose}',
+                      'Trigger · ${a.trigger}',
+                      'Scope · ${a.scope}',
+                      'Needs · ${a.prerequisites}',
+                      'May do · ${a.actions}',
+                      'Budget · ${a.budget}',
+                      'Repeats · ${a.recurrence}',
+                      if (last == null) 'Last result · has not run yet',
+                      if (last != null) ...[
+                        'Last result · ${last["outcome"]} · ${day(DateTime.parse(last["at"]))} ${clock(last["at"])}',
+                        'Triggered by · ${last["trigger"]}',
+                        'Checked · ${last["checked"]}',
+                        'Changed · ${last["changed"]}',
+                        if ('${last["remains"]}'.isNotEmpty) 'Remains · ${last["remains"]}',
+                        if ('${last["owner"]}'.isNotEmpty) 'Why you are needed · ${last["owner"]}',
+                      ],
+                    ])
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Padding(padding: const EdgeInsets.only(top: 3), child: Text(line, style: caption)),
+                      ),
+                  ],
+                );
+              }),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _metricPill({

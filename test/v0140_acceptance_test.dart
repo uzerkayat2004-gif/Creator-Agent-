@@ -181,6 +181,7 @@ void main() {
   // evening prompt asks for a real moment once and writes no draft from it.
   test('R23 evening prompt asks once and drafts nothing from the profile', () async {
     ws.data['profile'] = {'founder': 'Share the Android build lesson'};
+    ws.data['ideaPrompt'] = true; // the prompt is opt-in
     ws.data['offerDailyBrief'] = false;
     ws.data['localAlerts'] = false;
     final at = DateTime(2026, 6, 8, 17, 5);

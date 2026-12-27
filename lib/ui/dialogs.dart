@@ -1405,8 +1405,8 @@ extension _AppDialogs on _DeskState {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Daily idea prompt'),
-          subtitle: const Text('Around 17:00, prepare private drafts if no story arrives. Skip or pause anytime. Nothing is posted.'),
-          value: ws.data['ideaPrompt'] != false,
+          subtitle: const Text('Off unless you turn it on. Around 17:00, asks for one real moment from your day. Nothing is drafted or posted.'),
+          value: ws.data['ideaPrompt'] == true,
           onChanged: (v) {
             ws.data['ideaPrompt'] = v;
             ws.save();
