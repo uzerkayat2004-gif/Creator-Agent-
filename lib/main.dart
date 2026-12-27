@@ -12,6 +12,7 @@ import 'engine/agent_controller.dart';
 import 'ui/agent_timeline.dart';
 import 'data/attachments.dart';
 import 'ui/browser_live.dart';
+import 'ui/sign_in_card.dart';
 import 'ui/browser_panel.dart';
 import 'tools/browser_service.dart';
 import 'ui/call_screen.dart';
@@ -842,6 +843,13 @@ class _DeskState extends State<Desk> {
     }
     if (key == thread) setState(() {});
   }
+
+  /// Shared sign-ins are one store for every agent; otherwise each agent has its own.
+  String _signInKey(BrowserServiceClient client, Map ask) =>
+      '${client.shared ? 'shared' : '${ask['projectId']}/${ask['role']}'}/${ask['site']}';
+
+  bool _signInSaved(BrowserServiceClient client, Map ask) =>
+      (ws.data['signIns'] as Map?)?[_signInKey(client, ask)] == true;
 
   void _pauseLive(bool paused) {
     for (final live in _liveBrowsers.values) {
@@ -3433,6 +3441,22 @@ class _DeskState extends State<Desk> {
                 live,
                 onControl: () => _showBrowser(projectId: live.project),
               ),
+            if (ctrl.bridge?.browser case final client?)
+              for (final ask in (m['signIns'] as List? ?? const []).whereType<Map>())
+                SignInCard(
+                  key: ValueKey('sign-in-${m['id']}-${ask['site']}'),
+                  client: client,
+                  site: ask['site'].toString(),
+                  project: ask['projectId']?.toString() ?? 'home',
+                  role: ask['role']?.toString() ?? 'creator-manager',
+                  saved: _signInSaved(client, ask),
+                  onSaved: (ok) => setState(() {
+                    final all = Map<String, dynamic>.from(ws.data['signIns'] as Map? ?? const {});
+                    ok ? all[_signInKey(client, ask)] = true : all.remove(_signInKey(client, ask));
+                    ws.data['signIns'] = all;
+                    ws.save();
+                  }),
+                ),
             Container(
               padding: splitBubbles
                   ? EdgeInsets.zero

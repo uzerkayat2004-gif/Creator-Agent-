@@ -474,6 +474,14 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     );
   }
 
+  /// Opens an ordinary browser window for the creator to sign in by hand.
+  void _signIn() {
+    setState(() => _settings = false);
+    unawaited(
+      _run({'action': 'sign_in', 'url': _address(_urlCtrl.text) ?? (_url.isEmpty ? 'https://accounts.google.com/' : _url)}),
+    );
+  }
+
   Future<void> _switchProfiles() async {
     final client = widget.browser;
     if (client == null || _loading) return;
@@ -1017,8 +1025,8 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
         const SizedBox(height: 6),
         Text(
           _shared
-              ? 'All projects and agents on this device can use the sites you sign in to. Each keeps its own tabs. Signing out affects everyone.'
-              : 'Only this agent in this project can use these site sessions.',
+              ? 'You sign in to each site once and every agent in every project can read it with that account. Each site keeps its own account, so YouTube and LinkedIn can use different ones. Agents cannot post, send or delete.'
+              : 'Each agent in each project has its own sign-ins, so you sign in again for every agent that needs a site.',
           style: small.copyWith(color: muted),
         ),
         const SizedBox(height: 12),
@@ -1029,7 +1037,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
             _pill(
               'Sign in',
               Icons.login_rounded,
-              _loading || _visible ? null : _popOut,
+              _loading || _visible ? null : _signIn,
               primary: true,
             ),
             _pill(
@@ -1224,7 +1232,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
                         )
                       else
                         TextButton(
-                          onPressed: _loading ? null : _popOut,
+                          onPressed: _loading ? null : _signIn,
                           child: const Text('Sign in'),
                         ),
                     ],
@@ -1294,7 +1302,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
                     if (!details && !_paused) ...[
                       if (!compact && !live)
                         TextButton.icon(
-                          onPressed: _loading ? null : _popOut,
+                          onPressed: _loading ? null : _signIn,
                           icon: Icon(
                             Icons.login_rounded,
                             size: 16,

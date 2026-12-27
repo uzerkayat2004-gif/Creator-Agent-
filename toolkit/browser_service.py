@@ -277,7 +277,7 @@ JS_SNAPSHOT_SCRIPT = r"""(maxEls) => {
   if (hasCaptcha) {
     blockerReason = 'Human verification or CAPTCHA detected — click Pop out window to complete it yourself.';
   } else if (hasPassword && /sign in|log in|login|password|authenticate/.test(lower)) {
-    blockerReason = 'Sign-in page detected — click Pop out window to log in manually.';
+    blockerReason = 'Sign-in page detected — press Sign in to log in yourself.';
   }
 
   return {
@@ -652,13 +652,13 @@ class _ProfileWorker:
         """Whether the creator's sign-in window is open. Agents resume once it closes."""
         name = str(self._storage(project_id, role))
         with _SIGN_IN_LOCK:
-            proc = _SIGN_IN_WINDOWS.get(name)
+            proc, pause_file = _SIGN_IN_WINDOWS.get(name) or (None, None)
             if proc is None:
                 return False
             if proc.poll() is None:
                 return True
             del _SIGN_IN_WINDOWS[name]
-        self._pause_file(self._profile_dir(project_id, role)).unlink(missing_ok=True)
+        pause_file.unlink(missing_ok=True)
         return False
 
     def _user_agent(self, exe: str) -> str | None:
@@ -1077,7 +1077,7 @@ class _ProfileWorker:
                 pause_file.unlink(missing_ok=True)
                 return {"ok": False, "error": f"The sign-in window could not open: {str(exc)[:200]}"}
             with _SIGN_IN_LOCK:
-                _SIGN_IN_WINDOWS[str(storage)] = proc
+                _SIGN_IN_WINDOWS[str(storage)] = (proc, pause_file)
             self._set_action(key, None, "Sign-in window open")
             return {**self._status_payload(key, project_id, role), "signInOpen": True, "visible": True,
                     "pausedByUser": True}

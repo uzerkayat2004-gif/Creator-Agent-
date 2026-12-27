@@ -33,6 +33,7 @@ String humanizeToolName(String raw, {String status = 'done'}) {
     'ca_browser_snapshot' => pick('Capturing page snapshot', 'Captured page snapshot', 'Browser snapshot'),
     'ca_browser_act' => pick('Using agent browser', 'Used agent browser', 'Browser action'),
     'ca_browser_tabs' => pick('Checking browser tabs', 'Checked browser tabs', 'Browser tabs'),
+    'ca_sign_in_request' => pick('Checking your sign-in', 'Checked your sign-in', 'Sign-in'),
     'ca_media_search' => pick('Searching public media', 'Searched public media', 'Media search'),
     'ca_download_asset' => pick('Downloading asset', 'Downloaded asset', 'Asset download'),
     'ca_x_search' => pick('Searching X posts', 'Searched X posts', 'X search'),
