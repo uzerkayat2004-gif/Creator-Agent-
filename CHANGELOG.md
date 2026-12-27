@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.1+24
+
+- Pick the model and its thinking level in the message box. ChatGPT and Google models are in one list, each model once.
+- X opens in the app's browser. Sign in buttons for X, LinkedIn, YouTube and other sites appear in chat, and sign-ins are saved.
+- Updates download only the app (about 15 MB) unless the bundled programs changed.
+
 ## 0.15.0+23
 
 - The engine is built into the app. OpenClaw and its server are gone, so nothing has to start before you can chat.
