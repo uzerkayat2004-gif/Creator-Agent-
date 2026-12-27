@@ -39,7 +39,12 @@ node --test test/*.test.mjs
 2. On the PC: Settings > Connect a phone, enter the gateway address, then create a code.
 3. On the phone: same screen, same address, then enter the code.
 
-The PC syncs titles only: open tasks, project names and progress, and counts. Profile text, chats, drafts and private topics stay on the PC.
+The PC shares nothing until you turn on one of two switches:
+
+- **Brief when this PC is off** sends open task titles, project names and progress, and counts.
+- **Work from your phone** also sends project goals and steps, approval previews (which can contain a draft), requests typed on the phone and the replies to them. Turning it off removes them from the gateway and the phone.
+
+Profile text, other chats, other drafts and private topics stay on the PC. Erasing everything on the PC also erases the gateway's copy.
 
 ## Cost sketch (planning figures)
 

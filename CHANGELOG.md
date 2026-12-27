@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.15.0+23
+
+- The engine is built into the app. OpenClaw and its server are gone, so nothing has to start before you can chat.
+- Requests are saved before they run, survive a restart and are not repeated.
+- X and LinkedIn drafts keep every version, and changing one leaves the other alone.
+- Data is backed up and checked before an upgrade. Restore is in the app.
+- Link a phone for tasks, approvals and requests. Off by default.
+- Voice calls, grouped notifications, pause all work, second opinion from your other plan.
+- Each agent has its own browser sign-ins by default and cannot press public buttons.
+- The first screen appears faster. The sky's grain texture held it back by up to several seconds.
+- Smoother scrolling, and separate morning, day, evening and night skies.
+- Share one folder with a project. Agents work on copies and never change your originals.
+- Posting rules: choose which routine posts may go out without asking. They have no effect until posting is connected.
+- Report a wrong post: everything waiting for that channel is held. The live post is never changed.
+- Choose the days of the weekly and monthly reviews.
+- A project whose milestones are all done is suggested for archiving.
+- Read a channel number from a screenshot. It is saved only after you confirm it.
+- The activity history can be searched and shows who, result and cost.
+- Ideas opens from the quick actions menu, not only from an empty chat.
+- Draft a reply to a viewer comment. It is never sent for you.
+- The weekly and monthly reviews list logged posts and open work.
+- A project with a waiting approval cannot be archived until you decide it.
+- Fixed: a dismissed idea came back the next time Ideas opened.
+- Fixed: a preference for today only no longer replaces the lasting one.
+- Fixed: Accept on an idea refused every idea as a repeat of itself.
+- Source files are grouped into `engine`, `tools`, `data`, `platform` and `ui`.
+
 ## 0.14.2+22
 
 - Windows releases split into an app component and a runtime component. The app zip holds the Flutter executable, DLLs, assets, OpenClaw plugin, and docs. The runtime zip holds Node, OpenClaw, Python, Playwright, Piper, and media engines, identified by a content hash in `MANIFEST.json`.

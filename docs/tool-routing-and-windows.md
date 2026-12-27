@@ -1,6 +1,6 @@
 # Tool routing and Windows controls
 
-Creator Agent uses the OpenClaw plugin and a project-scoped bridge. The CLI model route receives compact signatures generated from the same plugin tool definitions. It can request up to four calls in a batch and ten rounds in one turn. Regular OpenClaw models use their native tool protocol.
+Tools are defined once in `contracts/tools/tools.json`. While a chat is open, the app runs a private tool server on this computer, and Google's or OpenAI's program calls it. Each chat has its own key and only sees the tools for its role and project.
 
 ## What to try
 
@@ -27,8 +27,8 @@ The helper supports a limited set of media and zoom buttons, selecting tabs, ver
 
 ## Developer checks
 
-- Regenerate CLI signatures after editing native schemas with `node tool/sync-tool-signatures.mjs`. Check drift with `node tool/sync-tool-signatures.mjs --check`.
-- Run `node --test openclaw-plugin/test/*.test.mjs` and `flutter test --no-pub`.
+- Edit tools in `contracts/tools/tools.json`, then run `dart run tool/generate_tools.dart`. Add `--check` to find drift.
+- Run `flutter test --no-pub`.
 - Run `.\tool\test-computer-use.ps1` on Windows. Its own temporary form verifies UI Automation without clicking in another program.
-- Build with `.\tool\build-desktop.ps1`. Verify `data\ComputerUse.exe` and the plugin are present in the Windows app component. Keep the existing split runtime.
+- Build with `.\tool\build-desktop.ps1`. Verify `data\ComputerUse.exe` and the toolkit are present in the Windows app component. Keep the existing split runtime.
 - Before distribution, manually verify the picker and consent flow with the creator's chosen provider and supported app versions. Confirm Cancel blocks the action and other projects cannot reuse a reference.

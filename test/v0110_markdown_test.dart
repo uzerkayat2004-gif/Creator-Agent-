@@ -1,17 +1,17 @@
 import 'dart:io';
 
-import 'package:creator_agent/agent_controller.dart';
-import 'package:creator_agent/agent_timeline.dart';
-import 'package:creator_agent/design.dart';
+import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/ui/agent_timeline.dart';
+import 'package:creator_agent/ui/design.dart';
 import 'package:creator_agent/main.dart';
-import 'package:creator_agent/rich_text.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/ui/rich_text.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import 'openclaw_test.dart' show FakeGatewaySocket, buildFakeClient;
+import 'fake_engine.dart';
 
 void main() {
   testWidgets('links keep parentheses inside the address', (t) async {
@@ -261,8 +261,8 @@ Yes — **3D animation explainers** are strong **evergreen** formats.
   }
 
   test('Auto thinking router picks Low/Medium/High, slims follow-up prompts, and skips redundant sessionsPatch', () async {
-    final sock = FakeGatewaySocket();
-    final client = buildFakeClient(sock);
+    final sock = FakeLink();
+    final client = buildFakeEngine(sock);
     final dir = Directory.systemTemp.createTempSync('ca-v0110-fast-');
     final ws = Workspace(sqlite3.openInMemory());
     ws.chatMode = chatModeDirect;
@@ -271,8 +271,8 @@ Yes — **3D animation explainers** are strong **evergreen** formats.
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      client: client,
-      autoStartRuntime: false,
+      engine: client,
+      autoStart: false,
     );
     try {
       expect(ctrl.classifyTurnEffort('hey'), 'low');
@@ -289,42 +289,35 @@ Yes — **3D animation explainers** are strong **evergreen** formats.
       expect(slimPrompt.length, lessThan(fullPrompt.length * 0.35));
 
       await client.connect();
-      var patchCount = 0;
       String? lastSentMsg;
-      final prev = sock.onFrame!;
       sock.onFrame = (frame) {
-        if (frame['method'] == 'sessions.patch') {
-          patchCount++;
-          sock.push({'type': 'res', 'id': frame['id'], 'ok': true, 'payload': {'ok': true}});
-        } else if (frame['method'] == 'chat.send') {
+        if (frame['method'] == 'chat.send') {
           lastSentMsg = frame['params']['message']?.toString();
           final sKey = frame['params']['sessionKey'];
-          sock.push({'type': 'res', 'id': frame['id'], 'ok': true, 'payload': {'runId': 'r-$patchCount-${lastSentMsg?.length}', 'status': 'started'}});
+          sock.push({'type': 'res', 'id': frame['id'], 'ok': true, 'payload': {'runId': 'r-${lastSentMsg?.length}', 'status': 'started'}});
           Future.microtask(() => sock.push({
             'type': 'event',
             'event': 'chat',
             'payload': {
-              'runId': 'r-$patchCount-${lastSentMsg?.length}',
+              'runId': 'r-${lastSentMsg?.length}',
               'sessionKey': sKey,
               'seq': 1,
               'state': 'final',
               'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': 'Quick reply!'}]},
             },
           }));
-        } else {
-          prev(frame);
         }
       };
 
       await ctrl.sendMessage(rawText: 'hey there', threadKey: '${p["id"]}/0', project: p, roleIdx: 0, forceAi: true);
       await Future<void>.delayed(const Duration(milliseconds: 25));
-      expect(patchCount, 1);
-      expect(lastSentMsg, startsWith('<!--ca-effort:low-->'));
+      expect(sock.sent.last['params']['model'], 'antigravity-cli/gemini-helium-high');
+      ws.thinkingMode = 'low';
 
       await ctrl.sendMessage(rawText: 'sounds great', threadKey: '${p["id"]}/0', project: p, roleIdx: 0, forceAi: true);
       await Future<void>.delayed(const Duration(milliseconds: 25));
-      // Second turn on the same model MUST skip blocking sessions.patch!
-      expect(patchCount, 1);
+      // An explicit speed picks that version of the Google model.
+      expect(sock.sent.last['params']['model'], 'antigravity-cli/gemini-helium-low');
       expect(lastSentMsg!.length, lessThan(450));
     } finally {
       ctrl.dispose();

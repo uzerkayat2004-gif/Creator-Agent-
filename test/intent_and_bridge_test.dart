@@ -1,10 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:creator_agent/creator_bridge.dart';
-import 'package:creator_agent/intent.dart';
-import 'package:creator_agent/openclaw_secrets.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/tools/creator_bridge.dart';
+import 'package:creator_agent/engine/intent.dart';
+import 'package:creator_agent/data/secret_vault.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -21,7 +21,7 @@ void main() {
         expect(
           classifyMessage(prompt, inProject: false).kind,
           MessageKind.chat,
-          reason: 'Should route to OpenClaw chat: $prompt',
+          reason: 'Should route to AI chat: $prompt',
         );
       }
     });
@@ -35,7 +35,7 @@ void main() {
         expect(
           classifyMessage(prompt, inProject: false).kind,
           MessageKind.chat,
-          reason: 'Should route to OpenClaw chat: $prompt',
+          reason: 'Should route to AI chat: $prompt',
         );
       }
     });
@@ -260,8 +260,8 @@ void main() {
     });
   });
 
-  group('CreatorBridgeServer authentication and project isolation', () {
-    test('rejects unauthenticated requests, Origin header, and cross-project reads', () async {
+  group('Tool host project isolation', () {
+    test('rejects cross-project reads and tools outside the role', () async {
       final dir = Directory.systemTemp.createTempSync('ca-bridge-test-');
       final ws = Workspace(sqlite3.openInMemory());
       final p1 = ws.create('Bridge Short', 'Secret A', 0);
@@ -269,43 +269,20 @@ void main() {
       final p1ResearchSession = ws.sessionKeyFor('${p1["id"]}/1');
 
       final bridge = CreatorBridgeServer(
+        dataDir: dir.path,
         workspace: ws,
-        token: 'bridge-secret-xyz',
-        portFile: File('${dir.path}/bridge.port'),
       );
-      await bridge.start();
-      final client = HttpClient();
       try {
-        Future<({int status, Map<String, dynamic> body})> post({
-          String? token,
-          String? origin,
-          required Map<String, dynamic> payload,
-        }) async {
-          final req = await client.post('127.0.0.1', bridge.port!, '/v1/tool');
-          req.headers.contentType = ContentType.json;
-          if (token != null) req.headers.set('Authorization', 'Bearer $token');
-          if (origin != null) req.headers.set('Origin', origin);
-          req.write(jsonEncode(payload));
-          final res = await req.close();
-          final text = await res.transform(utf8.decoder).join();
-          return (status: res.statusCode, body: jsonDecode(text) as Map<String, dynamic>);
-        }
-
-        // Missing auth -> 401
-        final r401 = await post(payload: {'tool': 'ca_list_projects', 'args': {}, 'caller': {}});
-        expect(r401.status, 401);
-
-        // Browser origin -> 403
-        final r403 = await post(
-          token: 'bridge-secret-xyz',
-          origin: 'https://evil.example',
-          payload: {'tool': 'ca_list_projects', 'args': {}, 'caller': {}},
+        Future<({Map<String, dynamic> body})> post({required Map<String, dynamic> payload}) async => (
+          body: await bridge.dispatch(
+            payload['tool'] as String,
+            Map<String, dynamic>.from(payload['args'] as Map),
+            Map<String, dynamic>.from(payload['caller'] as Map),
+          ),
         );
-        expect(r403.status, 403);
 
         // Cross-project isolation: Bridge Short Researcher CANNOT read Founder Story.
         final denied = await post(
-          token: 'bridge-secret-xyz',
           payload: {
             'tool': 'ca_find_project',
             'args': {'projectId': p2['id']},
@@ -316,7 +293,6 @@ void main() {
 
         // Specialist cannot create projects or delegate.
         final noCreate = await post(
-          token: 'bridge-secret-xyz',
           payload: {
             'tool': 'ca_create_project',
             'args': {'name': 'Sneaky'},
@@ -326,7 +302,6 @@ void main() {
         expect(noCreate.body['ok'], false);
 
         final noDel = await post(
-          token: 'bridge-secret-xyz',
           payload: {
             'tool': 'ca_delegate_to_role',
             'args': {'projectId': p1['id'], 'role': 'Producer', 'instruction': 'Loop'},
@@ -337,7 +312,6 @@ void main() {
 
         // Global manager CAN list both projects.
         final mgrList = await post(
-          token: 'bridge-secret-xyz',
           payload: {
             'tool': 'ca_list_projects',
             'args': {},
@@ -347,7 +321,6 @@ void main() {
         expect(mgrList.body['ok'], true);
         expect((mgrList.body['projects'] as List).length, 2);
       } finally {
-        client.close();
         await bridge.stop();
         ws.dispose();
         dir.deleteSync(recursive: true);

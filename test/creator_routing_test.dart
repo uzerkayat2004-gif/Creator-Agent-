@@ -1,15 +1,15 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:creator_agent/action_protocol.dart';
-import 'package:creator_agent/browser_service.dart';
-import 'package:creator_agent/computer_use.dart';
-import 'package:creator_agent/creator_bridge.dart';
-import 'package:creator_agent/creator_toolkit.dart';
-import 'package:creator_agent/role_capabilities.dart';
-import 'package:creator_agent/tool_routing.dart';
-import 'package:creator_agent/tool_signatures.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/tools/browser_service.dart';
+import 'package:creator_agent/tools/computer_use.dart';
+import 'package:creator_agent/tools/creator_bridge.dart';
+import 'package:creator_agent/tools/creator_toolkit.dart';
+import 'package:creator_agent/engine/role_capabilities.dart';
+import 'package:creator_agent/engine/tool_routing.dart';
+import 'package:creator_agent/tools/tool_signatures.dart';
+import 'package:creator_agent/tools/tool_catalog.g.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -47,9 +47,9 @@ class _Browser extends BrowserServiceClient {
 }
 
 void main() {
-  test('text-only route validates required argument names, types, enums and role access', () {
+  test('tool contracts validate required argument names, types and enums', () {
     String? validate(String name, Data args) =>
-        validateToolCall((tool: name, args: args), 'researcher');
+        toolCatalog[name]!.problem(args);
     expect(
       validate('ca_youtube_search', {'query': 'bridges', 'maxResults': 3}),
       isNull,
@@ -72,7 +72,6 @@ void main() {
       }),
       isNotNull,
     );
-    expect(validate('ca_video_edit', {}), contains('Unavailable'));
   });
   test('role routes use only allowed tools and match native signatures', () {
     expect(
@@ -95,28 +94,17 @@ void main() {
         expect(plan.tools.every((tool) => canRoleUseTool(agent, tool)), true);
       }
     }
-    expect(buildToolLoopGuide('researcher'), contains('ca_browser_open('));
-    expect(buildToolLoopGuide('researcher'), contains('url:string'));
   });
   test('direct reads, browser, local UI and casual turns stay distinct', () {
     ToolRoute route(String prompt) =>
         routeCreatorTurn(prompt, 'creator-manager', followUp: true);
+    expect(route('Open https://example.com/page').tools.first, 'ca_browser_open');
     expect(
-      route('Open https://example.com/CaseSensitive').first?.args['url'],
-      'https://example.com/CaseSensitive',
-    );
-    expect(route('Open https://example.com/logout').first, isNull);
-    expect(route('Open https://example.com/?token=x').first, isNull);
-    expect(
-      route('Search YouTube for Roman Empire').first?.tool,
+      route('Search YouTube for Roman Empire').tools.first,
       'ca_youtube_search',
     );
-    expect(
-      route('Search the web for latest news').first?.args['query'],
-      'latest news',
-    );
-    expect(route('show my tasks').first?.tool, 'ca_list_tasks');
-    expect(route('My analytics').first?.tool, 'ca_get_metrics');
+    expect(route('show my tasks').tools.first, 'ca_list_tasks');
+    expect(route('My analytics').tools.first, 'ca_get_metrics');
     expect(route('Click the second link').tools.first, 'ca_browser_snapshot');
     expect(route('Inspect OBS Studio').tools.first, 'ca_computer_observe');
     expect(
@@ -128,56 +116,7 @@ void main() {
     expect(route('continue').needsTools, true);
     expect(route('publish this').tools.first, 'ca_list_approvals');
   });
-  test('bad batch cannot run a partial mutation', () {
-    for (final bad in [
-      '[false,{"tool":"ca_add_task"}]',
-      '{"tool":"ca_add_task","args":"oops"}',
-      '[{},{},{},{},{}]',
-      '{',
-    ]) {
-      expect(parseCreatorTools('```creator-tool\n$bad\n```').calls, isEmpty);
-    }
-    expect(
-      parseCreatorTools(
-        '```creator-tool\n{"name":"ca_web_search","arguments":{"query":"x"}}\n```',
-      ).calls.single.args['query'],
-      'x',
-    );
-  });
-  test(
-    'parallel independent reads keep ordered writes and honor barriers',
-    () async {
-      final visits = <String>[];
-      final both = Completer<void>();
-      Future<Data> invoke(CreatorCall c) async {
-        visits.add(c.tool);
-        if (c.tool == 'read1') {
-          await both.future.timeout(const Duration(seconds: 2));
-        }
-        if (c.tool == 'read2') both.complete();
-        return {
-          'result': {'ok': true, 'needsUser': c.tool == 'ca_browser_open'},
-        };
-      }
 
-      await executeToolBatch(
-        [
-          for (final name in [
-            'write',
-            'read1',
-            'read2',
-            'ca_browser_open',
-            'ca_browser_act',
-          ])
-            (tool: name, args: <String, dynamic>{}),
-        ],
-        {'read1', 'read2'},
-        invoke,
-        () => false,
-      );
-      expect(visits, ['write', 'read1', 'read2', 'ca_browser_open']);
-    },
-  );
   test('desktop controls are filtered, expiring, one-time and bound to the requesting thread', () async {
     var now = DateTime.utc(2026);
     final requests = <Data>[];
@@ -254,10 +193,8 @@ void main() {
     final ws = Workspace(sqlite3.openInMemory());
     final page = _Page(dir.path);
     final browser = _Browser(dataDir: dir.path);
-    final bridge = CreatorBridgeServer(
+    final bridge = CreatorBridgeServer(dataDir: dir.path, 
       workspace: ws,
-      token: 'local',
-      portFile: File('${dir.path}/port'),
       toolkit: page,
       browser: browser,
     );

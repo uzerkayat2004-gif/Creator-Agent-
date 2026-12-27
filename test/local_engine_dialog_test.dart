@@ -1,20 +1,12 @@
 import 'dart:io';
 
-import 'package:creator_agent/accounts.dart';
-import 'package:creator_agent/agent_controller.dart';
-import 'package:creator_agent/connect.dart';
-import 'package:creator_agent/openclaw_runtime.dart';
-import 'package:creator_agent/openclaw_secrets.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/engine/accounts.dart';
+import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/ui/connect.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
-
-class _OfflineRuntime extends OpenClawRuntime {
-  _OfflineRuntime({required super.dataDir, required super.vault});
-  @override
-  OpenClawPaths? locate() => null;
-}
 
 class _QuietBackend extends AccountBackend {
   const _QuietBackend();
@@ -40,11 +32,7 @@ void main() {
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      runtime: _OfflineRuntime(
-        dataDir: dir.path,
-        vault: SecretVault('${dir.path}\\openclaw'),
-      ),
-      autoStartRuntime: false,
+      autoStart: false,
     );
 
     try {
@@ -65,7 +53,7 @@ void main() {
       expect(find.text('ChatGPT / Codex'), findsOneWidget);
       expect(find.text('Google Antigravity'), findsOneWidget);
       expect(find.text('Model'), findsOneWidget);
-      expect(find.text('Local engine'), findsNothing);
+      expect(find.text('Built-in engine'), findsNothing);
       expect(find.text('Restart'), findsNothing);
       expect(find.text('Copy logs'), findsNothing);
 
@@ -73,7 +61,7 @@ void main() {
       await tester.tap(find.text('Advanced / Diagnostics'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Local engine'), findsOneWidget);
+      expect(find.text('Built-in engine'), findsOneWidget);
       expect(find.text('Restart'), findsOneWidget);
       expect(find.text('Copy logs'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -86,23 +74,4 @@ void main() {
     }
   });
 
-  test('engine stays quiet until retries are exhausted', () {
-    final dir = Directory.systemTemp.createTempSync('ca-engine-flag-');
-    final ws = Workspace(sqlite3.openInMemory());
-    final ctrl = AgentController(
-      workspace: ws,
-      dataDir: dir.path,
-      runtime: _OfflineRuntime(
-        dataDir: dir.path,
-        vault: SecretVault('${dir.path}\\openclaw'),
-      ),
-      autoStartRuntime: false,
-    );
-    expect(ctrl.engineDownAfterRetries, isFalse);
-    ctrl.engineDownAfterRetries = true;
-    expect(ctrl.engineDownAfterRetries, isTrue);
-    ctrl.dispose();
-    ws.dispose();
-    dir.deleteSync(recursive: true);
-  });
 }

@@ -5,81 +5,150 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
-import 'accounts.dart';
-import 'activity_panel.dart';
-import 'agent_controller.dart';
-import 'agent_timeline.dart';
-import 'attachments.dart';
-import 'browser_live.dart';
-import 'browser_panel.dart';
-import 'browser_service.dart';
-import 'channel_panel.dart';
-import 'chat_finish.dart';
-import 'connect.dart';
-import 'design.dart';
-import 'appearance.dart';
-import 'app_version.dart';
-import 'desktop_shell.dart';
-import 'device_bridge.dart';
-import 'intent.dart';
-import 'live_sky.dart';
-import 'local_weather.dart';
-import 'onboarding.dart';
-import 'operations.dart';
-import 'proactive.dart';
-import 'publishing.dart';
-import 'project_outputs.dart';
-import 'openclaw_client.dart';
-import 'render.dart';
-import 'reply_layout.dart';
-import 'rich_text.dart';
-import 'role_capabilities.dart';
-import 'shorts_panel.dart';
-import 'tools_panel.dart';
-import 'component_update.dart';
-import 'update_service.dart';
-import 'video_view.dart';
-import 'viewer.dart';
-import 'voice_input.dart';
-import 'workspace.dart';
+import 'engine/upgrade_backup.dart';
+import 'engine/accounts.dart';
+import 'ui/activity_panel.dart';
+import 'engine/agent_controller.dart';
+import 'ui/agent_timeline.dart';
+import 'data/attachments.dart';
+import 'ui/browser_live.dart';
+import 'ui/browser_panel.dart';
+import 'tools/browser_service.dart';
+import 'ui/call_screen.dart';
+import 'ui/channel_panel.dart';
+import 'ui/chat_finish.dart';
+import 'ui/connect.dart';
+import 'ui/design.dart';
+import 'ui/appearance.dart';
+import 'platform/app_version.dart';
+import 'platform/desktop_shell.dart';
+import 'platform/device_bridge.dart';
+import 'engine/intent.dart';
+import 'ui/live_sky.dart';
+import 'platform/local_weather.dart';
+import 'ui/onboarding.dart';
+import 'data/operations.dart';
+import 'data/proactive.dart';
+import 'data/publishing.dart';
+import 'data/project_outputs.dart';
+import 'engine/engine_events.dart';
+import 'platform/frame_log.dart';
+import 'tools/render.dart';
+import 'ui/reply_layout.dart';
+import 'ui/rich_text.dart';
+import 'data/secret_vault.dart';
+import 'data/shared_folder.dart';
+import 'engine/role_capabilities.dart';
+import 'ui/shorts_panel.dart';
+import 'ui/tools_panel.dart';
+import 'platform/component_update.dart';
+import 'platform/update_service.dart';
+import 'ui/video_view.dart';
+import 'ui/viewer.dart';
+import 'platform/voice_call.dart';
+import 'platform/voice_input.dart';
+import 'data/workspace.dart';
+import 'ui/smooth_scroll.dart';
 
-part 'video.dart';
-part 'dialogs.dart';
-part 'studio.dart';
-part 'manager_panel.dart';
-part 'round2_ui.dart';
-part 'home_look.dart';
+part 'ui/video.dart';
+part 'ui/dialogs.dart';
+part 'ui/posting_ui.dart';
+part 'ui/studio.dart';
+part 'ui/manager_panel.dart';
+part 'ui/round2_ui.dart';
+part 'ui/home_look.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  startFrameLog();
+  markStart('app code running');
+  String? dir;
   try {
-    final dir = Platform.isAndroid
+    dir = Platform.isAndroid
         ? await const MethodChannel('studio.creator/storage')
               .invokeMethod<String>('root')
         : '${Platform.environment["LOCALAPPDATA"]}/CreatorAgent';
     if (dir == null) throw StateError('Storage unavailable');
+    await SecretVault.unlock(['$dir/vault', '$dir/openclaw']);
+    markStart('sign-ins ready');
     final ws = Workspace.disk(dir);
+    markStart('data open');
     final ctrl = AgentController(workspace: ws, dataDir: dir);
+    markStart('controller ready');
+    WidgetsBinding.instance.addPostFrameCallback((_) => markStart('first frame built'));
+    unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => markStart('first frame drawn')));
     runApp(CreatorApp(ws, controller: ctrl, autoStart: Platform.isWindows));
   } catch (e) {
     runApp(
-      MaterialApp(
-        home: Scaffold(
-          backgroundColor: night,
-          body: Center(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Text(
-                'Could not open local storage. Close other Creator Agent windows and restart.',
-                style: TextStyle(color: ink, fontSize: 16),
-                textAlign: TextAlign.center,
-              ),
+      StorageProblem(
+        e is UpgradeException
+            ? e.message
+            : 'Could not open local storage. Close other Creator Agent windows and restart.',
+        dataDir: dir,
+        onRestored: main,
+      ),
+    );
+  }
+}
+
+/// Shown instead of the app when saved data cannot be opened.
+class StorageProblem extends StatefulWidget {
+  const StorageProblem(this.message, {super.key, this.dataDir, required this.onRestored});
+  final String message;
+  final String? dataDir;
+  final VoidCallback onRestored;
+
+  @override
+  State<StorageProblem> createState() => _StorageProblemState();
+}
+
+class _StorageProblemState extends State<StorageProblem> {
+  late var message = widget.message;
+  late final points = widget.dataDir == null ? const <File>[] : restorePoints(widget.dataDir!);
+
+  void restore(File backup) {
+    try {
+      restoreBackup(widget.dataDir!, backup);
+      widget.onRestored();
+    } on UpgradeException catch (e) {
+      setState(() => message = e.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    home: Scaffold(
+      backgroundColor: night,
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(message, style: TextStyle(color: ink, fontSize: 16), textAlign: TextAlign.center),
+                if (points.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  FilledButton(
+                    onPressed: () => restore(points.first),
+                    child: Text('Restore: ${restoreLabel(points.first)}'),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'The data that could not be opened is kept beside the backups.',
+                    style: TextStyle(color: muted, fontSize: 13),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ],
             ),
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
 }
 
 class CreatorApp extends StatelessWidget {
@@ -98,7 +167,7 @@ class CreatorApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    darkMode = store.resolveSkyPhase() == 'night';
+    darkMode = store.darkSky();
     return MaterialApp(
       title: 'Creator Agent',
       debugShowCheckedModeBanner: false,
@@ -143,6 +212,7 @@ class _DeskState extends State<Desk> {
   String? _homeBrowserProject;
   BrowserLink? _browserLink;
   StreamSubscription<BrowserActivity>? _browserEvents;
+  AppLifecycleListener? _resume;
   String get _browserRole => project == null ? 'creator-manager' :
     roleAgentIds[agent.clamp(0,roleAgentIds.length-1)];
   String get _browserProject => project?['id']?.toString() ?? _homeBrowserProject ?? 'home';
@@ -183,7 +253,7 @@ class _DeskState extends State<Desk> {
     return _scrolls.putIfAbsent(key, () {
       final saved = (ws.data['scroll'] as Map)[key];
       final offset = (saved is num) ? saved.toDouble() : 0.0;
-      final sc = ScrollController(initialScrollOffset: offset);
+      final sc = SmoothScrollController(initialScrollOffset: offset);
       sc.addListener(() {
         if (sc.hasClients) {
           (ws.data['scroll'] as Map)[key] = sc.offset;
@@ -203,11 +273,17 @@ class _DeskState extends State<Desk> {
       ctrl = AgentController(
         workspace: ws,
         dataDir: Directory.systemTemp.path,
-        autoStartRuntime: false,
+        autoStart: false,
       );
       _ownsController = true;
     }
     ctrl.addListener(_onAgentUpdate);
+    if (Platform.isAndroid) {
+      _resume = AppLifecycleListener(onResume: () {
+        unawaited(_openTappedLink());
+        unawaited(ctrl.syncPhone());
+      });
+    }
     _browserEvents = ctrl.bridge?.browser.activity.listen((event) {
       if (mounted && event.busy && event.action != 'tabs' && event.action != 'status') _watchBrowser(event);
     });
@@ -215,7 +291,7 @@ class _DeskState extends State<Desk> {
     _lastSkyPhase = ws.resolveSkyPhase();
     _skyTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (!mounted) return;
-      if (ws.resolveSkyPhase() != _lastSkyPhase) {
+      if (ws.resolveSkyPhase() != _lastSkyPhase || ws.darkSky() != darkMode) {
         applySky();
       } else {
         ws.aimSky();
@@ -223,13 +299,13 @@ class _DeskState extends State<Desk> {
       if ((widget.autoStart || Platform.isAndroid) && ws.weatherDue) _loadWeather();
     });
     if (widget.autoStart || Platform.isAndroid) {
-      _cloudTimer = Timer.periodic(const Duration(milliseconds: 70), (_) {
+      _cloudTimer = Timer.periodic(const Duration(milliseconds: 33), (_) {
         final life = WidgetsBinding.instance.lifecycleState;
         if (!mounted) return;
         if (life != null && life != AppLifecycleState.resumed) return;
         if (!DesktopShell.inFront) return;
         if (MediaQuery.disableAnimationsOf(context)) return;
-        liveSky.advance(.07);
+        liveSky.advance(.033);
       });
       if (ws.weatherDue) _loadWeather();
     }
@@ -238,6 +314,8 @@ class _DeskState extends State<Desk> {
       (ws.data['drafts'] as Map)[thread] = input.text;
       ws.scheduleSave();
       final t = input.text;
+      // The provider is opened while the creator types, not after they send.
+      if (t.isNotEmpty) unawaited(ctrl.warmThread(thread));
       final wantsSuggest = (t.startsWith('/') || t.startsWith('@')) && !t.contains(' ');
       if ((wantsSuggest || _autocompleteActive) && mounted) {
         _autocompleteActive = wantsSuggest;
@@ -270,6 +348,7 @@ class _DeskState extends State<Desk> {
   @override
   void dispose() {
     pending?.cancel();
+    _resume?.dispose();
     _cloudTimer?.cancel();
     _skyTimer?.cancel();
     _updateTimer?.cancel();
@@ -507,6 +586,7 @@ class _DeskState extends State<Desk> {
       key: ValueKey(outDir.path),
       future: _projectFiles,
       builder: (context, snapshot) => _projectFilesView(
+        pid,
         outDir,
         snapshot.data ?? const [],
         waiting: snapshot.connectionState == ConnectionState.waiting,
@@ -515,7 +595,54 @@ class _DeskState extends State<Desk> {
     );
   }
 
+  Widget _sharedFolderCard(String pid) {
+    final project = ws.find(pid);
+    if (project == null) return const SizedBox.shrink();
+    final shared = SharedFolder(ws, dataDir: ctrl.dataDir);
+    final path = shared.of(project);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: pane(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(path == null ? 'Share a folder' : 'Shared folder', style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Text(
+              path ?? 'Agents in this project can then read that folder and copy files from it. Your originals are never changed.',
+              style: small,
+            ),
+            const SizedBox(height: 6),
+            path == null
+                ? TextButton(
+                    onPressed: () async {
+                      final picked = await AttachmentService(dataDir: ctrl.dataDir).pickFolder();
+                      if (picked == null || !mounted) return;
+                      final problem = shared.share(project, picked);
+                      setState(() {});
+                      if (problem != null) tell(problem);
+                    },
+                    child: const Text('Choose folder'),
+                  )
+                : TextButton(
+                    onPressed: () {
+                      setState(() => shared.stop(project));
+                      tell('Agents can no longer read this folder. Copies already in the project stay.');
+                    },
+                    child: const Text('Stop sharing'),
+                  ),
+          ],
+        ),
+        color: studioRaised,
+        borderColor: studioLine,
+        radius: 16,
+        padding: const EdgeInsets.all(14),
+      ),
+    );
+  }
+
   Widget _projectFilesView(
+    String pid,
     Directory outDir,
     List<ProjectOutputFile> files, {
     required bool waiting,
@@ -542,6 +669,7 @@ class _DeskState extends State<Desk> {
             ),
           ],
         ),
+        if (Platform.isWindows || ws.find(pid)?['sharedFolder'] != null) _sharedFolderCard(pid),
         if (files.isEmpty)
           pane(
             Text(
@@ -758,9 +886,7 @@ class _DeskState extends State<Desk> {
       ? '${ws.find(_browserProject)?["name"] ?? "Project"} · $recipient' : recipient;
     return Material(color:studioRail,child:SafeArea(child:Container(
       decoration:BoxDecoration(border:Border(left:BorderSide(color:studioLine))),
-      child:SingleChildScrollView(primary:false,
-        padding:const EdgeInsets.fromLTRB(14,14,14,18),
-        child:AgentBrowserPanel(
+      child:AgentBrowserPanel(
           key:ValueKey('browser/$_browserProject/$_browserRole'),
           browser:ctrl.bridge?.browser,projectId:_browserProject,
           roleAgentId:_browserRole,roleName:display,
@@ -773,7 +899,7 @@ class _DeskState extends State<Desk> {
             _hideBrowser();
             setState(()=>details=true);
           },
-        )),
+        ),
     )));
   }
 
@@ -789,11 +915,13 @@ class _DeskState extends State<Desk> {
     ]);
   }
 
-  Future<void> _afterLaunch() async {
+  Future<void> _openTappedLink() async {
     final link = await DeviceBridge.consumeLaunchLink();
-    if (link != null && link.isNotEmpty && mounted) {
-      await openDeepLink(link);
-    }
+    if (link != null && link.isNotEmpty && mounted) await openDeepLink(link);
+  }
+
+  Future<void> _afterLaunch() async {
+    await _openTappedLink();
     if (Platform.isWindows) {
       unawaited(ctrl.updates.check());
       _updateTimer?.cancel();
@@ -849,6 +977,37 @@ class _DeskState extends State<Desk> {
     if (input.text.trim() == text) input.clear();
     refresh();
     tell('Saved privately.');
+  }
+
+  Future<void> startCall() async {
+    if (_listening) await toggleMic();
+    if (!mounted) return;
+    // A call has no review step, so the creator agrees to that once per call.
+    if (ws.chatMode == chatModeReview &&
+        !await confirm(
+          'Start a call without review?',
+          'In a call, what you say goes to $recipient as soon as you stop speaking. '
+              'You will not see each message first. Private words are still blocked.',
+          'Start call',
+        )) {
+      return;
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => CallScreen(
+        call: VoiceCall(
+          ctrl: ctrl,
+          thread: thread,
+          io: VoiceIO.device(),
+          project: project,
+          role: project == null ? 0 : agent,
+        ),
+        onApprovals: approvalsDialog,
+      ),
+    );
+    refresh();
   }
 
   Future<void> toggleMic() async {
@@ -928,7 +1087,7 @@ class _DeskState extends State<Desk> {
   }
 
   /// Unified conversation pipeline used by Enter, Send, Ask AI, /commands, and @mentions.
-  Future<void> send([String? given, bool forceAi = false]) async {
+  Future<void> send([String? given, bool forceAi = false, String? retryId, String? model]) async {
     final s = (given ?? input.text).trim();
     if (s.isEmpty) return;
     final k = thread;
@@ -995,7 +1154,7 @@ class _DeskState extends State<Desk> {
       final target = currentProject ?? ws.active.firstOrNull;
       if (mentioned.isNotEmpty && target != null && rest.isNotEmpty) {
         if (!ctrl.isConnected) {
-          tell('OpenClaw Gateway is offline. Open Models (Ctrl+M) to reconnect.');
+          tell('No AI is connected. Open Models (Ctrl+M) to connect one.');
           return;
         }
         if (given == null) input.clear();
@@ -1020,16 +1179,16 @@ class _DeskState extends State<Desk> {
       activeProjectNames: ws.active.map((p) => p['name'].toString()).toList(),
     );
 
-    final goesToOpenClaw = forceAi || intent.kind == MessageKind.chat;
+    final goesToAi = forceAi || intent.kind == MessageKind.chat;
 
-    if (goesToOpenClaw) {
+    if (goesToAi) {
       // Check secrets/private terms before showing review or sending.
       if (ctrl.isBlockedContent(s)) {
         tell('A private word or possible secret blocked this message. Nothing was sent.');
         return;
       }
       if (!ctrl.canConverse) {
-        tell('OpenClaw Gateway is offline. Your draft is saved — open Models (Ctrl+M) to reconnect.');
+        tell('No AI is connected. Your draft is saved. Open Models (Ctrl+M) to connect one.');
         return;
       }
       if (ctrl.isBusy(k)) {
@@ -1040,7 +1199,7 @@ class _DeskState extends State<Desk> {
       if (ws.chatMode == chatModeReview) {
         final preview=ctrl.buildScopedPrompt(s,currentProject,currentRole);
         if(ctrl.isBlockedContent(preview)){tell('A privacy rule blocked the current context.');return;}
-        final approved = await _confirmSendToOpenClaw(preview);
+        final approved = await _confirmSend(preview, model);
         if (!approved || !mounted) return;
       }
     }
@@ -1069,15 +1228,31 @@ class _DeskState extends State<Desk> {
       project: currentProject,
       roleIdx: currentRole,
       forceAi: forceAi,
+      retryUserMessageId: retryId,
+      model: model,
     );
 
     if (!mounted) return;
-    final opened = ws.matchOpenProject(s);
-    if (opened != null && !forceAi) {
-      enter(opened);
-    }
+    final matches = forceAi ? const <Data>[] : ws.openProjectMatches(s);
+    final opened = matches.length > 1
+        ? await showDialog<Data>(
+            context: context,
+            builder: (ctx) => SimpleDialog(
+              title: const Text('Which project?'),
+              children: [
+                for (final p in matches)
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.pop(ctx, p),
+                    child: Text('${p["name"]}'),
+                  ),
+              ],
+            ),
+          )
+        : matches.firstOrNull;
+    if (!mounted) return;
+    if (opened != null) enter(opened);
     if (res.outcome == SendOutcome.blockedSecret ||
-        res.outcome == SendOutcome.gatewayUnavailable ||
+        res.outcome == SendOutcome.engineUnavailable ||
         res.outcome == SendOutcome.failed) {
       // Preserve draft when nothing was sent so user never loses work.
       if (given == null && thread == k && input.text.trim().isEmpty) {
@@ -1100,13 +1275,11 @@ class _DeskState extends State<Desk> {
     }
   }
 
-  Future<bool> _confirmSendToOpenClaw(String text) async {
+  Future<bool> _confirmSend(String text, [String? model]) async {
     var switchToDirect = false;
-    final routeLabel = ctrl.activeModel.isEmpty
-        ? 'OpenClaw Gateway default model'
-        : ctrl.activeModel;
+    final routeLabel = model ?? (ctrl.activeModel.isEmpty ? 'the ChatGPT default model' : ctrl.activeModel);
     final yes = await panel<bool>(
-      'Send to OpenClaw?',
+      'Send to your AI?',
       (c, u) => [
         Text(
           'Send the following context and message to $recipient via $routeLabel. The selected provider processes this request.',
@@ -1149,21 +1322,17 @@ class _DeskState extends State<Desk> {
     return yes == true;
   }
 
-  String _gatewayShortLabel() => switch (ctrl.phase) {
-    GatewayPhase.connected =>
-      ctrl.activeModel.isEmpty ? 'OpenClaw' : clip(ctrl.activeModel.split('/').last, 16),
-    GatewayPhase.starting => 'Starting…',
-    GatewayPhase.connecting || GatewayPhase.reconnecting => 'Reconnecting…',
-    GatewayPhase.portConflict => 'Port conflict',
-    GatewayPhase.runtimeMissing => 'Setup needed',
-    GatewayPhase.authFailed => 'Auth issue',
+  String _engineLabel() => switch (ctrl.phase) {
+    EnginePhase.ready =>
+      ctrl.activeModel.isEmpty ? 'ChatGPT' : clip(ctrl.activeModel.split('/').last, 16),
+    EnginePhase.starting => 'Starting…',
+    EnginePhase.missing => 'Setup needed',
     _ => 'Offline',
   };
 
-  Color _gatewayColor() => switch (ctrl.phase) {
-    GatewayPhase.connected => mint,
-    GatewayPhase.starting || GatewayPhase.connecting || GatewayPhase.reconnecting => amber,
-    GatewayPhase.portConflict || GatewayPhase.authFailed => coral,
+  Color _engineColor() => switch (ctrl.phase) {
+    EnginePhase.ready => mint,
+    EnginePhase.starting || EnginePhase.missing => amber,
     _ => muted,
   };
 
@@ -1213,8 +1382,8 @@ class _DeskState extends State<Desk> {
             style: TextButton.styleFrom(
               minimumSize: Size(compact ? 62 : 86, compact ? 42 : 46),
               padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 22),
-              foregroundColor: scene == s ? Colors.white : muted,
-              backgroundColor: scene == s ? tone(0xFF1A1A1C, 0xFF07080A) : Colors.transparent,
+              foregroundColor: scene == s ? tone(0xFFFFFFFF, 0xFF1A1A1C) : muted,
+              backgroundColor: scene == s ? tone(0xFF1A1A1C, 0xFFF6F6F8) : Colors.transparent,
               shape: const StadiumBorder(),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
@@ -1332,7 +1501,7 @@ class _DeskState extends State<Desk> {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (w >= 1090 && w < 1280 && isHome && !ctrl.isConnected) ...[
-          roundButton(Icons.sync_problem_rounded, _gatewayShortLabel(), modelSettings),
+          roundButton(Icons.sync_problem_rounded, _engineLabel(), modelSettings),
           const SizedBox(width: 8),
         ] else if (w >= 1090 && !ctrl.isConnected) ...[
           ConstrainedBox(
@@ -1345,7 +1514,7 @@ class _DeskState extends State<Desk> {
                   color: glassStrong,
                   borderRadius: BorderRadius.circular(99),
                 ),
-                child: statusBadge(_gatewayShortLabel(), color: _gatewayColor()),
+                child: statusBadge(_engineLabel(), color: _engineColor()),
               ),
             ),
           ),
@@ -1415,6 +1584,7 @@ class _DeskState extends State<Desk> {
                       workspace: ws,
                       controller: ctrl,
                       onOpenThread: _openThreadKey,
+                      onOpenLink: openDeepLink,
                       onOpenTools: tools,
                       onOpenModels: modelSettings,
                       onOpenApprovals: approvalsDialog,
@@ -1514,7 +1684,7 @@ class _DeskState extends State<Desk> {
     final posts = ws.releases.length;
     final entries = ws.rows('metrics').length;
     final stories = ws.rows('posts').length;
-    return ListView(
+    return SmoothScroll(builder: (scroll) => ListView(controller: scroll, 
       padding: const EdgeInsets.only(top: 78, bottom: 22),
       children: [
         if (waiting.isNotEmpty) ...[
@@ -1651,7 +1821,7 @@ class _DeskState extends State<Desk> {
             ),
         ]),
       ],
-    );
+    ));
   }
 
   Widget checkTask(Data t, {VoidCallback? update}) {
@@ -1741,7 +1911,7 @@ class _DeskState extends State<Desk> {
       gap,
       ],
     );
-    return Material(color: Colors.transparent, child: ListView.builder(
+    return Material(color: Colors.transparent, child: SmoothScroll(builder: (scroll) => ListView.builder(controller: scroll, 
       key: const PageStorageKey('projects-list'),
       padding: const EdgeInsets.only(top: 10),
       itemCount: 1 + (projects.isEmpty ? 1 : projects.length),
@@ -1761,7 +1931,7 @@ class _DeskState extends State<Desk> {
           onEnter: (_) {
             _projectHover?.cancel();
             if (peek != p['id']) {
-              _projectHover = Timer(const Duration(milliseconds: 70), () {
+              _projectHover = Timer(const Duration(milliseconds: 33), () {
                 if (mounted && scene == Scene.list && peek != p['id']) {
                   setState(() => peek = p['id']);
                 }
@@ -1792,14 +1962,14 @@ class _DeskState extends State<Desk> {
           ),
         );
       },
-    ));
+    )));
   }
 
   Widget overview(List<Data> projects) {
     final p = projects.where((x) => x['id'] == peek).firstOrNull ??
         projects.firstOrNull;
     return Center(
-      child: SingleChildScrollView(
+      child: SmoothScroll(builder: (scroll) => SingleChildScrollView(controller: scroll, 
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
           child: pane(
@@ -1873,7 +2043,7 @@ class _DeskState extends State<Desk> {
             padding: const EdgeInsets.all(28),
           ),
         ),
-      ),
+      )),
     );
   }
 
@@ -1929,7 +2099,7 @@ class _DeskState extends State<Desk> {
             ),
             const SizedBox(height: 12),
             Expanded(
-              child: ListView(
+              child: SmoothScroll(builder: (scroll) => ListView(controller: scroll, 
                 children: [
                   if (compact && filter.isEmpty) ...[
                     Wrap(
@@ -1962,7 +2132,7 @@ class _DeskState extends State<Desk> {
                     if (roles[i].toLowerCase().contains(filter.toLowerCase()))
                       _buildAgentRow(pid, i),
                 ],
-              ),
+              )),
             ),
             Divider(color: studioLine, height: 18),
             if (Platform.isWindows && (p['team'] as List).contains(5))
@@ -2009,7 +2179,7 @@ class _DeskState extends State<Desk> {
                             style: label.copyWith(letterSpacing: -0.3),
                           ),
                           Text(
-                            '${p["name"]} · ${ctrl.isBusy(thread) ? "Working" : _gatewayShortLabel()}',
+                            '${p["name"]} · ${ctrl.isBusy(thread) ? "Working" : _engineLabel()}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: caption,
@@ -2035,11 +2205,11 @@ class _DeskState extends State<Desk> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.bolt_rounded, size: 14, color: _gatewayColor()),
+                            Icon(Icons.bolt_rounded, size: 14, color: _engineColor()),
                             const SizedBox(width: 4),
                             Flexible(
                               child: Text(
-                                '${_gatewayShortLabel()} · ${switch (ws.thinkingMode) { "low" => "Fast", "high" => "Deep", _ => "Auto" }}',
+                                '${_engineLabel()} · ${switch (ws.thinkingMode) { "low" => "Fast", "high" => "Deep", _ => "Auto" }}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: caption.copyWith(color: ink, fontWeight: FontWeight.w500),
@@ -2269,7 +2439,7 @@ class _DeskState extends State<Desk> {
         decoration: BoxDecoration(
           border: Border(left: BorderSide(color: studioLine)),
         ),
-        child: ListView(
+        child: SmoothScroll(builder: (scroll) => ListView(controller: scroll, 
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
           children: [
             Row(
@@ -2507,7 +2677,7 @@ class _DeskState extends State<Desk> {
                                   const SizedBox(height: 8),
                                   Text(
                                     ctrl.isBusy(thread)
-                                        ? 'OpenClaw tool run active'
+                                        ? 'Working in this chat'
                                         : latestVideo != null
                                         ? latestVideo['title'].toString()
                                         : 'Local workspace active',
@@ -2810,7 +2980,7 @@ class _DeskState extends State<Desk> {
             tile('Built-in tools', 'Engines and roles', Icons.extension_outlined, tools),
             ],
           ],
-        ),
+        )),
       ),
     );
   }
@@ -2986,6 +3156,8 @@ class _DeskState extends State<Desk> {
                       () => unawaited(toggleMic()),
                       color: _listening ? coral : muted,
                     ),
+                  if (Platform.isWindows || Platform.isAndroid)
+                    action(Icons.call_outlined, 'Start a voice call', () => unawaited(startCall()), color: muted),
                   const SizedBox(width: 2),
                   busy
                       ? IconButton.filled(
@@ -3032,7 +3204,6 @@ class _DeskState extends State<Desk> {
         : t.hour < 17
         ? 'Good afternoon'
         : 'Good evening';
-    final lightHero = isHome;
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
@@ -3066,7 +3237,7 @@ class _DeskState extends State<Desk> {
               ),
               textAlign: TextAlign.center,
             ),
-            if (isHome && ctrl.engineDownAfterRetries) ...[
+            if (isHome && ctrl.phase == EnginePhase.missing) ...[
               gap,
               Wrap(
                 alignment: WrapAlignment.center,
@@ -3074,12 +3245,12 @@ class _DeskState extends State<Desk> {
                 spacing: 8,
                 children: [
                   statusBadge(
-                    'Local engine is offline',
-                    color: lightHero ? coral : coral,
+                    'No AI connected yet',
+                    color: coral,
                   ),
                   TextButton(
-                    onPressed: () => unawaited(ctrl.restartEngine()),
-                    child: const Text('Fix it'),
+                    onPressed: modelSettings,
+                    child: const Text('Connect one'),
                   ),
                 ],
               ),
@@ -3182,6 +3353,8 @@ class _DeskState extends State<Desk> {
 
     String? metaTag;
     if (state == 'sending') metaTag = 'Working';
+    if (state == 'waiting') metaTag = 'Waiting for your PC';
+    if (m['ask'] == true && state == 'sent') metaTag = 'Your PC is working on it';
     if (state == 'streaming') metaTag = 'Streaming';
     if (state == 'aborted') metaTag = 'Stopped';
     if (state == 'recovered') metaTag = 'Recovered';
@@ -3341,12 +3514,13 @@ class _DeskState extends State<Desk> {
                       final idx = threadList.indexWhere(
                         (x) => identical(x, m) || (m['id'] != null && x['id'] == m['id']),
                       );
-                      String? prevUserBody;
+                      String? prevUserBody, prevUserId;
                       if (idx > 0) {
                         for (var i = idx - 1; i >= 0; i--) {
                           if (threadList[i]['me'] == true &&
                               (threadList[i]['body']?.toString().trim().isNotEmpty ?? false)) {
                             prevUserBody = threadList[i]['body'].toString();
+                            prevUserId = threadList[i]['id']?.toString();
                             break;
                           }
                         }
@@ -3359,7 +3533,7 @@ class _DeskState extends State<Desk> {
                             TextButton.icon(
                               onPressed: ctrl.isBusy(thread)
                                   ? null
-                                  : () => unawaited(send(prevUserBody!, true)),
+                                  : () => unawaited(send(prevUserBody!, true, prevUserId)),
                               icon: const Icon(Icons.replay_rounded, size: 16),
                               label: const Text('Retry'),
                             ),
@@ -3369,6 +3543,39 @@ class _DeskState extends State<Desk> {
                               icon: const Icon(Icons.refresh, size: 16),
                               label: const Text('Check Models'),
                             ),
+                          if (state == 'error' && prevUserId != null && !ctrl.isBusy(thread) &&
+                              idx == threadList.length - 1) ...[
+                            if (ctrl.retryTime(thread, prevUserId) case final at?) ...[
+                              Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+                                child: Text(
+                                  'Tries again at ${clockLabel(at.hour * 60 + at.minute)} while the app is open',
+                                  style: caption,
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () => ctrl.cancelRetry(thread),
+                                child: const Text('Cancel'),
+                              ),
+                            ] else
+                              TextButton.icon(
+                                onPressed: () => ctrl.retryLater(thread, prevUserId!),
+                                icon: const Icon(Icons.schedule_rounded, size: 16),
+                                label: const Text('Try again in 15 minutes'),
+                              ),
+                            if (ctrl.otherModel case final other?)
+                              Tooltip(
+                                message: 'Recent messages in this chat are sent to ${other.name}. Your usual model stays the same for the next one.',
+                                child: TextButton.icon(
+                                  onPressed: () {
+                                    ctrl.cancelRetry(thread);
+                                    unawaited(send(prevUserBody!, true, prevUserId, other.model));
+                                  },
+                                  icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                                  label: Text('Use ${other.name} instead'),
+                                ),
+                              ),
+                          ],
                         ],
                       );
                     }),
@@ -3409,6 +3616,11 @@ class _DeskState extends State<Desk> {
               Padding(
                 padding: const EdgeInsets.only(top: 5),
                 child: statusBadge(actionSummary, color: mint, icon: Icons.check_rounded),
+              ),
+            if (m['skills'] case final List used when used.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 5, 8, 0),
+                child: Text('Playbook: ${used.join(', ')}', style: caption),
               ),
             if (specProject != null && specRole != null)
               inlineActionCard(
@@ -3478,6 +3690,15 @@ class _DeskState extends State<Desk> {
             : () async {
                 await Clipboard.setData(ClipboardData(text: bodyText));
                 tell('Copied reply.');
+              },
+        reviewTip: 'Ask ${ctrl.otherModel?.name} to check this reply. Only this text is sent.',
+        onReview: me || m['id'] == null || state != 'complete' || m['reviewOf'] != null ||
+                ctrl.otherModel == null || ctrl.isReviewing('${m["id"]}')
+            ? null
+            : () async {
+                tell('Asking for a second opinion.');
+                final problem = await ctrl.secondOpinion(thread, '${m["id"]}');
+                if (problem != null && mounted) tell(problem);
               },
         child: body,
       ),

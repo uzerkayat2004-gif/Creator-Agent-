@@ -1,12 +1,63 @@
-# Creator Agent 0.14.2
+# Creator Agent
 
-Creator Agent is a proactive content-creator manager. One Main Chat plans the whole operation, suggests ideas and next moves, tracks goals, runs briefs, and delegates to pre-built specialists. Users never create agents. Chat and Projects keep the Hark style. An opened project keeps the 0.13.5 studio.
+A creator manager that runs on your own computer. You talk to one manager, it keeps track of your projects and hands work to seven specialists: project manager, researcher, analyst, social manager, producer, editor and designer.
 
-Zero setup: bundled Windows engines, no MCP recipes, no pasted API keys. The local engine starts with the app. Paid search, YouTube data, covers, and optional model chat go through the owner-run `/gateway`. Live voice and cloud computers stay later.
+Windows is the main app. Android is a companion for tasks, approvals and requests.
 
-## Windows build and install
+New here? Read the [quick start](QUICKSTART.md).
 
-This Linux environment cannot produce the Windows installer. On the Windows machine:
+## How it works
+
+```mermaid
+flowchart LR
+  You --> Chat[Main chat and project chats]
+  Chat --> Engine[Engine: runs, retries, approvals]
+  Engine --> Google[Google's Antigravity program]
+  Engine --> ChatGPT[OpenAI's Codex program]
+  Google & ChatGPT --> Tools[App tools, checked for role and project]
+  Tools --> Data[(Your data, on this PC)]
+```
+
+- **The engine is part of the app.** There is no server to start. It opens the Google or OpenAI program you signed in to, and that program does its own thinking.
+- **Every tool request passes one check.** An unknown caller, tool or argument is refused. Each specialist only gets the tools for its role and its own project.
+- **Nothing is published by the app.** Drafts are private. Agents cannot press post, send, delete or pay controls in the browser.
+- **Your data stays here** unless you link a phone or use a feature that names an outside service.
+
+## Folders
+
+| Folder | What is in it |
+|---|---|
+| `lib/engine` | Runs, provider programs, roles, schedules |
+| `lib/tools` | The tool server, tool handlers and the generated tool list |
+| `lib/data` | Projects, tasks, memory, drafts, approvals, sign-in storage |
+| `lib/platform` | Windows and Android parts: phone link, voice, updates |
+| `lib/ui` | Screens and visual style |
+| `contracts/tools` | The tool list everything else is generated from |
+| `assets/skills` | Short playbooks the specialists follow |
+| `toolkit` | Python helpers for research, media and the browser |
+| `gateway` | Optional server for linking a phone |
+| `tool` | Build, release and check scripts |
+| `test` | Tests |
+| `docs` | [Product spec](docs/PRODUCT-SPEC.md), [owner setup](docs/OWNER-SETUP.md), [releasing](docs/RELEASING.md), [browser](docs/shared-browser.md), [tools and Windows control](docs/tool-routing-and-windows.md) |
+
+[docs/engine/LEDGER.md](docs/engine/LEDGER.md) lists what is tested, partly tested and not built. Read it before relying on a feature.
+
+## Build and test
+
+Run the tests on any system with Flutter:
+
+```bash
+flutter pub get
+flutter analyze
+flutter test
+node --test gateway/test/*.test.mjs
+python -X utf8 test/creator_toolkit_test.py
+python -X utf8 test/browser_service_test.py
+```
+
+The browser tests need Playwright with Chromium.
+
+Build the app on Windows:
 
 ```powershell
 . .\tool\environment.ps1
@@ -15,64 +66,6 @@ This Linux environment cannot produce the Windows installer. On the Windows mach
 .\tool\release-windows.ps1
 ```
 
-Install with `Creator-Agent-Setup.exe`. The app lives at `%LOCALAPPDATA%\Programs\Creator Agent\Creator Agent.exe`. Shortcuts stay on that launcher. Docs open from **Settings → Help**. Updates appear in **Settings → Updates**, download the small app zip, and install only after you click **Download and install**. Engines stay in a shared runtime folder unless that runtime hash changed. Android updates stay an APK. First launch opens the working interview. Direct send and the 9 AM brief are on by default.
+After changing `contracts/tools/tools.json` or `assets/skills`, run `dart run tool/generate_tools.dart`.
 
-The product contract is `docs/PRODUCT-SPEC.md`. `docs/FEATURE-CHECKLIST.md` records R1–R91 status. Owner OAuth setup is `docs/OWNER-SETUP.md`. Release tags are `docs/RELEASING.md`. Gateway environment variables are in `gateway/README.md`. A greeting is a check-in. The daily brief arrives on its schedule or when you ask for it.
-
-# Creator Agent 0.10.0
-
-Version 0.10 brings a softer sky and translucent controls to Chat and Projects. Open a project for the white studio, colorful specialist icons and a dedicated chat. Your existing local workspace and connection settings carry over.
-
-## Pick up a conversation
-
-- Select **What I remember** under the composer to see the saved notes and excerpts selected for your current draft. Type **/recall Roman roads** to search prior shared messages locally. Exclude an exchange here if you want it left out of future app recall.
-- Say “My series is called Road Notes” or “I prefer plain language” in a normal chat. Short, direct statements can become editable memories. Use **/remember Include the filming location in my production checklist** to save a specific instruction locally. Use **/memory** to inspect, correct, replace, mark private or forget saved notes. Use **/note** for a local-only note.
-- Conversation recall and automatic learning have separate switches. Turning off recall stops the app adding chat excerpts. Saved notes have their own privacy control. A provider may keep its own conversation history. Excluding local context does not erase an existing provider session.
-
-## Set up your manager
-
-**Up next** opens check-ins. When enabled, a local daily brief arrives in Main Chat at your chosen time. It includes a weekly review on Sunday and the previous month’s review on the first. Missed briefs catch up on the same day. Deadline and post reminders run locally. No provider calls are needed for these checks.
-
-On Windows, open the chat you want and type **/schedule** to authorize a task for an explicit model. Pick Once, Every day, Weekdays or Sundays. Each task sends the prompt and regular chat context. It can consume quota and use enabled tools. Check the task status and result in that chat. Model changes pause the task. Creator Agent needs to be running. Minimize to the tray to keep checks active. Closing the window exits the app.
-
-## Post reviews and production
-
-Open **Channel review → Posts** to track a published post and log cumulative results. The daily brief highlights due reviews. Comparisons require three earlier results for the same platform, account, format and age. Social analytics still require manual input or daily totals from CSV.
-
-For a vertical preview, open a project and review the references in **Production → Sources**. Mark an actual reference **I checked this**, then review your scenes and narration. Run **/goal** when ready. Voice generation may send the script to online speech synthesis. Check the resulting video and cover in Files. Accepting a private review does not publish anything. Old goal instructions below describe prior releases and are superseded by this workflow.
-
-See CREATOR-WORKFLOW-AUDIT.md for scope, limitations and recommended next steps.
-
-# Creator Agent · Personal Windows & Android Workspace (0.7.0)
-
-[Quick start](QUICKSTART.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [PRD](../output/creator-agent-personal-prd.md) · [Interface spec](../output/creator-agent-interface-spec.md)
-
-**OpenClaw 2026.6.6 is the single agent engine.** Creator Agent `0.7.0` pairs an isolated **48-tool** OpenClaw Gateway (`127.0.0.1:19489`) and **21 local engines** with a **live `Activity` dashboard**, **tabbed Grok Bot Studio right pane (`Preview | Steps | Files | Plan`)**, **Hermes-style parallel `@mention` delegation**, **autonomous `/goal` production pipeline**, **offline Windows mic dictation**, and a **Windows System Tray host**.
-
-## Rebuild & verify on Windows
-
-```powershell
-. .\tool\environment.ps1
-flutter pub get
-dart analyze lib test
-flutter test --no-pub -r expanded
-node --test openclaw-plugin/test/*.test.mjs
-.\tool\build-desktop.ps1
-python tool\desktop_smoke.py --projects --activity --wait-connected --models
-.\tool\release-windows.ps1
-```
-
-## Key modules
-
-| Path | Responsibility |
-| --- | --- |
-| `lib/phone_link.dart` | Gateway address, phone pairing, PC-off brief snapshot |
-| `lib/activity_panel.dart` | Live `Activity` dashboard (active runs with ticking elapsed clocks, phase/round badges, goals, delegations, approvals, audit log) |
-| `lib/mcp_manager.dart` | Isolated OpenClaw `mcp.servers` registry manager, safe recipes, secret-literal guard, and `openclaw mcp probe --json` |
-| `lib/tools_panel.dart` | Built-in tools (engine health and what each role may use) |
-| `lib/agent_timeline.dart` | Live collapsible `AgentStepTimeline` (ticking elapsed timer + round pill), `richSourceStrip`, `inlineMediaCard`, `goalProgressCard` |
-| `lib/creator_bridge.dart` | Authenticated loopback bridge enforcing per-role scopes across 48 `ca_*` tools |
-| `lib/role_capabilities.dart` | Canonical 8-role tool allowlist (`0.7.0`), PRD rules (`ROL-01..05`), and `SKILL.md` playbooks |
-| `lib/creator_toolkit.dart` | Dart wrapper for `openclaw-plugin/creator_toolkit.py` (21 local engines) |
-| `lib/openclaw_runtime.dart` | Isolated OpenClaw Gateway launcher preserving `mcp.servers` & `bundle-mcp` |
-| `tool/WindowsHost.cs` | x64 WinForms host with System Tray menu (`Open` / `Quit (stops Gateway)`) |
+[Changes](CHANGELOG.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)

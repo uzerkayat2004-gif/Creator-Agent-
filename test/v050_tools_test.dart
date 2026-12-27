@@ -1,40 +1,18 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:creator_agent/action_protocol.dart';
-import 'package:creator_agent/agent_controller.dart';
-import 'package:creator_agent/creator_bridge.dart';
-import 'package:creator_agent/openclaw_runtime.dart';
-import 'package:creator_agent/openclaw_secrets.dart';
-import 'package:creator_agent/role_capabilities.dart';
-import 'package:creator_agent/tools_panel.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/tools/creator_bridge.dart';
+import 'package:creator_agent/engine/role_capabilities.dart';
+import 'package:creator_agent/ui/tools_panel.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import 'openclaw_test.dart' show FakeGatewaySocket, buildFakeClient;
+import 'fake_engine.dart';
 
 void main() {
-  test('parseCreatorTools parses arrays, skips malformed blocks, and strips prose', () {
-    const raw = '''
-Checking YouTube now.
-
-```creator-tool
-[{"tool":"ca_youtube_search","args":{"query":"shorts hooks","shortsOnly":true}},{"tool":"ca_web_search","args":{"query":"retention hooks"}}]
-```
-
-```creator-tool
-{broken
-```
-''';
-    final parsed = parseCreatorTools(raw);
-    expect(parsed.visibleText, 'Checking YouTube now.');
-    expect(parsed.calls.length, 2);
-    expect(parsed.calls[0].tool, 'ca_youtube_search');
-    expect(parsed.calls[1].args['query'], 'retention hooks');
-  });
 
   test('CreatorBridgeServer enforces strict per-role tool allowlists and cross-thread reads', () async {
     final dir = Directory.systemTemp.createTempSync('ca-v050-bridge-');
@@ -43,8 +21,6 @@ Checking YouTube now.
     ws.add('${p["id"]}/1', 'Verified source note', source: 'Researcher');
     final bridge = CreatorBridgeServer(
       workspace: ws,
-      token: 'tok',
-      portFile: File('${dir.path}\\bridge.port'),
       dataDir: dir.path,
     );
     try {
@@ -105,48 +81,16 @@ Checking YouTube now.
     expect(teams[5], [0, 1, 4, 5, 6]);
   });
 
-  test('OpenClawRuntime.ensureConfig enables web plugins, agentToAgent, per-agent tools, and SKILL.md playbooks', () {
-    final dir = Directory.systemTemp.createTempSync('ca-v050-oc-');
-    try {
-      final vault = SecretVault('${dir.path}\\openclaw');
-      final rt = OpenClawRuntime(dataDir: dir.path, vault: vault, port: 19499);
-      rt.ensureConfig(const OpenClawPaths(
-        nodeExe: r'C:\node.exe',
-        openclawMjs: r'D:\openclaw.mjs',
-        pluginDir: r'C:\plugin',
-      ));
-      final cfg = jsonDecode(File(rt.configPath).readAsStringSync()) as Map<String, dynamic>;
-      final pluginsAllow = (cfg['plugins']['allow'] as List).cast<String>();
-      expect(pluginsAllow, containsAll(['creator-agent', 'duckduckgo', 'parallel', 'web-readability', 'memory-core']));
-      expect(cfg['tools']['web']['search']['enabled'], true);
-      expect(cfg['tools']['web']['fetch']['readability'], true);
-      expect(cfg['tools']['agentToAgent']['enabled'], true);
-      expect(cfg['tools']['loopDetection']['enabled'], true);
-
-      final agents = (cfg['agents']['list'] as List).cast<Map>();
-      final researcher = agents.firstWhere((a) => a['id'] == 'researcher');
-      final rAllow = (researcher['tools']['allow'] as List).cast<String>();
-      expect(rAllow, containsAll(['ca_youtube_search', 'ca_web_search', 'ca_add_source', 'web_search']));
-      expect(rAllow, isNot(contains('ca_render_hyperframes')));
-      expect((researcher['tools']['deny'] as List), contains('exec'));
-
-      final skillFile = File(
-        '${rt.workspaceDir}${Platform.pathSeparator}researcher${Platform.pathSeparator}skills${Platform.pathSeparator}youtube-shorts-research${Platform.pathSeparator}SKILL.md',
-      );
-      expect(skillFile.existsSync(), true);
-      final agentsMd = File(
-        '${rt.workspaceDir}${Platform.pathSeparator}researcher${Platform.pathSeparator}AGENTS.md',
-      ).readAsStringSync();
-      expect(agentsMd, contains(creatorContractVersion));
-      expect(agentsMd, contains('ca_youtube_search'));
-    } finally {
-      dir.deleteSync(recursive: true);
-    }
+  test('a new conversation starts with the role briefing', () {
+    final briefing = roleBriefing('researcher');
+    expect(briefing, contains('Researcher'));
+    expect(briefing, contains('ca_request_approval'));
+    expect(briefing, isNot(contains('```')));
   });
 
-  test('AgentController runs creator-tool ReAct loop and closes delegation with specialist report back', () async {
-    final sock = FakeGatewaySocket();
-    final client = buildFakeClient(sock);
+  test('AgentController never runs a tool written in reply text, and marks stale delegations interrupted', () async {
+    final sock = FakeLink();
+    final client = buildFakeEngine(sock);
     final dir = Directory.systemTemp.createTempSync('ca-v050-react-');
     final ws = Workspace(sqlite3.openInMemory());
     ws.chatMode = chatModeDirect;
@@ -155,13 +99,12 @@ Checking YouTube now.
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      client: client,
-      autoStartRuntime: false,
+      engine: client,
+      autoStart: false,
     );
     try {
       await client.connect();
       var sendCount = 0;
-      final prev = sock.onFrame!;
       sock.onFrame = (frame) {
         if (frame['method'] == 'chat.send') {
           sendCount++;
@@ -170,8 +113,9 @@ Checking YouTube now.
           sock.push({'type': 'res', 'id': frame['id'], 'ok': true, 'payload': {'runId': runId, 'status': 'started'}});
           scheduleMicrotask(() {
             final text = switch (sendCount) {
-              1 => '```creator-tool\n[{"tool":"ca_add_source","args":{"title":"Hook Study","url":"https://example.com/hooks","status":"verified"}}]\n```',
-              _ => 'Saved Hook Study (https://example.com/hooks) to the project sources.',
+              1 => '```creator-tool\n[{"tool":"ca_add_source","args":{"title":"Hook Study"}}]\n```\n'
+                  '```creator-action\n{"type":"add_source","title":"Hook Study"}\n```',
+              _ => 'Unexpected second turn',
             };
             sock.push({
               'type': 'event',
@@ -185,8 +129,6 @@ Checking YouTube now.
               },
             });
           });
-        } else {
-          prev(frame);
         }
       };
 
@@ -197,13 +139,11 @@ Checking YouTube now.
         roleIdx: 1,
       );
       await Future<void>.delayed(const Duration(milliseconds: 120));
-      expect(sendCount, 2);
-      expect(ws.projectSources(p).single['title'], 'Hook Study');
+      expect(sendCount, 1);
+      expect(ws.projectSources(p), isEmpty);
       final lastMsg = ws.messages('${p["id"]}/1').last;
       expect(lastMsg['state'], 'complete');
-      expect(lastMsg['body'], contains('Saved Hook Study'));
-      expect(lastMsg['body'], isNot(contains('creator-tool')));
-      expect(lastMsg['actionSummary'], contains('ca_add_source'));
+      expect(lastMsg['actionSummary'], isNull);
 
       // Startup reconciliation marks stale running delegations as interrupted.
       ws.delegations.add({
@@ -213,21 +153,13 @@ Checking YouTube now.
         'instruction': 'Old task',
         'status': 'running',
       });
-      final sock2 = FakeGatewaySocket();
-      final client2 = buildFakeClient(sock2);
-      final prev2 = sock2.onFrame!;
-      sock2.onFrame = (frame) {
-        if (frame['method'] == 'cron.list') {
-          sock2.push({'type': 'res', 'id': frame['id'], 'ok': true, 'payload': {'jobs': []}});
-        } else {
-          prev2(frame);
-        }
-      };
+      final sock2 = FakeLink();
+      final client2 = buildFakeEngine(sock2);
       final ctrl2 = AgentController(
         workspace: ws,
         dataDir: dir.path,
-        client: client2,
-        autoStartRuntime: false,
+        engine: client2,
+        autoStart: false,
       );
       await ctrl2.start();
       expect(ws.delegations.firstWhere((d) => d['id'] == 'stale-1')['status'], 'interrupted');
@@ -253,7 +185,7 @@ Checking YouTube now.
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      autoStartRuntime: false,
+      autoStart: false,
     );
     await t.pumpWidget(MaterialApp(
       theme: ThemeData.dark(useMaterial3: true),

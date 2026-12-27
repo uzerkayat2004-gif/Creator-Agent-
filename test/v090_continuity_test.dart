@@ -1,12 +1,12 @@
-import 'openclaw_test.dart' show FakeGatewaySocket, buildFakeClient;
+import 'fake_engine.dart';
 
 import 'dart:io';
 
 import 'package:creator_agent/main.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:creator_agent/agent_controller.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -20,7 +20,7 @@ void main() {
     ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      autoStartRuntime: false,
+      autoStart: false,
     );
   });
   tearDown(() {
@@ -47,7 +47,7 @@ void main() {
       final reloaded = AgentController(
         workspace: Workspace(ws.db),
         dataDir: dir.path,
-        autoStartRuntime: false,
+        autoStart: false,
       );
       final prompt = reloaded.buildScopedPrompt(
         'What was the name of my series?',
@@ -154,16 +154,16 @@ void main() {
     },
   );
   test(
-    'A scheduled OpenClaw turn waits offline then delivers once with context',
+    'A scheduled AI turn waits offline then delivers once with context',
     () async {
       final t = DateTime(2026, 6, 8, 10);
-      final sock = FakeGatewaySocket();
-      final client = buildFakeClient(sock);
+      final sock = FakeLink();
+      final client = buildFakeEngine(sock);
       final bot = AgentController(
         workspace: ws,
         dataDir: dir.path,
-        client: client,
-        autoStartRuntime: false,
+        engine: client,
+        autoStart: false,
       );
       try {
         ws.data['activeOpenClawModel'] = 'antigravity-cli/example';
@@ -177,9 +177,8 @@ void main() {
           asOf: t.subtract(const Duration(hours: 2)),
         );
         await bot.runChecks(t);
-        expect(job['status'], 'Waiting for OpenClaw');
+        expect(job['status'], 'Waiting for your AI');
         await client.connect();
-        final handler = sock.onFrame!;
         sock.onFrame = (f) {
           if (f['method'] == 'chat.send') {
             sock.push({
@@ -188,8 +187,6 @@ void main() {
               'ok': true,
               'payload': {'runId': 'timer-run', 'status': 'started'},
             });
-          } else {
-            handler(f);
           }
         };
         await bot.runChecks(t);

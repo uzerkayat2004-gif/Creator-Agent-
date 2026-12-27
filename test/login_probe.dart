@@ -3,7 +3,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:creator_agent/accounts.dart';
+import 'package:creator_agent/engine/accounts.dart';
 
 void main() {
   for (final account in Account.values) {

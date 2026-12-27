@@ -18,11 +18,11 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("Uzer Kayat")]
 [assembly: AssemblyDescription("Creator Agent Setup")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 Uzer Kayat")]
-[assembly: AssemblyVersion("0.14.2.0")]
-[assembly: AssemblyFileVersion("0.14.2.22")]
-[assembly: AssemblyInformationalVersion("0.14.2")]
+[assembly: AssemblyVersion("0.15.0.0")]
+[assembly: AssemblyFileVersion("0.15.0.23")]
+[assembly: AssemblyInformationalVersion("0.15.0")]
 internal static class Setup {
-    const string Version = "0.14.2";
+    const string Version = "0.15.0";
     const string App = "Creator Agent";
     const string Publisher = "Uzer Kayat";
     const string AppId = "UzerKayat.CreatorAgent";
@@ -216,10 +216,12 @@ internal static class Setup {
 
     static long DirectorySize(string dir) {
         if (!DirExists(dir)) return 0;
+        if (IsLink(LongPath(dir))) return 0;
         long total = 0;
-        foreach (var file in Directory.GetFiles(LongPath(dir), "*", SearchOption.AllDirectories)) {
+        foreach (var file in Directory.GetFiles(LongPath(dir))) {
             try { total += new FileInfo(file).Length; } catch { }
         }
+        foreach (var sub in Directory.GetDirectories(LongPath(dir))) total += DirectorySize(sub);
         return total;
     }
 
@@ -240,20 +242,24 @@ internal static class Setup {
         try { File.SetAttributes(path, FileAttributes.Hidden); } catch { }
     }
 
+    static bool IsLink(string path) {
+        return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+    }
+
+    // Removes a linked folder itself and never what it points at.
     static void DeleteTree(string dir) {
         if (!DirExists(dir)) return;
         string root = LongPath(dir);
-        foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories)) {
-            try { File.SetAttributes(file, FileAttributes.Normal); } catch { }
-            try { File.Delete(file); } catch { }
-        }
-        foreach (var sub in Directory.GetDirectories(root, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length)) {
-            try { Directory.Delete(sub, false); } catch { }
-        }
-        try { Directory.Delete(root, false); } catch { }
-        if (DirExists(dir)) {
-            try { Directory.Delete(dir, true); } catch { }
-        }
+        try {
+            if (!IsLink(root)) {
+                foreach (var file in Directory.GetFiles(root)) {
+                    try { File.SetAttributes(file, FileAttributes.Normal); } catch { }
+                    try { File.Delete(file); } catch { }
+                }
+                foreach (var sub in Directory.GetDirectories(root)) DeleteTree(sub);
+            }
+            Directory.Delete(root, false);
+        } catch { }
     }
 
     static void MigrateOldLayouts() {
@@ -351,7 +357,7 @@ internal static class Setup {
 
     static void EnsureRuntime(string hash, string runtimeUrl, string runtimeSha) {
         var runtimeDir = Path.Combine(InstallBase, "runtime-" + ShortHash(hash));
-        if (DirExists(runtimeDir) && FileExists(Path.Combine(runtimeDir, "runtime", "node.exe"))) {
+        if (DirExists(runtimeDir) && FileExists(Path.Combine(runtimeDir, "python", "python.exe"))) {
             Log("Runtime " + ShortHash(hash) + " already installed.");
             return;
         }
@@ -377,7 +383,7 @@ internal static class Setup {
             using (var stream = File.OpenRead(LongPath(zip))) ExtractArchive(stream, RuntimeStageDir);
             if (deleteZip) { try { File.Delete(zip); } catch { } }
         }
-        if (!FileExists(Path.Combine(RuntimeStageDir, "runtime", "node.exe"))) {
+        if (!FileExists(Path.Combine(RuntimeStageDir, "python", "python.exe"))) {
             throw new IOException("Incomplete runtime package.");
         }
         if (DirExists(runtimeDir)) DeleteTree(runtimeDir);

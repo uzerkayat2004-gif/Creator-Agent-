@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:creator_agent/component_update.dart';
-import 'package:creator_agent/update_service.dart';
+import 'package:creator_agent/platform/component_update.dart';
+import 'package:creator_agent/platform/update_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -97,8 +97,8 @@ void main() {
     File('${oldApp.path}/Creator Agent.exe').writeAsStringSync('old');
     final runtime = Directory('${install.path}/runtime-bbbbbbbbbbbb')
       ..createSync();
-    Directory('${runtime.path}/runtime').createSync();
-    File('${runtime.path}/runtime/node.exe').writeAsStringSync('node-keep');
+    Directory('${runtime.path}/python').createSync();
+    File('${runtime.path}/python/python.exe').writeAsStringSync('node-keep');
     File('${runtime.path}/marker.txt').writeAsStringSync('keep-me');
 
     final staged = Directory('${dir.path}/staged-app')..createSync();
@@ -119,7 +119,7 @@ void main() {
     expect(File('${install.path}/app-0.14.3/Creator Agent.exe').readAsStringSync(), 'new');
     expect(Directory('${install.path}/app-0.14.2').existsSync(), isFalse);
     expect(File('${runtime.path}/marker.txt').readAsStringSync(), 'keep-me');
-    expect(File('${runtime.path}/runtime/node.exe').readAsStringSync(), 'node-keep');
+    expect(File('${runtime.path}/python/python.exe').readAsStringSync(), 'node-keep');
     expect(Directory('${install.path}/~new').existsSync(), isFalse);
     expect(Directory('${install.path}/~old').existsSync(), isFalse);
   });
@@ -132,14 +132,14 @@ void main() {
     File('${oldApp.path}/Creator Agent.exe').writeAsStringSync('old');
     final oldRuntime = Directory('${install.path}/runtime-oldhasholdha')
       ..createSync();
-    Directory('${oldRuntime.path}/runtime').createSync();
-    File('${oldRuntime.path}/runtime/node.exe').writeAsStringSync('old-node');
+    Directory('${oldRuntime.path}/python').createSync();
+    File('${oldRuntime.path}/python/python.exe').writeAsStringSync('old-node');
 
     final stagedApp = Directory('${dir.path}/staged-app')..createSync();
     File('${stagedApp.path}/Creator Agent.exe').writeAsStringSync('new');
     final stagedRuntime = Directory('${dir.path}/staged-runtime')..createSync();
-    Directory('${stagedRuntime.path}/runtime').createSync();
-    File('${stagedRuntime.path}/runtime/node.exe').writeAsStringSync('new-node');
+    Directory('${stagedRuntime.path}/python').createSync();
+    File('${stagedRuntime.path}/python/python.exe').writeAsStringSync('new-node');
     File('${stagedRuntime.path}/MANIFEST.json').writeAsStringSync('{}');
 
     final swapped = applyComponentSwap(
@@ -151,10 +151,10 @@ void main() {
     );
     expect(swapped.ok, isTrue);
     expect(
-      File('${install.path}/runtime-ffffffffffff/runtime/node.exe').readAsStringSync(),
+      File('${install.path}/runtime-ffffffffffff/python/python.exe').readAsStringSync(),
       'new-node',
     );
-    expect(File('${oldRuntime.path}/runtime/node.exe').readAsStringSync(), 'old-node');
+    expect(File('${oldRuntime.path}/python/python.exe').readAsStringSync(), 'old-node');
 
     final broken = Directory('${dir.path}/broken-app')..createSync();
     File('${broken.path}/readme.txt').writeAsStringSync('no exe');
@@ -187,7 +187,7 @@ void main() {
     expect(
       script,
       contains(
-        "\$resourceFlags = if (\$res) { @('/win32res:' + \$res) } else { @('/win32icon:windows\\runner\\resources\\app_icon.ico') }",
+        "\$resourceFlags = @(if (\$res) { '/win32res:' + \$res } else { '/win32icon:windows\\runner\\resources\\app_icon.ico' })",
       ),
     );
     expect(
@@ -229,25 +229,12 @@ void main() {
     expect(types, contains(16), reason: 'RT_VERSION');
   });
 
-  test('release packaging keeps yaml runtime doc folders and loads the OpenClaw entry', () {
-    for (final path in [
-      'tool/release-windows.ps1',
-      'tool/fetch-bundled-runtime.ps1',
-    ]) {
-      final script = File(path).readAsStringSync();
-      expect(script, contains('Test-TopLevelPackageDevDir'));
-      expect(script, contains('Test-InsideRuntimeCodeDir'));
-      expect(script, contains('Test-ContainsRuntimeJs'));
-      expect(script, contains(r'yaml[\\/]dist[\\/]doc[\\/]directives\.js'));
-      expect(script, contains('openclaw-entry-loaded'));
-      expect(
-        script.contains("if (\$parent -eq 'node_modules' -or \$parent.StartsWith('@')) { continue }"),
-        isFalse,
-        reason: '$path must not delete nested runtime doc folders',
-      );
+  test('the app ships without a separate AI server', () {
+    for (final entity in Directory('tool').listSync().whereType<File>()) {
+      if (!RegExp(r'\.(ps1|cs)$').hasMatch(entity.path)) continue;
+      final text = entity.readAsStringSync().toLowerCase();
+      expect(text.contains('openclaw') || text.contains('node.exe'), isFalse, reason: entity.path);
     }
-    final smoke = File('tool/installer-smoke.ps1').readAsStringSync();
-    expect(smoke, contains(r'yaml[\\/]dist[\\/]doc[\\/]directives\.js'));
   });
 
   test('setup and update overwrite hidden current.txt', () {
@@ -263,21 +250,10 @@ void main() {
     }
   });
 
-  test('verify-windows quotes the OpenClaw script path for gateway health', () {
-    final script = File('tool/verify-windows.ps1').readAsStringSync();
-    expect(script, contains(r'$mjsArg = '));
-    expect(script, contains(r'$openclawMjs.Replace'));
-    expect(script, contains(r'-ArgumentList @($mjsArg, '));
-    expect(
-      script.contains(r'-ArgumentList @($openclawMjs, '),
-      isFalse,
-    );
-  });
-
   test('Models dialog cancels provider status timers on dispose', () {
-    final panel = File('lib/google_panel.dart').readAsStringSync();
+    final panel = File('lib/ui/google_panel.dart').readAsStringSync();
     expect(panel, contains('widget.backend.cancelPending()'));
-    final accounts = File('lib/accounts.dart').readAsStringSync();
+    final accounts = File('lib/engine/accounts.dart').readAsStringSync();
     expect(accounts, contains('void cancelPending()'));
     expect(accounts, contains('_exitWithin'));
     final dialogTest = File('test/local_engine_dialog_test.dart').readAsStringSync();

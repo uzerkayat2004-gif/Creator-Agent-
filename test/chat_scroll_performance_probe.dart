@@ -1,9 +1,9 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:creator_agent/chat_finish.dart';
+import 'package:creator_agent/ui/chat_finish.dart';
 import 'package:creator_agent/main.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';

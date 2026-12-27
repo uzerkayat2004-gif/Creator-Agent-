@@ -11,11 +11,15 @@ import urllib.request
 from pathlib import Path
 
 from PIL import Image
+import win32api
 import win32con
 import win32event
 import win32gui
 import win32process
 import win32ui
+
+# Without this, Windows scales our coordinates but not the ones the app receives.
+ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 
 root = Path(__file__).resolve().parents[1]
 args = [a for a in sys.argv[1:] if not a.startswith('--')]
@@ -57,6 +61,9 @@ def capture(hwnd: int, out_path: Path) -> None:
 
 with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=True) as data:
     env = dict(os.environ, LOCALAPPDATA=data, CREATOR_AGENT_INSTANCE='_smoke')
+    frame_log = Path(data, 'frames.csv')
+    if 'frames' in options:
+        env['CREATOR_AGENT_FRAME_LOG'] = str(frame_log)
     home = Path(data, 'CreatorAgent')
     home.mkdir()
     if 'seed' in options:
@@ -150,6 +157,98 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
                 time.sleep(2)
             capture(hwnd, root / f'build/{name}-smoke.png')
 
+        # --page=projects|activity opens that page before any scroll timing.
+        if options.get('page') in ('projects', 'activity'):
+            click(switcher + (92 if options['page'] == 'activity' else 0), 42)
+            time.sleep(2)
+            capture(hwnd, root / f"build/{options['page']}-smoke.png")
+
+        # --wheel-x=<logical px> scrolls a list outside the main pane, such as the project list.
+        wheel_x = float(options.get('wheel-x', (main_left + logical_w) / 2))
+        # Pages other than Chat open at the top, so they must be scrolled down to move.
+        first = -60 if 'page' in options else 60
+
+        def hold_pointer():
+            # Flutter scrolls whatever is under the real pointer, not the posted position.
+            left, top, right, bottom = win32gui.GetWindowRect(child)
+            win32api.SetCursorPos((left + int(wheel_x * dpi), (top + bottom) // 2))
+
+        def page_moves():
+            # Frame times mean nothing if the page is too short to scroll.
+            left, top, right, bottom = win32gui.GetWindowRect(child)
+            at = (((top + bottom) // 2) << 16) | ((left + int(wheel_x * dpi)) & 0xFFFF)
+            print('wheel at', at & 0xFFFF, at >> 16, 'page', (left, top, right, bottom), 'scale', dpi)
+            for name, step in (('before', 0), ('after', first)):
+                for _ in range(60 if step else 0):
+                    win32gui.PostMessage(child, 0x020A, (step & 0xFFFF) << 16, at)
+                    time.sleep(0.016)
+                time.sleep(1)
+                capture(hwnd, root / f'build/scroll-{name}.png')
+
+        if '--check-scroll' in sys.argv:
+            pointer = win32api.GetCursorPos()
+            hold_pointer()
+            try:
+                page_moves()
+            finally:
+                win32api.SetCursorPos(pointer)
+
+        # --frames=<seconds> times an idle spell, then a scroll through the open page.
+        if 'frames' in options:
+            span = float(options['frames'])
+            if win32gui.IsIconic(hwnd):
+                print('Window was minimized before timing; restoring it')
+                win32gui.ShowWindow(hwnd, win32con.SW_SHOWNOACTIVATE)
+            # Windows only lets the thread that owns the front window pass focus on.
+            owner = win32process.GetWindowThreadProcessId(win32gui.GetForegroundWindow())[0]
+            me = ctypes.windll.kernel32.GetCurrentThreadId()
+            ctypes.windll.user32.AttachThreadInput(me, owner, True)
+            try:
+                win32gui.SetWindowPos(hwnd, win32con.HWND_TOPMOST, 0, 0, 0, 0, win32con.SWP_NOSIZE | win32con.SWP_NOMOVE)
+                win32gui.SetForegroundWindow(hwnd)
+            except win32gui.error:
+                pass
+            finally:
+                ctypes.windll.user32.AttachThreadInput(me, owner, False)
+            front = win32gui.GetForegroundWindow()
+            print('In front:', front == hwnd, '' if front == hwnd else win32gui.GetClassName(front))
+            for second in range(8):
+                time.sleep(1)
+                if win32gui.IsIconic(hwnd):
+                    front = win32gui.GetForegroundWindow()
+                    raise RuntimeError(f'Window was minimized again after {second + 1} s; '
+                                       f'front window class: {win32gui.GetClassName(front) if front else None}')
+            frame_log.write_text('')
+            time.sleep(span)
+            if win32gui.GetForegroundWindow() != hwnd:
+                print('Another window is in front, so the sky rests')
+            idle = frame_log.read_text()
+            frame_log.write_text('')
+            left, top, right, bottom = win32gui.GetWindowRect(child)
+            at = (((top + bottom) // 2) << 16) | ((left + int(wheel_x * dpi)) & 0xFFFF)
+            pointer = win32api.GetCursorPos()
+            hold_pointer()
+            end, tick = time.time() + span, 0
+            while time.time() < end:
+                step = first if (tick // 90) % 2 == 0 else -first
+                win32gui.PostMessage(child, 0x020A, (step & 0xFFFF) << 16, at)
+                tick += 1
+                time.sleep(0.016)
+            time.sleep(1)
+            win32api.SetCursorPos(pointer)
+            print('Still in front:', win32gui.GetForegroundWindow() == hwnd)
+            if win32gui.IsIconic(hwnd):
+                raise RuntimeError('Window was minimized during timing; numbers are not valid')
+            for name, text in (('idle', idle), ('scroll', frame_log.read_text())):
+                rows = [tuple(map(int, line.split(','))) for line in text.splitlines()]
+                if not rows:
+                    print(name, 'no frames')
+                    continue
+                pick = lambda i, q: sorted(r[i] for r in rows)[int((len(rows) - 1) * q)] / 1000
+                print(f'{name}: {len(rows) / span:.0f} fps, build p50 {pick(1, .5):.1f} p95 {pick(1, .95):.1f} ms, '
+                      f'raster p50 {pick(2, .5):.1f} p95 {pick(2, .95):.1f} ms, '
+                      f'over 16.7 ms: {sum(max(r[1], r[2]) > 16700 for r in rows) * 100 // len(rows)}%')
+
         if want_projects:
             click(switcher, 42)
             capture(hwnd, root / 'build/projects-smoke.png')
@@ -186,7 +285,7 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
             time.sleep(6)
             capture(hwnd, root / 'build/models-smoke.png')
 
-        log = Path(data, 'CreatorAgent', 'openclaw', 'engine.log')
+        log = Path(data, 'CreatorAgent', 'engine', 'engine.log')
         if log.is_file():
             (root / 'build/engine-smoke.log').write_bytes(log.read_bytes())
 

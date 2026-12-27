@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const memory = {
@@ -32,8 +32,10 @@ export function loadStore() {
       sync: parsed.sync || {},
       jobs: parsed.jobs || [],
     };
-  } catch {
-    return { oauth: {}, pairs: {}, links: {}, sync: {}, jobs: [] };
+  } catch (error) {
+    if (!existsSync(path)) return { oauth: {}, pairs: {}, links: {}, sync: {}, jobs: [] };
+    // Starting empty here would overwrite every linked device's records.
+    throw new Error(`The gateway store could not be read: ${error.message}`);
   }
 }
 
@@ -41,7 +43,8 @@ export function saveStore(store) {
   Object.assign(memory, store);
   const path = filePath();
   if (!path) return;
-  writeFileSync(path, JSON.stringify(store));
+  writeFileSync(`${path}.tmp`, JSON.stringify(store));
+  renameSync(`${path}.tmp`, path);
 }
 
 export function resetStoreForTests() {

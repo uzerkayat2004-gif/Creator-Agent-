@@ -1,31 +1,30 @@
 import 'dart:io';
 
-import 'package:creator_agent/agent_controller.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import 'openclaw_test.dart' show FakeGatewaySocket, buildFakeClient;
+import 'fake_engine.dart';
 
 void main() {
-  test('Failed model patch prevents submission. Google pairs save, clearing selection resets pinned session.', () async {
-    final sock = FakeGatewaySocket();
-    final client = buildFakeClient(sock);
+  test('A refused send leaves the chat free. Google pairs save, and clearing the model uses the ChatGPT default.', () async {
+    final sock = FakeLink();
+    final client = buildFakeEngine(sock);
     final dir = Directory.systemTemp.createTempSync('ca-route-test-');
     final ws = Workspace(sqlite3.openInMemory());
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      client: client,
-      autoStartRuntime: false,
+      engine: client,
+      autoStart: false,
     );
     try {
       await client.connect();
       ws.data['activeOpenClawModel'] = 'antigravity-cli/gemini-helium-low';
-      final original = sock.onFrame!;
-      bool failPatch = true;
+      bool refuse = true;
       sock.onFrame = (frame) {
-        if (frame['method'] == 'sessions.patch' && failPatch) {
+        if (refuse) {
           sock.push({
             'type': 'res',
             'id': frame['id'],
@@ -39,8 +38,6 @@ void main() {
             'ok': true,
             'payload': {'runId': 'test-one', 'status': 'started'},
           });
-        } else {
-          original(frame);
         }
       };
       final failed = await ctrl.sendMessage(
@@ -48,9 +45,8 @@ void main() {
         threadKey: 'home',
       );
       expect(failed.outcome, SendOutcome.failed);
-      expect(sock.sent.where((f) => f['method'] == 'chat.send'), isEmpty);
       expect(ctrl.isBusy('home'), false);
-      failPatch = false;
+      refuse = false;
       await ctrl.sendMessage(
         rawText: 'Story:\nExample\n\nLesson:\nValue',
         threadKey: 'home',
@@ -85,11 +81,7 @@ void main() {
       );
       ws.data['activeOpenClawModel'] = '';
       await ctrl.sendMessage(rawText: 'New question', threadKey: 'home');
-      final reset =
-          sock.sent.lastWhere((m) => m['method'] == 'sessions.patch')['params']
-              as Map;
-      expect(reset.containsKey('model'), true);
-      expect(reset['model'], isNull);
+      expect(sock.sent.last['params']['model'], '');
     } finally {
       ctrl.dispose();
       ws.dispose();

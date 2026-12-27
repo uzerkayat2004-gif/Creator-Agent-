@@ -1,11 +1,11 @@
 import 'dart:io';
 
-import 'package:creator_agent/agent_controller.dart';
-import 'package:creator_agent/operations.dart';
-import 'package:creator_agent/proactive.dart';
-import 'package:creator_agent/publishing.dart';
-import 'package:creator_agent/quality_gate.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/data/operations.dart';
+import 'package:creator_agent/data/proactive.dart';
+import 'package:creator_agent/data/publishing.dart';
+import 'package:creator_agent/data/quality_gate.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -62,7 +62,7 @@ void main() {
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      autoStartRuntime: false,
+      autoStart: false,
     );
     addTearDown(ctrl.dispose);
     final res = await ctrl.sendMessage(rawText: 'hey', threadKey: 'home');
@@ -97,7 +97,7 @@ void main() {
       vault: AgentController(
         workspace: ws,
         dataDir: vaultDir,
-        autoStartRuntime: false,
+        autoStart: false,
       ).vault,
       simulate: true,
     );
@@ -131,8 +131,6 @@ void main() {
     expect(first['ok'], isTrue);
     final second = await publishing.dispatch(job['id'].toString());
     expect(second['duplicate'], isTrue);
-    publishing.scaffoldStandingRule(provider: 'youtube', rule: 'weekday shorts');
-    expect(publishing.standingRules.single['enabled'], isFalse);
   });
 
   test('comment import dedupes and export strips nothing secret from empty vault', () async {
@@ -146,7 +144,7 @@ void main() {
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      autoStartRuntime: false,
+      autoStart: false,
     );
     addTearDown(ctrl.dispose);
     final p = ws.create('History', 'Tell a story', 0);

@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import 'package:creator_agent/creator_toolkit.dart';
-import 'package:creator_agent/quality_gate.dart';
+import 'package:creator_agent/tools/creator_toolkit.dart';
+import 'package:creator_agent/data/quality_gate.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -16,7 +16,7 @@ void main() {
     addTearDown(() => dir.deleteSync(recursive: true));
     final toolkit = CreatorToolkit(
       dataDir: dir.path,
-      scriptOverride: '${Directory.current.path}/openclaw-plugin/creator_toolkit.py',
+      scriptOverride: '${Directory.current.path}/toolkit/creator_toolkit.py',
     );
     final scenes = <Map<String, dynamic>>[];
     for (var i = 1; i <= 3; i++) {

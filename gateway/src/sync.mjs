@@ -6,7 +6,7 @@ const maxPairAttempts = 10;
 const attempts = new Map();
 
 /** Paired devices read and write the records of the device that made the code. */
-function ownerOf(store, installId) {
+export function ownerOf(store, installId) {
   return store.links[installId] || installId;
 }
 
@@ -128,7 +128,16 @@ export function enqueueJob(args, deviceId) {
   return { ok: true, job: publicJob(job) };
 }
 
-/** Local calendar day and minute for a snapshot that carries its UTC offset. */
+/** The offset in force at a moment, following the clock changes the PC sent. */
+function offsetAt(snapshot, at) {
+  let offset = snapshot.utcOffsetMinutes;
+  for (const change of Array.isArray(snapshot.clockChanges) ? snapshot.clockChanges : []) {
+    if (change && Number(change.at) <= at) offset = change.utcOffsetMinutes;
+  }
+  return offset;
+}
+
+/** Local calendar day and minute for a given UTC offset. */
 function localClock(now, offsetMinutes) {
   const given = Number(offsetMinutes);
   const offset = Math.abs(given) <= 840 ? given : 0;
@@ -141,8 +150,9 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 /** Builds a brief only from what the desktop synced. Returns null without data. */
 export function composeBrief(snapshot, now) {
   if (!snapshot) return null;
-  const today = localClock(now, snapshot.utcOffsetMinutes).day;
-  const synced = localClock(Date.parse(snapshot.syncedAt) || now, snapshot.utcOffsetMinutes);
+  const today = localClock(now, offsetAt(snapshot, now)).day;
+  const syncedAt = Date.parse(snapshot.syncedAt) || now;
+  const synced = localClock(syncedAt, offsetAt(snapshot, syncedAt));
   const syncedTime = `${String(Math.floor(synced.minute / 60)).padStart(2, '0')}:${String(synced.minute % 60).padStart(2, '0')}`;
   const list = (value) => (Array.isArray(value) ? value.filter((x) => x && typeof x === 'object') : []);
   const tasks = list(snapshot.tasks);
@@ -175,7 +185,7 @@ function scheduleBriefs(store, now) {
   for (const [installId, group] of Object.entries(store.sync)) {
     const snapshot = group.records?.['brief/snapshot']?.data;
     if (!snapshot?.enabled) continue;
-    const clock = localClock(now, snapshot.utcOffsetMinutes);
+    const clock = localClock(now, offsetAt(snapshot, now));
     if (clock.minute < Number(snapshot.dailyMinute ?? 540) || group.lastBriefDay === clock.day) continue;
     group.lastBriefDay = clock.day;
     store.jobs.push({

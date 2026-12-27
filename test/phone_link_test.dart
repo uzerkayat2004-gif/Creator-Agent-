@@ -1,10 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:creator_agent/gateway_client.dart';
-import 'package:creator_agent/openclaw_secrets.dart';
-import 'package:creator_agent/phone_link.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/platform/gateway_client.dart';
+import 'package:creator_agent/data/secret_vault.dart';
+import 'package:creator_agent/platform/phone_link.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 

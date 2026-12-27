@@ -5,8 +5,8 @@ $engine = Join-Path (Split-Path $flutter) 'cache\artifacts\engine'
 $runtime = Join-Path $engine 'windows-x64-release'
 $dest = Join-Path $PWD 'build\desktop'
 $assets = Join-Path $dest 'data'
-$pluginDest = Join-Path $assets 'openclaw-plugin'
-New-Item -ItemType Directory -Force -Path $assets, $pluginDest | Out-Null
+$toolkitDest = Join-Path $assets 'toolkit'
+New-Item -ItemType Directory -Force -Path $assets, $toolkitDest | Out-Null
 & $flutter assemble "--output=$assets" -dTargetPlatform=windows-x64 -dBuildMode=release "-dTargetFile=lib/main.dart" -dTreeShakeIcons=false release_bundle_windows-x64_assets
 if ($LASTEXITCODE) { throw 'Flutter assemble failed' }
 Copy-Item "$assets\windows\app.so" "$assets\app.so" -Force
@@ -14,20 +14,16 @@ Copy-Item "$engine\windows-x64\icudtl.dat" $assets -Force
 Copy-Item "$runtime\flutter_windows.dll" $dest -Force
 Copy-Item "$runtime\license.windows_flutter.md" $dest -Force
 Copy-Item 'THIRD_PARTY_NOTICES.md' $dest -Force
-# Bundle the verified OpenClaw Creator Agent tool plugin (no secrets, no node_modules).
-Copy-Item 'openclaw-plugin\package.json' $pluginDest -Force
-Copy-Item 'openclaw-plugin\openclaw.plugin.json' $pluginDest -Force
-Copy-Item 'openclaw-plugin\index.mjs' $pluginDest -Force
-Copy-Item 'openclaw-plugin\antigravity.mjs' $pluginDest -Force
-Copy-Item 'openclaw-plugin\creator_toolkit.py' $pluginDest -Force
-Copy-Item 'openclaw-plugin\browser_service.py' $pluginDest -Force
+# Creator tools and the shared browser service
+Copy-Item 'toolkit\creator_toolkit.py' $toolkitDest -Force
+Copy-Item 'toolkit\browser_service.py' $toolkitDest -Force
 $bundled = Join-Path $PWD 'build\bundled-runtime'
 if (Test-Path -LiteralPath $bundled) {
-    foreach ($name in 'runtime', 'openclaw', 'python', 'engines', 'ms-playwright', 'piper') {
+    foreach ($name in 'python', 'engines', 'ms-playwright', 'piper') {
         $src = Join-Path $bundled $name
         if (Test-Path -LiteralPath $src) {
             # Copy-Item nests the source inside an existing destination folder
-            # (data\runtime\runtime, data\piper\piper\piper, ...), which doubled
+            # (data\python\python, data\piper\piper\piper, ...), which doubled
             # the bundled runtime on every rebuild. Replace the destination instead.
             $target = Join-Path $assets $name
             if (Test-Path -LiteralPath $target) {
@@ -57,8 +53,6 @@ $playerRefs = @('PresentationCore', 'PresentationFramework', 'WindowsBase' | For
 $hostArgs = @($resourceFlags) + $playerRefs + @('/nologo', '/target:winexe', '/optimize+', '/platform:x64', "/out:$dest\Creator Agent.exe", 'tool\WindowsHost.cs')
 & $cs @hostArgs
 if ($LASTEXITCODE) { throw 'Windows launcher build failed' }
-& $cs /nologo /target:exe /optimize+ /platform:x64 "/out:$assets\DeviceLogin.exe" tool\DeviceLogin.cs
-if ($LASTEXITCODE) { throw 'Windows login helper build failed' }
 & $cs /nologo /target:exe /optimize+ /platform:x64 "/out:$assets\ComputerUse.exe" "/r:$wpf\UIAutomationClient.dll" "/r:$wpf\UIAutomationTypes.dll" "/r:$wpf\WindowsBase.dll" /r:System.Web.Extensions.dll tool\ComputerUse.cs
 if ($LASTEXITCODE) { throw 'Windows computer-use helper build failed' }
 Write-Output $dest

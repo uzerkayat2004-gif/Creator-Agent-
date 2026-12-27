@@ -1,27 +1,23 @@
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:creator_agent/activity_panel.dart';
-import 'package:creator_agent/agent_controller.dart';
-import 'package:creator_agent/creator_bridge.dart';
+import 'package:creator_agent/ui/activity_panel.dart';
+import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/tools/creator_bridge.dart';
 import 'package:creator_agent/main.dart';
-import 'package:creator_agent/mcp_manager.dart';
-import 'package:creator_agent/openclaw_runtime.dart';
-import 'package:creator_agent/openclaw_secrets.dart';
-import 'package:creator_agent/role_capabilities.dart';
-import 'package:creator_agent/tools_panel.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/engine/role_capabilities.dart';
+import 'package:creator_agent/ui/tools_panel.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import 'openclaw_test.dart' show FakeGatewaySocket, buildFakeClient;
+import 'fake_engine.dart';
 
 void main() {
-  test('Updated contract assigns all 54 ca_* tools with strict role isolation', () {
-    expect(creatorContractVersion, '0.14.2-tools.2');
+  test('Updated contract assigns all 58 ca_* tools with strict role isolation', () {
+    expect(creatorContractVersion, '0.15.0-tools.2');
     final allAssigned = roleToolAllowlist.values.expand((e) => e).toSet();
-    expect(allAssigned.length, 54);
+    expect(allAssigned.length, 58);
     for (final t in const [
       'ca_browser_open',
       'ca_browser_snapshot',
@@ -55,8 +51,6 @@ void main() {
     final pid = p['id'].toString();
     final bridge = CreatorBridgeServer(
       workspace: ws,
-      token: 'tok-test',
-      portFile: File('${dir.path}\\openclaw\\bridge.port'),
       dataDir: dir.path,
     );
     try {
@@ -134,56 +128,6 @@ void main() {
     }
   }, timeout: const Timeout(Duration(seconds: 90)));
 
-  test('McpManager persists servers, blocks inline secrets, and OpenClawRuntime preserves mcp.servers', () {
-    final dir = Directory.systemTemp.createTempSync('ca-v070-mcp-');
-    try {
-      final vault = SecretVault('${dir.path}\\openclaw');
-      final runtime = OpenClawRuntime(
-        dataDir: dir.path,
-        vault: vault,
-        overridePaths: OpenClawPaths(
-          nodeExe: 'C:\\Program Files\\nodejs\\node.exe',
-          openclawMjs: 'D:\\npm-global\\node_modules\\openclaw\\openclaw.mjs',
-          pluginDir: '${Directory.current.path}\\openclaw-plugin',
-        ),
-      );
-      runtime.ensureConfig(runtime.overridePaths!);
-      final mgr = McpManager(runtime: runtime);
-
-      expect(
-        () => mgr.upsertServer('bad name!', {'command': 'npx'}),
-        throwsFormatException,
-      );
-      expect(
-        () => mgr.upsertServer('leak', {'env': {'TOKEN': 'sk-1234567890abcdefghijklmn'}}),
-        throwsFormatException,
-      );
-
-      final recipe = McpManager.recipes.firstWhere((r) => r.id == 'memory-graph');
-      mgr.upsertServer(recipe.id, recipe.buildConfig(dir.path));
-      expect(mgr.listServers().map((s) => s.name), contains('memory-graph'));
-
-      var cfg = jsonDecode(File(runtime.configPath).readAsStringSync()) as Map;
-      expect((cfg['tools']['allow'] as List), contains('bundle-mcp'));
-
-      // Rewriting config via ensureConfig() MUST keep mcp.servers & bundle-mcp.
-      runtime.ensureConfig(runtime.overridePaths!);
-      cfg = jsonDecode(File(runtime.configPath).readAsStringSync()) as Map;
-      expect(cfg['mcp']['servers']['memory-graph'], isNotNull);
-      expect((cfg['tools']['allow'] as List), contains('bundle-mcp'));
-
-      // Disabling removes bundle-mcp from tools.allow.
-      mgr.setEnabled('memory-graph', false);
-      cfg = jsonDecode(File(runtime.configPath).readAsStringSync()) as Map;
-      expect((cfg['tools']['allow'] as List), isNot(contains('bundle-mcp')));
-
-      mgr.removeServer('memory-graph');
-      expect(mgr.listServers(), isEmpty);
-    } finally {
-      dir.deleteSync(recursive: true);
-    }
-  });
-
   for (final size in [const Size(1280, 720), const Size(360, 760)]) {
     testWidgets('0.10.0 Activity tab, Tools & MCP Hub, and tabbed Studio pane render cleanly at $size', (t) async {
       t.view.devicePixelRatio = 1;
@@ -208,13 +152,13 @@ void main() {
         actor: 'editor',
       );
       ws.recordAudit(actor: 'researcher', projectId: pid, action: 'ca_youtube_search', outcome: 'ok');
-      final sock = FakeGatewaySocket();
-      final client = buildFakeClient(sock);
+      final sock = FakeLink();
+      final client = buildFakeEngine(sock);
       final ctrl = AgentController(
         workspace: ws,
         dataDir: dir.path,
-        client: client,
-        autoStartRuntime: false,
+        engine: client,
+        autoStart: false,
       );
       try {
         await client.connect();

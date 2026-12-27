@@ -1,6 +1,7 @@
 import 'package:creator_agent/main.dart';
-import 'package:creator_agent/proactive.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/data/proactive.dart';
+import 'package:creator_agent/ui/smooth_scroll.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -39,6 +40,35 @@ void main() {
     w.dispose();
   });
 
+  testWidgets('HUB-01 a half-written message waits in the chat where it was typed', (t) async {
+    final w = Workspace(sqlite3.openInMemory());
+    w.profile['name'] = 'Uzer';
+    w.create('Bridge film', 'Facts', 0);
+    for (var i = 0; i < 30; i++) {
+      w.add('home', 'Note $i. ${'Some words to fill the line. ' * 6}', me: i.isEven);
+    }
+    await pumpApp(t, w);
+    final state = t.state(find.byType(Desk)) as dynamic;
+    final box = find.byType(TextField).last;
+    await t.enterText(box, 'Half a thought about');
+    ScrollController chat() => t
+        .widgetList<Scrollable>(find.byType(Scrollable))
+        .map((x) => x.controller)
+        .whereType<SmoothScrollController>()
+        .firstWhere((c) => c.hasClients && c.position.maxScrollExtent > 1000);
+    chat().jumpTo(300);
+    await t.pumpAndSettle();
+    state.enter(w.projects.first, role: 1);
+    await t.pumpAndSettle();
+    expect(find.text('Half a thought about'), findsNothing);
+    state.go(Scene.chat);
+    await t.pumpAndSettle();
+    expect(find.text('Half a thought about'), findsOneWidget);
+    expect(chat().offset, closeTo(300, 1));
+    await t.pumpWidget(const SizedBox());
+    w.dispose();
+  });
+
   testWidgets('R12 What I remember inspection and correction', (t) async {
     final w = Workspace(sqlite3.openInMemory());
     w.profile['name'] = 'Uzer';
@@ -64,7 +94,7 @@ void main() {
       supersedesId: saved['id'].toString(),
     );
     w.save();
-    expect(w.planningAnswer(), contains('morning'));
+    expect(w.searchMemory(query: 'cricket').single['text'], contains('morning'));
     await t.pumpWidget(const SizedBox());
     w.dispose();
   });
@@ -142,7 +172,7 @@ void main() {
     await t.tap(find.text('Posts · 1 due'));
     await t.pumpAndSettle();
     expect(find.textContaining('Roman roads cut'), findsWidgets);
-    w.completeDueCheck(w.releases.single, count: 88, lesson: 'Held the opening.');
+    w.observeRelease(w.releases.single, observed: DateTime.now(), count: 88, lesson: 'Held the opening.', asOf: DateTime.now());
     expect(w.checks(w.releases.single), isNotEmpty);
     await t.pumpWidget(const SizedBox());
     w.dispose();

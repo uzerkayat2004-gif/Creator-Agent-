@@ -52,3 +52,9 @@ app.*.map.json
 /build/runtime-cache/
 /gateway/node_modules/
 
+
+# Local Gradle output
+/android/build/
+/android/.uuid
+/android/gradle/**/.uuid
+__pycache__/

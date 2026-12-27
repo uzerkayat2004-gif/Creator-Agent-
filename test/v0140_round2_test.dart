@@ -1,12 +1,12 @@
 import 'dart:io';
 
-import 'package:creator_agent/attachments.dart';
-import 'package:creator_agent/intent.dart';
-import 'package:creator_agent/openclaw_secrets.dart';
-import 'package:creator_agent/proactive.dart';
-import 'package:creator_agent/publishing.dart';
-import 'package:creator_agent/update_service.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/data/attachments.dart';
+import 'package:creator_agent/engine/intent.dart';
+import 'package:creator_agent/data/secret_vault.dart';
+import 'package:creator_agent/data/proactive.dart';
+import 'package:creator_agent/data/publishing.dart';
+import 'package:creator_agent/platform/update_service.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -55,7 +55,7 @@ void main() {
     disk.save();
     disk.dispose();
     final reopened = Workspace.disk(dir.path);
-    expect(reopened.planningAnswer(), contains('morning'));
+    expect(reopened.searchMemory(query: 'cricket').single['text'], contains('morning'));
     expect(reopened.searchMemory(query: 'cricket', includeHistorical: true).length, 2);
     reopened.dispose();
   });
@@ -143,9 +143,8 @@ void main() {
       published: published,
     );
     expect(ws.alertIfDue(DateTime.now()), isTrue);
-    final target = ws.dueReminderTarget(DateTime.now());
-    expect(target?['id'], release['id']);
-    ws.completeDueCheck(release, count: 120, lesson: 'Hook held.');
+    expect(ws.dueChecks(DateTime.now()).first['id'], release['id']);
+    ws.observeRelease(release, observed: DateTime.now(), count: 120, lesson: 'Hook held.', asOf: DateTime.now());
     expect(ws.nextCheck(release, DateTime.now()).label, isNot('24h'));
   });
 
@@ -189,7 +188,6 @@ void main() {
     );
     expect(service.browse(projectId: a['id'].toString()), isNotEmpty);
     expect(service.browse(projectId: b['id'].toString()), isEmpty);
-    expect(ws.canBrowseAttachment(ws.attachmentsFor(a['id'].toString()).single, b['id'].toString()), isFalse);
   });
 
   test('R75 R76 R77 R78 local-first workflows hold consent and revoke cleanly', () {

@@ -1,9 +1,9 @@
 import 'dart:io';
 
-import 'package:creator_agent/agent_controller.dart';
-import 'package:creator_agent/creator_bridge.dart';
-import 'package:creator_agent/channel_panel.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/tools/creator_bridge.dart';
+import 'package:creator_agent/ui/channel_panel.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -13,8 +13,6 @@ class _Media extends CreatorBridgeServer {
   _Media(Workspace ws, this.dir)
     : super(
         workspace: ws,
-        token: 'test',
-        portFile: File('${dir.path}/bridge.port'),
         dataDir: dir.path,
       );
   bool fail = false;
@@ -117,7 +115,7 @@ void main() {
     final agent = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      autoStartRuntime: false,
+      autoStart: false,
     );
     final media = _Media(ws, dir);
     agent.bridge = media;
@@ -174,8 +172,6 @@ void main() {
       try {
         final server = CreatorBridgeServer(
           workspace: ws,
-          token: 'test',
-          portFile: File('${dir.path}/p'),
           dataDir: dir.path,
         );
         final result = await server.dispatch(

@@ -4,8 +4,8 @@ Tag a version to publish installers. The workflow `.github/workflows/release.yml
 
 ## What a tag publishes
 
-- `Creator-Agent-App-<version>.zip` — Flutter app, plugin, and docs. Built on every release.
-- `Creator-Agent-Runtime-<hash>.zip` — Node, OpenClaw, Python, Playwright, Piper, and media engines. Rebuilt only when the runtime content hash changes; otherwise the cached zip is reused and attached again so the latest release stays self-contained.
+- `Creator-Agent-App-<version>.zip` — Flutter app, toolkit, and docs. Built on every release.
+- `Creator-Agent-Runtime-<hash>.zip` — Python, Playwright, Piper, and media engines. Rebuilt only when the runtime content hash changes; otherwise the cached zip is reused and attached again so the latest release stays self-contained.
 - `Creator-Agent-Setup.exe` — fresh-install setup. The fast path embeds the app component and fetches the runtime zip from the same release when that runtime is not already installed. Set `CREATOR_AGENT_EMBED_RUNTIME=1` to embed the runtime for an offline installer.
 - `Creator-Agent-Update.json` — app and runtime file names, sizes, SHA-256 values, and the required runtime hash.
 - `Creator-Agent.apk` — Android stays an APK. There is no Android component updater.
@@ -29,9 +29,9 @@ Install path is `%LOCALAPPDATA%\Programs\Creator Agent\Creator Agent.exe`. The a
 
 The same sparkles-on-sky icon is used for the Windows executables, the installer, and the Android launcher.
 
-`tool\fetch-bundled-runtime.ps1` drops source maps, declaration files, tests, docs, and compiled-away `.ts` files from the bundled `node_modules`. It writes `openclaw/openclaw.mjs` as a shim to `node_modules/openclaw/openclaw.mjs` and fails unless `node openclaw.mjs --version` succeeds. `tool\release-windows.ps1` fails if any staged path would exceed 240 characters under the install directory, if `dist/entry.(m)js` is missing, or if the staged `openclaw.mjs --version` check fails. If `rc.exe` is missing, the build uses `tool\windows-version.res`. Install failures are written to `%TEMP%\CreatorAgentSetup.log`.
+`tool\release-windows.ps1` fails if any staged path would exceed 240 characters under the install directory. If `rc.exe` is missing, the build uses `tool\windows-version.res`. Install failures are written to `%TEMP%\CreatorAgentSetup.log`.
 
-When the runtime hash matches `build\component-cache`, the release script skips rebuilding the runtime zip. That fast path is meant to finish in minutes. The first release after a Node, OpenClaw, Python, Playwright, Piper, or engine change rebuilds the runtime zip.
+When the runtime hash matches `build\component-cache`, the release script skips rebuilding the runtime zip. That fast path is meant to finish in minutes. The first release after a Python, Playwright, Piper, or engine change rebuilds the runtime zip.
 
 ## Code signing
 

@@ -1,0 +1,135 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import '../platform/runtime_paths.dart';
+
+/// Invokes the bundled `toolkit/creator_toolkit.py` helper for real
+/// key-free research, scraping, YouTube yt-dlp, X public search/oEmbed, Reddit,
+/// RSS, edge-tts narration, faster-whisper captions, Pillow cover design,
+/// HyperFrames HTML->MP4 rendering, and Remotion scaffolding.
+class CreatorToolkit {
+  CreatorToolkit({
+    required this.dataDir,
+    this.scriptOverride,
+    this.gatewayUrl,
+    this.gatewayToken,
+  });
+
+  final String dataDir;
+  final String? scriptOverride;
+  String? gatewayUrl;
+  String? gatewayToken;
+
+  Map<String, dynamic>? _cachedProbe;
+  DateTime? _probeAt;
+
+  String? locateScript() {
+    if (scriptOverride != null && File(scriptOverride!).existsSync()) {
+      return scriptOverride;
+    }
+    return RuntimePaths.toolkitScript();
+  }
+
+  String? locatePython() {
+    return RuntimePaths.pythonExe() ?? (Platform.isWindows ? 'python' : 'python3');
+  }
+
+  Directory outputDirFor(String? projectId) {
+    final safe = (projectId ?? 'general').replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final dir = Directory('$dataDir${Platform.pathSeparator}Outputs${Platform.pathSeparator}$safe');
+    dir.createSync(recursive: true);
+    return dir;
+  }
+
+  /// Cached live readiness probe (re-checked after 60s or when [force] is true).
+  Future<Map<String, dynamic>> probeCapabilities({bool force = false}) async {
+    if (!force &&
+        _cachedProbe != null &&
+        _probeAt != null &&
+        DateTime.now().difference(_probeAt!) < const Duration(seconds: 60)) {
+      return _cachedProbe!;
+    }
+    final res = await invoke('probe_capabilities', const {}, timeout: const Duration(seconds: 20));
+    if (res['ok'] == true) {
+      _cachedProbe = res;
+      _probeAt = DateTime.now();
+    }
+    return res;
+  }
+
+  Future<Map<String, dynamic>> invoke(
+    String tool,
+    Map<String, dynamic> args, {
+    String? projectId,
+    Duration timeout = const Duration(seconds: 120),
+  }) async {
+    final script = locateScript();
+    if (script == null) {
+      return {
+        'ok': false,
+        'error': 'creator_toolkit.py was not found. Reinstall Creator Agent to restore local creator tools.',
+      };
+    }
+    final python = locatePython();
+    if (python == null) {
+      return {
+        'ok': false,
+        'error': 'Python 3 is required for local research and media tools.',
+      };
+    }
+    final outDir = outputDirFor(projectId);
+    final payload = jsonEncode({
+      'tool': tool,
+      'args': args,
+      'outputDir': outDir.path,
+    });
+    try {
+      final proc = await Process.start(
+        python,
+        ['-X', 'utf8', script],
+        environment: {
+          ...Platform.environment,
+          'PYTHONIOENCODING': 'utf-8',
+          ...RuntimePaths.engineEnvironment(),
+          if ((gatewayUrl ?? '').trim().isNotEmpty)
+            'CREATOR_AGENT_GATEWAY_URL': gatewayUrl!.trim(),
+          if ((gatewayToken ?? '').trim().isNotEmpty)
+            'CREATOR_AGENT_GATEWAY_TOKEN': gatewayToken!.trim(),
+        },
+        runInShell: false,
+      );
+      proc.stdin.write(payload);
+      await proc.stdin.close();
+      final outFuture = proc.stdout.transform(utf8.decoder).join();
+      final errFuture = proc.stderr.transform(utf8.decoder).join();
+      final exit = await proc.exitCode.timeout(
+        timeout,
+        onTimeout: () {
+          proc.kill();
+          return -1;
+        },
+      );
+      final out = (await outFuture).trim();
+      final err = (await errFuture).trim();
+      if (exit == -1) {
+        return {'ok': false, 'error': 'Tool "$tool" timed out after ${timeout.inSeconds}s.'};
+      }
+      if (out.isEmpty) {
+        return {
+          'ok': false,
+          'error': err.isEmpty ? 'Tool "$tool" returned no output (exit $exit).' : err,
+        };
+      }
+      final startIdx = out.indexOf('{');
+      final endIdx = out.lastIndexOf('}');
+      if (startIdx >= 0 && endIdx > startIdx) {
+        final decoded = jsonDecode(out.substring(startIdx, endIdx + 1));
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      }
+      return {'ok': false, 'error': 'Tool "$tool" returned invalid JSON.'};
+    } catch (e) {
+      return {'ok': false, 'error': 'Could not run tool "$tool": $e'};
+    }
+  }
+}

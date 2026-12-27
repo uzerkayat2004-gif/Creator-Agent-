@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:creator_agent/browser_panel.dart';
-import 'package:creator_agent/browser_service.dart';
+import 'package:creator_agent/ui/browser_panel.dart';
+import 'package:creator_agent/tools/browser_service.dart';
 import 'package:creator_agent/main.dart';
-import 'package:creator_agent/rich_text.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/ui/rich_text.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -148,6 +148,8 @@ void main() {
       expect(client.requests, hasLength(2));
       client.replies[1].complete({
         'ok': true,
+        'awake': true,
+        'url': 'https://example.com',
         'lastAction': 'Second specialist ready',
       });
       await t.pump();

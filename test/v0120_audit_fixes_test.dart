@@ -1,19 +1,19 @@
-import 'package:creator_agent/project_outputs.dart';
+import 'package:creator_agent/data/project_outputs.dart';
 import 'dart:io';
 
-import 'package:creator_agent/activity_panel.dart';
-import 'package:creator_agent/agent_controller.dart';
-import 'package:creator_agent/channel_panel.dart';
-import 'package:creator_agent/design.dart';
+import 'package:creator_agent/ui/activity_panel.dart';
+import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/ui/channel_panel.dart';
+import 'package:creator_agent/ui/design.dart';
 import 'package:creator_agent/main.dart';
-import 'package:creator_agent/shorts_panel.dart';
-import 'package:creator_agent/tools_panel.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/ui/shorts_panel.dart';
+import 'package:creator_agent/ui/tools_panel.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import 'openclaw_test.dart' show FakeGatewaySocket, buildFakeClient;
+import 'fake_engine.dart';
 
 void main() {
   testWidgets(
@@ -126,7 +126,7 @@ void main() {
       expect(find.textContaining('Saved 1 channel entry'), findsOneWidget);
 
       // CSV import with zero valid lines reports warning.
-      await t.tap(find.widgetWithText(ChoiceChip, 'CSV Import'));
+      await t.tap(find.widgetWithText(ChoiceChip, 'Import'));
       await t.pumpAndSettle();
       await t.enterText(find.byType(TextField).first, 'not,a,valid,row');
       await t.ensureVisible(find.text('Import CSV rows'));
@@ -169,13 +169,13 @@ void main() {
 
       final dir = Directory.systemTemp.createTempSync('ca-v0120-mcp-');
       final ws = Workspace(sqlite3.openInMemory());
-      final sock = FakeGatewaySocket();
-      final client = buildFakeClient(sock);
+      final sock = FakeLink();
+      final client = buildFakeEngine(sock);
       final ctrl = AgentController(
         workspace: ws,
         dataDir: dir.path,
-        client: client,
-        autoStartRuntime: false,
+        engine: client,
+        autoStart: false,
       );
       try {
         final previousDirectory = Directory.current;
@@ -230,13 +230,13 @@ void main() {
       'outcome': 'ok',
       'detail': '6 results',
     });
-    final sock = FakeGatewaySocket();
-    final client = buildFakeClient(sock);
+    final sock = FakeLink();
+    final client = buildFakeEngine(sock);
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
-      client: client,
-      autoStartRuntime: false,
+      engine: client,
+      autoStart: false,
     );
     try {
       await t.pumpWidget(
@@ -312,13 +312,13 @@ void main() {
         File('${outDir.path}${Platform.pathSeparator}notes.txt')
             .writeAsStringSync('Light background readable script text.');
 
-        final sock = FakeGatewaySocket();
-        final client = buildFakeClient(sock);
+        final sock = FakeLink();
+        final client = buildFakeEngine(sock);
         final ctrl = AgentController(
           workspace: ws,
           dataDir: dir.path,
-          client: client,
-          autoStartRuntime: false,
+          engine: client,
+          autoStart: false,
         );
         try {
           // Read real fixture IO outside Flutter's fake-clock widget phase.

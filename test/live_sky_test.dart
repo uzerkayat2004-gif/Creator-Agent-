@@ -1,7 +1,7 @@
-import 'package:creator_agent/live_sky.dart';
-import 'package:creator_agent/local_weather.dart';
-import 'package:creator_agent/reply_layout.dart';
-import 'package:creator_agent/workspace.dart';
+import 'package:creator_agent/ui/live_sky.dart';
+import 'package:creator_agent/platform/local_weather.dart';
+import 'package:creator_agent/ui/reply_layout.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -41,5 +41,18 @@ void main() {
     expect(liveSky.elevation, greaterThan(10));
     ws.setPlace(null);
     expect(ws.weatherDue, isFalse);
+  });
+
+  test('Surfaces turn dark at sunset and light again at sunrise', () {
+    final ws = Workspace(sqlite3.openInMemory());
+    addTearDown(ws.dispose);
+    expect(ws.darkSky(DateTime(2026, 12, 26, 17)), isFalse);
+    expect(ws.darkSky(DateTime(2026, 12, 26, 19)), isTrue);
+    expect(ws.darkSky(DateTime(2026, 12, 26, 2)), isTrue);
+    expect(ws.darkSky(DateTime(2026, 12, 26, 7)), isFalse);
+    ws.skyMode = 'dusk';
+    expect(ws.darkSky(), isTrue);
+    ws.skyMode = 'dawn';
+    expect(ws.darkSky(), isFalse);
   });
 }

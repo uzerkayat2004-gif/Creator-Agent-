@@ -21,6 +21,7 @@ import {
   syncPush,
   workerTick,
 } from './sync.mjs';
+import { syncErase, syncExchange } from './shared.mjs';
 
 const installs = new Map();
 
@@ -186,6 +187,10 @@ async function runTool(installId, body) {
       return syncPush(args, installId);
     case 'sync_pull':
       return syncPull(installId);
+    case 'sync_exchange':
+      return syncExchange(args, installId);
+    case 'sync_erase':
+      return syncErase(installId);
     case 'job_enqueue':
       return enqueueJob(args, installId);
     case 'job_list':
