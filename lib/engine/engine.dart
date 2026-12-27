@@ -26,10 +26,14 @@ class AccountStatus {
 
   bool get hasOpenAi => openAi == Connection.signedIn;
   bool get hasGoogle => google == Connection.signedIn;
-  List<String> get providers => [if (hasOpenAi) 'openai', if (hasGoogle) 'google'];
+  List<String> get providers => [
+    if (hasOpenAi) 'openai',
+    if (hasGoogle) 'google',
+  ];
   String get openAiSummary => switch (openAi) {
     Connection.signedIn => 'ChatGPT account connected to this app.',
-    Connection.missing => 'Install the Codex program from OpenAI to use ChatGPT here.',
+    Connection.missing =>
+      'Install the Codex program from OpenAI to use ChatGPT here.',
     Connection.failed => 'Could not check your sign-in. Refresh to try again.',
     _ => 'Not signed in yet. Connect to use ChatGPT here.',
   };
@@ -84,8 +88,11 @@ class CreatorEngine extends ChangeNotifier {
   Map<String, Map<String, String>>? _saved;
 
   String get rootDir => '$dataDir${Platform.pathSeparator}engine';
-  File get _sessionFile => File('$rootDir${Platform.pathSeparator}sessions.json');
-  late final records = ModelRecords(File('$rootDir${Platform.pathSeparator}models.json'));
+  File get _sessionFile =>
+      File('$rootDir${Platform.pathSeparator}sessions.json');
+  late final records = ModelRecords(
+    File('$rootDir${Platform.pathSeparator}models.json'),
+  );
   File get logFile => File('$rootDir${Platform.pathSeparator}engine.log');
 
   bool get isReady => phase == EnginePhase.ready;
@@ -99,7 +106,9 @@ class CreatorEngine extends ChangeNotifier {
 
   /// Ready the moment a provider program is found.
   Future<void> start() async {
-    final found = Account.values.where((a) => backend.locate(a) != null).toList();
+    final found = Account.values
+        .where((a) => backend.locate(a) != null)
+        .toList();
     if (found.isEmpty) {
       setPhase(
         EnginePhase.missing,
@@ -109,7 +118,9 @@ class CreatorEngine extends ChangeNotifier {
     }
     log('Ready with ${found.map((a) => a.title).join(' and ')}.');
     _reaper ??= Timer.periodic(const Duration(minutes: 1), (_) => _closeIdle());
-    _signIns ??= accountSignIns.stream.listen((a) => unawaited(signInStarted(a)));
+    _signIns ??= accountSignIns.stream.listen(
+      (a) => unawaited(signInStarted(a)),
+    );
     setPhase(EnginePhase.ready);
   }
 
@@ -121,7 +132,9 @@ class CreatorEngine extends ChangeNotifier {
     }
     final open = _google.values.toList();
     _google.clear();
-    await Future.wait(open.map((f) => f.then((c) => c.close(), onError: (_) {})));
+    await Future.wait(
+      open.map((f) => f.then((c) => c.close(), onError: (_) {})),
+    );
     setPhase(EnginePhase.stopped);
   }
 
@@ -151,23 +164,32 @@ class CreatorEngine extends ChangeNotifier {
   /// Names the signed-in account behind a model. It changes when the account does.
   String accountMark(String model) {
     final provider = providerFor(model);
-    return provider == null ? '' : '${_sessions[_accountsKey]?[provider.name] ?? '0:?'}';
+    return provider == null
+        ? ''
+        : _sessions[_accountsKey]?[provider.name] ?? '0:?';
   }
 
-  String _stamp(Account provider) => '${_sessions[_accountsKey]?[provider.name] ?? '0:?'}|$_privacy';
+  String _stamp(Account provider) =>
+      '${_sessions[_accountsKey]?[provider.name] ?? '0:?'}|$_privacy';
 
   /// Records what a status check found. A sign-out, another account, or an
   /// account that can no longer be told apart ends every resume for that
   /// provider. A check that failed changes nothing.
-  Future<void> accountSeen(Account provider, Connection state, {String? identity}) async {
+  Future<void> accountSeen(
+    Account provider,
+    Connection state, {
+    String? identity,
+  }) async {
     if (state != Connection.signedIn && state != Connection.signedOut) return;
     final now = _sessions[_accountsKey]?[provider.name] ?? '0:?';
     final cut = now.indexOf(':');
-    final generation = int.tryParse(now.substring(0, cut < 0 ? 0 : cut)) ?? 0, known = now.substring(cut + 1);
+    final generation = int.tryParse(now.substring(0, cut < 0 ? 0 : cut)) ?? 0,
+        known = now.substring(cut + 1);
     final next = state == Connection.signedOut ? 'out' : identity ?? '?';
     if (next == known) return;
     // The first sighting of an address for a sign-in already in use is not a change.
-    final same = known == '?' && generation == 0 && state == Connection.signedIn;
+    final same =
+        known == '?' && generation == 0 && state == Connection.signedIn;
     _setAccount(provider, '${same ? generation : generation + 1}:$next');
     if (!same) await _accountChanged(provider);
   }
@@ -219,7 +241,8 @@ class CreatorEngine extends ChangeNotifier {
   ];
 
   Future<List<EngineModel>> _googleModels() async => [
-    for (final (id, title) in await backend.googleCatalog()) EngineModel(id: id, provider: 'google', label: title),
+    for (final (id, title) in await backend.googleCatalog())
+      EngineModel(id: id, provider: 'google', label: title),
   ];
 
   Future<List<EngineModel>> _openAiModels() async {
@@ -233,26 +256,38 @@ class CreatorEngine extends ChangeNotifier {
     ];
     // The app's own profile has no list until its first ChatGPT reply, so the
     // list ChatGPT's program keeps for this Windows account fills in.
-    final home = Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '';
-    for (final dir in [backend.codexHome, if (home.isNotEmpty) '$home${Platform.pathSeparator}.codex']) {
+    final home =
+        Platform.environment['USERPROFILE'] ??
+        Platform.environment['HOME'] ??
+        '';
+    for (final dir in [
+      backend.codexHome,
+      if (home.isNotEmpty) '$home${Platform.pathSeparator}.codex',
+    ]) {
       try {
         final file = File('$dir${Platform.pathSeparator}models_cache.json');
         final list = (jsonDecode(await file.readAsString()) as Map)['models'];
         for (final m in (list as List).whereType<Map>()) {
           final slug = m['slug']?.toString() ?? '';
-          if (!RegExp(r'^[\w.-]{2,100}$').hasMatch(slug) || m['visibility'] == 'hide') continue;
+          if (!RegExp(r'^[\w.-]{2,100}$').hasMatch(slug) ||
+              m['visibility'] == 'hide')
+            continue;
           final levels = [
-            for (final l in (m['supported_reasoning_levels'] as List? ?? const []).whereType<Map>())
+            for (final l
+                in (m['supported_reasoning_levels'] as List? ?? const [])
+                    .whereType<Map>())
               if (_effort.hasMatch('${l['effort']}')) '${l['effort']}',
           ];
           final usual = m['default_reasoning_level']?.toString();
-          out.add(EngineModel(
-            id: slug,
-            provider: 'openai',
-            label: m['display_name']?.toString(),
-            levels: levels,
-            defaultLevel: levels.contains(usual) ? usual : null,
-          ));
+          out.add(
+            EngineModel(
+              id: slug,
+              provider: 'openai',
+              label: m['display_name']?.toString(),
+              levels: levels,
+              defaultLevel: levels.contains(usual) ? usual : null,
+            ),
+          );
         }
         if (out.length > 1) break;
       } catch (_) {
@@ -264,11 +299,14 @@ class CreatorEngine extends ChangeNotifier {
 
   static final _effort = RegExp(r'^[a-z]{2,12}$');
 
-  bool _offersTools(String agentId) => agentId != reviewerAgentId && tools?.address != null;
+  bool _offersTools(String agentId) =>
+      agentId != reviewerAgentId && tools?.address != null;
 
   static Account? providerFor(String model) => model.startsWith(googlePrefix)
       ? Account.google
-      : model.isEmpty || model.startsWith(openAiPrefix) || model.startsWith('openai-codex/')
+      : model.isEmpty ||
+            model.startsWith(openAiPrefix) ||
+            model.startsWith('openai-codex/')
       ? Account.codex
       : null;
 
@@ -287,7 +325,9 @@ class CreatorEngine extends ChangeNotifier {
   void _remember(String sessionKey, Account provider, String? conversation) {
     final entry = _sessions[sessionKey] ??= {};
     final stamp = '${provider.name}.stamp';
-    if (entry[provider.name] == conversation && (conversation == null || entry[stamp] == _stamp(provider))) return;
+    if (entry[provider.name] == conversation &&
+        (conversation == null || entry[stamp] == _stamp(provider)))
+      return;
     if (conversation == null) {
       entry
         ..remove(provider.name)
@@ -336,9 +376,15 @@ class CreatorEngine extends ChangeNotifier {
   }
 
   /// Opens the Google program for a chat ahead of its next message.
-  Future<void> warm({required String sessionKey, required String agentId, required String model}) async {
+  Future<void> warm({
+    required String sessionKey,
+    required String agentId,
+    required String model,
+  }) async {
     if (_disposed || !isReady || providerFor(model) != Account.google) return;
-    if (backend.locate(Account.google) == null || _turns.containsKey(sessionKey)) return;
+    if (backend.locate(Account.google) == null ||
+        _turns.containsKey(sessionKey))
+      return;
     try {
       await _googleChat(sessionKey, agentId, model);
     } catch (e) {
@@ -353,29 +399,42 @@ class CreatorEngine extends ChangeNotifier {
     required String model,
     String? effort,
   }) async {
-    if (!isReady) throw EngineException(lastError ?? 'The engine is not running.');
+    if (!isReady)
+      throw EngineException(lastError ?? 'The engine is not running.');
     if (_turns.containsKey(sessionKey)) {
       throw const EngineException('This chat is already replying.');
     }
     final provider = providerFor(model);
     if (provider == null) {
-      throw EngineException('"$model" is not available. Choose a Google or ChatGPT model in Models.');
+      throw EngineException(
+        '"$model" is not available. Choose a Google or ChatGPT model in Models.',
+      );
     }
     if (backend.locate(provider) == null) {
-      throw EngineException('${provider.owner} is not set up on this PC. Open Models to set it up.');
+      throw EngineException(
+        '${provider.owner} is not set up on this PC. Open Models to set it up.',
+      );
     }
-    final turn = _Turn('run-${++_runCounter}-${DateTime.now().millisecondsSinceEpoch}', sessionKey, model);
+    final turn = _Turn(
+      'run-${++_runCounter}-${DateTime.now().millisecondsSinceEpoch}',
+      sessionKey,
+      model,
+    );
     _turns[sessionKey] = turn;
-    final prompt = remembers(sessionKey, model) ? message : '${roleBriefing(agentId)}\n\n$message';
+    final prompt = remembers(sessionKey, model)
+        ? message
+        : '${roleBriefing(agentId)}\n\n$message';
     try {
       if (provider == Account.google) {
         final chat = await _googleChat(sessionKey, agentId, model);
         if (turn.done) return ChatSendAck(runId: turn.id, status: 'started');
         chat.usedAt = DateTime.now();
-        chat.process.stdin.writeln(jsonEncode({
-          'event': 'user',
-          'message': {'content': prompt},
-        }));
+        chat.process.stdin.writeln(
+          jsonEncode({
+            'event': 'user',
+            'message': {'content': prompt},
+          }),
+        );
         await chat.process.stdin.flush();
       } else {
         await _startCodexTurn(turn, agentId, model, prompt, effort);
@@ -385,7 +444,9 @@ class CreatorEngine extends ChangeNotifier {
       if (provider == Account.google) unawaited(_closeGoogle(sessionKey));
       if (e is EngineException) rethrow;
       log('Send failed: $e');
-      throw EngineException('Could not start ${provider.owner}. Check it in Models, then retry.');
+      throw EngineException(
+        'Could not start ${provider.owner}. Check it in Models, then retry.',
+      );
     }
     _watch(turn);
     return ChatSendAck(runId: turn.id, status: 'started');
@@ -401,11 +462,18 @@ class CreatorEngine extends ChangeNotifier {
 
   // Google ------------------------------------------------------------------
 
-  Future<_GoogleChat> _googleChat(String sessionKey, String agentId, String model) async {
+  Future<_GoogleChat> _googleChat(
+    String sessionKey,
+    String agentId,
+    String model,
+  ) async {
     final open = _google[sessionKey];
     if (open != null) {
       final chat = await open;
-      if (!chat.closed && chat.model == model && chat.stamp == _stamp(Account.google)) return chat;
+      if (!chat.closed &&
+          chat.model == model &&
+          chat.stamp == _stamp(Account.google))
+        return chat;
       await _closeGoogle(sessionKey);
     }
     final next = _openGoogle(sessionKey, agentId, model);
@@ -419,39 +487,65 @@ class CreatorEngine extends ChangeNotifier {
   }
 
   /// Every permission is denied except the app's own tools, when offered.
-  static List<String> googleArguments(String model, {String? conversation, bool tools = false}) {
-    final id = model.startsWith(googlePrefix) ? model.substring(googlePrefix.length) : model;
+  static List<String> googleArguments(
+    String model, {
+    String? conversation,
+    bool tools = false,
+  }) {
+    final id = model.startsWith(googlePrefix)
+        ? model.substring(googlePrefix.length)
+        : model;
     if (!RegExp(r'^\w[\w.-]{1,99}$').hasMatch(id)) {
-      throw const EngineException('That Google model name is not valid. Choose one in Models.');
+      throw const EngineException(
+        'That Google model name is not valid. Choose one in Models.',
+      );
     }
     final denied = [
-      'command', 'unsandboxed', 'read_file', 'write_file', 'read_url', 'execute_url',
+      'command',
+      'unsandboxed',
+      'read_file',
+      'write_file',
+      'read_url',
+      'execute_url',
       if (!tools) 'mcp',
     ];
     return [
-      '--mode', 'plan',
+      '--mode',
+      'plan',
       '--disable-slash-commands',
-      '--settings', jsonEncode({
+      '--settings',
+      jsonEncode({
         'permissions': {
           if (tools) 'allow': ['mcp($_toolServer/*)'],
           'deny': [for (final d in denied) '$d(*)'],
         },
       }),
-      '--input-format', 'stream-json',
-      '--output-format', 'stream-json',
-      '--model', id,
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--model',
+      id,
       if (conversation != null) ...['--conversation', conversation],
     ];
   }
 
-  Future<_GoogleChat> _openGoogle(String sessionKey, String agentId, String model) async {
+  Future<_GoogleChat> _openGoogle(
+    String sessionKey,
+    String agentId,
+    String model,
+  ) async {
     final conversation = _conversation(sessionKey, Account.google);
     final watch = Stopwatch()..start();
     final directory = _workDir(sessionKey);
     _writeGoogleTools(directory, sessionKey, agentId);
     final process = await backend.start(
       Account.google,
-      googleArguments(model, conversation: conversation, tools: _offersTools(agentId)),
+      googleArguments(
+        model,
+        conversation: conversation,
+        tools: _offersTools(agentId),
+      ),
       directory: directory,
     );
     final chat = _GoogleChat(process, model, _stamp(Account.google));
@@ -463,16 +557,22 @@ class CreatorEngine extends ChangeNotifier {
           final item = _json(line);
           if (item == null) return;
           if (item['event'] == 'init') {
-            log('Google chat open in ${watch.elapsedMilliseconds} ms (${agentId}).');
+            log(
+              'Google chat open in ${watch.elapsedMilliseconds} ms (${agentId}).',
+            );
           }
           _onGoogle(sessionKey, chat, item);
         });
-    process.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen((s) {
+    process.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen((
+      s,
+    ) {
       if (chat.errors.length < 2000) chat.errors.write(s);
     });
     // A write to a program that just exited must not surface as an app error.
     unawaited(process.stdin.done.catchError((_) {}));
-    unawaited(process.exitCode.then((code) => _onGoogleExit(sessionKey, chat, code)));
+    unawaited(
+      process.exitCode.then((code) => _onGoogleExit(sessionKey, chat, code)),
+    );
     _closeIdle();
     return chat;
   }
@@ -480,7 +580,9 @@ class CreatorEngine extends ChangeNotifier {
   /// The program reads its tool servers from this folder. The key changes each
   /// time and stops working when the chat closes.
   void _writeGoogleTools(String directory, String sessionKey, String agentId) {
-    final file = File([directory, '.agents', 'mcp_config.json'].join(Platform.pathSeparator));
+    final file = File(
+      [directory, '.agents', 'mcp_config.json'].join(Platform.pathSeparator),
+    );
     final server = tools, address = server?.address;
     if (server == null || address == null || !_offersTools(agentId)) {
       if (file.existsSync()) file.deleteSync();
@@ -492,10 +594,13 @@ class CreatorEngine extends ChangeNotifier {
         'mcpServers': {
           _toolServer: {
             'serverUrl': '$address',
-            'headers': {'Authorization': 'Bearer ${server.open(sessionKey, agentId)}'},
+            'headers': {
+              'Authorization': 'Bearer ${server.open(sessionKey, agentId)}',
+            },
             'timeoutSeconds': 240,
             'tools': {
-              for (final t in roleToolAllowlist[agentId] ?? const <String>[]) t: {'eager': true},
+              for (final t in roleToolAllowlist[agentId] ?? const <String>[])
+                t: {'eager': true},
             },
           },
         },
@@ -504,9 +609,15 @@ class CreatorEngine extends ChangeNotifier {
     );
   }
 
-  void _onGoogle(String sessionKey, _GoogleChat chat, Map<String, dynamic> item) {
+  void _onGoogle(
+    String sessionKey,
+    _GoogleChat chat,
+    Map<String, dynamic> item,
+  ) {
     final result = item['result'] is Map ? item['result'] as Map : null;
-    final conversation = (item['conversation_id'] ?? result?['conversation_id'])?.toString() ?? '';
+    final conversation =
+        (item['conversation_id'] ?? result?['conversation_id'])?.toString() ??
+        '';
     final turn = _turns[sessionKey];
     if (chat.closed || turn == null) return;
     _watch(turn);
@@ -518,13 +629,16 @@ class CreatorEngine extends ChangeNotifier {
       return;
     }
     if (item['event'] != 'result') return;
-    final failed = RegExp('error|fail|cancel', caseSensitive: false)
-        .hasMatch(result?['status']?.toString() ?? '');
+    final failed = RegExp(
+      'error|fail|cancel',
+      caseSensitive: false,
+    ).hasMatch(result?['status']?.toString() ?? '');
     if (failed) {
       _fail(sessionKey, result?['error']?.toString() ?? '');
       return;
     }
-    if (conversation.isNotEmpty) _remember(sessionKey, Account.google, conversation);
+    if (conversation.isNotEmpty)
+      _remember(sessionKey, Account.google, conversation);
     chat.usedAt = DateTime.now();
     final text = result?['response']?.toString().trim() ?? '';
     _complete(turn, text.isEmpty ? turn.text.trim() : text);
@@ -535,9 +649,12 @@ class CreatorEngine extends ChangeNotifier {
     chat.release();
     final open = _google[sessionKey];
     if (open != null) {
-      unawaited(open.then((c) {
-        if (identical(c, chat) && _google[sessionKey] == open) _google.remove(sessionKey);
-      }, onError: (_) {}));
+      unawaited(
+        open.then((c) {
+          if (identical(c, chat) && _google[sessionKey] == open)
+            _google.remove(sessionKey);
+        }, onError: (_) {}),
+      );
     }
     if (expected) return;
     final why = chat.errors.toString().trim();
@@ -572,7 +689,8 @@ class CreatorEngine extends ChangeNotifier {
       for (var i = 0; i < idle.length; i++) {
         final (key, chat) = idle[i];
         if (key == homeSession || _turns.containsKey(key)) continue;
-        if (i >= maxIdleChats || now.difference(chat.usedAt) > idleLimit) await _closeGoogle(key);
+        if (i >= maxIdleChats || now.difference(chat.usedAt) > idleLimit)
+          await _closeGoogle(key);
       }
     }());
   }
@@ -589,21 +707,43 @@ class CreatorEngine extends ChangeNotifier {
   }) {
     final id = model.contains('/') ? model.split('/').last : model;
     if (id.isNotEmpty && !RegExp(r'^\w[\w.-]{1,99}$').hasMatch(id)) {
-      throw const EngineException('That ChatGPT model name is not valid. Choose one in Models.');
+      throw const EngineException(
+        'That ChatGPT model name is not valid. Choose one in Models.',
+      );
     }
     return [
-      'exec', '--json', '--color', 'never', '--skip-git-repo-check',
-      '-s', 'read-only',
-      for (final f in ['shell_tool', 'apps', 'plugins', 'browser_use', 'computer_use']) ...['--disable', f],
-      '-C', directory,
+      'exec',
+      '--json',
+      '--color',
+      'never',
+      '--skip-git-repo-check',
+      '-s',
+      'read-only',
+      for (final f in [
+        'shell_tool',
+        'apps',
+        'plugins',
+        'browser_use',
+        'computer_use',
+      ]) ...['--disable', f],
+      '-C',
+      directory,
       if (id.isNotEmpty && id != 'default') ...['-m', id],
-      if (effort != null && effort != 'auto' && _effort.hasMatch(effort)) ...['-c', 'model_reasoning_effort="$effort"'],
+      if (effort != null && effort != 'auto' && _effort.hasMatch(effort)) ...[
+        '-c',
+        'model_reasoning_effort="$effort"',
+      ],
       if (toolAddress != null) ...[
-        '-c', 'mcp_servers.$_toolServer.url="$toolAddress"',
-        '-c', 'mcp_servers.$_toolServer.bearer_token_env_var="$_toolKey"',
-        '-c', 'mcp_servers.$_toolServer.enabled_tools=${jsonEncode(toolNames)}',
-        '-c', 'mcp_servers.$_toolServer.tool_timeout_sec=240',
-        '-c', 'mcp_servers.$_toolServer.default_tools_approval_mode="approve"',
+        '-c',
+        'mcp_servers.$_toolServer.url="$toolAddress"',
+        '-c',
+        'mcp_servers.$_toolServer.bearer_token_env_var="$_toolKey"',
+        '-c',
+        'mcp_servers.$_toolServer.enabled_tools=${jsonEncode(toolNames)}',
+        '-c',
+        'mcp_servers.$_toolServer.tool_timeout_sec=240',
+        '-c',
+        'mcp_servers.$_toolServer.default_tools_approval_mode="approve"',
       ],
       if (conversation != null) ...['resume', conversation],
       '-',
@@ -621,7 +761,9 @@ class CreatorEngine extends ChangeNotifier {
     final toolAddress = _offersTools(agentId) ? tools?.address : null;
     // An open Google program holds this chat's earlier key, which opening replaces.
     if (toolAddress != null) await _closeGoogle(turn.sessionKey);
-    final key = toolAddress == null ? null : tools!.open(turn.sessionKey, agentId);
+    final key = toolAddress == null
+        ? null
+        : tools!.open(turn.sessionKey, agentId);
     final process = await backend.start(
       Account.codex,
       codexArguments(
@@ -652,15 +794,25 @@ class CreatorEngine extends ChangeNotifier {
           _watch(turn);
           switch (item['type']) {
             case 'thread.started':
-              _remember(turn.sessionKey, Account.codex, item['thread_id']?.toString());
+              _remember(
+                turn.sessionKey,
+                Account.codex,
+                item['thread_id']?.toString(),
+              );
             case 'item.updated' || 'item.completed':
               final part = item['item'];
-              if (part is Map && part['type'] == 'agent_message' && part['text'] is String) {
+              if (part is Map &&
+                  part['type'] == 'agent_message' &&
+                  part['text'] is String) {
                 turn.text = part['text'] as String;
                 _show(turn);
               }
             case 'turn.failed':
-              failure = (item['error'] is Map ? item['error']['message'] : item['error'])?.toString();
+              failure =
+                  (item['error'] is Map
+                          ? item['error']['message']
+                          : item['error'])
+                      ?.toString();
             case 'error':
               failure = item['message']?.toString();
             case 'turn.completed':
@@ -678,8 +830,10 @@ class CreatorEngine extends ChangeNotifier {
       await Future.wait([output, problems]).catchError((_) => const <void>[]);
       job.close();
       // Another provider may have reopened this chat with its own key.
-      if (_turns[turn.sessionKey] == turn || !_turns.containsKey(turn.sessionKey)) {
-        if (!_google.containsKey(turn.sessionKey)) tools?.close(turn.sessionKey);
+      if (_turns[turn.sessionKey] == turn ||
+          !_turns.containsKey(turn.sessionKey)) {
+        if (!_google.containsKey(turn.sessionKey))
+          tools?.close(turn.sessionKey);
       }
       if (turn.done) return;
       if (code == 0 && failure == null && turn.text.trim().isNotEmpty) {
@@ -734,7 +888,8 @@ class CreatorEngine extends ChangeNotifier {
     if (raw.trim().isNotEmpty) log('Reply failed: ${clip(raw.trim(), 300)}');
     _finish(turn);
     // A lost chat or the app closing says nothing about the model.
-    if (!_lostConversation(raw) && raw != _stopped) records.failed(turn.model, _problem(raw));
+    if (!_lostConversation(raw) && raw != _stopped)
+      records.failed(turn.model, _problem(raw));
     _emit(turn, 'error', error: friendlyError(raw));
   }
 
@@ -745,18 +900,26 @@ class CreatorEngine extends ChangeNotifier {
     if (_turns[turn.sessionKey] == turn) _turns.remove(turn.sessionKey);
   }
 
-  void _emit(_Turn turn, String state, {String? delta, String? message, String? error}) {
+  void _emit(
+    _Turn turn,
+    String state, {
+    String? delta,
+    String? message,
+    String? error,
+  }) {
     if (_disposed) return;
-    _events.add(EngineChatEvent(
-      runId: turn.id,
-      sessionKey: turn.sessionKey,
-      seq: ++turn.seq,
-      state: state,
-      deltaText: delta,
-      replace: delta != null,
-      messageText: message,
-      errorMessage: error,
-    ));
+    _events.add(
+      EngineChatEvent(
+        runId: turn.id,
+        sessionKey: turn.sessionKey,
+        seq: ++turn.seq,
+        state: state,
+        deltaText: delta,
+        replace: delta != null,
+        messageText: message,
+        errorMessage: error,
+      ),
+    );
   }
 
   static bool _lostConversation(String raw) => RegExp(
@@ -777,26 +940,34 @@ class CreatorEngine extends ChangeNotifier {
     _ => ModelProof.failing,
   };
 
-  static const _signedOut = 'Your AI account is signed out. Open Models and sign in again.';
+  static const _signedOut =
+      'Your AI account is signed out. Open Models and sign in again.';
   static const _limited =
       'Your plan limit is used up for now. Try again later or choose another model in Models.';
-  static const _notOnPlan = 'That model is not available on your plan. Choose another one in Models.';
+  static const _notOnPlan =
+      'That model is not available on your plan. Choose another one in Models.';
 
   static String friendlyError(String raw) {
-    bool has(String pattern) => RegExp(pattern, caseSensitive: false).hasMatch(raw);
+    bool has(String pattern) =>
+        RegExp(pattern, caseSensitive: false).hasMatch(raw);
     if (_lostConversation(raw)) {
       return 'This chat could not be reopened with your AI. Press retry and it continues from your recent messages.';
     }
-    if (has(r'not (?:logged|signed) in|unauthori[sz]ed|\b401\b|sign.?in required|login required')) {
+    if (has(
+      r'not (?:logged|signed) in|unauthori[sz]ed|\b401\b|sign.?in required|login required',
+    )) {
       return _signedOut;
     }
     if (has(r'quota|rate.?limit|usage limit|resource.?exhausted|\b429\b')) {
       return _limited;
     }
-    if (has(r'invalid model|unknown model|model[^\n]{0,60}(?:not found|not supported|not available)')) {
+    if (has(
+      r'invalid model|unknown model|model[^\n]{0,60}(?:not found|not supported|not available)',
+    )) {
       return _notOnPlan;
     }
-    if (has(r'timed out|timeout')) return 'The AI stopped responding. Press retry.';
+    if (has(r'timed out|timeout'))
+      return 'The AI stopped responding. Press retry.';
     if (has(r'network|connection|dns|offline|unreachable|ENOTFOUND')) {
       return 'Could not reach your AI provider. Check your internet and retry.';
     }
@@ -826,7 +997,8 @@ class CreatorEngine extends ChangeNotifier {
   void log(String line) {
     try {
       Directory(rootDir).createSync(recursive: true);
-      if (logFile.existsSync() && logFile.lengthSync() > 512 * 1024) logFile.deleteSync();
+      if (logFile.existsSync() && logFile.lengthSync() > 512 * 1024)
+        logFile.deleteSync();
       logFile.writeAsStringSync(
         '${DateTime.now().toIso8601String()} ${SecretVault.redact(line).trim()}\n',
         mode: FileMode.append,
@@ -838,7 +1010,9 @@ class CreatorEngine extends ChangeNotifier {
     try {
       if (!logFile.existsSync()) return 'No engine logs yet.';
       final text = logFile.readAsStringSync();
-      return SecretVault.redact(text.length <= 12000 ? text : text.substring(text.length - 12000));
+      return SecretVault.redact(
+        text.length <= 12000 ? text : text.substring(text.length - 12000),
+      );
     } catch (e) {
       return SecretVault.redact('Could not read engine logs: $e');
     }
@@ -882,7 +1056,10 @@ class _GoogleChat {
     process.kill();
     job.close();
     // The next launch resumes the same conversation, so let this one end first.
-    await process.exitCode.timeout(const Duration(seconds: 3), onTimeout: () => -1);
+    await process.exitCode.timeout(
+      const Duration(seconds: 3),
+      onTimeout: () => -1,
+    );
   }
 
   void release() {
