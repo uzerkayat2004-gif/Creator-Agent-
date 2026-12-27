@@ -213,7 +213,9 @@ Future<Data> _runWorkspaceGoal(
   }
 
   void checkCurrent() {
-    if (ctrl.allPaused || ctrl._disposed || ctrl.background.epoch != workEpoch) {
+    if (ctrl.allPaused ||
+        ctrl._disposed ||
+        ctrl.background.epoch != workEpoch) {
       throw const _GoalBlocked(
         'Work is paused or closed. Resume before retrying.',
       );
@@ -267,18 +269,22 @@ Future<Data> _runWorkspaceGoal(
           job['workerProcesses'] = workers.length;
           persist();
         },
-        () => server.toolkit.withWorkPriority(true, () => server.dispatch(name, args, {
-          'agentId': actor,
-          'sessionKey': ws.sessionKeyFor(thread),
-          'goalJob': jobId,
-        }, grant: grant), isCurrent: () {
-          try {
-            checkCurrent();
-            return true;
-          } on _GoalBlocked {
-            return false;
-          }
-        }),
+        () => server.toolkit.withWorkPriority(
+          true,
+          () => server.dispatch(name, args, {
+            'agentId': actor,
+            'sessionKey': ws.sessionKeyFor(thread),
+            'goalJob': jobId,
+          }, grant: grant),
+          isCurrent: () {
+            try {
+              checkCurrent();
+              return true;
+            } on _GoalBlocked {
+              return false;
+            }
+          },
+        ),
       );
       checkCurrent();
       call['status'] = result['ok'] == true ? 'ok' : 'failed';
@@ -304,8 +310,9 @@ Future<Data> _runWorkspaceGoal(
         path is! String ||
         !extensions.any(path.toLowerCase().endsWith) ||
         !WorkspaceContractCompat.isCanonicalItemPath(root, current.id, path) ||
-        !outputPathKey(File(path).absolute.path)
-            .startsWith('${outputPathKey(output.path)}${Platform.pathSeparator}') ||
+        !outputPathKey(File(path).absolute.path).startsWith(
+          '${outputPathKey(output.path)}${Platform.pathSeparator}',
+        ) ||
         !File(path).existsSync() ||
         File(path).lengthSync() == 0) {
       return null;
@@ -319,22 +326,34 @@ Future<Data> _runWorkspaceGoal(
       return stop('The workspace manager is unavailable.');
     }
     checkCurrent();
-    if (independentResearch != null && independentResearch.itemId == current.id &&
+    if (independentResearch != null &&
+        independentResearch.itemId == current.id &&
         independentResearch.workspaceId == pid) {
       final checkpoint = await ctrl.runIndependentResearch(
-        independentResearch, independent: true, justification: researchJustification,
-        alreadyAnswered: current.sourceRefs.any((s) =>
-          s['status'] == 'verified' && s['reviewedByOwner'] == true),
+        independentResearch,
+        independent: true,
+        justification: researchJustification,
+        alreadyAnswered: current.sourceRefs.any(
+          (s) => s['status'] == 'verified' && s['reviewedByOwner'] == true,
+        ),
       );
       checkCurrent();
       if (checkpoint != null) {
         job['researchAssignmentId'] = checkpoint['assignmentId'];
         job['researchState'] = checkpoint['state'];
         if (checkpoint['state'] == ResearchState.completed.name) {
-          post('Independent research is ready for evidence review. Its observations have not been verified or applied to the cut.');
-        } else if ({ResearchState.budgetStopped.name, ResearchState.failed.name}.contains(checkpoint['state'])) {
-          ctrl.requestResearchDecision(independentResearch, 'unavailable-evidence',
-              'Supply another approved public source for this research.');
+          post(
+            'Independent research is ready for evidence review. Its observations have not been verified or applied to the cut.',
+          );
+        } else if ({
+          ResearchState.budgetStopped.name,
+          ResearchState.failed.name,
+        }.contains(checkpoint['state'])) {
+          ctrl.requestResearchDecision(
+            independentResearch,
+            'unavailable-evidence',
+            'Supply another approved public source for this research.',
+          );
         }
         persist();
       }
@@ -478,10 +497,19 @@ Future<Data> _runWorkspaceGoal(
       if (!assembled ||
           !const ['.wav', '.mp3'].any(audio.toLowerCase().endsWith) ||
           !captions.toLowerCase().endsWith('.srt') ||
-          [audio, captions].any((path) =>
-            !WorkspaceContractCompat.isCanonicalItemPath(root, current.id, path) ||
-            !File(path).existsSync() || File(path).lengthSync() == 0)) {
-        return stop('Prepared narration and captions require existing WAV or MP3 and SRT files and approved visuals in this item.');
+          [audio, captions].any(
+            (path) =>
+                !WorkspaceContractCompat.isCanonicalItemPath(
+                  root,
+                  current.id,
+                  path,
+                ) ||
+                !File(path).existsSync() ||
+                File(path).lengthSync() == 0,
+          )) {
+        return stop(
+          'Prepared narration and captions require existing WAV or MP3 and SRT files and approved visuals in this item.',
+        );
       }
       preparedPaths.addAll([audio, captions]);
     }
@@ -489,7 +517,11 @@ Future<Data> _runWorkspaceGoal(
     final render = assembled ? 'ca_assemble_timeline' : 'ca_render_hyperframes';
     for (final required in [
       render,
-      if (preparedNarration == null) ...['ca_tts_generate', 'ca_transcribe_audio'],
+      if (preparedNarration == null) ...[
+        'ca_tts_generate',
+        if (ctrl.vault.read('elevenlabs-api-key') == null)
+          'ca_transcribe_audio',
+      ],
       'ca_generate_cover',
     ]) {
       if (!grant.tools.contains(required)) {
@@ -498,21 +530,27 @@ Future<Data> _runWorkspaceGoal(
         );
       }
     }
-    final audio = preparedNarration?.audio ?? fileFrom(
-      await tool('ca_tts_generate', {'projectId': pid, 'text': narration}),
-      {'.mp3', '.wav'},
-    );
+    final tts = preparedNarration == null
+        ? await tool('ca_tts_generate', {'projectId': pid, 'text': narration})
+        : null;
+    final audio = preparedNarration?.audio ?? fileFrom(tts!, {'.mp3', '.wav'});
     if (audio == null) {
-      return stop(
-        'Voiceover failed. Check local speech capability and retry.',
-        error: true,
-      );
+      final detail = tts?['error'] is String
+          ? SecretVault.redact('${tts!['error']}')
+          : 'Check local speech capability and retry.';
+      return stop('Voiceover failed. $detail', error: true);
     }
-    final captions = preparedNarration?.captions ?? fileFrom(
-      await tool('ca_transcribe_audio', {'projectId': pid, 'path': audio}),
-      {'.srt'},
-      field: 'srtPath',
-    );
+    final canonicalCaptions = tts == null
+        ? null
+        : fileFrom(tts, {'.srt'}, field: 'captionsPath');
+    final captions =
+        preparedNarration?.captions ??
+        canonicalCaptions ??
+        fileFrom(
+          await tool('ca_transcribe_audio', {'projectId': pid, 'path': audio}),
+          {'.srt'},
+          field: 'srtPath',
+        );
     if (captions == null) {
       return stop(
         'Timed captions could not be produced. Check transcription capability and retry.',
@@ -573,8 +611,11 @@ Future<Data> _runWorkspaceGoal(
     steps[index++]['status'] = 'done';
     stage('review');
     checkCurrent();
-    if (preparedNarration != null && ws.mediaVersion(preparedPaths) != preparedVersion) {
-      return stop('Prepared narration or captions changed during production. Start a new job.');
+    if (preparedNarration != null &&
+        ws.mediaVersion(preparedPaths) != preparedVersion) {
+      return stop(
+        'Prepared narration or captions changed during production. Start a new job.',
+      );
     }
     final quality = QualityGate.evaluateShort(
       width: (cut['width'] as num?)?.toInt(),
@@ -590,13 +631,23 @@ Future<Data> _runWorkspaceGoal(
         'Quality gate: ${(quality['issues'] as List).join(' ')} Verify the cut duration and media.',
       );
     }
-    String snapshot(String input, String name) => File(input).copySync(
-      '${output.path}${Platform.pathSeparator}$name',
-    ).path;
+    String snapshot(String input, String name) =>
+        File(input)
+            .copySync('${output.path}${Platform.pathSeparator}$name')
+            .path;
     final files = [
-      video, firstCover,
-      if (preparedNarration == null) ...[audio, captions] else ...[
-        snapshot(audio, audio.toLowerCase().endsWith('.wav') ? 'narration.wav' : 'narration.mp3'),
+      video,
+      firstCover,
+      if (preparedNarration == null) ...[
+        audio,
+        captions,
+      ] else ...[
+        snapshot(
+          audio,
+          audio.toLowerCase().endsWith('.wav')
+              ? 'narration.wav'
+              : 'narration.mp3',
+        ),
         snapshot(captions, 'captions.srt'),
       ],
       altCover,

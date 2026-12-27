@@ -1,0 +1,318 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+
+import '../data/secret_vault.dart';
+import '../data/workspace.dart';
+
+class ElevenLabs {
+  ElevenLabs(this.vault, {String? baseUrl, this.workspaceData})
+    : _baseUrl = Uri.parse(baseUrl ?? 'https://api.elevenlabs.io');
+
+  static const keyName = 'elevenlabs-api-key';
+  static const prompt = '''You are the voice of the creator's Creator Agent manager on a live call. You only handle the conversation: listening, short spoken replies, and asking the manager.
+At the start of the call, and after the manager does something, you receive a CALL BRIEFING from the app with the creator's current tasks, active projects, open items and waiting decisions. You may answer simple questions directly from the latest briefing, and only with what it says.
+For anything not in the briefing, and for anything about project details, drafts, videos, channels, memory, accounts, results, or any request to do, change, research, create or check something, call ask_creator_manager with the creator's request in their own words. Do not answer those from your own knowledge.
+Before calling it, say a short phrase such as "One moment, checking." Then say the manager's answer in natural spoken form, without reading out links, file paths, IDs or markdown.
+If the manager says something is waiting or will finish later, say so plainly. Never claim that something was posted, sent, scheduled, approved or done unless the manager said so.
+You cannot approve, publish, post, send, pay or delete anything. If the creator asks you to approve, tell them to open that decision in the app.
+Keep replies short: one to three sentences. If you did not understand, ask once.''';
+
+  static const toolConfig = <String, dynamic>{
+    'type': 'client',
+    'name': 'ask_creator_manager',
+    'description': "Ask the creator's own Creator Agent manager. Use for anything about the creator's projects, tasks, schedule, drafts, videos, memory, accounts, results, or any request to do work.",
+    'expects_response': true,
+    'response_timeout_secs': 120,
+    'parameters': {
+      'type': 'object',
+      'properties': {
+        'request': {
+          'type': 'string',
+          'description': "The creator's request in their own words, with any detail they gave.",
+        },
+      },
+      'required': ['request'],
+    },
+  };
+
+  final SecretVault vault;
+  final Map<String, dynamic>? workspaceData;
+  final Uri _baseUrl;
+
+  String? get _apiKey {
+    final value = vault.read(keyName);
+    return value == null || value.isEmpty ? null : value;
+  }
+
+  bool get configured => _apiKey != null;
+
+  Future<void> saveKey(String key) async {
+    final value = key.trim();
+    if (!RegExp(r'^sk_[A-Za-z0-9]{20,}$').hasMatch(value)) {
+      throw const FormatException(
+        'Paste the ElevenLabs API key that starts with sk_.',
+      );
+    }
+    vault.write(keyName, value);
+    await SecretVault.settled;
+  }
+
+  Future<void> removeKey() async {
+    vault.delete(keyName);
+    await SecretVault.settled;
+    _voiceData?.remove('agent');
+  }
+
+  Map<String, dynamic>? get _voiceData {
+    final data = workspaceData;
+    if (data == null) return null;
+    final current = data['voice'];
+    if (current is Map) {
+      final copied = Map<String, dynamic>.from(current);
+      data['voice'] = copied;
+      return copied;
+    }
+    final created = <String, dynamic>{};
+    data['voice'] = created;
+    return created;
+  }
+
+  Future<Data> account() async {
+    try {
+      final response = await _request('GET', '/v1/user/subscription');
+      if (response.status != HttpStatus.ok) {
+        return {
+          'ok': false,
+          'error': _mappedError(response.status, response.body),
+        };
+      }
+      final json = _decode(response.body);
+      return {
+        'ok': true,
+        'tier': json['tier'],
+        'used': json['character_count'],
+        'limit': json['character_limit'],
+        'resetsAt': json['next_character_count_reset_unix'],
+      };
+    } on SocketException {
+      return {'ok': false, 'error': 'ElevenLabs could not be reached.'};
+    } on HttpException {
+      return {'ok': false, 'error': 'ElevenLabs could not be reached.'};
+    } catch (_) {
+      return {'ok': false, 'error': 'ElevenLabs could not be reached.'};
+    }
+  }
+
+  Future<List<Data>> voices() async {
+    final response = await _request('GET', '/v2/voices?page_size=100');
+    if (response.status != HttpStatus.ok) {
+      throw ElevenLabsException(_mappedError(response.status, response.body));
+    }
+    final items = _decode(response.body)['voices'];
+    if (items is! List) return const [];
+    return [
+      for (final item in items.whereType<Map>())
+        {
+          'id': item['voice_id'],
+          'name': item['name'],
+          'accent': item['labels'] is Map ? item['labels']['accent'] : null,
+          'gender': item['labels'] is Map ? item['labels']['gender'] : null,
+        },
+    ];
+  }
+
+  Future<String> ensureAgent({
+    required String voiceId,
+    required String creatorName,
+  }) async {
+    final voice = _voiceData;
+    if (voice == null)
+      throw StateError('Workspace data is required for live voice.');
+    final hash = sha256
+        .convert(utf8.encode('$prompt\n$voiceId\n${jsonEncode(toolConfig)}'))
+        .toString();
+    final existing = voice['agent'];
+    var toolId = existing is Map ? existing['toolId']?.toString() : null;
+    var agentId = existing is Map ? existing['agentId']?.toString() : null;
+    final oldHash = existing is Map ? existing['configHash']?.toString() : null;
+
+    if (toolId != null &&
+        toolId.isNotEmpty &&
+        agentId != null &&
+        agentId.isNotEmpty) {
+      final found = await _request('GET', '/v1/convai/agents/$agentId');
+      if (found.status == HttpStatus.notFound) {
+        return _createAgent(voice, voiceId, creatorName, hash);
+      }
+      if (found.status < 200 || found.status >= 300) {
+        throw ElevenLabsException(_mappedError(found.status, found.body));
+      }
+      if (oldHash == hash) return agentId;
+      final body = _agentBody(voiceId, creatorName, toolId);
+      final updated = await _request(
+        'PATCH',
+        '/v1/convai/agents/$agentId',
+        body: body,
+      );
+      if (updated.status == HttpStatus.notFound) {
+        return _createAgent(voice, voiceId, creatorName, hash);
+      }
+      if (updated.status < 200 || updated.status >= 300) {
+        throw ElevenLabsException(_mappedError(updated.status, updated.body));
+      }
+      voice['agent'] = {
+        'agentId': agentId,
+        'toolId': toolId,
+        'configHash': hash,
+      };
+      return agentId;
+    }
+    return _createAgent(voice, voiceId, creatorName, hash);
+  }
+
+  Future<String> _createAgent(
+    Map<String, dynamic> voice,
+    String voiceId,
+    String creatorName,
+    String hash,
+  ) async {
+    final toolResponse = await _request(
+      'POST',
+      '/v1/convai/tools',
+      body: {'tool_config': toolConfig},
+    );
+    if (toolResponse.status < 200 || toolResponse.status >= 300) {
+      throw ElevenLabsException(
+        _mappedError(toolResponse.status, toolResponse.body),
+      );
+    }
+    final toolJson = _decode(toolResponse.body);
+    final toolId = (toolJson['tool_id'] ?? toolJson['id'])?.toString();
+    if (toolId == null || toolId.isEmpty) {
+      throw const ElevenLabsException(
+        'ElevenLabs did not return a client tool ID.',
+      );
+    }
+    final agentResponse = await _request(
+      'POST',
+      '/v1/convai/agents/create',
+      body: _agentBody(voiceId, creatorName, toolId),
+    );
+    if (agentResponse.status < 200 || agentResponse.status >= 300) {
+      throw ElevenLabsException(
+        _mappedError(agentResponse.status, agentResponse.body),
+      );
+    }
+    final agentJson = _decode(agentResponse.body);
+    final agentId = (agentJson['agent_id'] ?? agentJson['id'])?.toString();
+    if (agentId == null || agentId.isEmpty) {
+      throw const ElevenLabsException('ElevenLabs did not return an agent ID.');
+    }
+    voice['agent'] = {'agentId': agentId, 'toolId': toolId, 'configHash': hash};
+    return agentId;
+  }
+
+  Map<String, dynamic> _agentBody(
+    String voiceId,
+    String creatorName,
+    String toolId,
+  ) => {
+    'name': 'Creator Agent live call',
+    'tags': ['creator-agent'],
+    'conversation_config': {
+      'agent': {
+        'first_message': 'Hi {{creator_name}}, what do you need?',
+        'language': 'en',
+        'prompt': {
+          'prompt': prompt,
+          'tool_ids': [toolId],
+        },
+      },
+      'tts': {
+        'voice_id': voiceId,
+        'model_id': 'eleven_flash_v2_5',
+        'agent_output_audio_format': 'pcm_16000',
+      },
+      'asr': {'user_input_audio_format': 'pcm_16000'},
+    },
+  };
+
+  Future<WebSocket> connectConversation(String agentId) async {
+    final key = _apiKey;
+    if (key == null)
+      throw const ElevenLabsException('ElevenLabs key is not set up.');
+    final uri = _baseUrl.replace(
+      scheme: _baseUrl.scheme == 'http' ? 'ws' : 'wss',
+      path: '/v1/convai/conversation',
+      queryParameters: {'agent_id': agentId},
+    );
+    return WebSocket.connect(uri.toString(), headers: {'xi-api-key': key});
+  }
+
+  Future<_ApiResponse> _request(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    final key = _apiKey;
+    if (key == null)
+      throw const ElevenLabsException('ElevenLabs key is not set up.');
+    final client = HttpClient();
+    try {
+      final request = await client.openUrl(method, _baseUrl.resolve(path));
+      request.headers.set('xi-api-key', key);
+      if (body != null) {
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode(body));
+      }
+      final response = await request.close();
+      return _ApiResponse(
+        response.statusCode,
+        await utf8.decoder.bind(response).join(),
+      );
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static Data _decode(String body) {
+    final decoded = jsonDecode(body);
+    return decoded is Map
+        ? Map<String, dynamic>.from(decoded)
+        : <String, dynamic>{};
+  }
+
+  static String _mappedError(int status, String body) {
+    final normalized = body.toLowerCase();
+    if (normalized.contains('api_key_id_used_as_api_key')) {
+      return "That is the key's ID; paste the key that starts with sk_.";
+    }
+    if (status == HttpStatus.unauthorized ||
+        normalized.contains('invalid_api_key')) {
+      return 'ElevenLabs rejected the key.';
+    }
+    if (status == HttpStatus.tooManyRequests) {
+      return 'ElevenLabs is busy; try again shortly.';
+    }
+    if (status == HttpStatus.paymentRequired || normalized.contains('quota')) {
+      return 'ElevenLabs credits are used up.';
+    }
+    return 'ElevenLabs could not be reached.';
+  }
+}
+
+class ElevenLabsException implements Exception {
+  const ElevenLabsException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class _ApiResponse {
+  const _ApiResponse(this.status, this.body);
+  final int status;
+  final String body;
+}

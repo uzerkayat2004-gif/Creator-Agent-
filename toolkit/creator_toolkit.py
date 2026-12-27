@@ -899,6 +899,101 @@ def tts_generate(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     stem = safe_slug(str(args.get("fileName") or "voiceover"), "voiceover")
     out_path = out_dir / f"{stem}-{time.time_ns()}.mp3"
 
+    eleven_key = (os.environ.get("CREATOR_AGENT_ELEVENLABS_KEY") or "").strip()
+    if eleven_key:
+        voice_id = str(args.get("elVoiceId") or "").strip()
+        if not voice_id:
+            return {"ok": False, "error": "Choose an ElevenLabs voice in Settings."}
+        url = (os.environ.get("CREATOR_AGENT_ELEVENLABS_URL") or "https://api.elevenlabs.io").rstrip("/")
+        request = urllib.request.Request(
+            f"{url}/v1/text-to-speech/{urllib.parse.quote(voice_id, safe='')}/with-timestamps?output_format=mp3_44100_128",
+            data=json.dumps({"text": text, "model_id": str(args.get("elModel") or "eleven_multilingual_v2")}).encode(),
+            headers={"xi-api-key": eleven_key, "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=45) as response:
+                result = json.loads(response.read())
+            import base64
+            out_path.write_bytes(base64.b64decode(result["audio_base64"]))
+            alignment = result.get("alignment") or result.get("normalized_alignment") or {}
+            chars = alignment.get("characters") or []
+            starts = alignment.get("character_start_times_seconds") or []
+            ends = alignment.get("character_end_times_seconds") or []
+            words: list[tuple[str, float, float]] = []
+            word: list[str] = []
+            word_start = word_end = 0.0
+            for i, char in enumerate(chars):
+                start = float(starts[i]) if i < len(starts) else word_end
+                end = float(ends[i]) if i < len(ends) else start
+                if str(char).isspace():
+                    if word:
+                        words.append(("".join(word), word_start, word_end))
+                        word.clear()
+                else:
+                    if not word:
+                        word_start = start
+                    word.append(str(char))
+                    word_end = end
+            if word:
+                words.append(("".join(word), word_start, word_end))
+            captions: list[list[tuple[str, float, float]]] = []
+            line: list[tuple[str, float, float]] = []
+            for item in words:
+                line.append(item)
+                sentence_end = bool(re.search(r"[.!?][\"')\\]]?$", item[0]))
+                if len(line) >= 7 or item[2] - line[0][1] >= 3.0 or sentence_end:
+                    captions.append(line)
+                    line = []
+            if line:
+                captions.append(line)
+
+            def timestamp(seconds: float) -> str:
+                millis = max(0, round(seconds * 1000))
+                hours, millis = divmod(millis, 3_600_000)
+                minutes, millis = divmod(millis, 60_000)
+                secs, millis = divmod(millis, 1000)
+                return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
+
+            captions_path = out_path.with_suffix(".srt")
+            captions_path.write_text(
+                "\n\n".join(
+                    f"{i}\n{timestamp(group[0][1])} --> {timestamp(group[-1][2])}\n"
+                    + " ".join(item[0] for item in group)
+                    for i, group in enumerate(captions, 1)
+                ) + ("\n" if captions else ""),
+                encoding="utf-8",
+            )
+            probe = _ffmpeg_probe(out_path)
+            duration = probe.get("format", {}).get("duration")
+            if duration is None and ends:
+                duration = max(float(value) for value in ends)
+            return {
+                "ok": True,
+                "path": str(out_path),
+                "captionsPath": str(captions_path),
+                "engine": "elevenlabs",
+                "voice": str(args.get("elVoiceName") or voice_id),
+                "durationSec": round(float(duration), 2) if duration else None,
+                "bytes": out_path.stat().st_size,
+                "characters": len(text),
+            }
+        except urllib.error.HTTPError as error:
+            body = error.read().decode("utf-8", errors="replace").lower()
+            if "api_key_id_used_as_api_key" in body:
+                message = "That is the key's ID; paste the key that starts with sk_."
+            elif error.code == 401 or "invalid_api_key" in body:
+                message = "ElevenLabs rejected the key."
+            elif error.code == 429:
+                message = "ElevenLabs is busy; try again shortly."
+            elif error.code == 402 or "quota" in body:
+                message = "ElevenLabs credits are used up."
+            else:
+                message = "ElevenLabs could not be reached."
+            return {"ok": False, "error": message}
+        except Exception:
+            return {"ok": False, "error": "ElevenLabs could not be reached."}
+
     hosted = _gateway_call("tts", {"text": text, "voice": voice})
     if hosted and hosted.get("ok") is True and hosted.get("audioBase64"):
         import base64

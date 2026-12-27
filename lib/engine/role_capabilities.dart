@@ -47,24 +47,32 @@ const Map<String, String> toolSummaries = {
   'ca_get_shots': 'Read project shot list',
   'ca_set_shots': 'Save ordered scenes, timings, narration & captions',
   'ca_add_experiment': 'Log observation, hypothesis & testable experiment',
-  'ca_tts_generate': 'Generate free neural MP3 narration (edge-tts)',
+  'ca_tts_generate': 'Generate narration audio (ElevenLabs when set up, otherwise local voice)',
   'ca_transcribe_audio': 'Local Whisper speech-to-text -> SRT captions',
   'ca_media_probe': 'Probe duration, size & audio via FFmpeg',
   'ca_extract_frames': 'Extract review keyframes via FFmpeg',
-  'ca_generate_cover': 'Render 1080x1920 cover / 1280x720 thumbnail PNG (Pillow)',
-  'ca_render_hyperframes': 'Render animated HTML->9:16 1080x1920 MP4 (HyperFrames)',
+  'ca_generate_cover':
+      'Render 1080x1920 cover / 1280x720 thumbnail PNG (Pillow)',
+  'ca_render_hyperframes':
+      'Render animated HTML->9:16 1080x1920 MP4 (HyperFrames)',
   'ca_scaffold_remotion': 'Scaffold editable Remotion React video project',
-  'ca_assemble_timeline': 'Assemble 1080x1920 Short from scenes, narration, and captions',
+  'ca_assemble_timeline':
+      'Assemble 1080x1920 Short from scenes, narration, and captions',
   'ca_browser_open': 'Open a public URL in this agent\'s isolated browser',
-  'ca_browser_snapshot': 'Inspect page text, [eN] interactive refs, errors & PNG screenshot',
-  'ca_browser_act': 'Click/type/press/select/hover/scroll/wait/tabs in this agent\'s browser',
+  'ca_browser_snapshot':
+      'Inspect page text, [eN] interactive refs, errors & PNG screenshot',
+  'ca_browser_act':
+      'Click/type/press/select/hover/scroll/wait/tabs in this agent\'s browser',
   'ca_computer_observe': 'Review a supported Windows window with its owner',
   'ca_computer_act': 'Request one owner-approved Windows control action',
-  'ca_browser_tabs': 'List open tabs and status for this agent\'s isolated browser',
+  'ca_browser_tabs':
+      'List open tabs and status for this agent\'s isolated browser',
   'ca_sign_in_request': 'Put a Sign in button for X, LinkedIn, YouTube or another site in the chat',
-  'ca_media_search': 'Public-domain image search (Wikimedia Commons + Openverse)',
+  'ca_media_search':
+      'Public-domain image search (Wikimedia Commons + Openverse)',
   'ca_download_asset': 'Download public image/audio into project folder',
-  'ca_list_shared_folder': 'List the folder the creator shared with this project',
+  'ca_list_shared_folder':
+      'List the folder the creator shared with this project',
   'ca_copy_shared_file': 'Copy a shared file into the project to work on',
   'ca_list_project_files': 'List files inside sandboxed project folder',
   'ca_read_project_file': 'Read markdown/text/json/srt inside project folder',
@@ -112,11 +120,11 @@ const Map<String, String> roleRuleContracts = {
 - Role: Producer (PRD ROL-04, VID-01..04).
 - Build crisp ordered scene/shot plans (`durationSec`, `visual`, `narration`, `caption`, `assetStatus`) and save them with `ca_set_shots`.
 - For Live Streams, produce a run-of-show, opening hook, timed segments, audience Q&A prompts, and clip moments.
-- Can research references (`ca_youtube_search`, `ca_youtube_transcript`, `ca_web_search`) and generate real narration audio (`ca_tts_generate` via edge-tts) + SRT captions (`ca_transcribe_audio`).
+- Can research references (`ca_youtube_search`, `ca_youtube_transcript`, `ca_web_search`) and generate narration audio (ElevenLabs when set up, otherwise local voice) + SRT captions.
 - Flag missing recordings/assets honestly.''',
   'editor': '''
 - Role: Editor (PRD ROL-04, VID-03..04).
-- Read the project shots with `ca_get_shots`, verify media with `ca_media_probe` / `ca_extract_frames`, generate voiceover (`ca_tts_generate`) or captions (`ca_transcribe_audio`) if missing.
+- Read the project shots with `ca_get_shots`, verify media with `ca_media_probe` / `ca_extract_frames`, generate narration audio (ElevenLabs when set up, otherwise local voice) or captions (`ca_transcribe_audio`) if missing.
 - Produce real vertical 9:16 1080x1920 cuts via `ca_assemble_timeline` with narration and burned captions, or `ca_render_hyperframes` when a scene has no asset. Scaffold Remotion only when asked.
 - NEVER mark a cut ready if required narration, scenes, or assets are missing — report the exact gap.''',
   'designer': '''
@@ -137,7 +145,8 @@ bool canRoleUseTool(String agentId, String toolName) {
 const reviewerAgentId = 'reviewer';
 
 String roleBriefing(String agentId) {
-  if (agentId == reviewerAgentId) return 'You check one text for a creator. You have no tools and no other context.';
+  if (agentId == reviewerAgentId)
+    return 'You check one text for a creator. You have no tools and no other context.';
   final index = roleAgentIds.indexOf(agentId);
   final name = index < 0 ? 'Creator manager' : roles[index];
   final duty = index < 0

@@ -11,17 +11,20 @@ import 'package:sqlite3/sqlite3.dart';
 
 class _Media extends CreatorBridgeServer {
   final Directory dir;
-  _Media(Workspace ws, this.dir)
-    : super(
-        workspace: ws,
-        dataDir: dir.path,
-      );
+  _Media(Workspace ws, this.dir) : super(workspace: ws, dataDir: dir.path);
   bool fail = false;
   bool returnPreviousNarration = false;
+  bool includeCaptionsPath = false;
   String? previousNarration;
+  var transcriptionCalls = 0;
   int renderAttempts = 0;
   @override
-  Future<Data> dispatch(String tool, Data args, Data caller, {CapabilityGrant? grant}) async {
+  Future<Data> dispatch(
+    String tool,
+    Data args,
+    Data caller, {
+    CapabilityGrant? grant,
+  }) async {
     if (tool == 'ca_render_hyperframes' || tool == 'ca_assemble_timeline') {
       renderAttempts++;
       if (fail) return {'ok': false};
@@ -29,6 +32,7 @@ class _Media extends CreatorBridgeServer {
     if (tool == 'ca_tts_generate' && returnPreviousNarration) {
       return {'ok': true, 'path': previousNarration!};
     }
+    if (tool == 'ca_transcribe_audio') transcriptionCalls++;
     if (tool == 'ca_media_search') {
       return {'ok': true, 'images': <Map<String, dynamic>>[]};
     }
@@ -45,9 +49,10 @@ class _Media extends CreatorBridgeServer {
       'ca_tts_generate': 'mp3',
     }[tool]!;
     final name = args['palette'] ?? 'test';
-    final file = File('${toolkit.outputDirFor(null).path}/$name.$ext')..writeAsStringSync('fixture');
+    final file = File('${toolkit.outputDirFor(null).path}/$name.$ext')
+      ..writeAsStringSync('fixture');
     if (tool == 'ca_tts_generate') previousNarration = file.path;
-    return {
+    final result = <String, dynamic>{
       'ok': true,
       'path': file.path,
       'hasAudio': true,
@@ -56,6 +61,12 @@ class _Media extends CreatorBridgeServer {
       'height': 1920,
       'hasCaptions': true,
     };
+    if (tool == 'ca_tts_generate' && includeCaptionsPath) {
+      final captions = File('${toolkit.outputDirFor(null).path}/test.srt')
+        ..writeAsStringSync('1\n00:00:00,000 --> 00:00:04,000\nA road.\n');
+      result['captionsPath'] = captions.path;
+    }
+    return result;
   }
 }
 
@@ -170,7 +181,14 @@ void main() {
       expect(wrongJob['reason'], startsWith('Voiceover failed'));
       expect(media.renderAttempts, 2);
       media.returnPreviousNarration = false;
+      media.includeCaptionsPath = true;
+      media.transcriptionCalls = 0;
+      agent.vault.write(
+        'elevenlabs-api-key',
+        'sk_${List<String>.filled(24, 'A').join()}',
+      );
       final current = await run();
+      expect(media.transcriptionCalls, 0);
       expect(ws.pendingApprovals.single['action'], 'review_cut');
       expect(ws.resolveApproval(current['approvalId'], approve: true), isTrue);
       expect(current['status'], 'reviewed');
@@ -187,10 +205,7 @@ void main() {
       final b = ws.create('Studio', 'Other', 0);
       final dir = Directory.systemTemp.createTempSync('creator-scope-test');
       try {
-        final server = CreatorBridgeServer(
-          workspace: ws,
-          dataDir: dir.path,
-        );
+        final server = CreatorBridgeServer(workspace: ws, dataDir: dir.path);
         final result = await server.dispatch(
           'ca_list_project_files',
           {'projectId': b['id']},

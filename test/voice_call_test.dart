@@ -156,7 +156,7 @@ void main() {
     for (final yes in ['Yes', 'okay, publish it', 'Go ahead.', 'approve both']) {
       unawaited(call.onPhrase(yes));
       await until(() => io.talking);
-      expect(io.spoken.last, contains('2 decisions are waiting'));
+      expect(io.spoken.last, CallManager.approvalRefusal);
       await io.hush();
     }
     expect(ws.pendingApprovals, hasLength(2));

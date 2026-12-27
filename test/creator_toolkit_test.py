@@ -1,9 +1,13 @@
 import json
 import os
 import re
+import base64
+import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
 from urllib.error import HTTPError
 from pathlib import Path
@@ -63,6 +67,111 @@ class MediaExecutables(unittest.TestCase):
                     configured.touch()
                     with patch.dict(os.environ, {"CREATOR_AGENT_FFPROBE": str(configured)}):
                         self.assertEqual(kit.find_bin("ffprobe"), str(configured))
+
+
+class ElevenLabsTts(unittest.TestCase):
+    def setUp(self):
+        self.status = 200
+        self.received = {}
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                owner.received["path"] = self.path
+                owner.received["key"] = self.headers.get("xi-api-key")
+                owner.received["body"] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                self.send_response(owner.status)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                if owner.status == 200:
+                    self.wfile.write(json.dumps({
+                        "audio_base64": owner.audio,
+                        "alignment": {
+                            "characters": list("Hello world."),
+                            "character_start_times_seconds": [i * 0.08 for i in range(12)],
+                            "character_end_times_seconds": [(i + 1) * 0.08 for i in range(12)],
+                        },
+                    }).encode())
+                else:
+                    code = "invalid_api_key" if owner.status == 401 else "quota_exceeded"
+                    self.wfile.write(json.dumps({"detail": {"status": code}}).encode())
+
+            def log_message(self, *_):
+                return
+
+        ffmpeg = kit.find_bin("ffmpeg")
+        if not ffmpeg:
+            self.skipTest("ffmpeg is required for the ElevenLabs MP3 fixture")
+        with tempfile.TemporaryDirectory() as temp:
+            mp3 = Path(temp) / "silence.mp3"
+            subprocess.run(
+                [ffmpeg, "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+                 "-t", "0.2", "-codec:a", "libmp3lame", str(mp3)],
+                check=True, capture_output=True,
+            )
+            self.audio = base64.b64encode(mp3.read_bytes()).decode()
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.worker = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.worker.start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def tearDown(self):
+        if hasattr(self, "server"):
+            self.server.shutdown()
+            self.server.server_close()
+
+    def _generate(self, directory):
+        with patch.dict(os.environ, {
+            "CREATOR_AGENT_ELEVENLABS_KEY": "sk_" + "A" * 24,
+            "CREATOR_AGENT_ELEVENLABS_URL": self.url,
+        }, clear=True):
+            return kit.tts_generate(
+                {"text": "Hello world.", "elVoiceId": "voice-test"},
+                Path(directory),
+            )
+
+    def test_aligned_mp3_and_srt_use_only_the_elevenlabs_backend(self):
+        with tempfile.TemporaryDirectory() as temp:
+            result = self._generate(temp)
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["engine"], "elevenlabs")
+            self.assertEqual(result["characters"], 12)
+            self.assertEqual(result["bytes"], Path(result["path"]).stat().st_size)
+            self.assertEqual(result["path"].rsplit(".", 1)[0] + ".srt", result["captionsPath"])
+            srt = Path(result["captionsPath"]).read_text(encoding="utf-8")
+            self.assertIn("00:00:00,000 --> 00:00:00,960", srt)
+            self.assertIn("Hello world.", srt)
+            self.assertIn("/with-timestamps?output_format=mp3_44100_128", self.received["path"])
+            self.assertEqual(self.received["key"], "sk_" + "A" * 24)
+            self.assertEqual(self.received["body"]["model_id"], "eleven_multilingual_v2")
+            self.assertNotIn("sk_", json.dumps(result))
+
+    def test_key_errors_are_mapped_without_fallback_or_partial_files(self):
+        for status, expected in [
+            (401, "ElevenLabs rejected the key."),
+            (402, "ElevenLabs credits are used up."),
+            (429, "ElevenLabs is busy; try again shortly."),
+        ]:
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as temp:
+                self.status = status
+                with patch.object(kit, "_gateway_call", side_effect=AssertionError("fallback used")):
+                    result = self._generate(temp)
+                self.assertEqual(result, {"ok": False, "error": expected})
+                self.assertEqual(list(Path(temp).iterdir()), [])
+
+    def test_without_a_key_the_existing_gateway_tts_path_is_kept(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with patch.dict(os.environ, {}, clear=True):
+                with patch.object(
+                    kit,
+                    "_gateway_call",
+                    return_value={"ok": True, "audioBase64": "AA==", "source": "gateway"},
+                ) as gateway:
+                    with patch.object(kit, "_ffmpeg_probe", return_value={"format": {"duration": 1.0}}):
+                        result = kit.tts_generate({"text": "Hello."}, Path(temp))
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["engine"], "gateway")
+            gateway.assert_called_once()
 
 
 if __name__ == "__main__":
