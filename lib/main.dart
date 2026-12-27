@@ -1188,9 +1188,11 @@ class _DeskState extends State<Desk> {
       activeProjectNames: ws.active.map((p) => p['name'].toString()).toList(),
     );
 
-    final goesToAi = forceAi ||
-        intent.kind == MessageKind.chat ||
-        intent.kind == MessageKind.greetingOnly;
+    // Offline-only requests and a "which one?" question never reach an AI.
+    final goesToAi = (forceAi ||
+            intent.kind == MessageKind.chat ||
+            intent.kind == MessageKind.greetingOnly) &&
+        ctrl.localRoute(s, k, currentProject) == null;
 
     if (goesToAi) {
       // Check secrets/private terms before showing review or sending.
