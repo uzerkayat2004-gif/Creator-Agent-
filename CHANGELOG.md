@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.1+28
+
+- Adding an ElevenLabs key now says exactly why a key fails (key ID instead of key, missing key permissions, rejected key, no connection). The key is checked before it is saved, and a saved key is no longer removed when ElevenLabs is briefly unreachable.
+
 ## 0.16.0+27
 
 - One manager per workspace, with separate content items and versions; older projects move over with a backup.
