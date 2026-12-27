@@ -982,6 +982,17 @@ class _DeskState extends State<Desk> {
   Future<void> startCall() async {
     if (_listening) await toggleMic();
     if (!mounted) return;
+    // A call has no review step, so the creator agrees to that once per call.
+    if (ws.chatMode == chatModeReview &&
+        !await confirm(
+          'Start a call without review?',
+          'In a call, what you say goes to $recipient as soon as you stop speaking. '
+              'You will not see each message first. Private words are still blocked.',
+          'Start call',
+        )) {
+      return;
+    }
+    if (!mounted) return;
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -1188,7 +1199,7 @@ class _DeskState extends State<Desk> {
       if (ws.chatMode == chatModeReview) {
         final preview=ctrl.buildScopedPrompt(s,currentProject,currentRole);
         if(ctrl.isBlockedContent(preview)){tell('A privacy rule blocked the current context.');return;}
-        final approved = await _confirmSend(preview);
+        final approved = await _confirmSend(preview, model);
         if (!approved || !mounted) return;
       }
     }
@@ -1264,11 +1275,9 @@ class _DeskState extends State<Desk> {
     }
   }
 
-  Future<bool> _confirmSend(String text) async {
+  Future<bool> _confirmSend(String text, [String? model]) async {
     var switchToDirect = false;
-    final routeLabel = ctrl.activeModel.isEmpty
-        ? 'the ChatGPT default model'
-        : ctrl.activeModel;
+    final routeLabel = model ?? (ctrl.activeModel.isEmpty ? 'the ChatGPT default model' : ctrl.activeModel);
     final yes = await panel<bool>(
       'Send to your AI?',
       (c, u) => [
