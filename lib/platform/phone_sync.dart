@@ -40,7 +40,7 @@ class PhoneSync {
 
   /// This device's side of every shared record it may write.
   Map<String, Data> local() {
-    if (!reader && !on) return {};
+    if (!on) return {};
     return {
       for (final t in ws.tasks)
         if (_allowed([t['text']])) 'task/${t["id"]}': {for (final f in _taskFields) f: t[f]},
@@ -148,7 +148,8 @@ class PhoneSync {
     final mine = local()[key];
     final edited = mine != null && _canon(mine) != _canon(base);
     if (change['deleted'] == true) {
-      if (_mine(key) && !key.startsWith('task/') && mine != null) {
+      // Work this device never shared before is new, not the deleted record.
+      if (mine != null && (base == null || _mine(key) && !key.startsWith('task/'))) {
         _records[key] = {'rev': change['rev'], 'data': null};
       } else {
         // A deletion wins over an edit, so removed work never comes back.

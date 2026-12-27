@@ -80,6 +80,21 @@ void main() {
     expect(pcWs.tasks, hasLength(2));
   }, skip: !_hasNode);
 
+  test('A phone keeps its tasks to itself until the PC shares, and sharing again loses nothing', () async {
+    phoneWs.task('Phone only idea');
+    pcWs.task('Film the opening');
+    await both();
+    expect(File('${dir.path}/gw/gateway-store.json').readAsStringSync(), isNot(contains('Phone only idea')));
+    await pc.setSharing(true);
+    await both();
+    await pc.setSharing(false);
+    await both();
+    await pc.setSharing(true);
+    await both();
+    expect(pcWs.tasks.map((t) => t['text']), contains('Film the opening'));
+    expect(phoneWs.tasks.map((t) => t['text']), contains('Film the opening'));
+  }, skip: !_hasNode);
+
   test('Offline edits on both sides are kept, and a deletion is final', () async {
     final task = pcWs.task('Film the opening')!;
     final other = pcWs.task('Buy lights')!;
