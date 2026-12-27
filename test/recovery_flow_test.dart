@@ -81,6 +81,13 @@ void main() {
   String askedId(Workspace ws) => '${ws.messages('home').lastWhere((m) => m['me'] == true)['id']}';
   Data reply(Workspace ws, String run) => ws.messages('home').firstWhere((m) => m['record'] == run);
 
+  Future<void> waitFor(bool Function() condition) async {
+    for (var i = 0; i < 200 && !condition(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(condition(), isTrue);
+  }
+
   /// Runs [tool] for the open reply and closes the app at the chosen point.
   Future<String> closeDuring(
     String tool,
@@ -421,6 +428,199 @@ void main() {
     expect(ws.memoryItems, hasLength(before + 1));
     await bot.cancelRun('home');
     await again;
+    bot.dispose();
+    ws.dispose();
+  });
+
+  test('A late local write updates the stopped reply with its result', () async {
+    final (ws, bot, _) = await open();
+    final first = await ask(bot);
+    const args = {'relativePath': 'late.txt', 'content': 'finished after stop'};
+    final pending = bot.runProviderTool(
+      ws.sessionKeyFor('home'),
+      'ca_write_project_file',
+      args,
+    );
+
+    await bot.cancelRun('home');
+    expect(reply(ws, first)['state'], 'aborted');
+    expect(reply(ws, first)['changeState'], 'checking');
+
+    final result = await pending;
+    final file = File(
+      '${bot.toolkit.outputDirFor(null).path}${Platform.pathSeparator}late.txt',
+    );
+    expect(result['stop'], isTrue);
+    expect(file.existsSync(), isTrue);
+    expect(file.readAsStringSync(), 'finished after stop');
+    expect(reply(ws, first)['changeState'], 'done');
+    expect(reply(ws, first)['changeNote'], contains('finished'));
+    bot.dispose();
+    ws.dispose();
+  });
+
+  test('An interrupted specialist change needs creator confirmation before retry', () async {
+    final (ws, bot, _) = await open();
+    final social = roles.indexOf('Social manager');
+    final project = ws.create('Rome', 'Short', 0)..['team'] = [0, social];
+    final thread = '${project['id']}/$social';
+    final parent = await ask(bot);
+    final parentMessage = askedId(ws);
+    final session = ws.sessionKeyFor('home');
+    final childSession = ws.sessionKeyFor(thread);
+    final handOff = {
+      'projectId': project['id'],
+      'role': 'Social manager',
+      'instruction': 'Draft the caption for the Rome short',
+      'waitForReply': true,
+    };
+    bot.runProviderTool(session, 'ca_delegate_to_role', handOff).ignore();
+    await waitFor(() => bot.isBusy(thread));
+    final child = bot.activeRunFor(thread)!.record!;
+    bot.runs.beginStep(
+      run: child,
+      tool: 'ca_browser_act',
+      args: const {'action': 'click', 'ref': 'e1'},
+      changes: true,
+    );
+
+    bot.dispose();
+    ws.db.dispose();
+    final (reopened, retryBot, link) = await open();
+    expect(retryBot.runs.find(child)!.state, RunState.needsConfirmation);
+    expect(retryBot.runs.find(parent)!.state, RunState.needsConfirmation);
+    expect(reply(reopened, parent)['changeState'], 'unknown');
+
+    final auto = await retryBot.sendMessage(
+      rawText: 'Add the intro to my tasks please',
+      threadKey: 'home',
+      forceAi: true,
+      retryUserMessageId: parentMessage,
+      automated: true,
+    );
+    expect(auto.outcome, SendOutcome.failed);
+    expect(retryBot.runs.latest(parentMessage)!.state, RunState.needsConfirmation);
+
+    await ask(retryBot, retry: parentMessage);
+    final result = await retryBot.runProviderTool(
+      reopened.sessionKeyFor('home'),
+      'ca_delegate_to_role',
+      handOff,
+    );
+    expect(result['outcomeUnknown'], isTrue);
+    expect(result['error'], contains('interrupted during a change'));
+    expect(
+      link.sent.where(
+        (frame) =>
+            frame['method'] == 'chat.send' &&
+            (frame['params'] as Map)['sessionKey'] == childSession,
+      ),
+      isEmpty,
+    );
+    retryBot.dispose();
+    reopened.dispose();
+  });
+
+  test('A completed specialist hand-off is recovered without sending it twice', () async {
+    final (ws, bot, link) = await open();
+    final social = roles.indexOf('Social manager');
+    final project = ws.create('Rome', 'Short', 0)..['team'] = [0, social];
+    final thread = '${project['id']}/$social';
+    final parent = await ask(bot);
+    final parentMessage = askedId(ws);
+    final handOff = {
+      'projectId': project['id'],
+      'role': 'Social manager',
+      'instruction': 'Draft the caption for the Rome short',
+      'waitForReply': true,
+    };
+    bot.runProviderTool(
+      ws.sessionKeyFor('home'),
+      'ca_delegate_to_role',
+      handOff,
+    ).ignore();
+    await waitFor(() => bot.isBusy(thread));
+    final child = bot.activeRunFor(thread)!.record!;
+    final childSession = ws.sessionKeyFor(thread);
+    final childFrame = link.sent.lastWhere(
+      (frame) =>
+          frame['method'] == 'chat.send' &&
+          (frame['params'] as Map)['sessionKey'] == childSession,
+    );
+    const specialistReply = 'The social caption is ready.';
+    link.push({
+      'type': 'event',
+      'event': 'chat',
+      'payload': {
+        'runId': 'run-${childFrame['id']}',
+        'sessionKey': childSession,
+        'seq': 1,
+        'state': 'final',
+        'message': {'content': specialistReply},
+      },
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(bot.runs.find(child)!.state, RunState.completed);
+
+    bot.dispose();
+    ws.db.dispose();
+    final (reopened, retryBot, retryLink) = await open();
+    expect(retryBot.runs.find(parent)!.state, RunState.needsConfirmation);
+    expect(reply(reopened, parent)['changeState'], 'unknown');
+
+    await ask(retryBot, retry: parentMessage);
+    final before = retryLink.sent.where(
+      (frame) =>
+          frame['method'] == 'chat.send' &&
+          (frame['params'] as Map)['sessionKey'] == childSession,
+    ).length;
+    final result = await retryBot.runProviderTool(
+      reopened.sessionKeyFor('home'),
+      'ca_delegate_to_role',
+      handOff,
+    );
+    expect(result['alreadyDone'], isTrue);
+    expect(result['status'], 'completed');
+    expect(result['reply'], specialistReply);
+    expect(
+      retryLink.sent.where(
+        (frame) =>
+            frame['method'] == 'chat.send' &&
+            (frame['params'] as Map)['sessionKey'] == childSession,
+      ),
+      hasLength(before),
+    );
+    retryBot.dispose();
+    reopened.dispose();
+  });
+
+  test('A deleted output is refused instead of being silently recreated', () async {
+    final (ws, bot, _) = await open();
+    const args = {'relativePath': 'gone.txt', 'content': 'first result'};
+    final first = await ask(bot);
+    final session = ws.sessionKeyFor('home');
+    final completed = await bot.runProviderTool(
+      session,
+      'ca_write_project_file',
+      args,
+    );
+    expect(completed['ok'], isTrue);
+    final file = File(completed['path'] as String);
+    expect(file.existsSync(), isTrue);
+
+    await bot.cancelRun('home');
+    file.deleteSync();
+    final retry = await ask(bot, retry: askedId(ws));
+    final refused = await bot.runProviderTool(
+      session,
+      'ca_write_project_file',
+      args,
+    );
+    expect(retry, isNot(first));
+    expect(refused['ok'], isFalse);
+    expect(refused['alreadyDone'], isTrue);
+    expect(refused['error'], contains('no longer there'));
+    expect(file.existsSync(), isFalse);
     bot.dispose();
     ws.dispose();
   });

@@ -1528,8 +1528,10 @@ class AgentController extends ChangeNotifier {
     Map<String, dynamic> args,
   ) {
     final before = _activeRuns.values.where((r) => r.sessionKey == sessionKey).firstOrNull;
-    final call = (before?.lastCall ?? Future<void>.value())
-        .then((_) => _runProviderTool(sessionKey, before, tool, args));
+    final previous = before?.lastCall;
+    final call = previous == null
+        ? _runProviderTool(sessionKey, before, tool, args)
+        : previous.then((_) => _runProviderTool(sessionKey, before, tool, args));
     before?.lastCall = call.then<void>((_) {}, onError: (_) {});
     return call;
   }
