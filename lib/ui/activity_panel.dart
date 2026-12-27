@@ -17,6 +17,7 @@ class ActivityPanel extends StatefulWidget {
     required this.workspace,
     required this.controller,
     required this.onOpenThread,
+    this.onOpenItem,
     this.onOpenLink,
     required this.onOpenTools,
     required this.onOpenModels,
@@ -27,6 +28,7 @@ class ActivityPanel extends StatefulWidget {
   final Workspace workspace;
   final AgentController controller;
   final void Function(String threadKey) onOpenThread;
+  final ValueChanged<String>? onOpenItem;
   final void Function(String link)? onOpenLink;
   final VoidCallback onOpenTools;
   final VoidCallback onOpenModels;
@@ -96,6 +98,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
     final subColor = muted;
 
     return SmoothScroll(builder: (scroll) => ListView(controller: scroll, 
+      key: const ValueKey('activity-list'),
       padding: const EdgeInsets.only(top: 12, bottom: 28),
       children: [
         Wrap(
@@ -117,7 +120,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
                   ),
                 ),
                 Text(
-                  'See what your agents are doing, what they finished and what needs your approval.',
+                  'See work in progress, completed steps and what needs your approval.',
                   style: small.copyWith(color: subColor),
                 ),
               ],
@@ -208,6 +211,15 @@ class _ActivityPanelState extends State<ActivityPanel> {
                   label: const Text('Pause all work'),
                 ),
         ),
+        if (widget.onOpenItem case final openItem?)
+          for (final job in goals.where((job) =>
+              job['status'] == 'needs_input' && job['itemId'] is String).take(4))
+            ListTile(
+              title: Text('${job['reason'] ?? 'This item needs your input'}'),
+              subtitle: Text('${job['title'] ?? 'Workspace item'}'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => openItem(job['itemId'] as String),
+            ),
         gap,
         _automations(),
         gap,
@@ -412,7 +424,15 @@ class _ActivityPanelState extends State<ActivityPanel> {
                     child: goalProgressCard(
                       goal: g,
                       onRun: null,
-                      onOpen: () => widget.onOpenThread('${g["projectId"]}/0'),
+                      openLabel: g['itemId'] is String && widget.onOpenItem != null ? 'Open item' : 'Open',
+                      onOpen: () {
+                        final itemId = g['itemId'];
+                        if (itemId is String && widget.onOpenItem != null) {
+                          widget.onOpenItem!(itemId);
+                        } else {
+                          widget.onOpenThread('${g["projectId"]}/0');
+                        }
+                      },
                     ),
                   ),
               ],

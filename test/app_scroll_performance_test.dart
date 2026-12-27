@@ -30,7 +30,7 @@ class _PendingBrowser extends BrowserServiceClient {
 
 void main() {
   testWidgets(
-    'Projects stay lazy, specialist scroll belongs to its thread, and Activity remains reachable',
+    'Projects stay lazy, historical search leaves manager scroll intact, and Activity remains reachable',
     (t) async {
       t.view.physicalSize = const Size(1440, 880);
       t.view.devicePixelRatio = 1;
@@ -77,21 +77,21 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('Close details'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Researcher').first);
+      await t.tap(find.text('Content'));
       await t.pumpAndSettle();
-      final researchList = () => t
-          .widget<ListView>(find.byKey(PageStorageKey(researcher)))
-          .controller!;
-      expect(researchList().offset, 0);
-      expect(find.byTooltip('Close details'), findsNothing);
-      researchList().jumpTo(280);
+      await t.tap(find.text('Previous work'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Project manager').first);
+      await t.tap(find.text('Researcher'));
+      await t.pumpAndSettle();
+      await t.enterText(find.widgetWithText(TextFormField, 'Search this history'), 'Research note 42.');
+      await t.pumpAndSettle();
+      expect(find.text('Research note 42. Keep this evidence in the Researcher thread.'), findsOneWidget);
+      expect(find.text('Research note 41. Keep this evidence in the Researcher thread.'), findsNothing);
+      await t.tap(find.byTooltip('Close').last);
       await t.pumpAndSettle();
       expect(managerList().offset, closeTo(500, 1));
-      await t.tap(find.text('Researcher').first);
+      await t.tap(find.byTooltip('Workspace views'));
       await t.pumpAndSettle();
-      expect(researchList().offset, closeTo(280, 1));
       await t.tap(find.text('Main chat').first);
       await t.pumpAndSettle();
       await t.tap(find.widgetWithText(TextButton, 'Activity'));

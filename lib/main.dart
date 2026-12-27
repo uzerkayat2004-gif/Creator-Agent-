@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -10,7 +11,8 @@ import 'engine/accounts.dart';
 import 'ui/activity_panel.dart';
 import 'engine/agent_controller.dart';
 import 'engine/research_assignment.dart';
-import 'data/workspace_contracts.dart' show WorkspacePolicy;
+import 'data/workspace_contracts.dart'
+    show ContentItem, ContentRevision, ResearchRecord, WorkspaceContractCompat, WorkspacePolicy;
 import 'ui/agent_timeline.dart';
 import 'data/attachments.dart';
 import 'ui/browser_live.dart';
@@ -62,6 +64,7 @@ part 'ui/manager_panel.dart';
 part 'ui/round2_ui.dart';
 part 'ui/home_look.dart';
 part 'ui/workspace_history.dart';
+part 'ui/workspace_views.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -228,7 +231,7 @@ class _DeskState extends State<Desk> {
     roleAgentIds[agent.clamp(0,roleAgentIds.length-1)];
   String get _browserProject => project?['id']?.toString() ?? _homeBrowserProject ?? 'home';
   String get thread => project == null ? 'home' : '${project!["id"]}/$agent';
-  bool roster = false;
+  final _workspaceItemIds = <String, String>{};
   bool details = true;
   bool archive = false;
   String filter = '';
@@ -429,7 +432,6 @@ class _DeskState extends State<Desk> {
       scene = where;
       project = item;
       agent = role;
-      roster = compact && !direct;
       if (!(sameProject && direct && wide)) details = wide;
       filter = '';
       input.text = (ws.data['drafts'] as Map)[thread]?.toString() ?? '';
@@ -445,13 +447,22 @@ class _DeskState extends State<Desk> {
     go(Scene.project, item: p, role: role ?? 0, direct: role != null);
   }
 
+  void _selectWorkspaceItem(String workspaceId, String? itemId) {
+    setState(() {
+      if (itemId == null) {
+        _workspaceItemIds.remove(workspaceId);
+      } else {
+        _workspaceItemIds[workspaceId] = itemId;
+        details = false;
+      }
+    });
+  }
+
   void back() {
     if (_browserOpen) { _hideBrowser(); return; }
     if (scene == Scene.project) {
       if (!wide && details) {
         setState(() => details = false);
-      } else if (compact && !roster) {
-        setState(() => roster = true);
       } else {
         go(Scene.list);
       }
@@ -877,7 +888,7 @@ class _DeskState extends State<Desk> {
   }
 
   void _showBrowser({String? url, String? projectId}) {
-    if (!Platform.isWindows) {
+    if (defaultTargetPlatform != TargetPlatform.windows) {
       tell('The interactive browser runs on Windows desktop.');
       return;
     }
@@ -1080,7 +1091,7 @@ class _DeskState extends State<Desk> {
     final videoGoal=const [0,4,5].contains(p['kind']);
     final items = ws.itemsForWorkspace(p['id'] as String)
         .where((item) => item.id != p['legacyGoalItemId']).toList();
-    String? goalItemId;
+    String? goalItemId = items.where((item) => item.id == _activeWorkspaceItem(p)?.id).firstOrNull?.id;
     var compareSources = false;
     var researchJustification = '';
     final policy = WorkspacePolicy.fromLegacyProject(p);
@@ -1681,6 +1692,7 @@ class _DeskState extends State<Desk> {
                       workspace: ws,
                       controller: ctrl,
                       onOpenThread: _openThreadKey,
+                      onOpenItem: _openWorkspaceItem,
                       onOpenLink: openDeepLink,
                       onOpenTools: tools,
                       onOpenModels: modelSettings,
@@ -2144,109 +2156,8 @@ class _DeskState extends State<Desk> {
     );
   }
 
-  /// Inside-project three-pane workspace for a project's specialist bots.
   Widget workspace() {
     final p = project!;
-    final pid = p['id'].toString();
-    final rail = Material(
-      color: studioRail,
-      child: Container(
-        decoration: BoxDecoration(
-          border: Border(right: BorderSide(color: studioLine)),
-        ),
-        padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                action(Icons.chevron_left, 'Back to projects', () => go(Scene.list)),
-                Expanded(
-                  child: Text(
-                    p['name'],
-                    style: label.copyWith(fontSize: 15, letterSpacing: -0.3),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                action(Icons.tune_rounded, 'Project settings', projectSettings),
-              ],
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              onChanged: (v) => setState(() => filter = v),
-              decoration: InputDecoration(
-                hintText: 'Search agents',
-                prefixIcon: const Icon(Icons.search, size: 18),
-                filled: true,
-                fillColor: studioRaised,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide(color: studioLine),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide(color: studioLine),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide(color: ink),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: SmoothScroll(builder: (scroll) => ListView(controller: scroll, 
-                children: [
-                  if (compact && filter.isEmpty) ...[
-                    Wrap(
-                      alignment: WrapAlignment.spaceEvenly,
-                      spacing: 8,
-                      children: [
-                        for (final int i in (p['team'] as List).take(3))
-                          InkWell(
-                            onTap: () => enter(p, role: i),
-                            borderRadius: BorderRadius.circular(16),
-                            child: Padding(
-                              padding: const EdgeInsets.all(8),
-                              child: Column(
-                                children: [
-                                  symbol(i, size: 48),
-                                  const SizedBox(height: 5),
-                                  Text(
-                                    i == 0 ? 'Manager' : roles[i].split(' ').first,
-                                    style: small,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                    Divider(color: studioLine, height: 22),
-                  ],
-                  for (final int i in p['team'])
-                    if (roles[i].toLowerCase().contains(filter.toLowerCase()))
-                      _buildAgentRow(pid, i),
-                ],
-              )),
-            ),
-            Divider(color: studioLine, height: 18),
-            if (Platform.isWindows && (p['team'] as List).contains(5))
-              tile(
-                'Local video',
-                cut == null ? '' : 'Rendering…',
-                Icons.movie_creation_outlined,
-                cuts,
-              ),
-            tile('Built-in tools', '', Icons.extension_outlined, tools),
-            tile('Main chat', '', Icons.home_outlined, () => go(Scene.chat)),
-            tile('Settings', '', Icons.settings_outlined, settings),
-          ],
-        ),
-      ),
-    );
-
     final talk = ColoredBox(
       color: studioBg,
       child: Column(
@@ -2259,7 +2170,7 @@ class _DeskState extends State<Desk> {
             ),
             child: Row(
               children: [
-                if (compact) action(Icons.chevron_left, 'Agents', back),
+                action(Icons.chevron_left, 'Back to projects', back),
                 symbol(agent, size: 34),
                 const SizedBox(width: 11),
                 Expanded(
@@ -2341,6 +2252,7 @@ class _DeskState extends State<Desk> {
               ],
             ),
           ),
+          _workspaceNavigation(p),
           Expanded(
             child: Stack(
               fit: StackFit.expand,
@@ -2362,47 +2274,13 @@ class _DeskState extends State<Desk> {
       child: SafeArea(
         child: Row(
           children: [
-            if (!_browserOpen && (!compact || roster)) expandedOrSized(compact, rail),
-            if (!compact || !roster)
-              Expanded(child: !_browserOpen && !wide && details ? inspection() : talk),
+            Expanded(child: !_browserOpen && !wide && details ? inspection() : talk),
             if (!_browserOpen && wide && details) SizedBox(width: 316, child: inspection()),
           ],
         ),
       ),
     );
   }
-
-  Widget _buildAgentRow(String pid, int i) {
-    final tk = '$pid/$i';
-    final last = ws.messages(tk).lastOrNull;
-    final busy = ctrl.isBusy(tk);
-    final hasPendingAppr = ws.pendingApprovals
-        .any((a) => a['projectId'] == pid && a['role'] == i);
-    final stateLabel = busy
-        ? 'Working'
-        : hasPendingAppr
-        ? 'Needs review'
-        : (last?['state'] == 'error' ? 'Error' : null);
-    final stateColor = busy
-        ? mint
-        : hasPendingAppr
-        ? amber
-        : coral;
-    return AgentBadge(
-      index: i,
-      preview: last?['body']?.toString().isNotEmpty == true
-          ? stripMarkdown(last!['body'].toString())
-          : '',
-      time: last != null ? clock(last['at'].toString()) : null,
-      stateLabel: stateLabel,
-      stateColor: stateColor,
-      active: agent == i,
-      tap: () => enter(project!, role: i),
-    );
-  }
-
-  Widget expandedOrSized(bool flex, Widget w) =>
-      flex ? Expanded(child: w) : SizedBox(width: 288, child: w);
 
   void openOutputPath(String rawPath) {
     if (!Platform.isWindows || rawPath.trim().isEmpty) return;
@@ -3128,8 +3006,6 @@ class _DeskState extends State<Desk> {
         constraints: const BoxConstraints(maxWidth: 640),
         child: Column(
           children: [
-            if (project case final Data p)
-              if (agent == 0) workspaceHistoryLinks(p),
             Expanded(
               child: m.isEmpty
                   ? Padding(padding: EdgeInsets.only(top: isHome ? _headerSpace : 0), child: welcome())

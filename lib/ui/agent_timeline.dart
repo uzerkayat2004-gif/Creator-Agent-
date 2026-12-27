@@ -912,6 +912,7 @@ Widget goalProgressCard({
   required Data goal,
   required VoidCallback? onRun,
   required VoidCallback? onOpen,
+  String openLabel = 'Open',
 }) {
   final steps = ((goal['steps'] as List?) ?? const []).cast<Data>();
   final done = steps.where((s) => s['status'] == 'done').length;
@@ -974,7 +975,7 @@ Widget goalProgressCard({
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    '${s["role"]}: ${s["title"]}',
+                    '${s["title"]}',
                     style: caption.copyWith(
                       color: s['status'] == 'done' ? ink : muted,
                     ),
@@ -1004,7 +1005,7 @@ Widget goalProgressCard({
               if (onOpen != null)
                 TextButton(
                   onPressed: onOpen,
-                  child: const Text('Open'),
+                  child: Text(openLabel),
                 ),
             ],
           ),

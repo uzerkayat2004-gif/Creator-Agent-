@@ -90,12 +90,24 @@ void main() {
       await t.tap(find.widgetWithText(TextButton, 'Projects').first);
       await t.pumpAndSettle();
       expect(find.byTooltip('Work details'), findsNothing);
+      final pid = w.active.single['id'];
+      w.add('$pid/1', 'Earlier research on Roman bridges.', source: 'Researcher');
       await t.tap(find.text('Bridge Short').first);
       await t.pumpAndSettle();
       expect(find.text('Project manager'), findsWidgets);
       expect(t.takeException(), isNull);
-      await t.tap(find.text('Researcher').last);
+      expect(find.text('Researcher'), findsNothing);
+      await t.tap(find.text('Content'));
       await t.pumpAndSettle();
+      expect(find.text('No content items yet.'), findsOneWidget);
+      await t.tap(find.text('Previous work'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Researcher'));
+      await t.pumpAndSettle();
+      expect(find.text('Earlier research on Roman bridges.'), findsOneWidget);
+      await t.tap(find.text('Continue with manager'));
+      await t.pumpAndSettle();
+      expect(w.messages('$pid/0').last['fromHistory'], '$pid/1');
       await t.tap(find.byTooltip('Work details'));
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);
@@ -103,10 +115,8 @@ void main() {
         await t.tap(find.byTooltip('Close details'));
         await t.pumpAndSettle();
       }
-      if (size.width < 770) {
-        await t.tap(find.byTooltip('Agents'));
-        await t.pumpAndSettle();
-      }
+      await t.tap(find.byTooltip('Workspace views'));
+      await t.pumpAndSettle();
       await t.tap(find.text('Main chat'));
       await t.pumpAndSettle();
       expect(find.text('Keep this note'), findsOneWidget);

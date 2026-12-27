@@ -188,8 +188,7 @@ void main() {
         await t.tap(find.text('Creator Short').first);
         await t.pumpAndSettle();
         if (size.width < 770) {
-          await t.tap(find.text('Project manager').first);
-          await t.pumpAndSettle();
+          expect(find.byTooltip('Work details'), findsOneWidget);
           await t.tap(find.byTooltip('Work details'));
           await t.pumpAndSettle();
         }

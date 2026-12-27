@@ -1,7 +1,7 @@
 part of '../main.dart';
 
 extension _WorkspaceHistory on _DeskState {
-  Widget workspaceHistoryLinks(Data project) {
+  Widget workspaceHistoryLinks(Data project, {VoidCallback? beforeOpen}) {
     final pid = project['id'] as String;
     final past =
         (project['previousWork'] as List?)?.whereType<Data>().toList() ?? [];
@@ -12,35 +12,38 @@ extension _WorkspaceHistory on _DeskState {
       child: TextButton.icon(
         icon: const Icon(Icons.history),
         label: const Text('Previous work'),
-        onPressed: () => panel<void>(
-          'Previous work',
-          (c, _) => [
-            const Text(
-              'Private, on this device. Earlier work is not approved for release.',
-            ),
-            for (final key in threads)
-              ListTile(
-                title: Text(roles[int.parse(key.split('/').last)]),
-                subtitle: const Text('Read-only history'),
-                onTap: () {
-                  Navigator.pop(c);
-                  unawaited(showHistoricalThread(project, key));
-                },
+        onPressed: () {
+          beforeOpen?.call();
+          panel<void>(
+            'Previous work',
+            (c, _) => [
+              const Text(
+                'Private, on this device. Earlier work is not approved for release.',
               ),
-            for (final row in past)
-              ListTile(
-                title: Text(row['label']?.toString() ?? 'Earlier work'),
-                subtitle: Text(switch (row['kind']) {
-                  'file' => '${row['path']}',
-                  'draft' =>
-                    (ws.data['drafts'] as Map)[row['thread']]?.toString() ??
-                        'Saved draft',
-                  'approval' => 'Earlier review; does not authorize release',
-                  _ => 'Kept in this workspace',
-                }),
-              ),
-          ],
-        ),
+              for (final key in threads)
+                ListTile(
+                  title: Text(roles[int.parse(key.split('/').last)]),
+                  subtitle: const Text('Read-only history'),
+                  onTap: () {
+                    Navigator.pop(c);
+                    unawaited(showHistoricalThread(project, key));
+                  },
+                ),
+              for (final row in past)
+                ListTile(
+                  title: Text(row['label']?.toString() ?? 'Earlier work'),
+                  subtitle: Text(switch (row['kind']) {
+                    'file' => '${row['path']}',
+                    'draft' =>
+                      (ws.data['drafts'] as Map)[row['thread']]?.toString() ??
+                          'Saved draft',
+                    'approval' => 'Earlier review; does not authorize release',
+                    _ => 'Kept in this workspace',
+                  }),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -61,6 +64,28 @@ extension _WorkspaceHistory on _DeskState {
         const Text(
           'This saved thread cannot run tools or receive new messages.',
         ),
+        if (project['closed'] != true) ...[
+          if (items.isNotEmpty)
+            DropdownButton<String>(
+              isExpanded: true,
+              value: itemId,
+              hint: const Text('Workspace context (no item)'),
+              items: [
+                for (final item in items)
+                  DropdownMenuItem(value: item.id, child: Text(item.title)),
+              ],
+              onChanged: (value) => update(() => itemId = value),
+            ),
+          TextButton(
+            onPressed: () {
+              continueWithManager(ws, key, targetItemId: itemId);
+              if (itemId != null) _workspaceItemIds[pid] = itemId!;
+              Navigator.pop(c);
+              enter(project, role: 0);
+            },
+            child: const Text('Continue with manager'),
+          ),
+        ],
         field(
           'Search this history',
           (s) => update(() => query = s.toLowerCase()),
@@ -81,27 +106,6 @@ extension _WorkspaceHistory on _DeskState {
                     )
                   : null,
             ),
-        if (project['closed'] != true) ...[
-          if (items.isNotEmpty)
-            DropdownButton<String>(
-              isExpanded: true,
-              value: itemId,
-              hint: const Text('Workspace context (no item)'),
-              items: [
-                for (final item in items)
-                  DropdownMenuItem(value: item.id, child: Text(item.title)),
-              ],
-              onChanged: (value) => update(() => itemId = value),
-            ),
-          TextButton(
-            onPressed: () {
-              continueWithManager(ws, key, targetItemId: itemId);
-              Navigator.pop(c);
-              enter(project, role: 0);
-            },
-            child: const Text('Continue with manager'),
-          ),
-        ],
       ],
     );
   }
