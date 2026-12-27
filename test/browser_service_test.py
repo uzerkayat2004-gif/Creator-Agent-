@@ -183,6 +183,14 @@ class BrowserSessions(unittest.TestCase):
         self.assertFalse(after.get("signInOpen", False))
         self.assertFalse(after["pausedByUser"])
         self.assertTrue(self.run_action("open", url=self.origin + "/start", fromAgent=True, **target)["ok"])
+        # A pause the creator set earlier outlasts the sign-in window.
+        self.run_action("set_paused", paused=True, **target)
+        window.code = None
+        with patch.object(b.subprocess, "Popen", open_window):
+            self.run_action("sign_in", site="x", **target)
+        window.code = 0
+        self.assertTrue(self.run_action("status", **target)["pausedByUser"])
+        self.run_action("set_paused", paused=False, **target)
 
     def test_signed_in_reads_only_whether_the_site_cookie_exists(self):
         target = dict(project="p", role="social-manager")

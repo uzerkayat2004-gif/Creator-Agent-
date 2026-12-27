@@ -946,7 +946,7 @@ class CreatorBridgeServer {
           'fromAgent': true,
           'outputDir': outDir,
         });
-        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, res);
+        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, {...res, 'projectId': pid, 'role': inferredAgentId});
 
       case 'ca_browser_snapshot':
         final p = resolveProjectArg();
@@ -973,7 +973,7 @@ class CreatorBridgeServer {
           );
           workspace.save();
         }
-        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, res);
+        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, {...res, 'projectId': pid, 'role': inferredAgentId});
 
       case 'ca_browser_act':
         const allowedAgentActions = {
@@ -1009,7 +1009,7 @@ class CreatorBridgeServer {
           'fromAgent': true,
           'outputDir': outDir,
         });
-        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, res);
+        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, {...res, 'projectId': pid, 'role': inferredAgentId});
 
       case 'ca_browser_tabs':
         final p = resolveProjectArg();
@@ -1023,7 +1023,7 @@ class CreatorBridgeServer {
           },
           allowLazyStart: false,
         );
-        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, res);
+        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, {...res, 'projectId': pid, 'role': inferredAgentId});
 
       case 'ca_sign_in_request':
         final site = args['site']?.toString() ?? '';

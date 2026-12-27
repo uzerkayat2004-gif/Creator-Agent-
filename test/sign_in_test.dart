@@ -244,6 +244,17 @@ void main() {
       ]);
       await t.pump(const Duration(milliseconds: 500));
       expect(find.widgetWithText(FilledButton, 'Sign in to X'), findsOneWidget);
+      // The button names the browser the agent used, not always Main Chat's.
+      expect(results.last['projectId'], 'home');
+      expect(results.last['role'], 'creator-manager');
+      expect(
+        signInAsked('ca_browser_open', {
+          ...results.last,
+          'projectId': 'p1',
+          'role': 'x-agent',
+        }),
+        {'site': 'x', 'projectId': 'p1', 'role': 'x-agent'},
+      );
 
       await t.pumpWidget(const SizedBox());
       await t.runAsync(() async => ctrl.dispose());
