@@ -17,6 +17,9 @@ part 'product_contract.dart';
 part 'round2.dart';
 part 'attention.dart';
 part 'posting_rules.dart';
+part 'automations.dart';
+part 'next_step.dart';
+part 'input_requests.dart';
 
 typedef Data = Map<String, dynamic>;
 
@@ -1111,9 +1114,10 @@ class Workspace {
     return item;
   }
 
-  void replaceProjectShots(Data p, List<Data> shots) {
+  void replaceProjectShots(Data p, List<Data> shots, {String by = 'Creator'}) {
     invalidateCutReviews(p,'Shot list changed. Review a fresh cut.');
     p['shots'] = shots;
+    syncShotRequests(p, role: by);
     addArtifact(
       projectId: p['id'].toString(),
       role: 4,
@@ -1468,7 +1472,7 @@ class Workspace {
     }
     final samples=evidenceSummary(asOf:today,from:DateTime(today.year,today.month,today.day-1),limit:3);
     if(samples.isNotEmpty)out.add('\n### Recent post checks · manual\n$samples');
-    out.add('\n### Next action\n${nextAction(today)}');
+    out.addAll(reportTail(today));
     return out.join('\n');
   }
 
@@ -1550,7 +1554,7 @@ class Workspace {
         );
         return 'status';
       case MessageKind.brief:
-        add(key, brief(), source: 'Daily brief', origin: 'local');
+        add(key, todayReport(DateTime.now()), source: 'Daily brief', origin: 'local');
         return 'brief';
       case MessageKind.help:
         add(
