@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.3+26
+
+- Minimizing keeps Creator Agent in the taskbar. It used to hide in the tray, which looked like the app had closed. The X button still hides it in the tray, and now says so the first time.
+
 ## 0.15.2+25
 
 - A plain greeting such as "hey" now goes to the AI. It used to get an instant ready-made reply naming your next task.

@@ -119,5 +119,5 @@ class RuntimePaths {
     return env;
   }
 
-  static String creatorAgentVersionSafe() => '0.15.2';
+  static String creatorAgentVersionSafe() => '0.15.3';
 }

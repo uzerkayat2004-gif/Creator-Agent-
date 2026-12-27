@@ -13,9 +13,9 @@ using System.Linq;
 [assembly: AssemblyProduct("Creator Agent")]
 [assembly: AssemblyCompany("Uzer Kayat")]
 [assembly: AssemblyDescription("Creator Agent")]
-[assembly: AssemblyVersion("0.15.2.0")]
-[assembly: AssemblyFileVersion("0.15.2.25")]
-[assembly: AssemblyInformationalVersion("0.15.2")]
+[assembly: AssemblyVersion("0.15.3.0")]
+[assembly: AssemblyFileVersion("0.15.3.26")]
+[assembly: AssemblyInformationalVersion("0.15.3")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 Uzer Kayat")]
 
 sealed class CreatorWindow : Form {
@@ -72,6 +72,7 @@ sealed class CreatorWindow : Form {
     bool flushingBrowser;
     bool browserFlushed;
     bool allowExit;
+    bool trayHintShown;
 
     public CreatorWindow(bool minimized) {
         Environment.SetEnvironmentVariable("CREATOR_BROWSER_EXIT_EVENT", browserExit);
@@ -184,7 +185,6 @@ sealed class CreatorWindow : Form {
         base.OnResize(e);
         if (WindowState == FormWindowState.Minimized) {
             if (player != null) player.Run(new[] { "pause" });
-            Hide();
         }
     }
 
@@ -193,6 +193,10 @@ sealed class CreatorWindow : Form {
             e.Cancel = true;
             if (player != null) player.Run(new[] { "pause" });
             Hide();
+            if (!trayHintShown && tray != null) {
+                trayHintShown = true;
+                tray.ShowBalloonTip(4000, "Creator Agent is still running", "Double-click this icon to open it. Right-click and choose Quit to close it.", ToolTipIcon.Info);
+            }
             return;
         }
         // Tray Quit and app updates can destroy Flutter before Dart's async
