@@ -17,6 +17,7 @@ import 'upgrade_backup.dart';
 import '../data/operations.dart';
 import '../platform/phone_link.dart';
 import 'engine.dart';
+import 'model_catalog.dart';
 import '../data/secret_vault.dart';
 import '../data/proactive.dart';
 import '../platform/device_bridge.dart';
@@ -73,9 +74,10 @@ class ActiveThreadRun {
   String currentPhase = 'Preparing request';
   String effort = 'low';
   String get effortLabel => switch (effort) {
-    'high' => 'Deep',
+    'low' => 'Fast',
     'medium' => 'Balanced',
-    _ => 'Fast',
+    'high' => 'Deep',
+    _ => thinkingLabel(effort),
   };
   final List<String> toolsUsed = [];
   final List<Data> liveSteps = [];
@@ -163,7 +165,7 @@ class AgentController extends ChangeNotifier {
   /// live research/comparisons/strategy/multi-step goals -> `high`.
   String classifyTurnEffort(String text, {bool isPairDraft = false}) {
     final pref = workspace.thinkingMode;
-    if (pref == 'low' || pref == 'medium' || pref == 'high') return pref;
+    if (pref != 'auto') return pref;
     if (isPairDraft) return 'medium';
     final cleanText = text.trim().toLowerCase();
     final words = cleanText.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
@@ -281,15 +283,38 @@ class AgentController extends ChangeNotifier {
   }
 
   /// Google names carry their own thinking level (`…-low`, `…-high`), and its
-  /// program rejects a separate effort setting. Auto keeps the chosen model; an
-  /// explicit speed picks the matching version of it.
-  String _routedModel([String? forThisMessage]) {
-    final model = (forThisMessage ?? activeModel).trim();
-    final speed = workspace.thinkingMode;
-    if (!model.startsWith(googlePrefix) || !const {'low', 'medium', 'high'}.contains(speed)) {
-      return model;
+  /// program rejects a separate effort setting, so the chosen name is used as is.
+  String _routedModel([String? forThisMessage]) => (forThisMessage ?? activeModel).trim();
+
+  /// Every model of the connected accounts, once each.
+  List<ModelChoice> get modelCatalog => buildModelCatalog(availableModels);
+
+  ModelChoice? get activeChoice {
+    for (final c in modelCatalog) {
+      if (c.owns(activeModel)) return c;
     }
-    return model.replaceFirst(RegExp(r'-(?:low|medium|high|xhigh)$'), '-$speed');
+    return null;
+  }
+
+  /// The thinking level in use: Google's is part of the model name, ChatGPT's
+  /// is the creator's setting, where Auto fits it to each message.
+  String get activeThinking =>
+      activeChoice?.levelOf(activeModel, workspace.thinkingMode) ??
+      (activeModel.startsWith(googlePrefix) ? '' : 'auto');
+
+  /// Use [choice] from the next message on, at [level] when it offers one.
+  void chooseModel(ModelChoice choice, {String? level}) {
+    if (choice.provider == 'google') {
+      final model = choice.variants[level] ?? choice.ref;
+      workspace.data['activeOpenClawModel'] = model;
+      workspace.data['lastGoogleModel'] = model;
+    } else {
+      workspace.data['activeOpenClawModel'] = choice.ref;
+      final wanted = level ?? workspace.thinkingMode;
+      workspace.thinkingMode = choice.levels.contains(wanted) ? wanted : 'auto';
+    }
+    workspace.save();
+    notifyListeners();
   }
 
   Future<void> _syncGatewayEnv() async {
@@ -413,9 +438,12 @@ class AgentController extends ChangeNotifier {
   Future<void> refreshStatus() async {
     if (_disposed || !Platform.isWindows || !autoStart) return;
     final status = await engine.accounts();
-    final models = await engine.models(status);
     if (_disposed) return;
     authStatus = status;
+    notifyListeners();
+    // Google's program takes a few seconds to list its models.
+    final models = await engine.models(status);
+    if (_disposed) return;
     availableModels = models;
     notifyListeners();
   }

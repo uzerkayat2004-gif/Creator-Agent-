@@ -130,7 +130,10 @@ class _ModelPanelState extends State<ModelPanel> {
     final auth = ctrl.authStatus;
     final login = _login;
     final openAiLoginActive = login != null && !login.finished;
-    final models = ctrl.availableModels;
+    final models = [
+      for (final m in ctrl.availableModels)
+        if (m.provider == 'openai') m,
+    ];
     const openAiRef = openAiDefaultModel;
     final hasAnyAuth = auth?.hasOpenAi == true;
     final googleActive = ctrl.activeModel.startsWith(googlePrefix);
@@ -337,44 +340,6 @@ class _ModelPanelState extends State<ModelPanel> {
                         ),
                         gap,
                       ],
-                      // Smart thinking speed (Auto picks Fast for chat, Deep for research)
-                      pane(
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Thinking speed', style: label),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Auto uses the Google model exactly as you chose it, and matches ChatGPT to your message. Fast, Balanced and Deep pick that level of your Google model.',
-                              style: caption,
-                            ),
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              children: [
-                                for (final mode in const [
-                                  ('auto', 'Auto'),
-                                  ('low', 'Fast (Low)'),
-                                  ('medium', 'Balanced (Med)'),
-                                  ('high', 'Deep (High)'),
-                                ])
-                                  ChoiceChip(
-                                    selected: ws.thinkingMode == mode.$1,
-                                    label: Text(mode.$2),
-                                    onSelected: (_) {
-                                      ws.thinkingMode = mode.$1;
-                                      ws.save();
-                                      setState(() {});
-                                    },
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        color: studioCard,
-                      ),
-                      gap,
                       // 3. Model availability & selection
                       pane(
                         Column(

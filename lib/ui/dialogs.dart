@@ -790,33 +790,6 @@ extension _AppDialogs on _DeskState {
             child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Thinking speed', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ink)),
-              const SizedBox(height: 3),
-              Text('Auto picks Fast for quick chat, Deep for research.', style: caption),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final m in const [
-                    ('auto', 'Auto'),
-                    ('low', 'Fast'),
-                    ('medium', 'Balanced'),
-                    ('high', 'Deep'),
-                  ])
-                    ChoiceChip(
-                      visualDensity: VisualDensity.compact,
-                      selected: ws.thinkingMode == m.$1,
-                      label: Text(m.$2),
-                      onSelected: (_) {
-                        ws.thinkingMode = m.$1;
-                        refresh();
-                        u(() {});
-                      },
-                    ),
-                ],
-              ),
-              Divider(height: 22, color: studioLine),
               Text('Chat send', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ink)),
               const SizedBox(height: 3),
               Text('Publishing, deletes, and spend always ask separately.', style: caption),

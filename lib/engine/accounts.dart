@@ -170,7 +170,10 @@ class AccountBackend {
     }
   }
 
-  Future<List<String>> googleModels() async {
+  Future<List<String>> googleModels() async => [for (final m in await googleCatalog()) m.$1];
+
+  /// Google's models as (name, title) pairs from its own program.
+  Future<List<(String, String)>> googleCatalog() async {
     try {
       final p = await start(Account.google, ['models']);
       final out = p.stdout
@@ -181,13 +184,13 @@ class AccountBackend {
       final exit = await _exitWithin(p, const Duration(seconds: 40));
       await err;
       if (exit != 0) return [];
-      return const LineSplitter()
-          .convert(await out)
-          .where((s) => s.contains('\t'))
-          .map((s) => s.split('\t').first.trim())
-          .where((s) => RegExp(r'^[\w.-]{2,100}$').hasMatch(s))
-          .toSet()
-          .toList();
+      final seen = <String>{};
+      return [
+        for (final line in const LineSplitter().convert(await out))
+          if (line.split('\t') case [final id, final title, ...]
+              when RegExp(r'^[\w.-]{2,100}$').hasMatch(id.trim()) && seen.add(id.trim()))
+            (id.trim(), title.trim()),
+      ];
     } catch (_) {
       return [];
     }

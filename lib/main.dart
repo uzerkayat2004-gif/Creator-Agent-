@@ -12,6 +12,7 @@ import 'engine/agent_controller.dart';
 import 'ui/agent_timeline.dart';
 import 'data/attachments.dart';
 import 'ui/browser_live.dart';
+import 'ui/model_picker.dart';
 import 'ui/sign_in_card.dart';
 import 'ui/browser_panel.dart';
 import 'tools/browser_service.dart';
@@ -2217,7 +2218,7 @@ class _DeskState extends State<Desk> {
                             const SizedBox(width: 4),
                             Flexible(
                               child: Text(
-                                '${_engineLabel()} · ${switch (ws.thinkingMode) { "low" => "Fast", "high" => "Deep", _ => "Auto" }}',
+                                _engineLabel(),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: caption.copyWith(color: ink, fontWeight: FontWeight.w500),
@@ -3156,6 +3157,7 @@ class _DeskState extends State<Desk> {
                     ),
                   ),
                   const SizedBox(width: 6),
+                  if (Platform.isWindows) ModelChip(ctrl: ctrl, onManage: modelSettings, compact: compact),
                   action(Icons.add_rounded, 'Create or quick actions', quickMenu, color: muted),
                   if (Platform.isWindows || Platform.isAndroid)
                     action(
