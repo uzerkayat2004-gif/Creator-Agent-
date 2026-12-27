@@ -77,7 +77,8 @@ class ToolServer {
       }
       if (request.uri.path != '/mcp') return await reply(HttpStatus.notFound);
       final auth = request.headers.value(HttpHeaders.authorizationHeader) ?? '';
-      final chat = auth.startsWith('Bearer ') ? _chats[auth.substring(7)] : null;
+      final token = auth.startsWith('Bearer ') ? auth.substring(7) : '';
+      final chat = _chats[token];
       if (chat == null) return await reply(HttpStatus.unauthorized);
       if (request.method != 'POST') return await reply(HttpStatus.methodNotAllowed);
 
@@ -95,6 +96,8 @@ class ToolServer {
       if (message is! Map || message['jsonrpc'] != '2.0' || message['method'] is! String) {
         return await reply(HttpStatus.badRequest, _error(null, -32600, 'Invalid request.'));
       }
+      // The key may have been ended while the request was being read.
+      if (!_chats.containsKey(token)) return await reply(HttpStatus.unauthorized);
       if (!message.containsKey('id')) return await reply(HttpStatus.accepted);
       await reply(HttpStatus.ok, await _answer(chat, message));
     } catch (_) {
