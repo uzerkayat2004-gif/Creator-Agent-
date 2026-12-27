@@ -94,14 +94,14 @@ void main() {
     final a = ws.createApproval(action: 'publish', destination: 'YouTube', preview: 'Cut 1', contentVersion: 'v1', projectId: '${p['id']}');
     desk.enter(p);
     await t.pumpAndSettle();
-    await press(t, find.textContaining('Bridge film · ').last);
+    await press(t, find.text('Bridge film').last);
     await press(t, find.text('Archive project'));
     expect(find.text('Archive project?'), findsNothing);
     expect(find.textContaining('Decide the 1 waiting approval'), findsOneWidget);
     expect(p['closed'], isNot(true));
     expect(a['status'], 'pending');
     a['status'] = 'rejected';
-    await press(t, find.textContaining('Bridge film · ').last);
+    await press(t, find.text('Bridge film').last);
     await press(t, find.text('Archive project'));
     await press(t, find.widgetWithText(FilledButton, 'Archive'));
     expect(p['closed'], isTrue);
