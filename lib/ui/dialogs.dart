@@ -851,6 +851,7 @@ extension _AppDialogs on _DeskState {
       ctrl.vault,
       baseUrl: ctrl.elevenLabsBaseUrl,
       workspaceData: ws.data,
+      transport: ctrl.elevenLabsTransport,
     );
     var account = <String, dynamic>{};
     var voices = <Data>[];

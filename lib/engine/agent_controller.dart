@@ -22,6 +22,7 @@ import '../data/operations.dart';
 import '../platform/phone_link.dart';
 import '../platform/phone_sync.dart';
 import 'engine.dart';
+import 'elevenlabs.dart';
 import 'model_catalog.dart';
 import '../data/secret_vault.dart';
 import '../data/proactive.dart';
@@ -136,6 +137,7 @@ class AgentController extends ChangeNotifier {
     ContentItem? Function(String thread)? assignmentItem,
     AccountBroker? accountBroker,
     this.elevenLabsBaseUrl,
+    this.elevenLabsTransport,
   }) : clock = clock ?? DateTime.now, // Saved keys were always kept in this folder, so it stays their home.
        vault = SecretVault('$dataDir${Platform.pathSeparator}vault')
          ..importFrom(SecretVault('$dataDir${Platform.pathSeparator}openclaw')),
@@ -181,6 +183,7 @@ class AgentController extends ChangeNotifier {
   final String dataDir;
   final SecretVault vault;
   final String? elevenLabsBaseUrl;
+  final ElevenLabsTransport? elevenLabsTransport;
   final CreatorEngine engine;
   CreatorBridgeServer? bridge;
   late final BackgroundScheduler background;
