@@ -1,6 +1,26 @@
 part of '../main.dart';
 
 extension _AppDialogs on _DeskState {
+  String _voiceCredits(Map? data, {bool hidden = false}) {
+    if (hidden) return "Credits aren't shown for this key.";
+    final used = data?['used'];
+    final limit = data?['limit'];
+    if (used is! num || limit is! num) {
+      return "Credits aren't shown for this key.";
+    }
+    final difference = (limit - used).toInt();
+    final remaining = difference < 0 ? 0 : difference;
+    final formatted = remaining.toString().replaceAllMapped(
+      RegExp(r'\B(?=(\d{3})+(?!\d))'),
+      (_) => ',',
+    );
+    return '$formatted characters left this month';
+  }
+
+  bool _missingUserRead(String message) =>
+      message.toLowerCase().contains('user_read') ||
+      message.toLowerCase().contains('user read access');
+
   Future<T?> panel<T>(
     String title,
     List<Widget> Function(BuildContext, StateSetter) body,
@@ -839,10 +859,15 @@ extension _AppDialogs on _DeskState {
     var account = <String, dynamic>{};
     var voices = <Data>[];
     var error = '';
+    var creditsHidden = false;
     if (api.configured) {
       account = await api.account();
       if (account['ok'] != true) {
         error = '${account['error'] ?? ''}';
+        if (_missingUserRead(error)) {
+          creditsHidden = true;
+          error = '';
+        }
       }
       try {
         voices = await api.voices();
@@ -866,6 +891,17 @@ extension _AppDialogs on _DeskState {
         ? ws.data['voice'] as Map
         : <String, dynamic>{};
     ws.data['voice'] = voice;
+    if (creditsHidden) {
+      voice['account'] = null;
+      ws.save();
+    }
+    String creditCaption() => _voiceCredits(
+      account['ok'] == true ? account : null,
+      hidden:
+          creditsHidden ||
+          _missingUserRead('${account['error'] ?? ''}') ||
+          _missingUserRead(error),
+    );
     if (account['ok'] == true) {
       voice['account'] = {
         'tier': account['tier'],
@@ -882,24 +918,86 @@ extension _AppDialogs on _DeskState {
       'Voice',
       (c, u) => [
         Text(
-          api.configured
-              ? 'ElevenLabs · ${account['tier'] ?? 'account'} · ${account['used'] ?? 0}/${account['limit'] ?? '—'} characters'
-              : 'Not set up',
+          api.configured ? 'ElevenLabs connected' : 'Not set up',
           style: label,
         ),
+        if (api.configured) Text(creditCaption(), style: caption),
         if (error.isNotEmpty) Text(error, style: caption),
-        const SizedBox(height: 8),
-        if (api.configured && voices.isNotEmpty)
+        if (api.configured && voices.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Text('Voice', style: label.copyWith(fontSize: 14)),
+          const SizedBox(height: 6),
           DropdownButtonFormField<String>(
+            key: const ValueKey('elevenlabs-voice-picker'),
             initialValue: voices.any((v) => v['id'] == voice['voiceId'])
                 ? '${voice['voiceId']}'
                 : '${voices.first['id']}',
-            decoration: const InputDecoration(labelText: 'Voice'),
+            isExpanded: true,
+            itemHeight: null,
+            menuMaxHeight: 360,
+            borderRadius: BorderRadius.circular(14),
+            dropdownColor: studioCard,
+            decoration: InputDecoration(
+              filled: true,
+              fillColor: studioCard,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 12,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: studioLine),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: iris),
+              ),
+            ),
+            selectedItemBuilder: (_) => [
+              for (final v in voices)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '${v['name'] ?? ''}'.split(' - ').first.trim(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
             items: [
               for (final v in voices)
                 DropdownMenuItem(
                   value: '${v['id']}',
-                  child: Text('${v['name']}${v['accent'] == null ? '' : ' · ${v['accent']}'}'),
+                  child: Builder(
+                    builder: (_) {
+                      final name = '${v['name'] ?? ''}';
+                      final parts = name.split(' - ');
+                      final description = [
+                        if (parts.length > 1) parts.skip(1).join(' - ').trim(),
+                        if ('${v['accent'] ?? ''}'.trim().isNotEmpty)
+                          '${v['accent']}'.trim(),
+                      ].where((part) => part.isNotEmpty).join(' · ');
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            parts.first.trim(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: label.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          if (description.isNotEmpty)
+                            Text(
+                              description,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: caption,
+                            ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
             ],
             onChanged: (value) {
@@ -913,8 +1011,13 @@ extension _AppDialogs on _DeskState {
               u(() {});
             },
           ),
-        if (api.configured)
+          const SizedBox(height: 16),
+        ],
+        if (api.configured) ...[
+          Text('Voiceover quality', style: label.copyWith(fontSize: 14)),
+          const SizedBox(height: 6),
           DropdownButtonFormField<String>(
+            key: const ValueKey('elevenlabs-quality-picker'),
             initialValue: const [
               'eleven_multilingual_v2',
               'eleven_v3',
@@ -922,11 +1025,39 @@ extension _AppDialogs on _DeskState {
             ].contains(voice['model'])
                 ? '${voice['model']}'
                 : 'eleven_multilingual_v2',
-            decoration: const InputDecoration(labelText: 'Voiceover model'),
+            isExpanded: true,
+            menuMaxHeight: 360,
+            borderRadius: BorderRadius.circular(14),
+            dropdownColor: studioCard,
+            decoration: InputDecoration(
+              filled: true,
+              fillColor: studioCard,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 12,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: studioLine),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: iris),
+              ),
+            ),
             items: const [
-              DropdownMenuItem(value: 'eleven_multilingual_v2', child: Text('Eleven Multilingual v2')),
-              DropdownMenuItem(value: 'eleven_v3', child: Text('Eleven v3')),
-              DropdownMenuItem(value: 'eleven_flash_v2_5', child: Text('Eleven Flash v2.5')),
+              DropdownMenuItem(
+                value: 'eleven_multilingual_v2',
+                child: Text('Natural — Multilingual v2'),
+              ),
+              DropdownMenuItem(
+                value: 'eleven_v3',
+                child: Text('Most expressive — v3'),
+              ),
+              DropdownMenuItem(
+                value: 'eleven_flash_v2_5',
+                child: Text('Fastest — Flash v2.5'),
+              ),
             ],
             onChanged: (value) {
               if (value == null) {
@@ -937,7 +1068,8 @@ extension _AppDialogs on _DeskState {
               u(() {});
             },
           ),
-        const SizedBox(height: 8),
+        ],
+        const SizedBox(height: 14),
         if (!api.configured)
           FilledButton(
             onPressed: () async {
@@ -981,7 +1113,9 @@ extension _AppDialogs on _DeskState {
                       .whereType<Map>()
                       .map((voice) => Map<String, dynamic>.from(voice))
                       .toList();
-                  error = '${validation['note'] ?? ''}';
+                  final note = '${validation['note'] ?? ''}';
+                  creditsHidden = _missingUserRead(note);
+                  error = creditsHidden ? '' : note;
                   final data = ws.data['voice'] as Map? ?? <String, dynamic>{};
                   data['account'] = account.isEmpty
                       ? null
@@ -1028,7 +1162,10 @@ extension _AppDialogs on _DeskState {
             child: const Text('Remove key'),
           ),
         const SizedBox(height: 8),
-        Text('Voice changes take effect on the next call.', style: caption),
+        Text(
+          'Voice changes apply to new voiceovers and the next call.',
+          style: caption,
+        ),
       ],
     );
   }
@@ -1080,9 +1217,10 @@ extension _AppDialogs on _DeskState {
                 : (() {
                     final data = ws.data['voice'] as Map? ?? const {};
                     final account = data['account'] as Map? ?? const {};
-                    return account['tier'] == null
-                        ? 'Check account and choose a voice'
-                        : 'ElevenLabs · ${account['tier']} · ${account['used'] ?? 0}/${account['limit'] ?? '—'} characters';
+                    return _voiceCredits(
+                      account,
+                      hidden: account['used'] == null || account['limit'] == null,
+                    );
                   })(),
             Icons.graphic_eq_outlined,
             () => unawaited(voiceSettings()),

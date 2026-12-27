@@ -26,46 +26,56 @@ extension _WorkspaceViews on _DeskState {
     final selected = _activeWorkspaceItem(project);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: SingleChildScrollView(
-        key: const ValueKey('workspace-navigation'),
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextButton(
-              onPressed: () => _workspaceContent(project),
-              child: const Text('Content'),
-            ),
-            TextButton(
-              onPressed: () => _workspaceResearch(project),
-              child: const Text('Research'),
-            ),
-            TextButton(
-              onPressed: () => _workspaceCalendar(project),
-              child: const Text('Calendar'),
-            ),
-            TextButton(
-              onPressed: () => _workspaceFiles(project),
-              child: const Text('Files'),
-            ),
-            IconButton(
-              tooltip: 'Project settings',
-              onPressed: projectSettings,
-              icon: const Icon(Icons.tune_rounded),
-            ),
-            if (selected != null)
-              InputChip(
-                key: const ValueKey('active-workspace-item'),
-                label: Text(
-                  selected.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+      child: Frosted(
+        radius: 32,
+        color: glassStrong,
+        child: SingleChildScrollView(
+          key: const ValueKey('workspace-navigation'),
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final entry in [
+                ('Content', () => _workspaceContent(project)),
+                ('Research', () => _workspaceResearch(project)),
+                ('Calendar', () => _workspaceCalendar(project)),
+                ('Files', () => _workspaceFiles(project)),
+              ])
+                TextButton(
+                  onPressed: entry.$2,
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(76, 42),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    foregroundColor: muted,
+                    shape: const StadiumBorder(),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(entry.$1),
                 ),
-                tooltip: 'Open active item',
-                onPressed: () => _openWorkspaceItem(selected.id),
-                onDeleted: () => _selectWorkspaceItem(selected.workspaceId, null),
+              IconButton(
+                tooltip: 'Project settings',
+                onPressed: projectSettings,
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(42, 42),
+                  foregroundColor: muted,
+                ),
+                icon: const Icon(Icons.tune_rounded),
               ),
-          ],
+              if (selected != null)
+                InputChip(
+                  key: const ValueKey('active-workspace-item'),
+                  label: Text(
+                    selected.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  tooltip: 'Open active item',
+                  onPressed: () => _openWorkspaceItem(selected.id),
+                  onDeleted: () =>
+                      _selectWorkspaceItem(selected.workspaceId, null),
+                ),
+            ],
+          ),
         ),
       ),
     );

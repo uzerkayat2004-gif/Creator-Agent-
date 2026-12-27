@@ -2084,16 +2084,16 @@ class _DeskState extends State<Desk> {
 
   Widget workspace() {
     final p = project!;
-    final talk = ColoredBox(
-      color: studioBg,
-      child: Column(
+    final viewWidth = MediaQuery.sizeOf(context).width;
+    final workspaceWidth =
+        viewWidth -
+        (viewWidth >= 1000 ? 264 : 0) -
+        (!_browserOpen && wide && details ? 316 : 0);
+    final navigationInHeader = workspaceWidth >= 1120;
+    final talk = Column(
         children: [
           Container(
             padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-            decoration: BoxDecoration(
-              color: studioRaised,
-              border: Border(bottom: BorderSide(color: studioLine)),
-            ),
             child: Row(
               children: [
                 action(Icons.chevron_left, 'Back to chat', () => go(Scene.chat)),
@@ -2126,6 +2126,10 @@ class _DeskState extends State<Desk> {
                     ),
                   ),
                 ),
+                if (navigationInHeader)
+                  Expanded(
+                    child: Center(child: _workspaceNavigation(p)),
+                  ),
                 if (!compact && MediaQuery.sizeOf(context).width >= 980) ...[
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 184),
@@ -2181,21 +2185,15 @@ class _DeskState extends State<Desk> {
               ],
             ),
           ),
-          _workspaceNavigation(p),
+          if (!navigationInHeader)
+            Center(child: _workspaceNavigation(p)),
           Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                RepaintBoundary(child: CustomPaint(painter: LiveSkyPainter(), isComplex: true)),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 20),
-                  child: conversation(),
-                ),
-              ],
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 20),
+              child: conversation(),
             ),
           ),
         ],
-      ),
     );
 
     return Stack(

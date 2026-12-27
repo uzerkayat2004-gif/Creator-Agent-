@@ -35,6 +35,15 @@ class _CallScreenState extends State<CallScreen> {
     }
   }
 
+  Future<void> _endCall() async {
+    try {
+      await call.end();
+    } catch (_) {}
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) navigator.pop();
+  }
+
   @override
   void dispose() {
     call.removeListener(_changed);
@@ -89,7 +98,10 @@ class _CallScreenState extends State<CallScreen> {
                   CallPhase.speaking => 'Speaking',
                   CallPhase.muted => 'Muted',
                   CallPhase.dropped => 'Call dropped',
-                  CallPhase.unavailable => 'No microphone',
+                  CallPhase.unavailable =>
+                    call.note.toLowerCase().contains('microphone')
+                        ? 'No microphone'
+                        : "Call couldn't start",
                   CallPhase.ended => 'Call ended',
                 },
                 style: label.copyWith(fontSize: 18),
@@ -144,7 +156,7 @@ class _CallScreenState extends State<CallScreen> {
                     ),
                   FilledButton.icon(
                     style: FilledButton.styleFrom(backgroundColor: coral),
-                    onPressed: () => unawaited(call.end()),
+                    onPressed: () => unawaited(_endCall()),
                     icon: const Icon(Icons.call_end_rounded, size: 18),
                     label: const Text('End call'),
                   ),

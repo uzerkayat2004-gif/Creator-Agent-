@@ -12,6 +12,7 @@ import 'package:sqlite3/sqlite3.dart';
 ElevenLabsTransport _fakeElevenLabsTransport(
   List<String> paths, {
   bool Function()? isOffline,
+  bool Function()? hasUserRead,
 }) {
   return (method, url, key, body) async {
     paths.add('${url.path}${url.hasQuery ? '?${url.query}' : ''}');
@@ -26,22 +27,31 @@ ElevenLabsTransport _fakeElevenLabsTransport(
           'voices': [
             {
               'voice_id': 'v1',
-              'name': 'Voice One',
+              'name': 'Voice One - Warm, conversational',
               'labels': {'accent': 'American'},
             },
           ],
         }),
       );
     } else if (url.path == '/v1/user/subscription') {
-      response = (
-        HttpStatus.forbidden,
-        jsonEncode({
-          'detail': {
-            'status': 'missing_permissions',
-            'message': 'missing the permission user_read',
-          },
-        }),
-      );
+      response = hasUserRead?.call() == true
+          ? (
+              HttpStatus.ok,
+              jsonEncode({
+                'tier': 'creator',
+                'character_count': 1000000,
+                'character_limit': 1001234,
+              }),
+            )
+          : (
+              HttpStatus.forbidden,
+              jsonEncode({
+                'detail': {
+                  'status': 'missing_permissions',
+                  'message': 'missing the permission user_read',
+                },
+              }),
+            );
     } else {
       response = (HttpStatus.notFound, '{}');
     }
@@ -129,6 +139,7 @@ void main() {
 
       final paths = <String>[];
       var offline = false;
+      var hasUserRead = false;
       final dir = Directory.systemTemp.createTempSync('voice-settings-key-');
       final ws = Workspace(sqlite3.openInMemory());
       final ctrl = AgentController(
@@ -138,6 +149,7 @@ void main() {
         elevenLabsTransport: _fakeElevenLabsTransport(
           paths,
           isOffline: () => offline,
+          hasUserRead: () => hasUserRead,
         ),
       );
       try {
@@ -153,12 +165,30 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(ctrl.vault.read(ElevenLabs.keyName), key);
-        expect(find.text('Voice One · American'), findsOneWidget);
+        expect(find.text('ElevenLabs connected'), findsOneWidget);
+        expect(find.text("Credits aren't shown for this key."), findsOneWidget);
+        expect(find.text('Voice One'), findsOneWidget);
+        expect(find.text('Voiceover quality'), findsOneWidget);
+        expect(find.text('Natural — Multilingual v2'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('elevenlabs-voice-picker')));
+        await tester.pumpAndSettle();
         expect(
-          find.text(
-            'Credits are hidden because the key has no User read access.',
-          ),
+          find.text('Warm, conversational · American'),
           findsOneWidget,
+        );
+        await tester.tap(find.text('Voice One').last);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('elevenlabs-quality-picker')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Most expressive — v3'), findsOneWidget);
+        expect(find.text('Fastest — Flash v2.5'), findsOneWidget);
+        await tester.tap(find.text('Fastest — Flash v2.5'));
+        await tester.pumpAndSettle();
+        expect(
+          (ws.data['voice'] as Map)['model'],
+          'eleven_flash_v2_5',
         );
         expect(paths, ['/v2/voices?page_size=100', '/v1/user/subscription']);
 
@@ -167,10 +197,29 @@ void main() {
         await _openVoiceSettings(tester);
         expect(ctrl.vault.read(ElevenLabs.keyName), key);
         expect(find.text('ElevenLabs could not be reached.'), findsOneWidget);
+        expect(find.text('ElevenLabs connected'), findsOneWidget);
+        expect(find.text("Credits aren't shown for this key."), findsOneWidget);
 
         await tester.tap(find.text('Remove key'));
         await tester.pumpAndSettle();
         expect(ctrl.vault.read(ElevenLabs.keyName), isNull);
+        hasUserRead = true;
+        offline = false;
+        await tester.tap(find.text('Add ElevenLabs key'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).last, key);
+        await tester.pump();
+        await tester.tap(find.text('Validate key'));
+        await tester.pumpAndSettle();
+        expect(find.text('1,234 characters left this month'), findsOneWidget);
+        await _closeTopDialog(tester);
+        await _closeSettingsDialogs(tester);
+        await tester.tap(find.byTooltip('Settings'));
+        await tester.pumpAndSettle();
+        expect(find.text('1,234 characters left this month'), findsOneWidget);
+        await _openElevenLabsPanel(tester);
+        await tester.tap(find.text('Remove key'));
+        await tester.pumpAndSettle();
         final requestsBeforeMalformedInput = paths.length;
         await tester.tap(find.text('Add ElevenLabs key'));
         await tester.pumpAndSettle();
