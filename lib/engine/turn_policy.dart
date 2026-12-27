@@ -308,17 +308,20 @@ Map<String, dynamic> verifyToolResult(String tool, Map<String, dynamic> result) 
 
 final _refer = RegExp(
   r"\b(?:the (?:first|second|third|fourth|last|other|same) one|(?:this|that) (?:one|video|short|post|draft|cut|script|clip|project|thumbnail|cover|version)"
-  r"|the (?:editor|producer|designer|researcher|analyst)'?s (?:version|cut|draft|one)|do the same|same (?:again|as (?:before|yesterday|last time)))\b",
+  r"|the (?:editor|producer|designer|researcher|analyst|social manager|project manager)'?s (?:version|cut|draft|one)|do the same|same (?:again|as (?:before|yesterday|last time)))\b",
   caseSensitive: false,
 );
 const _ordinals = {'first': 0, 'second': 1, 'third': 2, 'fourth': 3};
 
 /// What a phrase like "the second one" points at.
 class Reference {
-  const Reference.none() : target = null, options = const [];
-  const Reference.found(String this.target) : options = const [];
-  const Reference.unclear(this.options) : target = null;
+  const Reference.none() : target = null, options = const [], detail = '';
+  const Reference.found(String this.target, {this.detail = ''}) : options = const [];
+  const Reference.unclear(this.options) : target = null, detail = '';
   final String? target;
+
+  /// Where the target is saved: a draft and its versions, or a file.
+  final String detail;
   final List<String> options;
   bool get ask => options.length > 1;
 
@@ -335,18 +338,70 @@ List<String> _named(String text, List<String> names) {
   return [for (final n in names) if (n.trim().length > 1 && low.contains(n.toLowerCase())) n];
 }
 
-/// Resolves "this video", "that post", "the second one" or "do the same"
-/// against what is actually there: the open project, a list in the last reply,
-/// the projects named recently. Two plausible targets give one question.
+/// One saved record a phrase could point at. [here] marks one made or shown
+/// in this chat recently.
+class Saved {
+  const Saved(this.kind, this.label, {this.detail = '', this.here = false});
+  final String kind, label, detail;
+  final bool here;
+}
+
+final _roleRef = RegExp(
+  r"\bthe (editor|producer|designer|researcher|analyst|social manager|project manager)'?s (version|cut|draft|one)\b",
+  caseSensitive: false,
+);
+
+/// The specialist named in "the editor's version", as a role id, if any.
+String? referencedRole(String input) => _roleRef.firstMatch(unquoted(input))?[1]?.toLowerCase().replaceAll(' ', '-');
+
+/// The kind of saved record a phrase names: 'video', 'post', 'cover', 'role'
+/// for a specialist's latest version of anything, or null.
+String? referencedKind(String input) {
+  final hit = _refer.firstMatch(unquoted(input))?[0]?.toLowerCase();
+  if (hit == null) return null;
+  if (_roleRef.hasMatch(hit)) return 'role';
+  if (RegExp(r'\b(video|short|cut|clip)\b').hasMatch(hit)) return 'video';
+  if (RegExp(r'\b(post|draft|version|script)\b').hasMatch(hit)) return 'post';
+  if (RegExp(r'\b(thumbnail|cover)\b').hasMatch(hit)) return 'cover';
+  return null;
+}
+
+final _repeat = RegExp(
+  r'\b(?:do|run) (?:the same|that|it)(?: thing)?(?: again)? tomorrow\b|\bsame (?:again|thing) tomorrow\b|\brepeat (?:that|this|it) tomorrow\b',
+  caseSensitive: false,
+);
+
+/// "Do the same tomorrow": repeat the last finished action as a dated item.
+bool asksRepeatTomorrow(String input) => _repeat.hasMatch(unquoted(input));
+
+/// Resolves "this video", "that post", "the editor's version", "the second
+/// one" or "do the same" against what is actually saved: drafts and files,
+/// the open project, a list in the last reply, the projects named recently.
+/// Two plausible targets give one question.
 Reference resolveReference(
   String input, {
   String? openProject,
   List<String> projects = const [],
   List<String> recent = const [],
+  List<Saved> saved = const [],
 }) {
   final text = unquoted(input);
   final hit = _refer.firstMatch(text);
   if (hit == null || _url.hasMatch(input)) return const Reference.none();
+  final kind = referencedKind(input);
+  final all = [for (final s in saved) if (s.kind == kind) s];
+  if (all.isNotEmpty) {
+    Reference found(Saved s) => Reference.found(s.label, detail: s.detail);
+    final low = input.toLowerCase();
+    final named = [for (final s in all) if (s.label.trim().length > 1 && low.contains(s.label.toLowerCase())) s];
+    if (named.length == 1) return found(named.single);
+    final here = [for (final s in all) if (s.here) s];
+    if (here.length == 1) return found(here.single);
+    if (all.length == 1) return found(all.single);
+    final labels = <String>{for (final s in here.length > 1 ? here : all) s.label}.take(4).toList();
+    if (labels.length > 1) return Reference.unclear(labels);
+    return found((here.length > 1 ? here : all).first);
+  }
   if (openProject != null) return Reference.found(openProject);
   final here = _named(text, projects);
   if (here.length == 1) return Reference.found(here.single);

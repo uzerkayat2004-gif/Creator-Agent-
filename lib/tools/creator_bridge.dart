@@ -492,14 +492,14 @@ class CreatorBridgeServer {
         }
         workspace.reviseDraftChannel(post, channel, text);
         final reason = clean(args['reason']?.toString() ?? '');
-        if (reason.isNotEmpty) {
-          (post['revisions'] ??= <Data>[]).add(<String, dynamic>{
-            'channel': channel,
-            'version': versions.length,
-            'reason': reason,
-            'at': now(),
-          });
-        }
+        // Who made each version, so "the editor's version" can be found.
+        (post['revisions'] ??= <Data>[]).add(<String, dynamic>{
+          'channel': channel,
+          'version': versions.length,
+          if (reason.isNotEmpty) 'reason': reason,
+          'by': inferredAgentId,
+          'at': now(),
+        });
         workspace.save();
         return {
           'ok': true,

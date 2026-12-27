@@ -560,8 +560,8 @@ class AgentController extends ChangeNotifier {
                   .where((a) => a['projectId'] == project['id'] && a['path'] is String && File(a['path'] as String).existsSync())
                   .firstOrNull;
         ctx.add(
-          'Reference: the creator most likely means “${clip(ref.target!, 120)}”. Check it against saved items before acting.'
-          '${file == null ? '' : ' Latest saved file that exists on this device: ${file['path']} (${file['kind']}). Reuse it rather than making it again.'}',
+          'Reference: the creator most likely means “${clip(ref.target!, 120)}”${ref.detail.isEmpty ? '' : ' (${ref.detail})'}. Check it against saved items before acting.'
+          '${file == null || ref.detail.isNotEmpty ? '' : ' Latest saved file that exists on this device: ${file['path']} (${file['kind']}). Reuse it rather than making it again.'}',
         );
       }
     }
@@ -720,7 +720,122 @@ class AgentController extends ChangeNotifier {
     openProject: project?['name']?.toString(),
     projects: [for (final p in workspace.active) '${p['name']}'],
     recent: [for (final m in workspace.recallable(threadKey)) '${m['body']}'],
+    saved: _saved(text, project, threadKey),
   );
+
+  /// The saved drafts and files a phrase like "that post" could mean, within
+  /// the open project, or across active projects from the main chat.
+  List<Saved> _saved(String text, Data? project, String threadKey) {
+    final kind = referencedKind(text);
+    if (kind == null) return const [];
+    final scope = project == null ? {for (final p in workspace.active) p['id']} : {project['id']};
+    final agent = routeForThread(threadKey).agentId;
+    bool inScope(Data r) => r['projectId'] == null ? project == null : scope.contains(r['projectId']);
+    bool onDisk(Data a) => a['path'] is String && File(a['path'] as String).existsSync();
+    String draft(Data p) => [
+      'saved draft id ${p['id']}',
+      for (final c in const ['X', 'LinkedIn']) '$c version ${(p[c] as List? ?? const []).length}',
+    ].join(', ');
+    if (kind == 'role') {
+      // A specialist's version: their newest saved file, or a draft they wrote
+      // or revised. Their role is saved with each file and each revision.
+      final role = referencedRole(text)!, name = role.replaceAll('-', ' ');
+      final file = workspace.artifacts.where((a) => inScope(a) && a['role'] == roleAgentIds.indexOf(role) && onDisk(a)).firstOrNull;
+      final found = [
+        if (file != null)
+          Saved('role', '${file['title']}', here: true, detail: "the $name's latest saved file, ${file['path']} on this device"),
+        for (final p in workspace.rows('posts'))
+          if (inScope(p) && _roleVersion(p, role) != null)
+            Saved('role', clip('${p['source']}', 60), here: true, detail: '${draft(p)}, ${_roleVersion(p, role)}'),
+      ];
+      return found.isEmpty && project != null
+          ? [Saved('role', '${project['name']}', detail: 'the $name has no saved version in this project, so say that instead of guessing')]
+          : found;
+    }
+    if (kind == 'post') {
+      final recent = DateTime.now().subtract(const Duration(hours: 24));
+      return [
+        for (final p in workspace.rows('posts'))
+          if (inScope(p))
+            Saved(
+              'post',
+              clip('${p['source']}', 60),
+              here: p['origin'] == agent && (DateTime.tryParse('${p['at']}')?.isAfter(recent) ?? false),
+              detail: draft(p),
+            ),
+      ];
+    }
+    final ext = kind == 'video' ? RegExp(r'\.(mp4|mov|webm|mkv)$', caseSensitive: false) : RegExp(r'\.(png|jpe?g|webp)$', caseSensitive: false);
+    final shown = {for (final m in workspace.messages(threadKey).reversed.take(20)) m['artifactPath']};
+    return [
+      for (final a in workspace.artifacts)
+        if (inScope(a) && onDisk(a) && ext.hasMatch(a['path'] as String))
+          Saved(kind, '${a['title']}', here: shown.contains(a['path']), detail: 'file ${a['path']} on this device'),
+    ];
+  }
+
+  static String? _roleVersion(Data post, String role) {
+    final name = role.replaceAll('-', ' ');
+    final by = [for (final r in (post['revisions'] as List? ?? const []).whereType<Map>()) if (r['by'] == role) r];
+    if (by.isNotEmpty) return "the $name's latest saved version is ${by.last['channel']} version ${by.last['version']}";
+    return post['origin'] == role ? 'the $name wrote version 1 and has not revised it' : null;
+  }
+
+  /// "Do the same tomorrow": the last finished action in this chat is saved as
+  /// an item dated tomorrow, in the same project. No model is involved.
+  Future<SendResult> _repeatTomorrow(String text, String threadKey, String? messageId, {String? chosen}) async {
+    final thread = workspace.messages(threadKey);
+    final done = <({String ask, bool latest})>[];
+    for (var i = thread.length - 1; i > 0 && done.length < 2 && i >= thread.length - 12; i--) {
+      final m = thread[i];
+      final changed = (m['steps'] as List? ?? const []).whereType<Map>().any(
+        (st) => st['status'] == 'done' && st['refused'] != true && (toolCatalog[st['tool']]?.changes ?? false),
+      );
+      if (m['me'] == true || m['state'] != 'complete' || !changed) continue;
+      final before = thread.sublist(0, i).lastWhere((x) => x['me'] == true, orElse: () => const {});
+      final ask = '${before['body'] ?? ''}'.trim();
+      if (ask.isEmpty || asksRepeatTomorrow(ask) || done.any((d) => d.ask == ask)) continue;
+      done.add((ask: ask, latest: !thread.sublist(i + 1).any((x) => x['me'] != true)));
+    }
+    void say(String body, {bool ok = true, List<Data>? steps}) {
+      if (chosen == null) workspace.add(threadKey, text, me: true, clientMessageId: messageId, origin: 'local', state: 'sent');
+      workspace.add(threadKey, body, source: 'Creator manager', origin: 'local', state: ok ? 'complete' : 'error', steps: steps);
+      workspace.save();
+      notifyListeners();
+    }
+
+    if (done.isEmpty) {
+      say('I could not find a finished action in this chat to repeat, so nothing was scheduled. Tell me what to do tomorrow.');
+      return const SendResult(SendOutcome.handledLocally);
+    }
+    final labels = [for (final d in done) clip(d.ask, 60)];
+    var pick = chosen == null ? null : done.where((d) => clip(d.ask, 60) == chosen).firstOrNull;
+    if (pick == null && chosen == null && (done.length == 1 || done.first.latest)) pick = done.first;
+    if (pick == null) {
+      _unclear[threadKey] = (text: text, options: labels);
+      say(Reference.unclear(labels).question);
+      return const SendResult(SendOutcome.handledLocally);
+    }
+    final day = DateTime.now().add(const Duration(days: 1));
+    final due = '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+    final res = await _runSaved(threadKey, 'ca_add_task', {
+      'text': 'Do again: ${clip(pick.ask, 200)}',
+      'due': due,
+      if (threadKey.contains('/')) 'projectId': threadKey.split('/').first,
+    }, 'repeat');
+    final ok = res['ok'] == true;
+    say(
+      ok
+          ? 'Scheduled for tomorrow ($due): “${clip(pick.ask, 200)}”. It is saved as a dated item in ${threadKey.contains('/') ? 'this project' : 'your list'}. '
+                'It has not been run again, and it will not run by itself: ask me tomorrow or open the item.'
+          : 'I could not schedule that: ${res['error'] ?? 'unknown error'}. Nothing was saved.',
+      ok: ok,
+      steps: [
+        {'id': id(), 'tool': 'ca_add_task', 'label': humanizeToolName('ca_add_task', status: ok ? 'done' : 'error'), 'status': ok ? 'done' : 'error'},
+      ],
+    );
+    return const SendResult(SendOutcome.handledLocally);
+  }
 
   static String? _pick(String answer, List<String> options) {
     final low = answer.toLowerCase().trim();
@@ -735,8 +850,9 @@ class AgentController extends ChangeNotifier {
   /// request, 'question' when the app must first ask which target is meant.
   String? localRoute(String text, String threadKey, Data? project) {
     if (TurnLimits.parse(text).offlineOnly) return 'offline';
-    if (_unclear.containsKey(threadKey) || project != null) return null;
-    return _reference(text, null, threadKey).ask ? 'question' : null;
+    if (_unclear.containsKey(threadKey)) return asksRepeatTomorrow(_unclear[threadKey]!.text) ? 'repeat' : null;
+    if (asksRepeatTomorrow(text)) return 'repeat';
+    return _reference(text, project, threadKey).ask ? 'question' : null;
   }
 
   /// Runs one tool under its own saved run, so it has a step id and a retry
@@ -866,9 +982,15 @@ class AgentController extends ChangeNotifier {
       if (asked != null) {
         // The answer to the one question: carry on with the original request.
         final pick = _pick(text, asked.options);
+        if (pick != null && asksRepeatTomorrow(asked.text)) {
+          workspace.add(threadKey, text, me: true, clientMessageId: messageId, origin: 'local', state: 'sent');
+          return _repeatTomorrow(asked.text, threadKey, messageId, chosen: pick);
+        }
         text = pick == null ? '${asked.text}\n\n$text' : '${asked.text}\n\n(The creator confirmed this is about “$pick”.)';
-      } else if (project == null) {
-        final ref = _reference(text, null, threadKey);
+      } else if (asksRepeatTomorrow(text)) {
+        return _repeatTomorrow(text, threadKey, messageId);
+      } else {
+        final ref = _reference(text, project, threadKey);
         if (ref.ask) {
           _unclear[threadKey] = (text: text, options: ref.options);
           workspace.add(threadKey, text, me: true, clientMessageId: messageId, origin: 'local', state: 'sent');
