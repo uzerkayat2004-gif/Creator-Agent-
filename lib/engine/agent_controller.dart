@@ -545,9 +545,14 @@ class AgentController extends ChangeNotifier {
     int roleIdx, {
     bool forcePair = false,
     bool isFollowUp = false,
+    TurnLimits? inherited,
   }) {
     final agentId = project == null ? 'creator-manager' : roleAgentIds[roleIdx.clamp(0, roleAgentIds.length - 1)];
     final ctx = <String>[];
+    // Limits from the reply that handed this task on, said in words as well
+    // as enforced.
+    final kept = inherited?.guidance ?? '';
+    if (kept.isNotEmpty) ctx.add('Limits the creator set for this task: $kept');
     final plan = routeCreatorTurn(text, agentId, followUp:isFollowUp);
     final wantsTools = plan.needsTools || _needsToolGuidance(text);
     if (!forcePair && plan.guidance.isNotEmpty) ctx.add(plan.guidance);
@@ -1030,6 +1035,7 @@ class AgentController extends ChangeNotifier {
       roleIdx,
       forcePair: isPairDraft,
       isFollowUp: isFollowUp,
+      inherited: _activeRuns.values.where((r) => parentRun != null && r.record == parentRun).firstOrNull?.limits,
     );
     final earlier = isFollowUp || isPairDraft ? '' : _recentMessages(threadKey);
     if (isBlockedContent(text) || isBlockedContent(scopedPrompt)) {
@@ -1575,7 +1581,9 @@ class AgentController extends ChangeNotifier {
     required bool waitForReply,
   }) async {
     final toThread = '$projectId/$roleIndex';
-    if (_activeDelegationTargets.contains(toThread)) {
+    // A chat cannot hand work to itself or to one that is already working:
+    // that is how a loop or a second copy of the same job would start.
+    if (toThread == fromThread || _activeDelegationTargets.contains(toThread) || isBusy(toThread)) {
       return {
         'ok': false,
         'error':
@@ -1664,8 +1672,11 @@ class AgentController extends ChangeNotifier {
           .firstOrNull;
       final replyText = latest?['body']?.toString() ?? '';
       final ok = latest?['state'] == 'complete' && replyText.isNotEmpty;
+      // A reply that says work was done with no recorded step behind it is
+      // passed on as unconfirmed, never as completed.
+      final unproven = [...?(latest?['unproven'] as List?)];
       del['status'] = ok
-          ? 'completed'
+          ? (unproven.isEmpty ? 'completed' : 'unconfirmed')
           : (isBusy(toThread) ? 'timeout' : 'failed');
       del['summary'] = clip(replyText, 800);
       del['updatedAt'] = now();
@@ -1716,6 +1727,7 @@ class AgentController extends ChangeNotifier {
             if (latest?['artifactPath'] is String && FileSystemEntity.typeSync(latest!['artifactPath'] as String) != FileSystemEntityType.notFound)
               latest['artifactPath'],
           ],
+          if (unproven.isNotEmpty) 'unproven': unproven,
           'note': 'The reply is the specialist\'s own account. Only the steps and files listed here were checked by the app. '
               'Do not report anything else as done.',
         },
