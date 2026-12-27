@@ -88,6 +88,12 @@ void main() {
     expect((await call(a, 'ca_copy_shared_file', {'file': 'out/tax.md'}))['ok'], isFalse);
   }, skip: Platform.isWindows ? 'Links need extra rights on Windows' : null);
 
+  test('BOX-04 a link to a private file does not hand it over', () async {
+    Link('${mine.path}${s}public.md').createSync('${mine.absolute.path}$s.env');
+    shared.share(a, mine.path);
+    expect((await call(a, 'ca_copy_shared_file', {'file': 'public.md'}))['ok'], isFalse);
+  }, skip: Platform.isWindows ? 'Links need extra rights on Windows' : null);
+
   test('BOX-04 a whole disk, user folder or the app data cannot be shared', () {
     final user = Platform.environment[Platform.isWindows ? 'USERPROFILE' : 'HOME']!;
     for (final path in [Platform.isWindows ? r'C:\' : '/', user, home.path, dir.path]) {

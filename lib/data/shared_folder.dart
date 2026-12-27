@@ -85,7 +85,10 @@ class SharedFolder {
     if (parts.isEmpty) return root;
     try {
       final real = File([root, ...parts].join(Platform.pathSeparator)).resolveSymbolicLinksSync();
-      return _inside(root, real) ? real : null;
+      if (!_inside(root, real)) return null;
+      // A link must not hand over a file its own name would have kept back.
+      final reached = real.substring(root.length).split(Platform.pathSeparator);
+      return reached.any(_private.hasMatch) ? null : real;
     } on FileSystemException {
       return null;
     }
