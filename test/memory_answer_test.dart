@@ -277,6 +277,49 @@ void main() {
       expect(line['why'], contains('It is not your decision'));
     });
 
+    test('a role can save a rule for one account; it stays its note and stays with that account', () async {
+      final saved = await host.dispatch('ca_memory_save', {
+        'category': 'preference',
+        'kind': 'platform_voice',
+        'channel': 'YouTube',
+        'account': 'Lantern Shorts',
+        'text': 'Shorts intros start on the punchline',
+      }, caller(a, 'project-manager'));
+      expect(saved['ok'], true, reason: '$saved');
+      final m = ws.memoryById(saved['memory']['id'])!;
+      expect(m['account'], 'Lantern Shorts');
+      expect(m['channel'], 'YouTube');
+      expect(ws.ownerConfirmed(m), false, reason: 'a role save is never the creator\'s decision');
+      final other = await host.dispatch('ca_memory_save', {
+        'category': 'preference',
+        'kind': 'platform_voice',
+        'channel': 'YouTube',
+        'account': 'Lantern Hours',
+        'text': 'Long video intros open with a question',
+      }, caller(a, 'project-manager'));
+      expect(other['ok'], true, reason: '$other');
+      final found = await host.dispatch('ca_memory_search', {'query': 'How do intros go on Lantern Shorts?'}, caller(a, 'project-manager'));
+      expect(found['ok'], true, reason: '$found');
+      final lines = (found['evidence'] as List).cast<Map>();
+      expect([for (final l in lines) l['id']], [m['id']]);
+      expect(lines.single['from'], 'agent suggestion, unconfirmed');
+      expect(lines.single['scope'], contains('Lantern Shorts'));
+      // Without the field the same save is a channel rule, used for every account.
+      final plain = await host.dispatch('ca_memory_save', {
+        'category': 'preference',
+        'kind': 'platform_voice',
+        'channel': 'YouTube',
+        'text': 'Intros never use stock footage',
+      }, caller(a, 'project-manager'));
+      expect(ws.memoryById(plain['memory']['id'])!.containsKey('account'), false);
+      final refused = await host.dispatch('ca_memory_save', {
+        'category': 'preference',
+        'account': 'x' * 81,
+        'text': 'Too long an account name',
+      }, caller(a, 'project-manager'));
+      expect(refused['ok'], false, reason: 'the contract bounds the field');
+    });
+
     test('a role cannot replace the creator\'s rule, and search says when nothing is on record', () async {
       final mine = ws.remember(kind: 'project_decision', text: 'Harbour episodes are ten minutes', projectId: a['id']);
       final tried = await host.dispatch('ca_memory_save', {
@@ -388,10 +431,69 @@ void main() {
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
       });
+
+      testWidgets('the memory screen limits a rule to one account and lifts the limit at $width', (tester) async {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        ws.trackRelease(
+          title: 'Harbour tour', channel: 'YouTube', account: 'Lantern Shorts', format: 'Short',
+          published: DateTime(2026, 6, 1), asOf: DateTime(2026, 6, 20));
+        final rule = ws.remember(kind: 'platform_voice', channel: 'YouTube', text: 'End screens show two videos');
+        final at = DateTime(2026, 6, 20);
+        List<String> ask(String q) => ws.retrieveMemory('home', q, now: at, followUps: false).ids;
+        await tester.pumpWidget(CreatorApp(ws, controller: ctrl));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Create or quick actions'));
+        await tester.pumpAndSettle();
+        final memory = find.textContaining('What I remember');
+        await tester.ensureVisible(memory.first);
+        await tester.tap(memory.first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Manage memory'));
+        await tester.pumpAndSettle();
+        final control = find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').startsWith('Use for one account only.'));
+        expect(control, findsOneWidget);
+        await tester.ensureVisible(control);
+        await tester.tap(control);
+        await tester.pumpAndSettle();
+        expect(find.text('Every account'), findsNothing, reason: 'nothing to lift yet');
+        await tester.tap(find.text('Only for Lantern Shorts'));
+        await tester.pumpAndSettle();
+        expect(rule['account'], 'Lantern Shorts');
+        expect(find.text('Lantern Shorts only'), findsOneWidget);
+        expect(ask('What goes on end screens for Lantern Shorts?'), [rule['id']]);
+
+        // Typing a second account moves the rule to it; the first account stops using it.
+        await tester.ensureVisible(control);
+        await tester.tap(control);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Another account…'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.widgetWithText(TextField, 'Account name'), 'Lantern Hours');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+        expect(rule['account'], 'Lantern Hours');
+        expect(ask('What goes on end screens for Lantern Shorts?'), isNot(contains(rule['id'])));
+        expect(ask('What goes on end screens for Lantern Hours?'), [rule['id']]);
+
+        await tester.ensureVisible(control);
+        await tester.tap(control);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Every account'));
+        await tester.pumpAndSettle();
+        expect(rule.containsKey('account'), false);
+        expect(find.text('Lantern Hours only'), findsNothing);
+        expect(ask('What goes on end screens for Lantern Shorts?'), [rule['id']], reason: 'positive control: the limit was what kept it out');
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
     }
   });
 
-  group('learning cycle and measurement', () {
+  group('learning cycle and measuremen', () {
     final t0 = DateTime(2026, 3, 1, 12);
     Data post(String title, int dayOffset, int? views, {String format = 'Short', String channel = 'YouTube', bool imported = false, DateTime? asOf}) {
       final published = t0.add(Duration(days: dayOffset));

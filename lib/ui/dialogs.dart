@@ -535,6 +535,7 @@ extension _AppDialogs on _DeskState {
                         '${memoryKinds[ws.kindOf(m)]}${m["private"] == true ? " · private" : ""}',
                         color: m['status'] == 'active' ? iris : muted,
                       ),
+                      if (ws.accountOf(m) != null) statusBadge('${m["account"]} only', color: muted),
                       if (m['status'] != 'active')
                         statusBadge(m['status'].toString(), color: muted),
                       if (m['status'] == 'active' && ws.standingAt(m, DateTime.now()) == 'expired')
@@ -589,6 +590,37 @@ extension _AppDialogs on _DeskState {
                             ],
                             onSelected: (pid) {
                               ws.limitMemoryToProject(m['id'].toString(), pid);
+                              ws.save();
+                              refresh();
+                              u(() {});
+                            },
+                          ),
+                        if (m['status'] == 'active')
+                          PopupMenuButton<String>(
+                            tooltip: 'Use for one account only. ${memoryActionEffects["account"]}',
+                            icon: const Icon(Icons.alternate_email, size: 17),
+                            itemBuilder: (_) => [
+                              for (final a in ws.accountNames)
+                                if (a.toLowerCase() != ws.accountOf(m))
+                                  PopupMenuItem(value: 'a:$a', child: Text('Only for $a')),
+                              const PopupMenuItem(value: 'other', child: Text('Another account…')),
+                              if (ws.accountOf(m) != null)
+                                const PopupMenuItem(value: 'all', child: Text('Every account')),
+                            ],
+                            onSelected: (v) async {
+                              var name = v == 'all' ? '' : v.startsWith('a:') ? v.substring(2) : null;
+                              if (name == null) {
+                                var typed = '';
+                                name = await panel<String>('Use for one account only', (c2, u2) => [
+                                  field('Account name', (s) => u2(() => typed = s)),
+                                  FilledButton(
+                                    onPressed: typed.trim().isEmpty ? null : () => Navigator.pop(c2, typed.trim()),
+                                    child: const Text('Save'),
+                                  ),
+                                ]);
+                                if (name == null) return;
+                              }
+                              ws.limitMemoryToAccount(m['id'].toString(), name);
                               ws.save();
                               refresh();
                               u(() {});

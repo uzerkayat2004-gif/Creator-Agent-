@@ -609,6 +609,10 @@
               "LinkedIn",
               "YouTube"
             ]
+          },
+          "account": {
+            "type": "string",
+            "maxLength": 80
           }
         }
       }
