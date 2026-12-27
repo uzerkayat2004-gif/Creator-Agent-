@@ -854,6 +854,10 @@ class AgentController extends ChangeNotifier {
   /// Runs one tool under its own saved run, so it has a step id and a retry
   /// cannot repeat a finished change. Used when no model is involved.
   Future<Map<String, dynamic>> _runSaved(String threadKey, String tool, Map<String, dynamic> args, String source) async {
+    if ((workspace.data['migrationState'] as Map?)?['status'] == 'completed' &&
+        isHistoricalSpecialistThread(workspace, threadKey)) {
+      return {'ok': false, 'error': 'Historical specialist threads cannot run tools.'};
+    }
     final route = routeForThread(threadKey);
     final saved = runs.accept(
       requestId: id(),
@@ -928,6 +932,11 @@ class AgentController extends ChangeNotifier {
     String? model,
   }) async {
     // Pause All holds automated turns; the creator's own message still goes.
+    if ((workspace.data['migrationState'] as Map?)?['status'] == 'completed' &&
+        isHistoricalSpecialistThread(workspace, threadKey)) {
+      return const SendResult(SendOutcome.failed,
+          message: 'This specialist thread is read-only. Continue with manager.');
+    }
     if (automated && allPaused) {
       return const SendResult(SendOutcome.failed, message: 'You paused all work here. Resume it in Activity, then retry.');
     }
@@ -1232,6 +1241,7 @@ class AgentController extends ChangeNotifier {
       eraseBackups(dataDir);
       if (ownsShared) await phoneLink.eraseShared();
     } else {
+      eraseWorkspaceMigrationCopies(dataDir);
       Operations.eraseProject(workspace, projectId);
     }
     runs.erase(projectId);
@@ -1672,6 +1682,11 @@ class AgentController extends ChangeNotifier {
     required bool waitForReply,
   }) async {
     final toThread = '$projectId/$roleIndex';
+    if ((workspace.data['migrationState'] as Map?)?['status'] == 'completed' &&
+        (isHistoricalSpecialistThread(workspace, fromThread) ||
+            isHistoricalSpecialistThread(workspace, toThread))) {
+      return {'ok': false, 'error': 'Historical specialist threads cannot run work.'};
+    }
     // A chat cannot hand work to itself or to one that is already working:
     // that is how a loop or a second copy of the same job would start.
     if (toThread == fromThread || _activeDelegationTargets.contains(toThread) || isBusy(toThread)) {
@@ -1889,6 +1904,7 @@ class AgentController extends ChangeNotifier {
   }
 
   Future<void> toggleRoutine(Data routine, bool enabled) async {
+    if (enabled && routine['status'] == 'paused_migration') return;
     routine['enabled'] = enabled;
     routine['pausedReason'] = enabled ? null : 'Paused by owner';
     workspace.save();
@@ -2311,7 +2327,7 @@ class AgentController extends ChangeNotifier {
       goal['status']='awaiting_review';
       project..remove('cutReady')..remove('unreadyReason');
       goal['version']=version;
-      final files=[cut['path'],cover['path'],tts['path'], if(srtPath!=null) srtPath].cast<String>();
+      final files=[cut['path'],cover['path'],tts['path'], ?srtPath].cast<String>();
       goal['files']=files;
       goal['fileVersion']=workspace.mediaVersion(files.where((p)=>File(p).existsSync()).toList());
       if(goal['fileVersion']=='') {

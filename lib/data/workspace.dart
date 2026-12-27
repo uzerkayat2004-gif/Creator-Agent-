@@ -4,6 +4,7 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:sqlite3/open.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -27,6 +28,7 @@ part 'next_step.dart';
 part 'input_requests.dart';
 part 'forgetting.dart';
 part 'workspace_items.dart';
+part 'workspace_migration.dart';
 
 typedef Data = Map<String, dynamic>;
 
@@ -146,6 +148,7 @@ class Workspace {
   final Database db;
   final String? dbPath;
   late Data data;
+  String? _savedContent;
 
   static Workspace disk(String dir) {
     Directory(dir).createSync(recursive: true);
@@ -182,7 +185,8 @@ class Workspace {
     if (r.isEmpty) {
       data = _defaultState();
     } else {
-      final decoded = jsonDecode(r.first['content'] as String);
+      _savedContent = r.first['content'] as String;
+      final decoded = jsonDecode(_savedContent!);
       if (decoded is! Map) throw StateError('Unrecognized workspace format');
       data = Map<String, dynamic>.from(decoded);
       _migrate();
@@ -200,6 +204,7 @@ class Workspace {
     'contentRevisions': <Data>[],
     'workspaceAssets': <Data>[],
     'releaseIntents': <Data>[],
+    'migrationState': {'version': 0, 'status': 'idle'},
     'threads': <String, dynamic>{},
     'tasks': <Data>[],
     'drafts': <String, dynamic>{},
@@ -379,10 +384,18 @@ class Workspace {
     });
   }
 
-  void _commitSave() => db.execute(
-    'INSERT OR REPLACE INTO local_state(id,content) VALUES(1,?)',
-    [jsonEncode(data)],
-  );
+  void _commitSave() {
+    final content = jsonEncode(data);
+    if (_savedContent == null) {
+      db.execute('INSERT OR IGNORE INTO local_state(id,content) VALUES(1,?)', [content]);
+    } else {
+      db.execute('UPDATE local_state SET content=? WHERE id=1 AND content=?', [content, _savedContent]);
+    }
+    if (db.updatedRows != 1) {
+      throw const UpgradeException('Your data was changed by another window. Reopen this workspace before saving.');
+    }
+    _savedContent = content;
+  }
 
   void save() {
     _saveTimer?.cancel();

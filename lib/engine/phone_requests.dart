@@ -13,7 +13,11 @@ extension PhoneRequests on AgentController {
     final match = RegExp(r'^([^/]+)/(\d{1,2})$').firstMatch(thread);
     final project = match == null ? null : workspace.find(match.group(1));
     final role = match == null ? -1 : int.parse(match.group(2)!);
-    if (project == null || project['closed'] == true || role >= roles.length) return null;
+    if (project == null || project['closed'] == true || role >= roles.length ||
+        (workspace.data['migrationState'] as Map?)?['status'] == 'completed' &&
+            isHistoricalSpecialistThread(workspace, thread)) {
+      return null;
+    }
     return (project: project, role: role);
   }
 

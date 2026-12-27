@@ -59,6 +59,7 @@ part 'ui/studio.dart';
 part 'ui/manager_panel.dart';
 part 'ui/round2_ui.dart';
 part 'ui/home_look.dart';
+part 'ui/workspace_history.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -74,6 +75,12 @@ Future<void> main() async {
     await SecretVault.unlock(['$dir/vault', '$dir/openclaw']);
     markStart('sign-ins ready');
     final ws = Workspace.disk(dir);
+    try {
+      WorkspaceMigrator(ws).run();
+    } catch (_) {
+      ws.dispose();
+      rethrow;
+    }
     markStart('data open');
     final ctrl = AgentController(workspace: ws, dataDir: dir);
     markStart('controller ready');
@@ -498,8 +505,16 @@ class _DeskState extends State<Desk> {
       tell('Project not found.');
       return;
     }
-    final ri = parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
-    enter(p, role: ri.clamp(0, roles.length - 1));
+    final ri = parts.length == 1 ? 0 : parts.length == 2 ? int.tryParse(parts[1]) : null;
+    if (ri == null || ri < 0 || ri >= roles.length) {
+      tell('This saved thread could not be identified.');
+      return;
+    }
+    if (isHistoricalSpecialistThread(ws, threadKey)) {
+      unawaited(showHistoricalThread(p, threadKey));
+      return;
+    }
+    enter(p, role: ri);
   }
 
   Future<void> _previewProjectFile(String filePath) async {
@@ -1103,6 +1118,29 @@ class _DeskState extends State<Desk> {
     final currentProject = project;
     final currentRole = agent;
 
+    if (isHistoricalSpecialistThread(ws, k) &&
+        (ws.data['migrationState'] as Map?)?['status'] == 'completed') {
+      tell('This thread is read-only. Continue with manager to work here.');
+      return;
+    }
+    final legacySkill = resolveLegacyCommandOrMention(s);
+    if (legacySkill != null && retryId == null) {
+      if (legacySkill.clarification case final String clarification) {
+        tell(clarification);
+        return;
+      }
+      if (currentProject == null) {
+        tell('Open the workspace whose item you want the manager to work on.');
+        return;
+      }
+      if (currentRole != 0) {
+        enter(currentProject, role: 0);
+        await send(s, forceAi, null, model);
+        if (given == null) input.clear();
+        return;
+      }
+    }
+
     if(!forceAi&&s.toLowerCase().startsWith('/remember ')&&ctrl.isBlockedContent(s)){tell('Use /note for private details.');return;}
     if(!forceAi&&handleManagerCommand(s)){
       if(given==null)input.clear();
@@ -1127,21 +1165,10 @@ class _DeskState extends State<Desk> {
         await startGoalPrompt(currentProject,goalText.isEmpty?null:goalText);
         return;
       }
-      if (currentProject != null && const ['/research', '/script', '/render', '/cover'].contains(low)) {
-        if (given == null) input.clear();
-        final rIdx = switch (low) {
-          '/research' => 1,
-          '/script' => 4,
-          '/render' => 5,
-          _ => 6,
-        };
-        await _triggerQuickRoleAction(currentProject, rIdx);
-        return;
-      }
     }
 
     // Hermes-style @Role mentions: summon one or multiple specialists in parallel!
-    if (!forceAi && s.startsWith('@')) {
+    if (!forceAi && legacySkill == null && s.startsWith('@')) {
       final mentionMap = <String, int>{
         '@manager': 0,
         '@researcher': 1,
@@ -2339,6 +2366,11 @@ class _DeskState extends State<Desk> {
   Future<void> _triggerQuickRoleAction(Data p, int roleIdx) async {
     final pid = p['id'].toString();
     final tk = '$pid/$roleIdx';
+    if ((ws.data['migrationState'] as Map?)?['status'] == 'completed' &&
+        isHistoricalSpecialistThread(ws, tk)) {
+      await showHistoricalThread(p, tk);
+      return;
+    }
     if (roleIdx == 0) {
       enter(p, role: 0);
       await send(
@@ -3039,6 +3071,8 @@ class _DeskState extends State<Desk> {
         constraints: const BoxConstraints(maxWidth: 640),
         child: Column(
           children: [
+            if (project case final Data p)
+              if (agent == 0) workspaceHistoryLinks(p),
             Expanded(
               child: m.isEmpty
                   ? Padding(padding: EdgeInsets.only(top: isHome ? _headerSpace : 0), child: welcome())

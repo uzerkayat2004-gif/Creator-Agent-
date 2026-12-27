@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:sqlite3/sqlite3.dart';
 
-import '../data/workspace.dart' show contentHash;
+import '../data/workspace.dart' show contentHash, workspaceRecoveryFolder;
 import 'run_store.dart';
 
 class UpgradeException implements Exception {
@@ -131,7 +131,16 @@ void eraseBackups(String dataDir) => withUpgradeLock(dataDir, () {
   if (folder.existsSync()) folder.deleteSync(recursive: true);
   final waiting = File('$dataDir${Platform.pathSeparator}$_restored');
   if (waiting.existsSync()) waiting.deleteSync();
+  _eraseMigrationCopies(dataDir);
 });
+
+void eraseWorkspaceMigrationCopies(String dataDir) =>
+    withUpgradeLock(dataDir, () => _eraseMigrationCopies(dataDir));
+
+void _eraseMigrationCopies(String dataDir) {
+  final folder = Directory('$dataDir${Platform.pathSeparator}$workspaceRecoveryFolder');
+  if (folder.existsSync()) folder.deleteSync(recursive: true);
+}
 
 /// Checks a backup and leaves it ready, so the next start switches to it. Safe
 /// while the workspace is open.

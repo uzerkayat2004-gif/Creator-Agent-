@@ -54,7 +54,7 @@ extension CreatorSchedule on AgentController {
   }
 
   bool dueTurn(Data job, DateTime time) {
-    if (job['enabled'] != true ||
+    if (job['status'] == 'paused_migration' || job['enabled'] != true ||
         // Travelling west can bring back a day that already ran.
         (job['lastDay']?.toString() ?? '').compareTo(day(time)) >= 0 ||
         job['firstDay'].toString().compareTo(day(time)) > 0) {
@@ -113,7 +113,7 @@ extension CreatorSchedule on AgentController {
       if (isConnected && workspace.heldReason('retry', time, quiet: false) == null) await runWaitingRetries(instant);
       for (final job in schedules.toList()) {
         if (_disposed || allPaused) return;
-        if (!schedules.contains(job)) continue;
+        if (!schedules.contains(job) || job['status'] == 'paused_migration') continue;
         final key = job['thread'] as String;
         final p = key == 'home' ? null : workspace.find(key.split('/').first);
         if (key != 'home' && (p == null || p['closed'] == true)) {
@@ -320,6 +320,7 @@ extension CreatorSchedule on AgentController {
     final time = workspace.creatorLocal(at ?? timeNow());
     final mark = engine.accountMark(activeModel);
     for (final job in workspace.decisionJobs(cause)) {
+      if (job['status'] == 'paused_migration') continue;
       job.remove('decision');
       final routine = workspace.routines.contains(job);
       if (!run) {
@@ -348,7 +349,9 @@ extension CreatorSchedule on AgentController {
     _scheduleChanged();
   }
 
-  bool get allPaused => workspace.data['allPaused'] == true;
+  bool get allPaused =>
+      workspace.data['allPaused'] == true ||
+      (workspace.data['migrationState'] as Map?)?['status'] == 'in_progress';
 
   /// Stops running replies and holds everything scheduled. Finished work stays.
   Future<void> pauseAll() async {
