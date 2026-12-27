@@ -1704,6 +1704,11 @@ class AgentController extends ChangeNotifier {
     final limited = _limitFor(run.threadKey, tool, args);
     if (limited != null) return refuse(limited);
     if (run.toolsDisabled) return refuse('Tools are off for the rest of this reply. Explain what the creator needs to do.', end: true);
+    final same = run.budget.already(tool, args);
+    if (same != null) {
+      runs.note(run.record!, 'tool_repeat', tool);
+      return capResult(same);
+    }
     final over = run.budget.refuse(tool, args);
     if (over != null) return refuse(over.why, end: over.stop);
     run.budget.started(tool);
@@ -1741,6 +1746,7 @@ class AgentController extends ChangeNotifier {
     if (isBlockedContent(jsonEncode(result))) result = stop('Private tool output withheld.');
 
     run.budget.finished(tool, args, contentHash(jsonEncode(result)), watch.elapsed);
+    run.budget.changed(tool, args, result);
     if (['stop', 'outcomeUnknown', 'needsUser', 'pausedByUser'].any((k) => result[k] == true)) {
       run.toolsDisabled = true;
     }

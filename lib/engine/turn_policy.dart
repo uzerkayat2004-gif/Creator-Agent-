@@ -221,6 +221,23 @@ class TurnBudget {
     return null;
   }
 
+  final _changed = <String, Map<String, dynamic>>{};
+
+  /// A saved change this reply already made with the same input. It is handed
+  /// back instead of being made twice. Screen steps are left out: pressing the
+  /// same button twice can be intended.
+  Map<String, dynamic>? already(String tool, Map<String, dynamic> args) {
+    final done = _changed[sameCallKey(tool, args)];
+    return done == null ? null : {...done, 'alreadyDone': true};
+  }
+
+  void changed(String tool, Map<String, dynamic> args, Map<String, dynamic> result) {
+    final spec = toolCatalog[tool];
+    if (spec == null || !spec.changes || result['ok'] != true) return;
+    if (spec.effect == ToolEffect.browser || spec.effect == ToolEffect.desktop) return;
+    _changed[sameCallKey(tool, args)] = result;
+  }
+
   /// Counts a refused request. Returns true once asking again is pointless.
   bool refused() => ++refusals >= maxRefusals;
 
