@@ -13,13 +13,14 @@ import 'viewer.dart';
 /// What one agent is looking at in its browser during one reply. Pictures stay
 /// in memory only, because pages can show signed-in accounts.
 class BrowserLive extends ChangeNotifier {
-  BrowserLive({required this.client, required this.project, required this.role, required this.running}) {
+  BrowserLive({required this.client, required this.project, required this.role, required this.running, this.anonymous = false}) {
     _timer = Timer.periodic(const Duration(milliseconds: 900), (_) => unawaited(poll()));
     unawaited(poll());
   }
 
   final BrowserServiceClient client;
   final String project, role;
+  final bool anonymous;
 
   /// Whether the reply that opened the browser is still being written.
   final bool Function() running;
@@ -65,6 +66,7 @@ class BrowserLive extends ChangeNotifier {
         'onlyIfAwake': true,
         'includeBase64': true,
         'fromAgent': false,
+        if (anonymous) 'anonymous': true,
         'projectId': project,
         'role': role,
       }, allowLazyStart: false);

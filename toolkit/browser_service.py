@@ -35,6 +35,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -685,7 +686,13 @@ class BrowserManager:
             return {"ok": False, "error": "Invalid browser profile identity."}
         identity = (os.path.normcase(project), os.path.normcase(role))
         req = {**req, "projectId": identity[0], "role": identity[1]}
-        if req.get("shared") is True:
+        anonymous = (req.get("anonymous") is True or req.get("isolated") is True
+                     or role.lower() == "researcher"
+                     or str(req.get("actor_role", "")).strip().lower() == "researcher")
+        if anonymous:
+            req = {**req, "anonymous": True, "isolated": True, "shared": False}
+            identity = ("@anonymous/" + identity[0], identity[1])
+        elif req.get("shared") is True:
             # A single persistent Chromium context owns account storage.
             # Project/role identifies only its tab group, never a cookie export.
             identity = ("@shared", "@shared")
@@ -706,6 +713,7 @@ class BrowserManager:
                     try:
                         return {**reader._handle({**req, "action": "status"}), **self._counts()}
                     finally:
+                        reader._close_all()
                         reader.executor.shutdown(wait=False)
                 elif len(self._workers) < self.max_active:
                     worker = _ProfileWorker(self.data_dir, identity)
@@ -762,6 +770,8 @@ class _ProfileWorker:
     def __init__(self, data_dir: Path, identity: tuple[str, str]) -> None:
         self.identity = identity
         self.shared = identity == ("@shared", "@shared")
+        self.anonymous = identity[0].startswith("@anonymous/")
+        self._temporary = None
         self.shared_root = data_dir / "shared-browser"
         self.data_dir = data_dir
         self.profiles_root = ((self.shared_root / "tabs") if self.shared else
@@ -849,7 +859,7 @@ class _ProfileWorker:
                 return dict(stop.payload)
             if result.get("ok") and key in self._sessions:
                 sess = self._sessions[key]
-                result.update(awake=True, hasSavedProfile=True, lastAction=sess.last_action,
+                result.update(awake=True, hasSavedProfile=not self.anonymous, lastAction=sess.last_action,
                               pausedByUser=self._pause_file(sess.profile_dir).is_file())
             return result
         except Exception as exc:
@@ -876,6 +886,10 @@ class _ProfileWorker:
             self._sleep(key)
 
     def _profile_dir(self, project_id: str, role: str) -> Path:
+        if self.anonymous:
+            if self._temporary is None:
+                self._temporary = tempfile.TemporaryDirectory(prefix="creator-public-browser-")
+            return Path(self._temporary.name)
         p_seg = _safe_segment(project_id, "home")
         r_seg = _safe_segment(role, "manager")
         target = (self.profiles_root / p_seg / r_seg).resolve()
@@ -898,6 +912,9 @@ class _ProfileWorker:
             except Exception:
                 pass
             self._playwright = None
+        if self._temporary is not None:
+            self._temporary.cleanup()
+            self._temporary = None
 
     def _install_route_guard(self, context: Any) -> None:
         def guard(route: Any) -> None:
@@ -907,10 +924,13 @@ class _ProfileWorker:
                     u = req.url or ""
                     if u != "about:blank":
                         ok, _ = is_safe_public_url(u, allow_blank=True)
-                        if not ok:
+                        if not ok or (self.anonymous and not resumable_url(u)):
                             route.abort("blockedbyclient")
                             return
                     gate = self._gate_for(req)
+                    if self.anonymous and u != "about:blank" and req.method.upper() == "GET":
+                        self._follow(route, gate or {"hosts": set()})
+                        return
                     if gate and gate["hosts"] and req.method.upper() == "GET" and (
                             not _on(gate["hosts"], u) or carries_address(u)):
                         self._follow(route, gate)
@@ -941,7 +961,7 @@ class _ProfileWorker:
             return
         target = urllib.parse.urljoin(route.request.url, target)
         ok, _ = is_safe_public_url(target)
-        if not ok:
+        if not ok or (self.anonymous and not resumable_url(target)):
             route.abort("blockedbyclient")
         elif _on(gate["hosts"], target) and effectful_url(target):
             gate["blocked"].append(EFFECT_ADDRESS)
@@ -1398,6 +1418,18 @@ class _ProfileWorker:
         project_id = str(req.get("projectId") or "home").strip()
         role = str(req.get("role") or "creator-manager").strip()
         from_agent = bool(req.get("fromAgent", False))
+        if self.anonymous:
+            if action == "signed_in":
+                return {"ok": True, "signedIn": False}
+            if action not in ("status", "tabs", "open", "snapshot", "screenshot", "click", "type",
+                              "press", "select", "hover", "scroll", "back", "forward",
+                              "reload", "wait", "new_tab", "switch_tab", "close_tab"):
+                return {"ok": False, "error": "Action is unavailable in a public browser."}
+            if not from_agent and action != "screenshot":
+                req = {**req, "fromAgent": True}
+                from_agent = True
+            if req.get("url") and not resumable_url(str(req["url"])):
+                return {"ok": False, "error": "Private or invalid browser address."}
         pane = req.get("pane") is True and not from_agent
         output_dir = req.get("outputDir")
         key = _profile_key(project_id, role)
@@ -1945,6 +1977,8 @@ def main() -> None:
             except Exception:
                 self._send(400, {"ok": False, "error": "Malformed JSON"})
                 return
+            if payload.get("fromAgent") and payload.get("action") != "signed_in":
+                payload = {**payload, "anonymous": True}
             res = manager.dispatch(payload)
             self._send(200 if res.get("ok") else 400, res)
 

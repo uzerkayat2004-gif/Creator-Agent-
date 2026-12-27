@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'creator_toolkit.dart';
+import '../engine/account_broker.dart';
 import '../platform/runtime_paths.dart';
 import '../platform/windows_job.dart';
 
@@ -172,8 +173,7 @@ class BrowserServiceClient {
     bool allowLazyStart = true,
     Duration timeout = const Duration(seconds: 60),
   }) async {
-    final sharedMode = _shared;
-    final request = {...payload, 'shared': sharedMode};
+    final request = browserRequest(payload);
     final agent = payload['fromAgent'] == true;
     void signal(bool busy) {
       if (agent && !_events.isClosed) {
@@ -183,6 +183,7 @@ class BrowserServiceClient {
             payload['role']?.toString() ?? 'creator-manager',
             payload['action']?.toString() ?? 'status',
             busy,
+            anonymous: request['anonymous'] == true,
           ),
         );
       }
@@ -198,6 +199,16 @@ class BrowserServiceClient {
     } finally {
       signal(false);
     }
+  }
+
+  Map<String, dynamic> browserRequest(Map<String, dynamic> payload) {
+    final anonymous = AccountBroker.anonymousBrowser(
+      fromAgent: payload['fromAgent'] == true && payload['action'] != 'signed_in',
+      role: '${payload['actor_role'] ?? payload['role'] ?? ''}',
+      requested: payload['anonymous'] == true || payload['isolated'] == true ||
+          '${payload['role']}'.toLowerCase() == 'researcher',
+    );
+    return {...payload, 'shared': !anonymous && _shared, 'anonymous': anonymous};
   }
 
   Future<Map<String, dynamic>> _send(
@@ -220,7 +231,7 @@ class BrowserServiceClient {
           ? '$sharedRoot\\tabs\\$projectId\\$role'
           : '$dataDir\\browser-profiles\\$projectId\\$role';
       final pauseRoot = payload['shared'] == true ? sharedRoot : profile;
-      final saved =
+      final saved = payload['anonymous'] != true &&
           valid.hasMatch(projectId) &&
           valid.hasMatch(role) &&
           Directory(profile).existsSync();
@@ -231,7 +242,7 @@ class BrowserServiceClient {
         'awake': false,
         'visible': false,
         'hasSavedProfile': saved,
-        'pausedByUser':
+        'pausedByUser': payload['anonymous'] != true &&
             valid.hasMatch(projectId) &&
             valid.hasMatch(role) &&
             File('$pauseRoot\\ca_paused').existsSync(),
@@ -332,7 +343,8 @@ class BrowserServiceClient {
 }
 
 class BrowserActivity {
-  const BrowserActivity(this.project, this.role, this.action, this.busy);
+  const BrowserActivity(this.project, this.role, this.action, this.busy, {this.anonymous = false});
+  final bool anonymous;
   final String project, role, action;
   final bool busy;
 }

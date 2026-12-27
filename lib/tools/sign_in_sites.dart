@@ -43,6 +43,7 @@ Map<String, dynamic>? signInAsked(
   String project = 'home',
   String role = 'creator-manager',
 }) {
+  if (result['anonymous'] == true) return null;
   final asked = result['signIn'];
   if (asked is Map && signInSites.containsKey(asked['site']))
     return Map<String, dynamic>.from(asked);

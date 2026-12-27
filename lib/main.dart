@@ -852,6 +852,7 @@ class _DeskState extends State<Desk> {
       client: client,
       project: event.project,
       role: event.role,
+      anonymous: event.anonymous,
       running: () => ctrl.activeRunFor(key)?.assistantMessageId == id,
     )..paused = _browserOpen;
     if (_liveBrowsers.length > 10) {
