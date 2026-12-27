@@ -163,6 +163,12 @@ abstract final class CapabilityPolicy {
     'ca_github_activity',
   };
   static const _research = {..._publicResearch, 'ca_add_source'};
+  static const _browser = {
+    'ca_browser_open',
+    'ca_browser_snapshot',
+    'ca_browser_act',
+    'ca_browser_tabs',
+  };
   static const _tasks = {
     'ca_add_milestone',
     'ca_toggle_milestone',
@@ -198,6 +204,7 @@ abstract final class CapabilityPolicy {
   static const _common = {
     ..._lookup,
     ..._research,
+    ..._browser,
     ..._tasks,
     ..._account,
     ..._reviews,
@@ -223,6 +230,7 @@ abstract final class CapabilityPolicy {
     WorkspaceProfile.researchReview => {
       ..._lookup,
       ..._research,
+      ..._browser,
       ..._tasks,
       ..._insights,
       ..._account,
@@ -230,6 +238,7 @@ abstract final class CapabilityPolicy {
     WorkspaceProfile.liveStream => {
       ..._lookup,
       ..._research,
+      ..._browser,
       ..._tasks,
       ..._scenes,
     },
@@ -240,12 +249,14 @@ abstract final class CapabilityPolicy {
       ..._lookup,
       ..._tasks,
       ..._account,
+      ..._browser,
       'ca_create_project',
     },
-    WorkflowStage.researchOnly => {..._lookup, ..._research},
+    WorkflowStage.researchOnly => {..._lookup, ..._research, ..._browser},
     WorkflowStage.planning => {
       ..._lookup,
       ..._research,
+      ..._browser,
       ..._tasks,
       ..._scenes,
       ..._drafts,

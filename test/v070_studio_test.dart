@@ -54,9 +54,9 @@ void main() {
       dataDir: dir.path,
     );
     try {
-      final researcherCaller = {
-        'sessionKey': ws.sessionKeyFor('$pid/1'),
-        'agentId': 'researcher',
+      final managerCaller = {
+        'sessionKey': ws.sessionKeyFor('$pid/0'),
+        'agentId': 'project-manager',
       };
       final designerCaller = {
         'sessionKey': ws.sessionKeyFor('$pid/6'),
@@ -67,19 +67,19 @@ void main() {
       final writeRes = await bridge.dispatch(
         'ca_write_project_file',
         {'projectId': pid, 'relativePath': 'notes/hooks.md', 'content': '# Hook Ideas\n- Curiosity gap'},
-        researcherCaller,
+        managerCaller,
       );
       expect(writeRes['ok'], isTrue, reason: writeRes.toString());
       expect(File(writeRes['path'].toString()).existsSync(), isTrue);
 
-      final listRes = await bridge.dispatch('ca_list_project_files', {'projectId': pid}, researcherCaller);
+      final listRes = await bridge.dispatch('ca_list_project_files', {'projectId': pid}, managerCaller);
       expect(listRes['ok'], isTrue);
       expect((listRes['files'] as List).any((f) => f['relativePath'] == 'notes/hooks.md'), isTrue);
 
       final readRes = await bridge.dispatch(
         'ca_read_project_file',
         {'projectId': pid, 'relativePath': 'notes/hooks.md'},
-        researcherCaller,
+        managerCaller,
       );
       expect(readRes['ok'], isTrue);
       expect(readRes['text'], contains('Curiosity gap'));
@@ -88,14 +88,14 @@ void main() {
       final escRes = await bridge.dispatch(
         'ca_write_project_file',
         {'projectId': pid, 'relativePath': '../escape.md', 'content': 'nope'},
-        researcherCaller,
+        managerCaller,
       );
       expect(escRes['ok'], isFalse);
 
       final exeRes = await bridge.dispatch(
         'ca_write_project_file',
         {'projectId': pid, 'relativePath': 'run.bat', 'content': 'echo hi'},
-        researcherCaller,
+        managerCaller,
       );
       expect(exeRes['ok'], isFalse);
 
@@ -106,20 +106,20 @@ void main() {
         designerCaller,
       );
       expect(deniedEdit['ok'], isFalse);
-      expect(deniedEdit['error'].toString(), contains('does not have permission'));
+      expect(deniedEdit['error'].toString(), contains('could not be verified'));
 
       // Invalid PDF / media paths fail cleanly before invoking worker.
       final badPdf = await bridge.dispatch(
         'ca_read_pdf',
         {'path': '${dir.path}\\missing.pdf'},
-        researcherCaller,
+        managerCaller,
       );
       expect(badPdf['ok'], isFalse);
 
       final badVid = await bridge.dispatch(
         'ca_video_edit',
         {'operation': 'trim', 'path': '${dir.path}\\missing.mp4'},
-        {'sessionKey': ws.sessionKeyFor('$pid/5'), 'agentId': 'editor'},
+        managerCaller,
       );
       expect(badVid['ok'], isFalse);
     } finally {

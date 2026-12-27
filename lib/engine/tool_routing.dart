@@ -48,7 +48,7 @@ ToolRoute _route(String input, String agent, bool followUp) {
     if (usable.isEmpty) {
       return ToolRoute(
         ['ca_list_tools'].where(allowed).toList(),
-        'Explain the missing capability and suggest the appropriate specialist.',
+        'Explain which capability is missing and what can still be done.',
       );
     }
     return ToolRoute(
@@ -239,10 +239,15 @@ ToolRoute _route(String input, String agent, bool followUp) {
         : has(r'\b(trim|edit)\b')
         ? 'ca_media_probe ca_video_edit ca_extract_frames'
         : 'ca_get_shots ca_set_shots ca_media_search ca_render_hyperframes ca_assemble_timeline ca_media_probe';
-    return plan(
-      '$tools ca_delegate_to_role',
-      'Use the matching production step only. Delegate missing capabilities with a project ID. Verify real output files before claiming completion.',
-    );
+    return agent == 'creator-manager'
+        ? plan(
+            '$tools ca_delegate_to_role',
+            'Hand workspace production to its Project manager with the project ID if needed. Verify real output files before claiming completion.',
+          )
+        : plan(
+            tools,
+            'Use the matching production step only. Name any missing input or capability. Verify real output files before claiming completion.',
+          );
   }
   if (has(r'\b(draft|linkedin|tweet|post|angles?|ideas?)\b')) {
     return plan(

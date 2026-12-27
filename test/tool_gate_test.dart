@@ -120,9 +120,36 @@ void main() {
     expect(ws.projects.length, before);
   });
 
-  test('A specialist cannot reach another project', () async {
-    final res = await host.dispatch('ca_find_project', {'projectId': b}, as('$a/1'));
+  test('A workspace manager cannot reach another project', () async {
+    final res = await host.dispatch('ca_find_project', {'projectId': b}, as('$a/0'));
     expect(res['error'], contains('outside project scope'));
+  });
+
+  test('Delegation cannot add a role to a manager-only workspace', () async {
+    var delegated = false;
+    host = CreatorBridgeServer(
+      workspace: ws,
+      toolkit: toolkit,
+      dataDir: dir.path,
+      onDelegate: ({
+        required fromThread,
+        required projectId,
+        required roleIndex,
+        required instruction,
+        required waitForReply,
+      }) async {
+        delegated = true;
+        return {'ok': true};
+      },
+    );
+    final result = await host.dispatch('ca_delegate_to_role', {
+      'projectId': a,
+      'role': 'Researcher',
+      'instruction': 'Read a public report.',
+    }, as('$a/0'));
+    expect(result['error'], contains('not assigned'));
+    expect(delegated, isFalse);
+    expect(ws.find(a)!['team'], [0]);
   });
 
   test('Arguments follow the full contract, including nested values', () async {
@@ -132,11 +159,11 @@ void main() {
     expect(await error('ca_create_project', {'name': 'X', 'approved': true}, 'home'), 'Unknown argument approved.');
     expect(await error('ca_web_search', {'query': 'rome', 'maxResults': 900}, 'home'), contains('between 1 and 12'));
     expect(
-      await error('ca_set_shots', {'shots': [{'visual': 'Map'}, {'visual': 4}]}, '$a/5'),
+      await error('ca_set_shots', {'shots': [{'visual': 'Map'}, {'visual': 4}]}, '$a/0'),
       'Expected shots[1].visual of type string.',
     );
     expect(
-      await error('ca_set_shots', {'shots': [{'visual': 'Map', 'shell': 'x'}]}, '$a/5'),
+      await error('ca_set_shots', {'shots': [{'visual': 'Map', 'shell': 'x'}]}, '$a/0'),
       'Unknown argument shots[0].shell.',
     );
   });
@@ -151,7 +178,7 @@ void main() {
         {'path': own.path, 'durationSec': 3},
         {'path': path, 'durationSec': 3},
       ],
-    }, as('$a/5'));
+    }, as('$a/0'));
     expect((await cut(secret.path))['error'], contains('project folder'));
     expect(toolkit.calls, isEmpty);
     expect((await cut(own.path))['ok'], isTrue);

@@ -95,6 +95,19 @@ void main() {
       }
     }
   });
+  test('production routes use the workspace manager, not a specialist', () {
+    final main = routeCreatorTurn('make a cover', 'creator-manager');
+    expect(main.tools, contains('ca_delegate_to_role'));
+    expect(main.guidance, contains('Project manager'));
+
+    final manager = routeCreatorTurn('make a cover', 'project-manager');
+    expect(manager.tools, contains('ca_generate_cover'));
+    expect(manager.tools, isNot(contains('ca_delegate_to_role')));
+
+    final unavailable = routeCreatorTurn('make a cover', 'researcher');
+    expect(unavailable.guidance, contains('which capability is missing'));
+    expect(unavailable.guidance, isNot(contains('specialist')));
+  });
   test('direct reads, browser, local UI and casual turns stay distinct', () {
     ToolRoute route(String prompt) =>
         routeCreatorTurn(prompt, 'creator-manager', followUp: true);
