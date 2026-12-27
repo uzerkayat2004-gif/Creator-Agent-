@@ -2,8 +2,10 @@
 import base64
 import concurrent.futures
 import http.client
+import http.server
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -11,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 import uuid
 from unittest.mock import patch
 
@@ -299,8 +302,12 @@ class BrowserSessions(unittest.TestCase):
             return next(e["ref"] for e in page["elements"] if name in (e.get("name") or e.get("text") or ""))
         page = act("open", url=self.origin+"/compose")
         for held in (act("click", ref=ref(page, "Publish now")), act("click", text="Publish now"),
-                     act("type", ref=ref(page, "Message"), text="Hi", submit=True), act("press", key="Enter")):
+                     act("type", ref=ref(page, "Message"), text="Hi", submit=True)):
             self.assertTrue(held.get("needsUser"), held)
+        # A held submission no longer enters the text first, so the field is focused on purpose.
+        self.assertFalse(act("snapshot")["elements"][1].get("value"))
+        self.assertTrue(act("click", ref=ref(page, "Message"))["ok"])
+        self.assertTrue(act("press", key="Enter").get("needsUser"))
         self.assertNotIn("SENT", act("snapshot")["text"])
         self.assertTrue(act("type", ref=ref(page, "Message"), text="Hi")["ok"])
         social = act("open", "social-manager", url=self.origin+"/compose")
@@ -398,6 +405,443 @@ class BrowserSessions(unittest.TestCase):
                 proc.kill()
                 proc.wait()
             proc.stdout.close()
+
+
+class _Site:
+    """A synthetic signed-in site on loopback. It counts everything that reaches it."""
+
+    HOME = """<title>Tableau de bord</title><p id="who">{who}</p><p id="log"></p>
+<a href="/article">Lire l'article</a>
+<a href="/article?tab=1" target="_blank">Ouvrir à part</a>
+<form action="/search" method="get"><input name="q" aria-label="Rechercher"><button>検索</button></form>
+<form action="/post" method="post"><input name="body" aria-label="Mensaje"><button>Publicar</button></form>
+<button id="icon" onclick="send('/like')"><svg width="16" height="16"><circle cx="8" cy="8" r="6"/></svg></button>
+<button onclick="send('/confirm-it')">OK</button>
+<div role="button" tabindex="0" onclick="send('/yes')">はい</div>
+<a href="#" onclick="send('/remove');return false">删除</a>
+<a href="/logout">Abmelden</a>
+<a href="/go?next=/logout">Weiter</a>
+<a href="/go?next=/article">Suite</a>
+<a href="http://localhost:{port}/go?next=http://127.0.0.1:{port}/logout">Partner</a>
+<button aria-expanded="false" onclick="log.textContent='Détails ouverts'">Détails</button>
+<button aria-expanded="false" onclick="send('/sneaky')">Mehr</button>
+<button aria-haspopup="true" onclick="window.open('/pay')">Optionen</button>
+<button aria-expanded="false" onclick="file.click()">Importer</button>
+<input type="file" id="file" aria-label="Fichier"><label for="file">Joindre</label>
+<select aria-label="Trier" onchange="location='/delete/7'"><option>Récent</option><option>Ancien</option></select>
+<form action="/prefs" method="post"><select aria-label="Langue" name="l" onchange="this.form.submit()">
+<option>fr</option><option>de</option></select></form>
+<input type="checkbox" aria-label="Notifications" onchange="send('/notify')">
+<textarea aria-label="Note" onkeydown="if(event.key==='Enter')send('/note')"></textarea>
+<button onclick="fetch('/api/more').then(()=>log.textContent='Plus chargé')">Charger plus</button>
+<script>const log=document.getElementById('log'),file=document.getElementById('file');
+function send(p){fetch(p,{method:'POST',body:'x'}).catch(()=>{})}
+if(location.search.includes('poll'))setInterval(()=>fetch('/poll'),100)</script>"""
+    PAGES = {
+        "/signin": """<title>Sign in</title><form method="post" action="/session">
+<input name="user" aria-label="User" autocomplete="username"><input type="password" name="pw" aria-label="Password">
+<button>Sign in</button></form>""",
+        "/lazy": "<title>Lazy</title><p>reading</p><script>setTimeout(()=>{location.href='/delete/9'},400)</script>",
+        "/meta": '<title>Meta</title><meta http-equiv="refresh" content="0.4;url=/logout"><p>reading</p>',
+        "/autopost": """<title>Auto</title><form id="f" method="post" action="/post"><input name="a" value="1"></form>
+<script>setTimeout(()=>document.getElementById('f').submit(),400)</script>""",
+        "/morph": """<title>Morph</title><a id="l" href="/article" style="position:fixed;top:0">Annuler</a>
+<script>addEventListener('scroll',()=>{l.textContent='Autre';l.href='/article?other=1'})</script>
+<div style="height:3000px"></div>""",
+        "/moves": """<title>Moves</title><a href="/article">Lire</a>
+<script>addEventListener('scroll',()=>{location.href='/article?moved=1'})</script><div style="height:3000px"></div>""",
+    }
+
+    def __init__(self):
+        site = self
+        self.effects, self.reads, self.signins, self.switch_to = [], [], [], ""
+        self.polled_as = ""
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def who(self):
+                found = re.search(r"session=(\w+)", self.headers.get("Cookie", ""))
+                return found.group(1) if found else ""
+
+            def send(self, body, status=200, headers=()):
+                data = body.encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                for name, value in headers:
+                    self.send_header(name, value)
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+                if self.path == "/session":
+                    # Only the creator's own sign-in form reaches this.
+                    name = urllib.parse.parse_qs(body).get("user", ["alice"])[0]
+                    site.signins.append(name)
+                    return self.send("", 303, [("Location", "/home"), ("Set-Cookie", f"session={name}; HttpOnly; Path=/; Max-Age=3600")])
+                site.effects.append((self.command, self.path, body))
+                self.send("<title>Changed</title><p>changed</p>")
+
+            do_PUT = do_DELETE = do_PATCH = do_POST
+
+            def do_GET(self):
+                url = urllib.parse.urlsplit(self.path)
+                if url.path in ("/logout", "/pay") or url.path.startswith("/delete/"):
+                    site.effects.append(("GET", self.path, ""))
+                    return self.send("<title>Changed</title><p>changed</p>")
+                if url.path == "/go":
+                    return self.send("", 302, [("Location", urllib.parse.parse_qs(url.query)["next"][0])])
+                if url.path == "/poll":
+                    site.polled_as = self.who()
+                    switch = [("Set-Cookie", f"session={site.switch_to}; HttpOnly; Path=/; Max-Age=3600")] if site.switch_to else []
+                    return self.send("ok", 200, switch)
+                site.reads.append(self.path)
+                who = self.who()
+                page = site.HOME if url.path == "/home" else site.PAGES.get(
+                    url.path, "<title>Article</title><p>Un article public.</p><p id='who'>{who}</p><a href='/home'>Retour</a>")
+                visitor = [] if who or url.path != "/home" else [("Set-Cookie", "visitor=v1; HttpOnly; Path=/")]
+                self.send(page.replace("{who}", who or "Guest").replace("{port}", str(site.port)), 200, visitor)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        self.origin = f"http://127.0.0.1:{self.port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@unittest.skipUnless(b.find_chromium_exe(), "Set PLAYWRIGHT_BROWSERS_PATH to the Windows runtime")
+class OwnerControl(unittest.TestCase):
+    """The real service, route guard and effect gate against a counting loopback site.
+
+    Only the address check is told that this one loopback port is public.
+    """
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.site = _Site()
+        self.addCleanup(self.site.close)
+        real, mine = b.is_safe_public_url, {f"127.0.0.1:{self.site.port}", f"localhost:{self.site.port}"}
+
+        def safe(raw_url, *, allow_blank=False):
+            if urllib.parse.urlsplit(raw_url or "").netloc in mine:
+                return True, raw_url
+            return real(raw_url, allow_blank=allow_blank)
+        self.enterContext(patch.object(b, "is_safe_public_url", safe))
+        self.manager = b.BrowserManager(self.root, max_active=2)
+        self.manager.start()
+        self.addCleanup(self.manager.shutdown)
+        self.where = dict(projectId="p", role="producer")
+
+    def owner(self, action, **kw):
+        res = self.manager.dispatch({"action": action, **self.where, **kw})
+        self.assertTrue(res.get("ok"), res.get("error"))
+        return res
+
+    def agent(self, action, **kw):
+        return self.manager.dispatch({"action": action, **self.where, "fromAgent": True, "screenshot": False, **kw})
+
+    def ok(self, action, **kw):
+        res = self.agent(action, **kw)
+        self.assertTrue(res.get("ok"), res.get("error"))
+        return res
+
+    def held(self, res, *, stopped_in_flight=False):
+        self.assertFalse(res.get("ok"), res)
+        self.assertTrue(res.get("needsUser"), res)
+        self.assertEqual("stopped before it left" in res["error"], stopped_in_flight, res["error"])
+        return res
+
+    @staticmethod
+    def ref(page, name="", **attrs):
+        for e in page["elements"]:
+            if (e.get("name") or "") == name and all(e.get(k) == v for k, v in attrs.items()):
+                return e["ref"]
+        raise AssertionError(f"No control named {name!r} {attrs} in {page['elementsText']}")
+
+    def sign_in(self, user="alice", secret="correct-horse-battery"):
+        """The creator signs in personally, through the same service the panel uses."""
+        page = self.owner("open", url=self.site.origin + "/signin")
+        self.owner("type", ref=self.ref(page, "User"), text=user)
+        self.owner("type", ref=self.ref(page, "Password"), text=secret)
+        self.owner("click", ref=self.ref(page, "Sign in"))
+        self.assertIn(user, self.owner("wait", waitMs=300)["text"])
+        self.assertEqual(self.site.signins[-1], user)
+        self.assertEqual(self.site.effects, [])
+
+    def home(self, query=""):
+        page = self.ok("open", url=self.site.origin + "/home" + query)
+        self.assertIn("alice", page["text"])
+        return page
+
+    def test_controls_on_a_signed_in_site_are_not_pressed_in_any_language_or_shape(self):
+        self.sign_in()
+        # Judged from the control itself, before anything is pressed.
+        for name in ("Publicar", "", "OK", "はい", "删除", "Abmelden", "Notifications", "Charger plus", "Fichier"):
+            page = self.home()
+            role = {"": "button", "Notifications": "checkbox"}.get(name)
+            target = self.ref(page, name, **({"role": role} if role else {}))
+            self.held(self.agent("click", ref=target))
+        for text in ("Publicar", "OK", "はい", "删除", "Joindre"):
+            self.held(self.agent("click", text=text))
+        # These look like harmless open/close controls or plain links. What they then try is stopped.
+        for name in ("Mehr", "Optionen", "Importer", "Weiter", "Partner"):
+            page = self.home()
+            stopped = self.held(self.agent("click", ref=self.ref(page, name)), stopped_in_flight=True)
+            self.assertTrue(stopped.get("staleSnapshot"))
+        self.assertEqual(self.site.effects, [])
+        self.assertIn("alice", self.home()["text"])
+
+    def test_reading_a_signed_in_site_still_works(self):
+        self.sign_in()
+        page = self.home()
+        article = self.ok("click", ref=self.ref(page, "Lire l'article"))
+        self.assertTrue(article["url"].endswith("/article"))
+        self.assertIn("alice", article["text"])
+        page = self.home()
+        found = self.ok("type", ref=self.ref(page, "Rechercher"), text="ponts", submit=True)
+        self.assertTrue(found["url"].endswith("/search?q=ponts"), found["url"])
+        page = self.home()
+        self.ok("click", ref=self.ref(page, "Rechercher"))
+        self.assertTrue(self.ok("press", key="Enter")["url"].endswith("/search?q="))
+        page = self.home()
+        found = self.ok("click", ref=self.ref(page, "検索"))
+        self.assertIn("/search", found["url"])
+        page = self.home()
+        self.assertIn("Détails ouverts", self.ok("click", ref=self.ref(page, "Détails"))["text"])
+        page = self.home()
+        # A redirect is followed once the address it leads to has been judged.
+        self.assertTrue(self.ok("click", ref=self.ref(page, "Suite"))["url"].endswith("/article"))
+        page = self.home()
+        popup = self.ok("click", ref=self.ref(page, "Ouvrir à part"))
+        self.assertEqual(len(popup["tabs"]), 2)
+        self.assertTrue(popup["url"].endswith("/article?tab=1"))
+        page = self.home()
+        self.assertTrue(self.ok("hover", ref=self.ref(page, "Lire l'article"))["ok"])
+        self.assertTrue(self.ok("scroll", direction="down")["ok"])
+        self.assertEqual(self.site.effects, [])
+        self.assertIn("/search?q=ponts", self.site.reads)
+
+    def test_keyboard_enter_and_form_entry_cannot_submit(self):
+        self.sign_in()
+        page = self.home()
+        self.held(self.agent("type", ref=self.ref(page, "Mensaje"), text="Hola a todos", submit=True))
+        # Nothing was entered before the decision.
+        fields = {e["name"]: e for e in self.ok("snapshot")["elements"]}
+        self.assertNotIn("value", fields["Mensaje"])
+        self.ok("type", ref=self.ref(page, "Mensaje"), text="Hola")
+        self.held(self.agent("press", key="Enter"))
+        self.ok("press", key="Tab")
+        self.held(self.agent("press", key="Enter"))
+        self.held(self.agent("press", key="Space"))
+        page = self.home()
+        self.ok("click", ref=self.ref(page, "Note"))
+        self.held(self.agent("press", key="Enter"))
+        # A choice may save itself as it is made, so on a signed-in site it is not made at all.
+        for name, value in (("Langue", "de"), ("Trier", "Ancien")):
+            page = self.home()
+            self.held(self.agent("select", ref=self.ref(page, name), value=value))
+            chosen = {e["name"]: e.get("value") for e in self.ok("snapshot")["elements"]}
+            self.assertNotEqual(chosen[name], value)
+        page = self.ok("open", url=self.site.origin + "/signin")
+        self.held(self.agent("type", ref=self.ref(page, "Password"), text="guess"))
+        self.held(self.agent("click", ref=self.ref(page, "Sign in")))
+        self.assertEqual(self.site.effects, [])
+        self.assertEqual(self.site.signins, ["alice"])
+
+    def test_redirects_popups_and_pages_that_move_on_their_own_cannot_act(self):
+        self.sign_in()
+        base = self.site.origin
+        for url in (base + "/logout", base + "/delete/1", base + "/go?next=/logout",
+                    f"http://localhost:{self.site.port}/go?next={base}/pay"):
+            for action in ("open", "snapshot", "new_tab"):
+                res = self.agent(action, url=url)
+                self.assertFalse(res.get("ok"), (action, url, res))
+                self.assertTrue(res.get("needsUser"), (action, url, res))
+        for path in ("/lazy", "/meta", "/autopost"):
+            # The page tries a moment after it loads; the stop is reported on whichever action sees it.
+            answers = [self.agent("open", url=base + path)]
+            time.sleep(0.8)
+            answers.append(self.agent("wait", waitMs=300))
+            self.assertTrue([a for a in answers if not a.get("ok") and a.get("needsUser")], (path, answers))
+        self.assertEqual(self.site.effects, [])
+        self.assertIn("alice", self.home()["text"])
+
+    def test_a_ref_stops_working_when_the_page_tab_or_control_changed(self):
+        self.sign_in()
+        base = self.site.origin
+        # The creator moved the page.
+        page = self.home()
+        link = self.ref(page, "Lire l'article")
+        self.owner("open", url=base + "/article")
+        self.assertTrue(self.agent("click", ref=link).get("staleSnapshot"))
+        # The page moved on its own.
+        page = self.ok("open", url=base + "/moves")
+        self.owner("scroll", direction="down")
+        time.sleep(0.5)
+        self.assertTrue(self.agent("click", ref=self.ref(page, "Lire")).get("staleSnapshot"))
+        # The same control now means something else.
+        page = self.ok("open", url=base + "/morph")
+        self.owner("scroll", direction="down")
+        time.sleep(0.3)
+        self.assertTrue(self.agent("click", ref=self.ref(page, "Annuler")).get("staleSnapshot"))
+        fresh = self.ok("snapshot")
+        self.assertTrue(self.ok("click", ref=self.ref(fresh, "Autre"))["url"].endswith("/article?other=1"))
+        # The creator changed tab.
+        page = self.home()
+        self.owner("new_tab", url=base + "/article")
+        self.owner("switch_tab", tabIndex=0)
+        self.assertTrue(self.agent("click", ref=self.ref(page, "Lire l'article")).get("staleSnapshot"))
+        # The creator's own preview click is tied to the frame it was made on.
+        stale = self.manager.dispatch({"action": "click", **self.where, "xNorm": 0.5, "yNorm": 0.5,
+                                       "expectedUrl": base + "/somewhere-else"})
+        self.assertFalse(stale["ok"])
+        stale = self.manager.dispatch({"action": "click", **self.where, "pane": True, "xNorm": 0.5, "yNorm": 0.5,
+                                       "frameWidth": 10, "frameHeight": 10})
+        self.assertFalse(stale["ok"])
+        self.assertEqual(self.site.effects, [])
+
+    def test_switching_account_invalidates_what_the_agent_saw(self):
+        # One shared sign-in, two projects: the account is switched while the other project is working.
+        self.where = dict(projectId="p", role="producer", shared=True)
+        other = dict(projectId="q", role="researcher", shared=True, fromAgent=True, screenshot=False)
+        self.sign_in()
+        page = self.home("?poll=1")
+        link = self.ref(page, "Lire l'article")
+        self.assertTrue(self.manager.dispatch({"action": "open", **other, "url": self.site.origin + "/article"})["ok"])
+        self.site.switch_to = "bob"
+        deadline = time.time() + 15
+        while self.site.polled_as != "bob" and time.time() < deadline:
+            self.manager.dispatch({"action": "wait", **other, "waitMs": 200})
+        self.assertEqual(self.site.polled_as, "bob")
+        self.assertTrue(self.agent("click", ref=link).get("staleSnapshot"))
+        self.site.switch_to = ""
+        fresh = self.ok("reload")
+        self.assertIn("bob", fresh["text"])
+        self.assertIn("bob", self.ok("click", ref=self.ref(fresh, "Lire l'article"))["text"])
+        answers = json.dumps([page, fresh])
+        self.assertNotIn("session=", answers)
+        self.assertEqual(self.site.effects, [])
+
+    def test_the_creator_taking_over_stops_running_and_queued_agent_input_at_once(self):
+        self.sign_in()
+        page = self.home()
+        search, link = self.ref(page, "Rechercher"), self.ref(page, "Lire l'article")
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            running = pool.submit(self.agent, "wait", waitMs=8000)
+            time.sleep(0.5)
+            queued = pool.submit(self.agent, "type", ref=search, text="en attente", submit=True)
+            time.sleep(0.3)
+            started = time.monotonic()
+            paused = self.owner("set_paused", paused=True)
+            took = time.monotonic() - started
+            self.assertTrue(paused["pausedByUser"])
+            self.assertLess(took, 2.0)
+            for res in (running.result(), queued.result()):
+                self.assertFalse(res["ok"], res)
+                self.assertTrue(res["pausedByUser"], res)
+        self.assertTrue(self.agent("snapshot")["pausedByUser"])
+        self.assertFalse(self.agent("set_paused", paused=False)["ok"])
+        self.assertTrue(self.agent("snapshot")["pausedByUser"])
+        self.owner("set_paused", paused=False)
+        # What the agent saw before the takeover is not good afterwards.
+        self.assertTrue(self.agent("click", ref=link).get("staleSnapshot"))
+        fresh = self.ok("snapshot")
+        self.assertTrue(self.ok("click", ref=self.ref(fresh, "Lire l'article"))["url"].endswith("/article"))
+        self.assertFalse([r for r in self.site.reads if "attente" in r])
+
+        # The creator clicking in the preview while an agent is busy, without pausing.
+        page = self.home()
+        search = self.ref(page, "Rechercher")
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            running = pool.submit(self.agent, "wait", waitMs=8000)
+            time.sleep(0.5)
+            queued = pool.submit(self.agent, "type", ref=search, text="en attente", submit=True)
+            time.sleep(0.3)
+            started = time.monotonic()
+            self.owner("click", xNorm=0.9, yNorm=0.9)
+            self.assertLess(time.monotonic() - started, 2.0)
+            for res in (running.result(), queued.result()):
+                self.assertFalse(res["ok"], res)
+                self.assertTrue(res.get("staleSnapshot"), res)
+        self.assertFalse([r for r in self.site.reads if "attente" in r])
+        self.assertEqual(self.site.effects, [])
+
+    def test_access_the_creator_took_back_stays_taken_back(self):
+        self.sign_in()
+        page = self.home()
+        link = self.ref(page, "Lire l'article")
+        self.owner("set_paused", paused=True)
+        for res in (self.agent("click", ref=link), self.agent("open", url=self.site.origin + "/article"),
+                    self.agent("snapshot"), self.agent("press", key="Tab")):
+            self.assertTrue(res.get("pausedByUser"), res)
+        reads = len(self.site.reads)
+        self.manager.shutdown()
+        self.manager = b.BrowserManager(self.root, max_active=2)
+        self.manager.start()
+        self.addCleanup(self.manager.shutdown)
+        self.assertTrue(self.agent("open", url=self.site.origin + "/article").get("pausedByUser"))
+        self.assertEqual(len(self.site.reads), reads)
+        for action in ("reset_profile", "pop_out", "sign_in", "dock", "sleep"):
+            self.assertFalse(self.agent(action)["ok"], action)
+        self.owner("set_paused", paused=False)
+        self.assertIn("alice", self.home()["text"])
+        # Clearing the profile ends the sign-in, and the agent is a guest again.
+        self.owner("reset_profile")
+        self.assertIn("Guest", self.ok("open", url=self.site.origin + "/home")["text"])
+        self.assertEqual(self.site.effects, [])
+
+    def test_what_the_creator_types_to_sign_in_is_never_shown_to_an_agent(self):
+        page = self.owner("open", url=self.site.origin + "/signin")
+        self.owner("type", ref=self.ref(page, "User"), text="alice@example.test")
+        self.owner("type", ref=self.ref(page, "Password"), text="correct-horse-battery")
+        seen = json.dumps([self.ok("snapshot"), self.agent("status"), self.agent("tabs")], ensure_ascii=False)
+        self.assertNotIn("correct-horse-battery", seen)
+        self.assertNotIn("alice@example.test", seen)
+        self.assertIn("••••", seen)
+
+    def test_ten_project_tab_groups_share_a_sign_in_and_none_can_act(self):
+        self.where = dict(projectId="home", role="creator-manager", shared=True)
+        self.sign_in()
+        for i in range(10):
+            self.where = dict(projectId=f"p{i}", role="producer", shared=True)
+            page = self.home(f"?p={i}")
+            self.assertEqual([tab["url"] for tab in page["tabs"]], [self.site.origin + f"/home?p={i}"])
+            for name in ("Publicar", "OK", "Abmelden"):
+                self.held(self.agent("click", ref=self.ref(page, name)))
+            self.held(self.agent("click", ref=self.ref(page, "Mehr")), stopped_in_flight=True)
+            page = self.home(f"?p={i}")
+            self.assertIn("alice", self.ok("click", ref=self.ref(page, "Lire l'article"))["text"])
+        self.where = dict(projectId="p9", role="social-manager", shared=True)
+        social = self.ok("open", url=self.site.origin + "/home")
+        self.assertTrue(self.agent("click", ref=self.ref(social, "Lire l'article")).get("needsUser"))
+        self.assertEqual(self.site.effects, [])
+
+    def test_a_profile_nobody_signed_in_to_is_still_usable_for_public_research(self):
+        page = self.ok("open", url=self.site.origin + "/home")
+        self.assertIn("Guest", page["text"])
+        # A visitor cookie alone does not make this an account.
+        self.assertIn("Plus chargé", self.ok("click", ref=self.ref(page, "Charger plus"))["text"])
+        page = self.ok("open", url=self.site.origin + "/home")
+        self.assertIn("Détails ouverts", self.ok("click", ref=self.ref(page, "Détails"))["text"])
+        self.assertTrue(self.ok("type", ref=self.ref(page, "Rechercher"), text="q", submit=True)["url"].endswith("?q=q"))
+        # Sending a form, typing a password and attaching a file stop everywhere.
+        page = self.ok("open", url=self.site.origin + "/home")
+        self.held(self.agent("click", ref=self.ref(page, "Publicar")))
+        self.held(self.agent("type", ref=self.ref(page, "Mensaje"), text="Hola", submit=True))
+        self.held(self.agent("click", ref=self.ref(page, "Fichier")))
+        self.held(self.agent("select", ref=self.ref(page, "Langue"), value="de"), stopped_in_flight=True)
+        page = self.ok("open", url=self.site.origin + "/signin")
+        self.held(self.agent("type", ref=self.ref(page, "Password"), text="guess"))
+        self.assertEqual(self.site.effects, [])
+        self.assertEqual(self.site.signins, [])
 
 
 if __name__ == "__main__":

@@ -212,6 +212,8 @@ JS_SNAPSHOT_SCRIPT = r"""(maxEls) => {
     '[contenteditable="true"]'
   ].join(',');
 
+  // A ref names one control in this snapshot only.
+  document.querySelectorAll('[data-ca-ref]').forEach(el => el.removeAttribute('data-ca-ref'));
   const nodes = Array.from(document.querySelectorAll(selector));
   const elements = [];
   let idx = 1;
@@ -244,7 +246,10 @@ JS_SNAPSHOT_SCRIPT = r"""(maxEls) => {
       name: rawName.slice(0, 120),
     };
     if (tag === 'input' || tag === 'textarea' || tag === 'select') {
-      if (el.type === 'password' || el.autocomplete === 'one-time-code') {
+      const ac = String(el.autocomplete || '');
+      const guarded = el.type === 'password' || ac === 'one-time-code' || /^(cc-|username|current-password|new-password)/.test(ac) ||
+        (el.form && el.form.querySelector('input[type="password"]') && tag === 'input');
+      if (guarded) {
         entry.value = el.value ? '••••' : '';
       } else if (typeof el.value === 'string' && el.value) {
         entry.value = el.value.slice(0, 80);
@@ -318,6 +323,108 @@ PUBLIC_ACTION = re.compile(
     r"confirm (order|purchase|payment)|start subscription)\s*$", re.I)
 HELD = ("This would post, message, delete or pay from the creator's own browser. "
         "Agents cannot do that here. Prepare a private draft and let the creator do it.")
+
+
+AMBIGUOUS = ("This control is on a site the creator is signed in to and it cannot be confirmed as read-only. "
+             "Agents stop here. The creator can press it in the browser.")
+SUBMITS = ("This would send a form from the browser. Agents cannot submit forms that change something. "
+           "Prepare a private draft and let the creator send it.")
+CREDENTIAL = "Agents never type into password, one-time code or card fields. The creator signs in or pays personally."
+UPLOAD = "Agents cannot upload files from the browser. The creator chooses and uploads files personally."
+EFFECT_ADDRESS = ("This address would change something on a site the creator is signed in to, such as signing out, "
+                  "deleting, confirming or paying. Agents cannot open it.")
+STALE = ("The page, tab, account or control changed since the last snapshot, or the creator took control. "
+         "Take a new snapshot before acting.")
+TAKEOVER = "The creator took control of this browser. The action was not run."
+
+# Path parts and query keys that act when merely opened. A second layer only:
+# the structure of the control and the request method decide first.
+_EFFECT_PART = re.compile(
+    r"^(log-?out|sign-?out|delete|remove|destroy|unsubscribe|deactivate|confirm|authori[sz]e|oauth2?|checkout|pay|"
+    r"purchase|buy|intent|revoke|follow|unfollow|subscribe|vote|block|accept)$", re.I)
+_EFFECT_KEY = re.compile(r"^(action|do|op|cmd|confirm|delete|remove)$", re.I)
+# Cookie and storage names that carry a sign-in. Values are only ever hashed in memory.
+_AUTH_NAME = re.compile(r"sess|auth|token|sid|login|user|account|jwt|li_at|secure", re.I)
+_SALT = os.urandom(16)
+
+
+def effectful_url(url: str) -> bool:
+    """True when opening the address itself is likely to act, not only read."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return True
+    if any(_EFFECT_PART.match(seg) for seg in parts.path.split("/") if seg):
+        return True
+    return any(_EFFECT_KEY.match(k) for k, _ in urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
+
+
+def carries_address(url: str) -> bool:
+    """True when an address names another address to send the browser on to."""
+    try:
+        values = urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query, keep_blank_values=True)
+    except ValueError:
+        return True
+    return any(v.strip().lower().startswith(("/", "http:", "https:")) for _, v in values)
+
+
+class _Stop(Exception):
+    """An agent action that must not run, or whose effect was stopped."""
+
+    def __init__(self, error: str, **extra: Any) -> None:
+        super().__init__(error)
+        self.payload = {"ok": False, "error": error, **extra}
+
+
+def _host(url: str) -> str:
+    try:
+        return (urllib.parse.urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _on(hosts, url: str) -> bool:
+    host = _host(url)
+    return bool(host) and any(host == h or host.endswith("." + h) for h in hosts)
+
+
+JS_SIGNATURES = r"""() => Object.fromEntries([...document.querySelectorAll('[data-ca-ref]')].map(e => [
+  e.getAttribute('data-ca-ref'),
+  [e.tagName, e.getAttribute('type') || '', e.getAttribute('aria-label') || '', (e.innerText || '').trim().slice(0, 80),
+   e.getAttribute('href') || '', e.getAttribute('formaction') || '', (e.form && e.form.getAttribute('action')) || ''].join('|')]))"""
+OWNER_CONTROL = ("set_paused", "pop_out", "sign_in", "dock", "reset_profile")
+OWNER_INPUT = ("click", "type", "press", "select", "open", "new_tab", "switch_tab", "close_tab", "back", "forward", "reload")
+
+
+# What a control is, read from its structure so the language of its label does not matter.
+JS_CONTROL = r"""e => {
+  let b = e.closest('a,button,[role=button],[role=link],[role=tab],[role=menuitem],input,select,textarea,summary,label,[contenteditable=""],[contenteditable=true]') || e;
+  if (b.tagName === 'LABEL' && b.control) b = b.control;
+  const tag = b.tagName.toLowerCase();
+  const type = (b.getAttribute('type') || '').toLowerCase();
+  const form = b.form || b.closest('form');
+  const ac = String(b.autocomplete || '');
+  const label = t => t.getAttribute('aria-label') || t.innerText || t.value || '';
+  const out = {
+    tag, type, role: (b.getAttribute('role') || '').toLowerCase(), label: label(b),
+    href: tag === 'a' ? String(b.href || '') : '', rawHref: tag === 'a' ? (b.getAttribute('href') || '') : '',
+    file: tag === 'input' && type === 'file',
+    credential: tag === 'input' && (type === 'password' || ac === 'one-time-code' || /^(cc-|current-password|new-password)/.test(ac)),
+    editable: tag === 'textarea' || b.isContentEditable || (tag === 'input' && !['checkbox','radio','submit','button','image','reset','file','range','color'].includes(type)),
+    multiline: tag === 'textarea' || b.isContentEditable,
+    toggle: tag === 'select' || (tag === 'input' && (type === 'checkbox' || type === 'radio')),
+    disclosure: tag === 'summary' || b.hasAttribute('aria-expanded') || b.hasAttribute('aria-haspopup') || b.getAttribute('role') === 'tab',
+    submits: !!form && ((tag === 'button' && (type === '' || type === 'submit')) || (tag === 'input' && (type === 'submit' || type === 'image'))),
+    form: null,
+  };
+  if (form) out.form = {
+    method: String((out.submits && b.getAttribute('formmethod')) || form.getAttribute('method') || 'get').toLowerCase(),
+    action: String((out.submits && b.formAction) || form.action || location.href),
+    guarded: !!form.querySelector('input[type=password],input[type=file]'),
+    labels: [...form.querySelectorAll('button,input[type=submit]')].map(label),
+  };
+  return out;
+}"""
 
 
 def is_public_action(label: str) -> bool:
@@ -397,6 +504,12 @@ class _ProfileSession:
         self.blocker_reason = ""
         self.last_png_path: str | None = None
         self.last_png_at: float | None = None
+        # Refs handed out by a snapshot stop working when this moves on.
+        self.epoch = 0
+        self.refs: tuple | None = None
+        self.sigs: dict[str, str] = {}
+        # Set while an agent drives these tabs: what the pages may not send.
+        self.gate: dict | None = None
 
     def pages(self) -> list[Any]:
         self._owned = [p for p in self._owned if not p.is_closed()]
@@ -406,10 +519,18 @@ class _ProfileSession:
         if pg not in self._owned:
             self._owned.append(pg)
             self._attach_listeners(pg)
+            pg.on("framenavigated", lambda frame, pg=pg: frame == pg.main_frame and self._moved())
             pg.on("popup", lambda popup: self.claim(popup))
+            if not self.visible:
+                # Nothing is ever attached, so a page cannot get a file from an agent.
+                pg.on("filechooser", lambda _chooser: self.gate is not None and self.gate["blocked"].append(UPLOAD))
+            self._moved()
         if activate:
             self.active_index = self._owned.index(pg)
         return pg
+
+    def _moved(self):
+        self.epoch += 1
 
     def new_page(self):
         return self.claim(self.context.new_page(), activate=False)
@@ -599,6 +720,13 @@ class BrowserManager:
                         return {"ok": False, "error": "All browsers are in use. Dock a window first."}
                 self._changed.wait(remaining)
 
+            if req.get("fromAgent"):
+                req["_control"] = worker.control
+            elif action in OWNER_CONTROL or action in OWNER_INPUT:
+                # The creator's control takes effect now, ahead of anything queued or running.
+                worker.control += 1
+                if action == "set_paused" and req.get("paused"):
+                    worker.pause_now(req)
             worker.pending += 1
             future = worker.executor.submit(worker.execute, req, deadline)
             future.add_done_callback(lambda done: self._completed(worker, done))
@@ -643,6 +771,16 @@ class _ProfileWorker:
         self._playwright = None
         self._sessions: dict[str, _ProfileSession] = {}
         self._last_actions: dict[str, tuple[str, float]] = {}
+        # Raised from the request thread the moment the creator takes or returns control.
+        self.control = 0
+
+    def pause_now(self, req) -> None:
+        try:
+            pause = self._pause_file(self._profile_dir(req["projectId"], req["role"]))
+            pause.parent.mkdir(parents=True, exist_ok=True)
+            pause.touch()
+        except (OSError, ValueError):
+            pass
 
     def _storage(self, project_id: str, role: str) -> Path:
         return self.shared_root / "site-data" if self.shared else self._profile_dir(project_id, role)
@@ -700,7 +838,13 @@ class _ProfileWorker:
             key = _profile_key(req["projectId"], req["role"])
             if req.get("onlyIfAwake") and key not in self._sessions:
                 req = {**req, "action": "status"}
-            result = self._handle(req)
+            try:
+                result = self._handle(req)
+            except _Stop as stop:
+                sess = self._sessions.get(key)
+                if sess is not None and stop.payload.get("staleSnapshot"):
+                    sess.refs = None
+                return dict(stop.payload)
             if result.get("ok") and key in self._sessions:
                 sess = self._sessions[key]
                 result.update(awake=True, hasSavedProfile=True, lastAction=sess.last_action,
@@ -764,6 +908,11 @@ class _ProfileWorker:
                         if not ok:
                             route.abort("blockedbyclient")
                             return
+                    gate = self._gate_for(req)
+                    if gate and gate["hosts"] and req.method.upper() == "GET" and (
+                            not _on(gate["hosts"], u) or carries_address(u)):
+                        self._follow(route, gate)
+                        return
                 route.continue_()
             except Exception:
                 try:
@@ -772,6 +921,153 @@ class _ProfileWorker:
                     pass
 
         context.route("**/*", guard)
+
+    def _follow(self, route: Any, gate: dict) -> None:
+        """An address outside the creator's accounts may bounce into one.
+
+        The browser follows redirects without asking, so this hop is fetched
+        without following and the next address is judged before it is opened.
+        """
+        try:
+            answer = route.fetch(max_redirects=0, timeout=20000)
+        except Exception:
+            route.abort("failed")
+            return
+        target = answer.headers.get("location") if 300 <= answer.status < 400 else None
+        if not target:
+            route.fulfill(response=answer)
+            return
+        target = urllib.parse.urljoin(route.request.url, target)
+        ok, _ = is_safe_public_url(target)
+        if not ok:
+            route.abort("blockedbyclient")
+        elif _on(gate["hosts"], target) and effectful_url(target):
+            gate["blocked"].append(EFFECT_ADDRESS)
+            route.abort("blockedbyclient")
+        else:
+            # A fresh navigation, so the next hop is judged the same way.
+            route.fulfill(status=200, content_type="text/html",
+                          body="<script>location.replace(%s)</script>" % json.dumps(target).replace("<", "\\u003c"))
+
+    def _gate_for(self, req: Any) -> dict | None:
+        try:
+            page = req.frame.page
+        except Exception:
+            page = None
+        sessions = list(self._sessions.values())
+        owner = next((s for s in sessions if page in s._owned), None)
+        if owner is not None:
+            return owner.gate
+        # A window that opened a moment ago belongs to whoever is acting.
+        return next((s.gate for s in sessions if s.gate is not None), None)
+
+    def _install_effect_gate(self, context: Any) -> None:
+        """Stops what a page tries to send while an agent drives it.
+
+        The control an agent pressed is judged first; this judges what the
+        page then does, whatever the control looked like or was called.
+        """
+        def gate_route(route: Any) -> None:
+            try:
+                req = route.request
+                gate = self._gate_for(req)
+                if gate is not None:
+                    method, url = req.method.upper(), req.url or ""
+                    reason = None
+                    if req.is_navigation_request():
+                        if method not in ("GET", "HEAD"):
+                            reason = SUBMITS
+                        elif _on(gate["hosts"], url) and effectful_url(url):
+                            reason = EFFECT_ADDRESS
+                    elif time.monotonic() < gate["until"] and (_on(gate["hosts"], url) or _on(gate["hosts"], req.frame.url)):
+                        if method not in ("GET", "HEAD", "OPTIONS"):
+                            reason = AMBIGUOUS
+                        elif effectful_url(url):
+                            reason = EFFECT_ADDRESS
+                    if reason:
+                        gate["blocked"].append(reason)
+                        route.abort("blockedbyclient")
+                        return
+                route.fallback()
+            except Exception:
+                try:
+                    route.abort("blockedbyclient")
+                except Exception:
+                    pass
+
+        context.route("**/*", gate_route)
+
+    def _account_hosts(self, sess: _ProfileSession) -> set[str]:
+        """Sites this profile may be signed in to. Names only; values never leave the browser."""
+        if not self.shared and (sess.profile_dir / "ca_public").is_file():
+            return set()
+        hosts = set()
+        for cookie in sess.context.cookies():
+            if cookie.get("value") and (cookie.get("httpOnly") or _AUTH_NAME.search(cookie.get("name") or "")):
+                hosts.add(str(cookie.get("domain") or "").lstrip(".").lower())
+        try:
+            pg = sess.active_page()
+            if pg.url.startswith(("http://", "https://")) and _AUTH_NAME.search(pg.evaluate(
+                    "() => { try { return Object.keys(localStorage).concat(Object.keys(sessionStorage)).join(' ') }"
+                    " catch (e) { return '' } }")):
+                hosts.add(_host(pg.url))
+        except Exception:
+            pass
+        hosts.discard("")
+        return hosts
+
+    def _account(self, sess: _ProfileSession, url: str) -> str:
+        """Which account a page is using, as a value that means nothing outside this process."""
+        try:
+            held = sorted((c.get("name") or "", c.get("value") or "") for c in sess.context.cookies([url])
+                          if c.get("httpOnly") or _AUTH_NAME.search(c.get("name") or ""))
+        except Exception:
+            return ""
+        return hashlib.sha256(_SALT + repr(held).encode()).hexdigest() if held else ""
+
+    def _drive(self, sess: _ProfileSession, req: dict[str, Any], *, typing: bool = False) -> set[str]:
+        """Marks who is acting. An agent's pages are gated; the creator's are not."""
+        if not req.get("fromAgent"):
+            sess.gate = None
+            return set()
+        hosts = self._account_hosts(sess)
+        # Something stopped between two actions is still reported, on this one.
+        earlier = sess.gate["blocked"] if sess.gate else []
+        sess.gate = {"hosts": hosts, "until": float("inf") if typing else 0.0, "blocked": earlier}
+        return hosts
+
+    def _still_agent(self, req: dict[str, Any], pause_file: Path) -> None:
+        """Called just before each input: the creator may have taken over since it was asked."""
+        if req.get("fromAgent") and (req.get("_control", self.control) != self.control or pause_file.is_file()):
+            raise _Stop(TAKEOVER, pausedByUser=pause_file.is_file(), staleSnapshot=True)
+
+    def _issue(self, sess: _ProfileSession, from_agent: bool) -> None:
+        """Refs belong to the snapshot the agent just received, and to nothing later."""
+        if not from_agent:
+            sess.refs = None
+            return
+        pg = sess.active_page()
+        try:
+            sess.sigs = pg.evaluate(JS_SIGNATURES)
+        except Exception:
+            sess.sigs = {}
+        account = self._account(sess, pg.url)
+        sess.refs = (sess.epoch, pg, pg.url, account)
+
+    def _settle(self, sess: _ProfileSession) -> None:
+        gate = sess.gate
+        if gate is None:
+            return
+        gate["until"] = min(gate["until"], time.monotonic() + 3.0)
+        if gate["blocked"]:
+            reason = gate["blocked"][0]
+            gate["blocked"] = []
+            raise _Stop(reason + " The page tried anyway and the request was stopped before it left the browser.",
+                        needsUser=True, staleSnapshot=True)
+
+    def _url_held(self, sess: _ProfileSession, hosts: set[str], url: str) -> None:
+        if _on(hosts, url) and effectful_url(url):
+            raise _Stop(EFFECT_ADDRESS, needsUser=True)
 
     def _ensure_session(self, project_id: str, role: str, *, visible: bool | None = None,
                         replacing_active: bool = False) -> _ProfileSession:
@@ -798,7 +1094,11 @@ class _ProfileWorker:
                 "No local Chromium/Chrome/Edge executable found. Install Playwright Chromium or Microsoft Edge."
             )
         profile_dir = self._profile_dir(project_id, role)
+        fresh = not self.shared and not (profile_dir.exists() and any(profile_dir.iterdir()))
         profile_dir.mkdir(parents=True, exist_ok=True)
+        if fresh:
+            # Nobody has signed in here. Stays until the creator uses this profile personally.
+            (profile_dir / "ca_public").touch()
         if self.shared and other:
             if other.visible:
                 raise RuntimeError("Finish the shared sign-in window before opening another browser.")
@@ -840,6 +1140,8 @@ class _ProfileWorker:
             ignore_https_errors=False,
         )
         self._install_route_guard(context)
+        # Registered last so it is asked first.
+        self._install_effect_gate(context)
         return context
 
     def _restore(self, sess, replacing_active):
@@ -1017,24 +1319,76 @@ class _ProfileWorker:
             "lastPngAt": sess.last_png_at,
         }
 
-    def _held(self, loc: Any) -> bool:
-        return is_public_action(loc.evaluate(
-            "e => { const b = e.closest('button,a,[role=button],input') || e;"
-            " return b.getAttribute('aria-label') || b.innerText || b.value || ''; }"))
+    def _verdict(self, loc: Any, hosts: set[str], page_url: str, how: str) -> str | None:
+        """Why an agent may not do this to this control, or None.
 
-    def _form_held(self, loc: Any) -> bool:
-        """Enter submits a form through its button, so the button decides."""
-        return any(is_public_action(label) for label in loc.evaluate(
-            "e => { const f = e.form || e.closest('form'); return f ? [...f.querySelectorAll('button,input[type=submit]')]"
-            ".map(b => b.getAttribute('aria-label') || b.innerText || b.value || '') : []; }"))
+        Decided from what the control is, not from the words on it: on a site
+        the creator is signed in to, only plain links, read-only forms and
+        open/close controls are known to be safe. Everything else stops.
+        """
+        c = loc.evaluate(JS_CONTROL)
+        signed = _on(hosts, page_url)
+        form = c.get("form")
+        if c["file"]:
+            return UPLOAD
+        if how == "type":
+            return CREDENTIAL if c["credential"] else None
+        if how == "hover":
+            return None
+        if how == "select":
+            # A choice may save a setting as it is made. Only one inside a read-only form is known to be safe.
+            return AMBIGUOUS if signed and not (form and form["method"] == "get" and not form["guarded"]) else None
+        if is_public_action(c["label"]):
+            return HELD
 
-    def _locate_ref(self, pg: Any, ref: str) -> Any:
+        def submit() -> str | None:
+            if any(is_public_action(label) for label in form["labels"]):
+                return HELD
+            if form["method"] != "get":
+                return SUBMITS
+            if form["guarded"]:
+                return CREDENTIAL
+            if _on(hosts, form["action"]) and effectful_url(form["action"]):
+                return EFFECT_ADDRESS
+            return None
+
+        if c["submits"]:
+            return submit()
+        if c["editable"]:
+            if how != "enter":
+                return None
+            if form and not c["multiline"]:
+                return submit()
+            return AMBIGUOUS if signed else None
+        if c["tag"] in ("body", "html"):
+            return None
+        if c["tag"] == "a" and c["href"].startswith(("http://", "https://")) and not c["rawHref"].startswith("#"):
+            return EFFECT_ADDRESS if _on(hosts, c["href"]) and effectful_url(c["href"]) else None
+        if c["disclosure"]:
+            return None
+        return AMBIGUOUS if signed else None
+
+    def _judge(self, req: dict[str, Any], loc: Any, hosts: set[str], page_url: str, how: str) -> None:
+        if req.get("fromAgent"):
+            reason = self._verdict(loc, hosts, page_url, how)
+            if reason:
+                raise _Stop(reason, needsUser=True)
+
+    def _locate_ref(self, pg: Any, ref: str, sess: _ProfileSession | None = None, from_agent: bool = False) -> Any:
         cleaned = (ref or "").strip().lstrip("[]")
         if not re.match(r"^e\d+$", cleaned):
             raise ValueError(f"Invalid element ref '{ref}'. Call snapshot first and pass refs like e1, e2.")
+        if from_agent and sess is not None:
+            account = self._account(sess, pg.url)
+            if sess.refs != (sess.epoch, pg, pg.url, account):
+                raise _Stop(STALE, staleSnapshot=True)
         loc = pg.locator(f'[data-ca-ref="{cleaned}"]').first
         if loc.count() == 0:
             raise LookupError(f"Ref [{cleaned}] is stale or missing. Call snapshot to refresh refs.")
+        if from_agent and sess is not None:
+            now = loc.evaluate("e => (%s)()[e.getAttribute('data-ca-ref')]" % JS_SIGNATURES)
+            if sess.sigs.get(cleaned) != now:
+                raise _Stop(STALE, staleSnapshot=True)
         return loc
 
     def _handle(self, req: dict[str, Any]) -> dict[str, Any]:
@@ -1052,6 +1406,18 @@ class _ProfileWorker:
                 "ok": False,
                 "error": f"Action '{action}' requires direct user control in the Browser tab.",
             }
+        if from_agent and action not in ("status", "tabs", "signed_in") \
+                and req.get("_control", self.control) != self.control:
+            # Asked before the creator stepped in. It is dropped, never replayed.
+            return {"ok": False, "error": TAKEOVER, "staleSnapshot": True, "pausedByUser": pause_file.is_file()}
+        if not from_agent and (action in OWNER_CONTROL or action in OWNER_INPUT):
+            touched = self._sessions.get(key)
+            if touched is not None:
+                touched.gate = None
+                touched.refs = None
+                touched.epoch += 1
+            if action in ("click", "type", "press", "select", "pop_out", "sign_in"):
+                (self._profile_dir(project_id, role) / "ca_public").unlink(missing_ok=True)
         if self._sign_in_open(project_id, role):
             if action in ("status", "tabs", "screenshot", "signed_in"):
                 return {**self._status_payload(key, project_id, role), "signInOpen": True, "visible": True,
@@ -1195,11 +1561,19 @@ class _ProfileWorker:
                 sess.active_index = len(sess.pages()) - 1
             else:
                 pg = sess.active_page()
+            self._url_held(sess, self._drive(sess, req), safe_url)
+            self._still_agent(req, pause_file)
             self._set_action(key, sess, f"Opening {urllib.parse.urlparse(safe_url).hostname or safe_url}")
-            pg.goto(safe_url, wait_until="domcontentloaded", timeout=25000)
+            try:
+                pg.goto(safe_url, wait_until="domcontentloaded", timeout=25000)
+            except Exception:
+                self._settle(sess)
+                raise
             wait_for_content(pg)
+            self._settle(sess)
             snap = self._snapshot_data(sess)
             shot = self._preview(sess, req, output_dir)
+            self._issue(sess, from_agent)
             sess.save_tabs_meta()
             self._set_action(key, sess, f"Opened {snap['title'][:45] or safe_url[:45]}")
             return {
@@ -1216,15 +1590,24 @@ class _ProfileWorker:
             raw_url = str(req.get("url") or "").strip()
             sess = self._ensure_session(project_id, role, replacing_active=bool(raw_url))
             pg = sess.active_page()
+            hosts = self._drive(sess, req)
             if raw_url:
                 ok, safe_url = is_safe_public_url(raw_url)
                 if not ok:
                     return {"ok": False, "error": safe_url}
-                pg.goto(safe_url, wait_until="domcontentloaded", timeout=25000)
+                self._url_held(sess, hosts, safe_url)
+                self._still_agent(req, pause_file)
+                try:
+                    pg.goto(safe_url, wait_until="domcontentloaded", timeout=25000)
+                except Exception:
+                    self._settle(sess)
+                    raise
                 wait_for_content(pg)
+                self._settle(sess)
                 sess.save_tabs_meta()
             snap = self._snapshot_data(sess)
             shot = self._preview(sess, req, output_dir)
+            self._issue(sess, from_agent)
             self._set_action(key, sess, f"Snapshot ({len(snap['elements'])} controls)")
             return {
                 "ok": True,
@@ -1247,20 +1630,33 @@ class _ProfileWorker:
 
         if action == "new_tab":
             sess = self._ensure_session(project_id, role)
-            pg = sess.new_page()
-            sess.active_index = len(sess.pages()) - 1
+            hosts = self._drive(sess, req)
             raw_url = str(req.get("url") or "").strip()
+            safe_url = ""
             if raw_url:
                 ok, safe_url = is_safe_public_url(raw_url)
                 if not ok:
                     return {"ok": False, "error": safe_url}
-                pg.goto(safe_url, wait_until="domcontentloaded", timeout=25000)
+                self._url_held(sess, hosts, safe_url)
+            self._still_agent(req, pause_file)
+            pg = sess.new_page()
+            sess.active_index = len(sess.pages()) - 1
+            if safe_url:
+                try:
+                    pg.goto(safe_url, wait_until="domcontentloaded", timeout=25000)
+                except Exception:
+                    self._settle(sess)
+                    raise
+                self._settle(sess)
             sess.save_tabs_meta()
             self._set_action(key, sess, "Opened new tab")
             return self._status_payload(key, project_id, role)
 
         if action == "switch_tab":
             sess = self._ensure_session(project_id, role)
+            self._drive(sess, req)
+            self._still_agent(req, pause_file)
+            sess.epoch += 1
             pgs = sess.pages()
             idx = int(req.get("tabIndex", 0))
             if idx < 0 or idx >= len(pgs):
@@ -1278,6 +1674,9 @@ class _ProfileWorker:
 
         if action == "close_tab":
             sess = self._ensure_session(project_id, role)
+            self._drive(sess, req)
+            self._still_agent(req, pause_file)
+            sess.epoch += 1
             pgs = sess.pages()
             idx = int(req.get("tabIndex", sess.active_index))
             if idx < 0 or idx >= len(pgs):
@@ -1300,14 +1699,16 @@ class _ProfileWorker:
         if from_agent and req.get("shared") and role == "social-manager" and action in ("click", "type", "press", "select"):
             return {"ok": False, "needsUser": True, "error": "The Social manager can read here but cannot control a signed-in browser. Prepare a private draft instead."}
 
+        hosts = self._drive(sess, req, typing=action in ("click", "type", "press", "select", "hover"))
+        self._still_agent(req, pause_file)
         if action == "click":
             if not from_agent and req.get("expectedUrl") and pg.url != req["expectedUrl"]:
                 return {"ok": False, "error": "The page changed. Refresh the preview before clicking."}
             ref = str(req.get("ref") or "").strip()
             if ref:
-                loc = self._locate_ref(pg, ref)
-                if from_agent and self._held(loc):
-                    return {"ok": False, "needsUser": True, "error": HELD}
+                loc = self._locate_ref(pg, ref, sess, from_agent)
+                self._judge(req, loc, hosts, pg.url, "click")
+                self._still_agent(req, pause_file)
                 loc.click(timeout=10000)
                 self._set_action(key, sess, f"Clicked [{ref.lstrip('[]')}]")
             elif req.get("xNorm") is not None and req.get("yNorm") is not None:
@@ -1327,8 +1728,10 @@ class _ProfileWorker:
                 if not text:
                     return {"ok": False, "error": "click requires ref (e.g. e2), text, or normalized coordinates."}
                 loc = pg.get_by_text(text, exact=False).first
-                if from_agent and self._held(loc):
-                    return {"ok": False, "needsUser": True, "error": HELD}
+                if from_agent and loc.count() == 0:
+                    return {"ok": False, "error": f'No visible text "{text[:40]}". Take a snapshot and use a ref.'}
+                self._judge(req, loc, hosts, pg.url, "click")
+                self._still_agent(req, pause_file)
                 loc.click(timeout=10000)
                 self._set_action(key, sess, f'Clicked "{text[:32]}"')
             pg.wait_for_timeout(45 if pane else 250)
@@ -1336,11 +1739,15 @@ class _ProfileWorker:
         elif action == "type":
             ref = str(req.get("ref") or "").strip()
             text = str(req.get("text") or "")
-            loc = self._locate_ref(pg, ref)
+            loc = self._locate_ref(pg, ref, sess, from_agent)
+            # Decided before a single character is entered.
+            self._judge(req, loc, hosts, pg.url, "type")
+            if req.get("submit"):
+                self._judge(req, loc, hosts, pg.url, "enter")
+            self._still_agent(req, pause_file)
             loc.fill(text, timeout=10000)
             if req.get("submit"):
-                if from_agent and self._form_held(loc):
-                    return {"ok": False, "needsUser": True, "error": HELD}
+                self._still_agent(req, pause_file)
                 loc.press("Enter")
                 pg.wait_for_timeout(650)
             self._set_action(key, sess, f"Typed into [{ref.lstrip('[]')}]")
@@ -1350,23 +1757,28 @@ class _ProfileWorker:
                 return {"ok": False, "error": f"Unsupported key '{k}'."}
             if from_agent and k in ("Enter", "Space"):
                 focused = pg.locator(":focus").first
-                if focused.count() and (self._held(focused) or self._form_held(focused)):
-                    return {"ok": False, "needsUser": True, "error": HELD}
+                if focused.count():
+                    self._judge(req, focused, hosts, pg.url, "enter" if k == "Enter" else "click")
+            self._still_agent(req, pause_file)
             pg.keyboard.press(k)
             pg.wait_for_timeout(350)
             self._set_action(key, sess, f"Pressed {k}")
         elif action == "select":
             ref = str(req.get("ref") or "").strip()
             val = str(req.get("value") or "")
-            loc = self._locate_ref(pg, ref)
+            loc = self._locate_ref(pg, ref, sess, from_agent)
+            self._judge(req, loc, hosts, pg.url, "select")
+            self._still_agent(req, pause_file)
             try:
                 loc.select_option(label=val, timeout=8000)
             except Exception:
                 loc.select_option(value=val, timeout=8000)
+            pg.wait_for_timeout(250)
             self._set_action(key, sess, f"Selected '{val[:24]}' in [{ref.lstrip('[]')}]")
         elif action == "hover":
             ref = str(req.get("ref") or "").strip()
-            loc = self._locate_ref(pg, ref)
+            loc = self._locate_ref(pg, ref, sess, from_agent)
+            self._judge(req, loc, hosts, pg.url, "hover")
             loc.hover(timeout=8000)
             pg.wait_for_timeout(250)
             self._set_action(key, sess, f"Hovered [{ref.lstrip('[]')}]")
@@ -1400,17 +1812,28 @@ class _ProfileWorker:
         elif action == "wait":
             wait_ms = max(100, min(10000, int(req.get("waitMs") or 1000)))
             wait_text = str(req.get("text") or "").strip()
-            if wait_text:
-                pg.get_by_text(wait_text, exact=False).first.wait_for(state="visible", timeout=wait_ms)
-            else:
-                pg.wait_for_timeout(wait_ms)
+            # Waits in short steps so the creator taking over ends it at once.
+            until = time.monotonic() + wait_ms / 1000
+            target = pg.get_by_text(wait_text, exact=False).first if wait_text else None
+            while True:
+                self._still_agent(req, pause_file)
+                if target is not None and target.count() and target.is_visible():
+                    break
+                left = until - time.monotonic()
+                if left <= 0:
+                    if target is not None:
+                        raise TimeoutError(f'"{wait_text[:40]}" did not appear.')
+                    break
+                pg.wait_for_timeout(min(100, max(1, int(left * 1000))))
             self._set_action(key, sess, "Waited for page update")
         else:
             return {"ok": False, "error": f"Unknown browser action: {action}"}
 
+        self._settle(sess)
         sess.save_tabs_meta()
         snap = self._snapshot_data(sess)
         shot = self._preview(sess, req, output_dir)
+        self._issue(sess, from_agent)
         return {
             "ok": True,
             "untrusted": True,
