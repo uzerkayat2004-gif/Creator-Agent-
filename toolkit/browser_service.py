@@ -33,6 +33,7 @@ import re
 import shutil
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -137,6 +138,27 @@ def _is_blocked_ip(ip: Any) -> bool:
         or ip.is_multicast
         or ip.is_unspecified
     )
+
+
+# Where the creator signs in to each site, and the cookie that shows it worked.
+# Only the cookie's name is ever looked at, never its value.
+SIGN_IN_SITES: dict[str, tuple[str, str, frozenset[str]]] = {
+    "x": ("https://x.com/i/flow/login", "https://x.com", frozenset({"auth_token"})),
+    "linkedin": ("https://www.linkedin.com/login", "https://www.linkedin.com", frozenset({"li_at"})),
+    "youtube": ("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F",
+                "https://www.youtube.com", frozenset({"SID", "__Secure-1PSID"})),
+    "google": ("https://accounts.google.com/", "https://accounts.google.com", frozenset({"SID", "__Secure-1PSID"})),
+    "instagram": ("https://www.instagram.com/accounts/login/", "https://www.instagram.com", frozenset({"sessionid"})),
+    "facebook": ("https://www.facebook.com/login", "https://www.facebook.com", frozenset({"c_user"})),
+    "tiktok": ("https://www.tiktok.com/login", "https://www.tiktok.com", frozenset({"sessionid"})),
+}
+
+# Sign-in windows the creator has open, by the folder that keeps the sign-ins.
+# They are ordinary browser windows: nothing in this app can see or drive them.
+_SIGN_IN_WINDOWS: dict[str, Any] = {}
+_SIGN_IN_LOCK = threading.Lock()
+
+_USER_AGENTS: dict[str, str | None] = {}
 
 
 def find_chromium_exe(*, require_gui: bool = False) -> str | None:
@@ -623,6 +645,34 @@ class _ProfileWorker:
         self._sessions: dict[str, _ProfileSession] = {}
         self._last_actions: dict[str, tuple[str, float]] = {}
 
+    def _storage(self, project_id: str, role: str) -> Path:
+        return self.shared_root / "site-data" if self.shared else self._profile_dir(project_id, role)
+
+    def _sign_in_open(self, project_id: str, role: str) -> bool:
+        """Whether the creator's sign-in window is open. Agents resume once it closes."""
+        name = str(self._storage(project_id, role))
+        with _SIGN_IN_LOCK:
+            proc = _SIGN_IN_WINDOWS.get(name)
+            if proc is None:
+                return False
+            if proc.poll() is None:
+                return True
+            del _SIGN_IN_WINDOWS[name]
+        self._pause_file(self._profile_dir(project_id, role)).unlink(missing_ok=True)
+        return False
+
+    def _user_agent(self, exe: str) -> str | None:
+        """Chrome on Windows with the version this browser really is."""
+        if exe not in _USER_AGENTS:
+            try:
+                probe = self._ensure_pw().chromium.launch(executable_path=exe, headless=True)
+                major = probe.version.split(".")[0]
+                probe.close()
+                _USER_AGENTS[exe] = USER_AGENT.replace("131.0.0.0", f"{int(major)}.0.0.0")
+            except Exception:
+                _USER_AGENTS[exe] = None
+        return _USER_AGENTS[exe]
+
     @property
     def evictable(self) -> bool:
         return not self.pending and not self.closing and not any(s.visible for s in self._sessions.values())
@@ -757,7 +807,7 @@ class _ProfileWorker:
             context = other.context
             initial = context.new_page()
         else:
-            storage = self.shared_root / "site-data" if self.shared else profile_dir
+            storage = self._storage(project_id, role)
             context = self._launch(storage, exe, want_visible)
             initial = context.pages[0] if context.pages else context.new_page()
         sess = _ProfileSession(key, project_id, role, profile_dir, context, visible=want_visible)
@@ -782,7 +832,9 @@ class _ProfileWorker:
             executable_path=exe,
             headless=not want_visible,
             viewport={"width": VIEWPORT_W, "height": VIEWPORT_H},
-            user_agent=USER_AGENT,
+            # The window the creator sees says what it is; background pages
+            # would otherwise announce themselves as a headless browser.
+            user_agent=None if want_visible else self._user_agent(exe),
             args=args,
             ignore_https_errors=False,
         )
@@ -994,11 +1046,50 @@ class _ProfileWorker:
         key = _profile_key(project_id, role)
 
         pause_file = self._pause_file(self._profile_dir(project_id, role))
-        if from_agent and action in ("set_paused", "reset_profile", "sleep", "sleep_all", "pop_out", "dock"):
+        if from_agent and action in ("set_paused", "reset_profile", "sleep", "sleep_all", "pop_out", "dock", "sign_in"):
             return {
                 "ok": False,
                 "error": f"Action '{action}' requires direct user control in the Browser tab.",
             }
+        if self._sign_in_open(project_id, role):
+            if action in ("status", "tabs", "screenshot", "signed_in"):
+                return {**self._status_payload(key, project_id, role), "signInOpen": True, "visible": True,
+                        "pausedByUser": True, "lastAction": "Sign-in window open"}
+            return {"ok": False, "pausedByUser": True, "signInOpen": True,
+                    "error": "The creator is signing in. Close the sign-in window to continue."}
+        if action == "sign_in":
+            site = SIGN_IN_SITES.get(str(req.get("site") or "").strip().lower())
+            ok, url = is_safe_public_url(site[0] if site else str(req.get("url") or ""))
+            if not ok:
+                return {"ok": False, "error": url}
+            exe = find_chromium_exe(require_gui=True)
+            if not exe:
+                return {"ok": False, "error": "The browser that comes with Creator Agent is missing. Reinstall the app."}
+            self._close_context()
+            storage = self._storage(project_id, role)
+            storage.mkdir(parents=True, exist_ok=True)
+            pause_file.parent.mkdir(parents=True, exist_ok=True)
+            pause_file.touch()
+            try:
+                proc = subprocess.Popen([exe, f"--user-data-dir={storage}", "--no-first-run",
+                                         "--no-default-browser-check", "--password-store=basic", "--new-window", url])
+            except OSError as exc:
+                pause_file.unlink(missing_ok=True)
+                return {"ok": False, "error": f"The sign-in window could not open: {str(exc)[:200]}"}
+            with _SIGN_IN_LOCK:
+                _SIGN_IN_WINDOWS[str(storage)] = proc
+            self._set_action(key, None, "Sign-in window open")
+            return {**self._status_payload(key, project_id, role), "signInOpen": True, "visible": True,
+                    "pausedByUser": True}
+        if action == "signed_in":
+            site = SIGN_IN_SITES.get(str(req.get("site") or "").strip().lower())
+            if site is None:
+                return {"ok": False, "error": "Unknown site."}
+            if not any(self._storage(project_id, role).glob("*")):
+                return {"ok": True, "signedIn": False}
+            sess = self._ensure_session(project_id, role)
+            names = {c.get("name") for c in sess.context.cookies([site[1]]) if c.get("value")}
+            return {"ok": True, "signedIn": bool(names & site[2])}
         visible_owner = next((s for s in self._sessions.values() if s.visible), None)
         if (self.shared and visible_owner and visible_owner.key != key and not from_agent
                 and action not in ("status", "tabs", "screenshot", "reset_profile")):
