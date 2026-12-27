@@ -50,6 +50,8 @@ extension _ManagerPanel on _DeskState {
     final scheduled = ctrl.schedules.where((j) => j['enabled'] == true).length;
     final topTask = ws.tasks.where((t) => t['done'] != true).firstOrNull;
     final focus = ws.pendingFocus.trim();
+    final step = ws.rankedSteps(DateTime.now()).firstOrNull;
+    final why = step != null && step.say == focus ? step.why.first : '';
     final duplicatesTopTask = topTask != null &&
         focus.toLowerCase().contains(
           clip(topTask['text'].toString(), 24).replaceAll('…', '').toLowerCase(),
@@ -92,6 +94,8 @@ extension _ManagerPanel on _DeskState {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
+                  if (why.isNotEmpty)
+                    Text('Why · $why', style: caption, maxLines: 2, overflow: TextOverflow.ellipsis),
                 ],
                 const SizedBox(height: 5),
                 Text(
