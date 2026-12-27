@@ -63,6 +63,12 @@ def find_bin(name: str) -> str | None:
     hit = shutil.which(name)
     if hit:
         return hit
+    if name == "ffprobe":
+        ffmpeg = find_bin("ffmpeg")
+        if ffmpeg:
+            sibling = Path(ffmpeg).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
+            if sibling.is_file():
+                return str(sibling)
     candidates = [
         Path(os.environ.get("USERPROFILE", "")) / ".local" / "bin" / f"{name}.exe",
         Path(os.environ.get("ProgramData", "")) / "chocolatey" / "bin" / f"{name}.exe",

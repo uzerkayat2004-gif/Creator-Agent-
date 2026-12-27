@@ -107,6 +107,8 @@ class RuntimePaths {
     if (python != null) env['CREATOR_AGENT_PYTHON'] = python;
     final ffmpeg = engine('ffmpeg');
     if (ffmpeg != null) env['CREATOR_AGENT_FFMPEG'] = ffmpeg;
+    final ffprobe = engine('ffprobe');
+    if (ffprobe != null) env['CREATOR_AGENT_FFPROBE'] = ffprobe;
     final whisper = engine('whisper-cli') ?? engine('main');
     if (whisper != null) env['CREATOR_AGENT_WHISPER'] = whisper;
     final browsers = firstExistingDir([

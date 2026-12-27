@@ -1,6 +1,8 @@
 import json
+import os
 import re
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -43,6 +45,24 @@ class Revision(unittest.TestCase):
         self.assertIn("outside the approved source scope", result["error"])
         validate.assert_called_once_with(source)
         opener.return_value.open.assert_called_once()
+
+
+class MediaExecutables(unittest.TestCase):
+    def test_ffprobe_resolves_beside_configured_ffmpeg_without_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            suffix = ".exe" if os.name == "nt" else ""
+            ffmpeg = Path(tmp) / f"ffmpeg{suffix}"
+            ffprobe = Path(tmp) / f"ffprobe{suffix}"
+            ffmpeg.touch()
+            with patch.dict(os.environ, {"CREATOR_AGENT_FFMPEG": str(ffmpeg)}, clear=True):
+                with patch.object(kit.shutil, "which", return_value=None):
+                    self.assertIsNone(kit.find_bin("ffprobe"))
+                    ffprobe.touch()
+                    self.assertEqual(kit.find_bin("ffprobe"), str(ffprobe))
+                    configured = Path(tmp) / f"other-probe{suffix}"
+                    configured.touch()
+                    with patch.dict(os.environ, {"CREATOR_AGENT_FFPROBE": str(configured)}):
+                        self.assertEqual(kit.find_bin("ffprobe"), str(configured))
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/data/workspace_contracts.dart';
 import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/platform/runtime_paths.dart';
 import 'package:creator_agent/tools/creator_toolkit.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -56,8 +57,25 @@ Future<String> _command(String name, List<String> args) async {
   return result.stdout.toString();
 }
 
-Future<void> _ffmpeg(List<String> args) async =>
-    _command('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', ...args]);
+Future<Map<String, dynamic>> _mediaExecutables(_TrialToolkit toolkit) async {
+  final result = await Process.run(
+    toolkit.locatePython()!,
+    [
+      '-B',
+      '-X',
+      'utf8',
+      '-c',
+      'import json, sys; from pathlib import Path; '
+          'sys.path.insert(0, str(Path(sys.argv[1]).parent)); '
+          'from creator_toolkit import find_bin; '
+          'print(json.dumps({name: find_bin(name) for name in ("ffmpeg", "ffprobe")}))',
+      toolkit.locateScript()!,
+    ],
+    environment: {...Platform.environment, ...RuntimePaths.engineEnvironment()},
+  );
+  expect(result.exitCode, 0, reason: 'Media tool lookup: ${result.stderr}');
+  return jsonDecode(result.stdout as String) as Map<String, dynamic>;
+}
 
 const _script = [
   'Roman roads did not have flat surfaces. Builders raised the middle so rainwater could run toward either edge.',
@@ -73,8 +91,25 @@ void main() {
     final root = (Directory(
       'build',
     )..createSync()).createTempSync('trial-a-').absolute;
-    final ws = Workspace.disk(root.path);
+    addTearDown(() => root.deleteSync(recursive: true));
     final toolkit = _TrialToolkit(root.path);
+    final executables = await _mediaExecutables(toolkit);
+    final ffmpeg = executables['ffmpeg'] as String?;
+    final ffprobe = executables['ffprobe'] as String?;
+    if (ffmpeg == null || ffprobe == null) {
+      final missing = [
+        if (ffmpeg == null) 'ffmpeg',
+        if (ffprobe == null) 'ffprobe',
+      ];
+      markTestSkipped(
+        'Trial A requires ${missing.join(' and ')}. Install the bundled runtime, '
+        'set CREATOR_AGENT_FFMPEG/CREATOR_AGENT_FFPROBE, or add the tools to PATH.',
+      );
+      return;
+    }
+    Future<void> ffmpegCommand(List<String> args) async =>
+        _command(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error', ...args]);
+    final ws = Workspace.disk(root.path);
     final ctrl = AgentController(
       workspace: ws,
       dataDir: root.path,
@@ -84,11 +119,13 @@ void main() {
     addTearDown(() {
       ctrl.dispose();
       ws.dispose();
-      root.deleteSync(recursive: true);
     });
-    final evidence = Directory(
-      '${Platform.environment['CREATOR_TRIAL_EVIDENCE'] ?? '${Platform.environment['HOME'] ?? root.path}/Documents/workspace-manager-evidence'}/trial_a',
-    )..createSync(recursive: true);
+    final evidenceDir = Platform.environment['WORKSPACE_EVIDENCE_DIR']?.trim();
+    final evidenceRoot = evidenceDir == null || evidenceDir.isEmpty
+        ? '${root.path}/evidence'
+        : evidenceDir;
+    final evidence = Directory('$evidenceRoot/trial_a')
+      ..createSync(recursive: true);
     final p = ws.create('History Shorts', 'Private history cuts', 0);
     final pid = p['id'] as String;
     final outputRoot = toolkit.workspaceOutputDir(pid).path;
@@ -146,7 +183,7 @@ void main() {
       alternate: true,
     );
     final audioMode = <String>[];
-    Future<String> probeDuration(String file) => _command('ffprobe', [
+    Future<String> probeDuration(String file) => _command(ffprobe, [
       '-v',
       'error',
       '-show_entries',
@@ -160,7 +197,7 @@ void main() {
       for (final (i, shot) in item.shots.indexed) {
         final destination = File(shot['assetPath'] as String)
           ..parent.createSync(recursive: true);
-        await _ffmpeg([
+        await ffmpegCommand([
           '-f',
           'lavfi',
           '-i',
@@ -196,7 +233,7 @@ void main() {
         final length = i == 0 ? first : 10;
         final raw = path(item, '$version/raw-$i.wav');
         final part = path(item, '$version/part-$i.wav');
-        final generated = await Process.run('ffmpeg', [
+        final generated = await Process.run(ffmpeg, [
           '-y',
           '-v',
           'error',
@@ -213,7 +250,7 @@ void main() {
           final spoken = double.parse((await probeDuration(raw)).trim());
           expect(spoken, greaterThan(1));
           final speed = (spoken / (length - .3)).clamp(1, 2);
-          await _ffmpeg([
+          await ffmpegCommand([
             '-i',
             raw,
             '-af',
@@ -224,7 +261,7 @@ void main() {
           ]);
         } else {
           audioMode.add('tone fallback');
-          await _ffmpeg([
+          await ffmpegCommand([
             '-f',
             'lavfi',
             '-i',
@@ -251,7 +288,7 @@ void main() {
         ..writeAsStringSync(
           segments.map((p) => "file '${p.replaceAll('\\', '/')}'").join('\n'),
         );
-      await _ffmpeg([
+      await ffmpegCommand([
         '-f',
         'concat',
         '-safe',
@@ -349,7 +386,7 @@ void main() {
       final video = File(files[0])
           .copySync('${evidence.path}/roman_roads_$suffix.mp4');
       File(files[3]).copySync('${evidence.path}/captions_$suffix.srt');
-      final probe = await _command('ffprobe', [
+      final probe = await _command(ffprobe, [
         '-v',
         'error',
         '-show_streams',
@@ -393,7 +430,7 @@ void main() {
       ('v2', '4', 'map'),
     ]) {
       final dest = '${evidence.path}/frame_${version}_$label.png';
-      await _ffmpeg([
+      await ffmpegCommand([
         '-ss',
         at,
         '-i',

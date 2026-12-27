@@ -373,9 +373,11 @@ print(json.dumps(result))
         }
       }
     }
+    final evidenceDir = Platform.environment['WORKSPACE_EVIDENCE_DIR']?.trim();
     final evidence = Directory(
-      Platform.environment['CREATOR_TRIAL_EVIDENCE'] ??
-          '${Platform.environment['HOME'] ?? root.path}/Documents/workspace-manager-evidence',
+      evidenceDir == null || evidenceDir.isEmpty
+          ? '${root.path}/evidence'
+          : evidenceDir,
     )..createSync(recursive: true);
     const caveat =
         'Synthetic offline fixture benchmark, not a live provider or browser benchmark. '
