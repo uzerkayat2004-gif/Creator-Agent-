@@ -16,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 class _RecordingAudio implements CallAudio {
   void Function(Uint8List)? capture;
   final played = <Uint8List>[];
+  final playbackRates = <int>[];
   var flushes = 0;
 
   @override
@@ -37,7 +38,7 @@ class _RecordingAudio implements CallAudio {
   Future<void> close() async => capture = null;
 
   @override
-  void setPlaybackRate(int sampleRate) {}
+  void setPlaybackRate(int sampleRate) => playbackRates.add(sampleRate);
 }
 
 void main() {
@@ -53,6 +54,8 @@ void main() {
   final clientMessages = <Map<String, dynamic>>[];
   final toolResults = <Map<String, dynamic>>[];
   final requestPaths = <String>[];
+  final heardValues = <String>[];
+  final noteValues = <String>[];
   var contextCount = 0;
   var managerCalls = 0;
   var metadataSent = false;
@@ -91,6 +94,8 @@ void main() {
     clientMessages.clear();
     toolResults.clear();
     requestPaths.clear();
+    heardValues.clear();
+    noteValues.clear();
     peer = null;
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
@@ -119,7 +124,28 @@ void main() {
                   },
                 }),
               );
-              socket.add(jsonEncode({'type': 'interruption'}));
+              socket.add(
+                jsonEncode({
+                  'type': 'interruption',
+                  'interruption_event': {'event_id': 'interrupt-1'},
+                }),
+              );
+              socket.add(
+                jsonEncode({
+                  'type': 'user_transcription',
+                  'user_transcription_event': {
+                    'user_transcript': 'I said hello',
+                  },
+                }),
+              );
+              socket.add(
+                jsonEncode({
+                  'type': 'agent_response',
+                  'agent_response_event': {
+                    'agent_response': 'Agent says hello',
+                  },
+                }),
+              );
               socket.add(
                 jsonEncode({
                   'type': 'client_tool_call',
@@ -160,7 +186,12 @@ void main() {
           }),
         );
         metadataSent = true;
-        socket.add(jsonEncode({'type': 'ping', 'event_id': 'ping-1'}));
+        socket.add(
+          jsonEncode({
+            'type': 'ping',
+            'ping_event': {'event_id': 'ping-1', 'ping_ms': 10},
+          }),
+        );
         return;
       }
       await utf8.decoder.bind(request).join();
@@ -195,6 +226,10 @@ void main() {
         return 'Manager found two tasks.';
       },
     );
+    call.addListener(() {
+      heardValues.add(call.heard);
+      noteValues.add(call.note);
+    });
   });
 
   tearDown(() async {
@@ -252,7 +287,11 @@ void main() {
       isTrue,
     );
     expect(audio.played, hasLength(1));
+    expect(audio.played.single, orderedEquals([1, 2, 3]));
     expect(audio.flushes, greaterThanOrEqualTo(1));
+    expect(audio.playbackRates, contains(16000));
+    expect(heardValues, contains('I said hello'));
+    expect(noteValues, contains('Agent says hello'));
     expect(toolResults[0]['result'], 'Manager found two tasks.');
     expect(toolResults[1]['result'], CallManager.approvalRefusal);
     expect(toolResults.every((result) => result['is_error'] == false), isTrue);

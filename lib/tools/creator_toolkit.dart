@@ -26,14 +26,9 @@ class CreatorToolkit {
   static final _interactiveWork = Object();
   static final _workCurrent = Object();
 
-  Future<T> withWorkPriority<T>(
-    bool interactive,
-    Future<T> Function() work, {
-    bool Function()? isCurrent,
-  }) => runZoned(
-    work,
-    zoneValues: {_interactiveWork: interactive, _workCurrent: isCurrent},
-  );
+  Future<T> withWorkPriority<T>(bool interactive, Future<T> Function() work,
+      {bool Function()? isCurrent}) =>
+      runZoned(work, zoneValues: {_interactiveWork: interactive, _workCurrent: isCurrent});
 
   Map<String, dynamic>? _cachedProbe;
   DateTime? _probeAt;
@@ -49,14 +44,11 @@ class CreatorToolkit {
     Directory output,
     void Function(String command) workerStarted,
     Future<T> Function() work,
-  ) => runZoned(
-    work,
-    zoneValues: {
-      _jobId: jobId,
-      _jobOutput: output,
-      _workerStarted: workerStarted,
-    },
-  );
+  ) => runZoned(work, zoneValues: {
+    _jobId: jobId,
+    _jobOutput: output,
+    _workerStarted: workerStarted,
+  });
 
   String? locateScript() {
     if (scriptOverride != null && File(scriptOverride!).existsSync()) {
@@ -66,18 +58,12 @@ class CreatorToolkit {
   }
 
   String? locatePython() {
-    return RuntimePaths.pythonExe() ??
-        (Platform.isWindows ? 'python' : 'python3');
+    return RuntimePaths.pythonExe() ?? (Platform.isWindows ? 'python' : 'python3');
   }
 
   Directory workspaceOutputDir(String? projectId) {
-    final safe = (projectId ?? 'general').replaceAll(
-      RegExp(r'[^a-zA-Z0-9_-]'),
-      '_',
-    );
-    final dir = Directory(
-      '$dataDir${Platform.pathSeparator}Outputs${Platform.pathSeparator}$safe',
-    );
+    final safe = (projectId ?? 'general').replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final dir = Directory('$dataDir${Platform.pathSeparator}Outputs${Platform.pathSeparator}$safe');
     dir.createSync(recursive: true);
     return dir;
   }
@@ -97,11 +83,7 @@ class CreatorToolkit {
         DateTime.now().difference(_probeAt!) < const Duration(seconds: 60)) {
       return _cachedProbe!;
     }
-    final res = await invoke(
-      'probe_capabilities',
-      const {},
-      timeout: const Duration(seconds: 20),
-    );
+    final res = await invoke('probe_capabilities', const {}, timeout: const Duration(seconds: 20));
     if (res['ok'] == true) {
       _cachedProbe = res;
       _probeAt = DateTime.now();
@@ -117,40 +99,26 @@ class CreatorToolkit {
   }) async {
     final scheduler = background;
     if (scheduler != null &&
-        const {
-          'video_edit',
-          'assemble_timeline',
-          'render_hyperframes',
-        }.contains(tool)) {
+        const {'video_edit', 'assemble_timeline', 'render_hyperframes'}.contains(tool)) {
       try {
         return await scheduler.run(DeviceWork.render, () async {
           final current = Zone.current[_workCurrent] as bool Function()?;
           if (current?.call() == false) throw const DeviceWorkStopped();
-          final result = await _invoke(
-            tool,
-            args,
-            projectId: projectId,
-            timeout: timeout,
-          );
+          final result = await _invoke(tool, args, projectId: projectId, timeout: timeout);
           if (current?.call() == false) throw const DeviceWorkStopped();
           return result;
-        }, interactive: Zone.current[_interactiveWork] == true);
+        },
+            interactive: Zone.current[_interactiveWork] == true);
       } on DeviceWorkStopped {
-        return {
-          'ok': false,
-          'stop': true,
-          'error': 'Rendering was stopped or paused.',
-        };
+        return {'ok': false, 'stop': true, 'error': 'Rendering was stopped or paused.'};
       }
     }
     return _invoke(tool, args, projectId: projectId, timeout: timeout);
   }
 
   Future<Map<String, dynamic>> _invoke(
-    String tool,
-    Map<String, dynamic> args, {
-    required String? projectId,
-    required Duration timeout,
+    String tool, Map<String, dynamic> args, {
+    required String? projectId, required Duration timeout,
   }) async {
     final script = locateScript();
     if (script == null) {
@@ -185,8 +153,9 @@ class CreatorToolkit {
         });
       if (tool == 'tts_generate') {
         final key = elevenLabsKey?.call()?.trim();
-        if (key != null && key.isNotEmpty)
+        if (key != null && key.isNotEmpty) {
           environment['CREATOR_AGENT_ELEVENLABS_KEY'] = key;
+        }
       }
       final proc = await Process.start(
         python,
@@ -209,17 +178,12 @@ class CreatorToolkit {
       final out = (await outFuture).trim();
       final err = (await errFuture).trim();
       if (exit == -1) {
-        return {
-          'ok': false,
-          'error': 'Tool "$tool" timed out after ${timeout.inSeconds}s.',
-        };
+        return {'ok': false, 'error': 'Tool "$tool" timed out after ${timeout.inSeconds}s.'};
       }
       if (out.isEmpty) {
         return {
           'ok': false,
-          'error': err.isEmpty
-              ? 'Tool "$tool" returned no output (exit $exit).'
-              : err,
+          'error': err.isEmpty ? 'Tool "$tool" returned no output (exit $exit).' : err,
         };
       }
       final startIdx = out.indexOf('{');

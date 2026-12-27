@@ -11,20 +11,19 @@ import 'package:sqlite3/sqlite3.dart';
 
 class _Media extends CreatorBridgeServer {
   final Directory dir;
-  _Media(Workspace ws, this.dir) : super(workspace: ws, dataDir: dir.path);
+  _Media(Workspace ws, this.dir)
+    : super(
+        workspace: ws,
+        dataDir: dir.path,
+      );
   bool fail = false;
   bool returnPreviousNarration = false;
   bool includeCaptionsPath = false;
-  String? previousNarration;
   var transcriptionCalls = 0;
+  String? previousNarration;
   int renderAttempts = 0;
   @override
-  Future<Data> dispatch(
-    String tool,
-    Data args,
-    Data caller, {
-    CapabilityGrant? grant,
-  }) async {
+  Future<Data> dispatch(String tool, Data args, Data caller, {CapabilityGrant? grant}) async {
     if (tool == 'ca_render_hyperframes' || tool == 'ca_assemble_timeline') {
       renderAttempts++;
       if (fail) return {'ok': false};
@@ -32,12 +31,12 @@ class _Media extends CreatorBridgeServer {
     if (tool == 'ca_tts_generate' && returnPreviousNarration) {
       return {'ok': true, 'path': previousNarration!};
     }
-    if (tool == 'ca_transcribe_audio') transcriptionCalls++;
     if (tool == 'ca_media_search') {
       return {'ok': true, 'images': <Map<String, dynamic>>[]};
     }
     if (tool == 'ca_download_asset') return {'ok': false};
     if (tool == 'ca_transcribe_audio') {
+      transcriptionCalls++;
       final file = File('${toolkit.outputDirFor(null).path}/test.srt')
         ..writeAsStringSync('1\n00:00:00,000 --> 00:00:04,000\nA road.\n');
       return {'ok': true, 'srtPath': file.path, 'path': file.path};
@@ -49,8 +48,7 @@ class _Media extends CreatorBridgeServer {
       'ca_tts_generate': 'mp3',
     }[tool]!;
     final name = args['palette'] ?? 'test';
-    final file = File('${toolkit.outputDirFor(null).path}/$name.$ext')
-      ..writeAsStringSync('fixture');
+    final file = File('${toolkit.outputDirFor(null).path}/$name.$ext')..writeAsStringSync('fixture');
     if (tool == 'ca_tts_generate') previousNarration = file.path;
     final result = <String, dynamic>{
       'ok': true,
@@ -205,7 +203,10 @@ void main() {
       final b = ws.create('Studio', 'Other', 0);
       final dir = Directory.systemTemp.createTempSync('creator-scope-test');
       try {
-        final server = CreatorBridgeServer(workspace: ws, dataDir: dir.path);
+        final server = CreatorBridgeServer(
+          workspace: ws,
+          dataDir: dir.path,
+        );
         final result = await server.dispatch(
           'ca_list_project_files',
           {'projectId': b['id']},

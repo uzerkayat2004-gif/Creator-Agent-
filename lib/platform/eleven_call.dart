@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
@@ -54,8 +53,9 @@ String callBriefing(Workspace ws, {String? projectId}) {
         }
         if (projectId != null && taskProject != projectId) return false;
         final due = task['due']?.toString();
-        if (due != null && due.isNotEmpty && due.compareTo(today) > 0)
+        if (due != null && due.isNotEmpty && due.compareTo(today) > 0) {
           return false;
+        }
         return safe('${task['text'] ?? task['title'] ?? ''}') != null;
       }).toList()..sort(
         (a, b) => '${a['due'] ?? '9999-99-99'}'.compareTo(
@@ -87,7 +87,7 @@ String callBriefing(Workspace ws, {String? projectId}) {
         ? null
         : safe(item.stage.replaceAll('_', ' '), limit: 32);
     lines.add(
-      '- $projectName${itemTitle == null ? '' : ' · $itemTitle${stage == null ? '' : ' (${stage})'}'}',
+      '- $projectName${itemTitle == null ? '' : ' · $itemTitle${stage == null ? '' : ' ($stage)'}'}',
     );
   }
   final decisions = ws.pendingApprovals
@@ -219,13 +219,15 @@ class ElevenCall extends ChangeNotifier implements CallSession {
     if (event is! Map) return;
     switch (event['type']) {
       case 'ping':
-        _socket?.add(
-          jsonEncode({'type': 'pong', 'event_id': event['event_id']}),
-        );
+        final ping = event['ping_event'];
+        if (ping is Map) {
+          _socket?.add(
+            jsonEncode({'type': 'pong', 'event_id': ping['event_id']}),
+          );
+        }
       case 'conversation_initiation_metadata':
-        final metadata = event['conversation_initiation_metadata_event'] is Map
-            ? event['conversation_initiation_metadata_event'] as Map
-            : event;
+        final metadata = event['conversation_initiation_metadata_event'];
+        if (metadata is! Map) return;
         final input = '${metadata['user_input_audio_format'] ?? ''}';
         final output = '${metadata['agent_output_audio_format'] ?? ''}';
         if (input != 'pcm_16000') {
@@ -246,27 +248,31 @@ class ElevenCall extends ChangeNotifier implements CallSession {
           _set(CallPhase.listening);
         });
       case 'audio':
-        final audioEvent = event['audio_event'] is Map
-            ? event['audio_event'] as Map
-            : event;
-        final encoded = audioEvent['audio'] ?? audioEvent['audio_base_64'];
+        final audioEvent = event['audio_event'];
+        if (audioEvent is! Map) return;
+        final encoded = audioEvent['audio_base_64'];
         if (encoded is String) {
           audio.play(base64Decode(encoded));
           _set(CallPhase.speaking);
         }
       case 'interruption':
-        audio.flush();
-        _set(CallPhase.listening);
-      case 'user_transcript':
-        heard =
-            '${event['user_transcription_event']?['user_transcript'] ?? event['text'] ?? ''}';
+        if (event['interruption_event'] is Map) {
+          audio.flush();
+          _set(CallPhase.listening);
+        }
+      case 'user_transcription':
+        final transcript = event['user_transcription_event'];
+        if (transcript is! Map) return;
+        heard = '${transcript['user_transcript'] ?? ''}';
         _set(CallPhase.listening);
       case 'agent_response':
-        note =
-            '${event['agent_response_event']?['agent_response'] ?? event['text'] ?? ''}';
+        final response = event['agent_response_event'];
+        if (response is! Map) return;
+        note = '${response['agent_response'] ?? ''}';
         notifyListeners();
       case 'client_tool_call':
-        unawaited(_clientTool(event));
+        final call = event['client_tool_call'];
+        if (call is Map) unawaited(_clientTool(call));
     }
   }
 
@@ -275,10 +281,7 @@ class ElevenCall extends ChangeNotifier implements CallSession {
     _socket?.add(jsonEncode({'user_audio_chunk': base64Encode(chunk)}));
   }
 
-  Future<void> _clientTool(Map event) async {
-    final call = event['client_tool_call'] is Map
-        ? event['client_tool_call'] as Map
-        : event;
+  Future<void> _clientTool(Map call) async {
     final toolName = '${call['tool_name'] ?? call['name'] ?? ''}';
     final toolCallId = '${call['tool_call_id'] ?? call['id'] ?? ''}';
     if (toolName != 'ask_creator_manager') {
@@ -295,7 +298,7 @@ class ElevenCall extends ChangeNotifier implements CallSession {
     }
     final args = call['parameters'] is Map
         ? call['parameters'] as Map
-        : call['arguments'] as Map? ?? const {};
+        : const {};
     _set(CallPhase.thinking);
     final result = await CallManager.ask(
       ctrl: ctrl,

@@ -13,30 +13,17 @@ import '../data/workspace.dart';
 /// recognised words reach the app.
 abstract class VoiceIO {
   /// Starts listening. Returns why it could not, or null.
-  Future<String?> listen(
-    void Function(String) onPhrase,
-    void Function() onDropped,
-  );
+  Future<String?> listen(void Function(String) onPhrase, void Function() onDropped);
   Future<void> stopListening();
 
   /// Completes when the words have been spoken or [hush] was called.
   Future<void> speak(String text);
   Future<void> hush();
 
-  factory VoiceIO.device() =>
-      Platform.isAndroid ? AndroidVoice() : WindowsVoice();
+  factory VoiceIO.device() => Platform.isAndroid ? AndroidVoice() : WindowsVoice();
 }
 
-enum CallPhase {
-  connecting,
-  listening,
-  thinking,
-  speaking,
-  muted,
-  dropped,
-  unavailable,
-  ended,
-}
+enum CallPhase { connecting, listening, thinking, speaking, muted, dropped, unavailable, ended }
 
 abstract class CallSession implements Listenable {
   CallPhase get phase;
@@ -48,7 +35,6 @@ abstract class CallSession implements Listenable {
   Future<void> toggleMute();
   Future<void> end();
   Future<void> stopSpeaking();
-  @override
   void dispose();
 }
 
@@ -57,11 +43,13 @@ class CallManager {
   static const approvalRefusal =
       "Approvals can't be given by voice. Open the decision in the app.";
 
-  static String? refusal(Workspace workspace, String said) =>
-      _consent.hasMatch(VoiceCall._words(said)) &&
-          workspace.pendingApprovals.isNotEmpty
-      ? approvalRefusal
-      : null;
+  static String? refusal(Workspace workspace, String said) {
+    if (_consent.hasMatch(VoiceCall._words(said)) &&
+        workspace.pendingApprovals.isNotEmpty) {
+      return approvalRefusal;
+    }
+    return null;
+  }
 
   static String spoken(String body) => VoiceCall.spoken(body);
 
@@ -74,8 +62,12 @@ class CallManager {
     Future<String> Function(String)? managerRequest,
   }) async {
     final refusal = CallManager.refusal(ctrl.workspace, request);
-    if (refusal != null) return refusal;
-    if (managerRequest != null) return managerRequest(request);
+    if (refusal != null) {
+      return refusal;
+    }
+    if (managerRequest != null) {
+      return managerRequest(request);
+    }
     final ws = ctrl.workspace;
     final messageId = id();
     final from = ws.messages(thread).length;
@@ -94,7 +86,9 @@ class CallManager {
       messageId: messageId,
     );
     final user = ws.findMessageById(thread, messageId);
-    if (user != null) user['via'] = 'call';
+    if (user != null) {
+      user['via'] = 'call';
+    }
     ws.save();
     if (!const {
       SendOutcome.sentToAi,
@@ -112,13 +106,11 @@ class CallManager {
         result.complete('Your PC will do this when it is on.');
         return;
       }
-      final replies = ws
-          .messages(thread)
+      final replies = ws.messages(thread)
           .skip(from)
           .where((m) => m['me'] != true && '${m['body']}'.trim().isNotEmpty)
           .toList();
-      final reply =
-          replies.where((m) => m['state'] == 'complete').lastOrNull ??
+      final reply = replies.where((m) => m['state'] == 'complete').lastOrNull ??
           replies.lastOrNull;
       if (!result.isCompleted &&
           reply != null &&
@@ -145,15 +137,13 @@ class CallManager {
         ws.data.remove('voiceCall');
         ws.save();
       } else {
-        unawaited(
-          result.future.whenComplete(() {
-            ctrl.removeListener(follow);
-            if ((ws.data['voiceCall'] as Map?)?['id'] == messageId) {
-              ws.data.remove('voiceCall');
-              ws.save();
-            }
-          }),
-        );
+        unawaited(result.future.whenComplete(() {
+          ctrl.removeListener(follow);
+          if ((ws.data['voiceCall'] as Map?)?['id'] == messageId) {
+            ws.data.remove('voiceCall');
+            ws.save();
+          }
+        }));
       }
       return answer;
     } finally {
@@ -175,6 +165,7 @@ class VoiceCall extends ChangeNotifier implements CallSession {
     ctrl.addListener(_follow);
   }
 
+  @override
   final AgentController ctrl;
   final String thread;
   final VoiceIO io;
@@ -182,10 +173,10 @@ class VoiceCall extends ChangeNotifier implements CallSession {
   final int role;
 
   @override
-  String get voiceLabel => 'Device voice';
-
   CallPhase phase = CallPhase.connecting;
+  @override
   String heard = '';
+  @override
   String note = '';
   String _saying = '';
   int _speech = 0;
@@ -193,6 +184,9 @@ class VoiceCall extends ChangeNotifier implements CallSession {
   bool _closed = false;
 
   Workspace get _ws => ctrl.workspace;
+
+  @override
+  String get voiceLabel => 'Device voice';
 
   /// The request still being worked on, kept so a dropped call finds it again.
   Data? get job {
@@ -203,17 +197,11 @@ class VoiceCall extends ChangeNotifier implements CallSession {
   static final _consent = RegExp(
     r"^((yes|yeah|yep|ok|okay|sure|confirm|approved?|go ahead|please|do it|(approve|publish|post|send)( it| that| this| them| both| all)?)( |$))+(now)?$",
   );
-  static final _interrupt = RegExp(
-    r'^(wait|stop|hold on|cancel|no|actually|never ?mind)\b[\s,]*',
-  );
+  static final _interrupt = RegExp(r'^(wait|stop|hold on|cancel|no|actually|never ?mind)\b[\s,]*');
   static final _hangUp = RegExp(r'^(end (the )?call|hang up|goodbye|bye)$');
 
-  static String _words(String text) => clean(
-    text.toLowerCase().replaceAll(
-      RegExp(r"[^\p{L}\p{N}' ]+", unicode: true),
-      ' ',
-    ),
-  );
+  static String _words(String text) =>
+      clean(text.toLowerCase().replaceAll(RegExp(r"[^\p{L}\p{N}' ]+", unicode: true), ' '));
 
   void _set(CallPhase next, [String? message]) {
     if (_closed) return;
@@ -222,6 +210,7 @@ class VoiceCall extends ChangeNotifier implements CallSession {
     notifyListeners();
   }
 
+  @override
   Future<void> start() async {
     _set(CallPhase.connecting, '');
     final problem = await io.listen((t) => unawaited(onPhrase(t)), _dropped);
@@ -230,8 +219,7 @@ class VoiceCall extends ChangeNotifier implements CallSession {
     final waiting = job;
     if (waiting == null) return _set(CallPhase.listening);
     heard = '${waiting["text"]}';
-    if (_running)
-      return _set(CallPhase.thinking, 'Reconnected. Still working on this.');
+    if (_running) return _set(CallPhase.thinking, 'Reconnected. Still working on this.');
     // Its reply may already have been heard, so it is shown and not spoken.
     _ws.data.remove('voiceCall');
     _ws.save();
@@ -242,12 +230,10 @@ class VoiceCall extends ChangeNotifier implements CallSession {
     if (_closed || phase == CallPhase.muted) return;
     _speech++;
     unawaited(io.hush());
-    _set(
-      CallPhase.dropped,
-      'The microphone stopped. Anything you asked for keeps running.',
-    );
+    _set(CallPhase.dropped, 'The microphone stopped. Anything you asked for keeps running.');
   }
 
+  @override
   Future<void> toggleMute() async {
     if (phase == CallPhase.muted) return start();
     _speech++;
@@ -256,6 +242,7 @@ class VoiceCall extends ChangeNotifier implements CallSession {
     await io.hush();
   }
 
+  @override
   Future<void> end() async {
     if (_closed) return;
     _speech++;
@@ -278,26 +265,26 @@ class VoiceCall extends ChangeNotifier implements CallSession {
     }
     if (_hangUp.hasMatch(said)) return end();
     heard = text.trim();
-    if (_consent.hasMatch(said) && _ws.pendingApprovals.isNotEmpty) {
-      return _say(CallManager.approvalRefusal);
+    final refusal = CallManager.refusal(_ws, text);
+    if (refusal != null) {
+      return _say(refusal);
     }
     if (_running || _sending) {
       if (!_interrupt.hasMatch(said)) {
-        return _set(
-          CallPhase.thinking,
-          'Still working on your last request. Say "stop" to change it.',
-        );
+        return _set(CallPhase.thinking, 'Still working on your last request. Say "stop" to change it.');
       }
       await ctrl.stopRequest(thread, '${job?["id"]}');
       _ws.data.remove('voiceCall');
       _ws.save();
     }
-    if (_interrupt.hasMatch(said) &&
-        said.replaceFirst(_interrupt, '').isEmpty) {
+    if (_interrupt.hasMatch(said) && said.replaceFirst(_interrupt, '').isEmpty) {
       return _set(CallPhase.listening, 'Stopped.');
     }
     await _send(heard);
   }
+
+  @override
+  Future<void> stopSpeaking() => onPhrase('stop');
 
   /// The microphone can pick up the app's own voice.
   bool _isEcho(String said) {
@@ -325,23 +312,20 @@ class VoiceCall extends ChangeNotifier implements CallSession {
       messageId: messageId,
     );
     final user = _ws.findMessageById(thread, messageId);
-    if (user != null) user['via'] = 'call';
+    if (user != null) {
+      user['via'] = 'call';
+    }
     _ws.save();
     _sending = false;
     if (job?['id'] != messageId) return;
-    if (const {
-      SendOutcome.sentToAi,
-      SendOutcome.handledLocally,
-    }.contains(res.outcome))
-      return _follow();
+    if (const {SendOutcome.sentToAi, SendOutcome.handledLocally}.contains(res.outcome)) return _follow();
     _ws.data.remove('voiceCall');
     _ws.save();
     await _say(res.message ?? 'That could not be sent.');
   }
 
   Data? get _asked => _ws.findMessageById(thread, '${job?["id"]}');
-  bool get _running =>
-      job != null && (ctrl.isBusy(thread) || _asked?['ask'] == true);
+  bool get _running => job != null && (ctrl.isBusy(thread) || _asked?['ask'] == true);
 
   void _follow() {
     final current = job;
@@ -355,9 +339,7 @@ class VoiceCall extends ChangeNotifier implements CallSession {
         .skip(current['from'] as int)
         .where((m) => m['me'] != true && '${m["body"]}'.trim().isNotEmpty);
     // Cards for saved work can follow the reply itself.
-    final reply =
-        replies.where((m) => m['state'] == 'complete').lastOrNull ??
-        replies.lastOrNull;
+    final reply = replies.where((m) => m['state'] == 'complete').lastOrNull ?? replies.lastOrNull;
     _ws.data.remove('voiceCall');
     _ws.save();
     if (phase != CallPhase.thinking) return;
@@ -372,20 +354,14 @@ class VoiceCall extends ChangeNotifier implements CallSession {
 
   /// The start of a reply, ending at a sentence. The full text is in the chat.
   static String spoken(String body) {
-    final text = clean(
-      stripMarkdown(body).replaceAll(RegExp(r'https?://\S+'), 'a link'),
-    );
+    final text = clean(stripMarkdown(body).replaceAll(RegExp(r'https?://\S+'), 'a link'));
     if (text.length <= 600) return text;
     final end = text.lastIndexOf(RegExp(r'[.!?] '), 600);
     return '${text.substring(0, end < 200 ? 600 : end + 1)} The rest is in the chat.';
   }
 
-  @override
-  Future<void> stopSpeaking() => onPhrase('stop');
-
   Future<void> _say(String text) async {
-    if (_closed || phase == CallPhase.muted || phase == CallPhase.dropped)
-      return;
+    if (_closed || phase == CallPhase.muted || phase == CallPhase.dropped) return;
     final turn = ++_speech;
     _saying = text;
     _set(CallPhase.speaking, text);
@@ -410,10 +386,7 @@ class WindowsVoice implements VoiceIO {
   );
 
   @override
-  Future<String?> listen(
-    void Function(String) onPhrase,
-    void Function() onDropped,
-  ) async {
+  Future<String?> listen(void Function(String) onPhrase, void Function() onDropped) async {
     await stopListening();
     final ready = Completer<String?>();
     try {
@@ -433,26 +406,18 @@ try {
 } catch { exit 2 }
 ''');
       ear.stderr.drain<void>();
-      ear.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen(
-        (line) {
-          if (line == 'READY' && !ready.isCompleted) ready.complete(null);
-          if (line.startsWith('> ') && identical(_ear, ear))
-            onPhrase(line.substring(2));
-        },
-      );
-      unawaited(
-        ear.exitCode.then((_) {
-          if (!ready.isCompleted) return ready.complete(_noMic);
-          if (identical(_ear, ear)) {
-            _ear = null;
-            onDropped();
-          }
-        }),
-      );
-      final problem = await ready.future.timeout(
-        const Duration(seconds: 12),
-        onTimeout: () => _noMic,
-      );
+      ear.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
+        if (line == 'READY' && !ready.isCompleted) ready.complete(null);
+        if (line.startsWith('> ') && identical(_ear, ear)) onPhrase(line.substring(2));
+      });
+      unawaited(ear.exitCode.then((_) {
+        if (!ready.isCompleted) return ready.complete(_noMic);
+        if (identical(_ear, ear)) {
+          _ear = null;
+          onDropped();
+        }
+      }));
+      final problem = await ready.future.timeout(const Duration(seconds: 12), onTimeout: () => _noMic);
       if (problem != null) await stopListening();
       return problem;
     } catch (_) {
@@ -500,10 +465,7 @@ class AndroidVoice implements VoiceIO {
   static const _call = MethodChannel('studio.creator/call');
 
   @override
-  Future<String?> listen(
-    void Function(String) onPhrase,
-    void Function() onDropped,
-  ) async {
+  Future<String?> listen(void Function(String) onPhrase, void Function() onDropped) async {
     _call.setMethodCallHandler((m) async {
       if (m.method == 'phrase') onPhrase('${m.arguments}');
       if (m.method == 'dropped') onDropped();

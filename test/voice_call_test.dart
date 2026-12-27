@@ -114,6 +114,20 @@ void main() {
     expect(io.on, isFalse);
   });
 
+  test('manager requests sent from a call are marked via call', () async {
+    await CallManager.ask(
+      ctrl: app,
+      thread: 'home',
+      project: null,
+      role: 0,
+      request: draft,
+    );
+    expect(
+      ws.messages('home').lastWhere((m) => m['me'] == true)['via'],
+      'call',
+    );
+  });
+
   test('VOX-02 speaking over the reply stops it, and its own voice does not', () async {
     final call = open();
     await call.start();
@@ -129,6 +143,10 @@ void main() {
     expect(ws.rows('publishingJobs'), isEmpty);
     expect(ws.pendingApprovals, isEmpty);
     await until(() => !app.isBusy('home'));
+    expect(
+      ws.messages('home').lastWhere((m) => m['me'] == true)['via'],
+      'call',
+    );
     await call.end();
   });
 

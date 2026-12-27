@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart';
@@ -210,8 +209,9 @@ class WindowsCallAudio implements CallAudio {
       for (final header in _inputHeaders) {
         if (header.ref.flags & _done == 0) continue;
         final count = header.ref.bytesRecorded;
-        if (count > 0)
+        if (count > 0) {
           _onChunk?.call(header.ref.data.asTypedList(count).sublist(0));
+        }
         header.ref.bytesRecorded = 0;
         _waveInAdd(input, header, sizeOf<_WaveHeader>());
       }
@@ -220,8 +220,9 @@ class WindowsCallAudio implements CallAudio {
       final header = _outputHeaders[i];
       if (header.ref.flags & _done == 0) continue;
       final output = _output;
-      if (output != null)
+      if (output != null) {
         _waveOutUnprepare(output, header, sizeOf<_WaveHeader>());
+      }
       calloc.free(_outputBuffers.removeAt(i));
       calloc.free(_outputHeaders.removeAt(i));
     }
@@ -293,8 +294,9 @@ class WindowsCallAudio implements CallAudio {
 
   @override
   void setPlaybackRate(int sampleRate) {
-    if (sampleRate < 8000 || sampleRate > 48000 || _sampleRate == sampleRate)
+    if (sampleRate < 8000 || sampleRate > 48000 || _sampleRate == sampleRate) {
       return;
+    }
     flush();
     _sampleRate = sampleRate;
   }

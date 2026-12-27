@@ -66,19 +66,13 @@ class _CallScreenState extends State<CallScreen> {
                 height: 116,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: (active ? iris : muted).withValues(
-                    alpha: active ? .24 : .1,
-                  ),
-                  border: Border.all(
-                    color: active ? iris : line,
-                    width: active ? 3 : 1,
-                  ),
+                  color: (active ? iris : muted).withValues(alpha: active ? .24 : .1),
+                  border: Border.all(color: active ? iris : line, width: active ? 3 : 1),
                 ),
                 child: Icon(
                   switch (phase) {
                     CallPhase.speaking => Icons.graphic_eq_rounded,
-                    CallPhase.thinking ||
-                    CallPhase.connecting => Icons.more_horiz_rounded,
+                    CallPhase.thinking || CallPhase.connecting => Icons.more_horiz_rounded,
                     CallPhase.listening => Icons.mic_rounded,
                     _ => Icons.mic_off_rounded,
                   },
@@ -87,16 +81,19 @@ class _CallScreenState extends State<CallScreen> {
                 ),
               ),
               gap,
-              Text(switch (phase) {
-                CallPhase.connecting => 'Connecting…',
-                CallPhase.listening => 'Listening',
-                CallPhase.thinking => 'Working on it',
-                CallPhase.speaking => 'Speaking',
-                CallPhase.muted => 'Muted',
-                CallPhase.dropped => 'Call dropped',
-                CallPhase.unavailable => 'No microphone',
-                CallPhase.ended => 'Call ended',
-              }, style: label.copyWith(fontSize: 18)),
+              Text(
+                switch (phase) {
+                  CallPhase.connecting => 'Connecting…',
+                  CallPhase.listening => 'Listening',
+                  CallPhase.thinking => 'Working on it',
+                  CallPhase.speaking => 'Speaking',
+                  CallPhase.muted => 'Muted',
+                  CallPhase.dropped => 'Call dropped',
+                  CallPhase.unavailable => 'No microphone',
+                  CallPhase.ended => 'Call ended',
+                },
+                style: label.copyWith(fontSize: 18),
+              ),
               Text(call.voiceLabel, style: caption),
               if (call.heard.isNotEmpty) ...[
                 const SizedBox(height: 12),
@@ -121,11 +118,7 @@ class _CallScreenState extends State<CallScreen> {
               if (waiting > 0)
                 TextButton(
                   onPressed: widget.onApprovals,
-                  child: Text(
-                    waiting == 1
-                        ? 'Open the waiting decision'
-                        : 'Open $waiting waiting decisions',
-                  ),
+                  child: Text(waiting == 1 ? 'Open the waiting decision' : 'Open $waiting waiting decisions'),
                 ),
               gapLg,
               Wrap(
@@ -133,29 +126,18 @@ class _CallScreenState extends State<CallScreen> {
                 runSpacing: 10,
                 alignment: WrapAlignment.center,
                 children: [
-                  if (phase == CallPhase.dropped ||
-                      phase == CallPhase.unavailable)
+                  if (phase == CallPhase.dropped || phase == CallPhase.unavailable)
                     FilledButton(
                       onPressed: () => unawaited(call.start()),
-                      child: Text(
-                        phase == CallPhase.dropped ? 'Reconnect' : 'Try again',
-                      ),
+                      child: Text(phase == CallPhase.dropped ? 'Reconnect' : 'Try again'),
                     )
                   else
                     OutlinedButton.icon(
-                      onPressed: phase == CallPhase.connecting
-                          ? null
-                          : () => unawaited(call.toggleMute()),
-                      icon: Icon(
-                        phase == CallPhase.muted
-                            ? Icons.mic_rounded
-                            : Icons.mic_off_rounded,
-                        size: 18,
-                      ),
+                      onPressed: phase == CallPhase.connecting ? null : () => unawaited(call.toggleMute()),
+                      icon: Icon(phase == CallPhase.muted ? Icons.mic_rounded : Icons.mic_off_rounded, size: 18),
                       label: Text(phase == CallPhase.muted ? 'Unmute' : 'Mute'),
                     ),
-                  if (phase == CallPhase.speaking ||
-                      phase == CallPhase.thinking)
+                  if (phase == CallPhase.speaking || phase == CallPhase.thinking)
                     OutlinedButton(
                       onPressed: () => unawaited(call.stopSpeaking()),
                       child: const Text('Stop'),

@@ -48,12 +48,17 @@ class CreatorBridgeServer {
     this.onDelegate,
     this.runs,
   }) : computer = computer ?? ComputerUse(),
-       toolkit = toolkit ?? CreatorToolkit(dataDir: dataDir),
-       browser =
-           browser ??
+       toolkit = toolkit ??
+            CreatorToolkit(
+              dataDir: dataDir,
+            ),
+       browser = browser ??
            BrowserServiceClient(
              dataDir: dataDir,
-             toolkit: toolkit ?? CreatorToolkit(dataDir: dataDir),
+             toolkit: toolkit ??
+                 CreatorToolkit(
+                   dataDir: dataDir,
+                 ),
            );
 
   final Workspace workspace;
@@ -67,8 +72,7 @@ class CreatorBridgeServer {
   final bool Function(String thread)? allowTools;
 
   /// Why the reply in progress in this chat may not use a tool, or null.
-  final String? Function(String thread, String tool, Map<String, dynamic> args)?
-  limit;
+  final String? Function(String thread, String tool, Map<String, dynamic> args)? limit;
   final void Function()? onSave;
   final DelegateHandler? onDelegate;
 
@@ -86,28 +90,16 @@ class CreatorBridgeServer {
     final f = File(raw);
     if (!f.existsSync()) return false;
     final lower = raw.toLowerCase();
-    return RegExp(
-      r'\.(mp4|mov|m4v|mkv|webm|mp3|wav|m4a|png|jpg|jpeg|webp|srt)$',
-    ).hasMatch(lower);
+    return RegExp(r'\.(mp4|mov|m4v|mkv|webm|mp3|wav|m4a|png|jpg|jpeg|webp|srt)$')
+        .hasMatch(lower);
   }
 
-  static const _pathKeys = {
-    'path',
-    'srtPath',
-    'audioPath',
-    'backgroundImage',
-    'assetPath',
-  };
+  static const _pathKeys = {'path', 'srtPath', 'audioPath', 'backgroundImage', 'assetPath'};
 
-  AccountGrant? _accountGrant(
-    ToolCaller who,
-    AccountOperation operation, {
-    String? provider,
-  }) {
+  AccountGrant? _accountGrant(ToolCaller who, AccountOperation operation, {String? provider}) {
     final broker = accountBroker;
     final projectId = who.projectId;
-    if (broker == null || projectId == null || who.agentId != 'project-manager')
-      return null;
+    if (broker == null || projectId == null || who.agentId != 'project-manager') return null;
     return broker.authorize(
       identity: IdentityKind.platformConnection,
       actor: accountActor?.call(who.thread) ?? AccountActor.workspaceManager,
@@ -135,18 +127,12 @@ class CreatorBridgeServer {
       final item = entry.value;
       if (_referencesBrowserStorage(item)) return true;
       if (item is! String ||
-          !{
-            ..._pathKeys,
-            'relativePath',
-            'file',
-            'folder',
-          }.contains(entry.key)) {
+          !{..._pathKeys, 'relativePath', 'file', 'folder'}.contains(entry.key)) {
         continue;
       }
       if (_browserPath.hasMatch(item)) return true;
       try {
-        if (_browserPath.hasMatch(File(item).resolveSymbolicLinksSync()))
-          return true;
+        if (_browserPath.hasMatch(File(item).resolveSymbolicLinksSync())) return true;
       } on FileSystemException {
         // The tool validates missing paths.
       }
@@ -158,9 +144,7 @@ class CreatorBridgeServer {
     final relative = args['relativePath'];
     if (relative is! String) return false;
     try {
-      final file = File(
-        '${toolkit.outputDirFor(projectId).path}${Platform.pathSeparator}$relative',
-      );
+      final file = File('${toolkit.outputDirFor(projectId).path}${Platform.pathSeparator}$relative');
       return _browserPath.hasMatch(file.resolveSymbolicLinksSync());
     } on FileSystemException {
       return false;
@@ -169,8 +153,7 @@ class CreatorBridgeServer {
 
   /// Checks every file reference in [value], however deeply nested.
   bool _pathsInside(String projectId, Object? value, {String? itemId}) {
-    if (value is List)
-      return value.every((v) => _pathsInside(projectId, v, itemId: itemId));
+    if (value is List) return value.every((v) => _pathsInside(projectId, v, itemId: itemId));
     if (value is! Map) return true;
     for (final MapEntry(:key, value: item) in value.entries) {
       if (!_pathKeys.contains(key)) {
@@ -182,21 +165,14 @@ class CreatorBridgeServer {
       if (raw.startsWith(r'\\') || raw.startsWith('//')) return false;
       if (itemId != null) {
         if (!WorkspaceContractCompat.isCanonicalItemPath(
-              toolkit.workspaceOutputDir(projectId).path,
-              itemId,
-              raw,
-            ) ||
-            !File(raw).existsSync())
-          return false;
+            toolkit.workspaceOutputDir(projectId).path, itemId, raw) ||
+            !File(raw).existsSync()) return false;
         continue;
       }
       String normal(String v) => Platform.isWindows ? v.toLowerCase() : v;
       try {
-        final root =
-            normal(toolkit.outputDirFor(projectId).resolveSymbolicLinksSync()) +
-            Platform.pathSeparator;
-        if (!normal(File(raw).resolveSymbolicLinksSync()).startsWith(root))
-          return false;
+        final root = normal(toolkit.outputDirFor(projectId).resolveSymbolicLinksSync()) + Platform.pathSeparator;
+        if (!normal(File(raw).resolveSymbolicLinksSync()).startsWith(root)) return false;
       } on FileSystemException {
         return false;
       }
@@ -205,10 +181,7 @@ class CreatorBridgeServer {
   }
 
   CapabilityGrant? capabilityGrant(String sessionKey, String roleId) {
-    final who = ToolCaller.resolve(workspace, {
-      'sessionKey': sessionKey,
-      'agentId': roleId,
-    });
+    final who = ToolCaller.resolve(workspace, {'sessionKey': sessionKey, 'agentId': roleId});
     return who == null ? null : _grantFor(who);
   }
 
@@ -219,24 +192,16 @@ class CreatorBridgeServer {
       final project = workspace.find(who.projectId);
       final item = workspace.contentItem('${job?['itemId']}');
       if (jobId != toolkit.activeJobId ||
-          project == null ||
-          item == null ||
-          who.agentId != 'project-manager' ||
-          job?['status'] != 'running' ||
-          job?['actor'] != who.agentId ||
-          job?['projectId'] != who.projectId ||
-          item.workspaceId != who.projectId ||
+          project == null || item == null || who.agentId != 'project-manager' ||
+          job?['status'] != 'running' || job?['actor'] != who.agentId ||
+          job?['projectId'] != who.projectId || item.workspaceId != who.projectId ||
           item.currentRevisionId != job?['baseVersion'] ||
           item.stage != job?['stage'] ||
           workspace.goalInputVersion(item) != job?['inputVersion'] ||
           (job?['legacyInputs'] == true &&
               workspace.productionVersion(project) != job?['legacyVersion'])) {
-        return CapabilityGrant(
-          roleId: who.agentId,
-          workspaceId: who.projectId,
-          profile: WorkspaceProfile.general,
-          stage: WorkflowStage.archived,
-        );
+        return CapabilityGrant(roleId: who.agentId, workspaceId: who.projectId,
+          profile: WorkspaceProfile.general, stage: WorkflowStage.archived);
       }
       return _workspaceGrant(who.agentId, project, item);
     }
@@ -246,10 +211,8 @@ class CreatorBridgeServer {
     if (project == null || !_usesAssignmentPolicy(project)) {
       if (item != null || pid != null && project == null) {
         return CapabilityGrant(
-          roleId: who.agentId,
-          workspaceId: pid,
-          profile: WorkspaceProfile.general,
-          stage: WorkflowStage.archived,
+          roleId: who.agentId, workspaceId: pid,
+          profile: WorkspaceProfile.general, stage: WorkflowStage.archived,
         );
       }
       return CapabilityGrant(roleId: who.agentId, workspaceId: pid);
@@ -261,11 +224,7 @@ class CreatorBridgeServer {
       project['workspacePolicy'] != null ||
       (assignmentItem != null && project['policy'] != null);
 
-  CapabilityGrant _workspaceGrant(
-    String roleId,
-    Data project,
-    ContentItem? item,
-  ) {
+  CapabilityGrant _workspaceGrant(String roleId, Data project, ContentItem? item) {
     try {
       if ((project['policy'] ?? project['workspacePolicy']) is! Map) {
         throw const FormatException('Missing scope');
@@ -278,9 +237,7 @@ class CreatorBridgeServer {
         archived: project['closed'] == true,
         retiredRoles: {
           for (final (index, role) in roleAgentIds.indexed)
-            if (policy.retiredRoles.contains(index) ||
-                index == 1 && !policy.optionalResearchEnabled)
-              role,
+            if (policy.retiredRoles.contains(index) || index == 1 && !policy.optionalResearchEnabled) role,
         },
       );
     } on FormatException {
@@ -291,10 +248,8 @@ class CreatorBridgeServer {
   }
 
   CapabilityGrant _closedGrant(String roleId, Data project) => CapabilityGrant(
-    roleId: roleId,
-    workspaceId: project['id']?.toString(),
-    profile: WorkspaceProfile.general,
-    stage: WorkflowStage.archived,
+    roleId: roleId, workspaceId: project['id']?.toString(),
+    profile: WorkspaceProfile.general, stage: WorkflowStage.archived,
   );
 
   /// Checks the caller, role, arguments and project before anything runs.
@@ -306,28 +261,14 @@ class CreatorBridgeServer {
   }) {
     final resolved = ToolCaller.resolve(workspace, caller);
     if (resolved == null) {
-      workspace.recordAudit(
-        actor: 'unknown',
-        action: 'tool_denied',
-        outcome: 'denied',
-        detail: 'Unverified caller for $tool',
-      );
-      return (
-        who: null,
-        refusal: {
-          'ok': false,
-          'error': 'This chat could not be verified, so no tool was run.',
-        },
-      );
+      workspace.recordAudit(actor: 'unknown', action: 'tool_denied', outcome: 'denied', detail: 'Unverified caller for $tool');
+      return (who: null, refusal: {'ok': false, 'error': 'This chat could not be verified, so no tool was run.'});
     }
     final current = _grantFor(resolved, caller);
     final who = resolved.isManager && current.workspaceId != null
         ? resolved.inWorkspace(current.workspaceId!)
         : resolved;
-    ({ToolCaller? who, Map<String, dynamic>? refusal}) refuse(
-      String why,
-      String detail,
-    ) {
+    ({ToolCaller? who, Map<String, dynamic>? refusal}) refuse(String why, String detail) {
       workspace.recordAudit(
         actor: who.agentId,
         projectId: who.projectId,
@@ -339,19 +280,12 @@ class CreatorBridgeServer {
     }
 
     if (allowTools?.call(who.thread) == false) {
-      return (
-        who: who,
-        refusal: ComputerUse.blocked('Tools are disabled for this turn.'),
-      );
+      return (who: who, refusal: ComputerUse.blocked('Tools are disabled for this turn.'));
     }
     final spec = toolCatalog[tool];
-    if (spec == null)
-      return refuse('Unknown tool: $tool', 'Unknown tool $tool');
+    if (spec == null) return refuse('Unknown tool: $tool', 'Unknown tool $tool');
     if (grant != null && grant.stamp != current.stamp) {
-      return refuse(
-        'The capability grant changed. Start a new assignment.',
-        'Stale grant for $tool',
-      );
+      return refuse('The capability grant changed. Start a new assignment.', 'Stale grant for $tool');
     }
     if (!current.tools.contains(tool)) {
       return refuse(
@@ -360,17 +294,10 @@ class CreatorBridgeServer {
       );
     }
     if (_referencesBrowserStorage(args)) {
-      return refuse(
-        'Browser profile storage is private.',
-        'Private browser storage requested',
-      );
+      return refuse('Browser profile storage is private.', 'Private browser storage requested');
     }
-    if (tool.startsWith('ca_computer_') &&
-        (browser.shared || who.agentId == 'researcher')) {
-      return refuse(
-        'Desktop tools cannot access a private browser session.',
-        'Private browser desktop fallback denied',
-      );
+    if (tool.startsWith('ca_computer_') && (browser.shared || who.agentId == 'researcher')) {
+      return refuse('Desktop tools cannot access a private browser session.', 'Private browser desktop fallback denied');
     }
     final problem = spec.problem(args);
     if (problem != null) return refuse(problem, 'Invalid arguments for $tool');
@@ -380,56 +307,33 @@ class CreatorBridgeServer {
       return (who: who, refusal: {...out.refusal!, 'refused': true});
     }
     if (workspace.containsProtectedContent(jsonEncode(args))) {
-      return refuse(
-        'A private word or possible secret blocked this tool call.',
-        'Private content in $tool',
-      );
+      return refuse('A private word or possible secret blocked this tool call.', 'Private content in $tool');
     }
     final project = args['projectId']?.toString().trim() ?? '';
     if (!who.isManager && project.isNotEmpty && project != who.projectId) {
-      return refuse(
-        'Access denied outside project scope.',
-        'Project scope mismatch for $tool',
-      );
+      return refuse('Access denied outside project scope.', 'Project scope mismatch for $tool');
     }
     // An archived project is read-only until the creator reopens it.
     // The stored project decides, whether the call names it by id or by name.
     final aim = ScopeGuard(workspace).target(who, tool, args);
-    if (_browserFileAlias(
-      aim.project?['id']?.toString() ?? who.projectId,
-      args,
-    )) {
-      return refuse(
-        'Browser profile storage is private.',
-        'Private browser storage requested',
-      );
+    if (_browserFileAlias(aim.project?['id']?.toString() ?? who.projectId, args)) {
+      return refuse('Browser profile storage is private.', 'Private browser storage requested');
     }
-    if (who.isManager &&
-        aim.project != null &&
+    if (who.isManager && aim.project != null &&
         _usesAssignmentPolicy(aim.project!) &&
         spec.writes) {
-      return refuse(
-        'Use a workspace assignment for changes.',
-        'Missing workspace assignment for $tool',
-      );
+      return refuse('Use a workspace assignment for changes.', 'Missing workspace assignment for $tool');
     }
     if (spec.writes && aim.project?['closed'] == true) {
-      return refuse(
-        'This project is archived. Reopen it before changing it.',
-        'Archived project for $tool',
-      );
+      return refuse('This project is archived. Reopen it before changing it.', 'Archived project for $tool');
     }
     // A project id that names nothing never falls back to another place.
     if ('${args['projectId'] ?? ''}'.trim().isNotEmpty && aim.project == null) {
       return refuse('Project not found.', 'Unknown project for $tool');
     }
     // Local inputs for a project specialist must resolve within its own folder.
-    if (!who.isManager &&
-        !_pathsInside(
-          who.projectId!,
-          args,
-          itemId: caller['goalJob'] == null ? null : current.itemId,
-        )) {
+    if (!who.isManager && !_pathsInside(who.projectId!, args,
+        itemId: caller['goalJob'] == null ? null : current.itemId)) {
       return refuse(
         'Add this file to the current project folder in Files first.',
         'File outside the project for $tool',
@@ -450,20 +354,10 @@ class CreatorBridgeServer {
     if (refusal != null) return refusal;
     final accepted = _grantFor(who!, caller);
     final store = runs, run = caller['run'];
-    if (store == null || run is! String)
-      return _checked(
-        tool,
-        args,
-        await _run(tool, args, caller, who, accepted),
-        who,
-      );
+    if (store == null || run is! String) return _checked(tool, args, await _run(tool, args, caller, who, accepted), who);
 
     if (store.find(run)?.thread != who.thread) {
-      return {
-        'ok': false,
-        'stop': true,
-        'error': 'This run belongs to another chat.',
-      };
+      return {'ok': false, 'stop': true, 'error': 'This run belongs to another chat.'};
     }
     final spec = toolCatalog[tool]!;
     final policy = retryPolicyFor(tool);
@@ -482,16 +376,14 @@ class CreatorBridgeServer {
     // A saved "done" is not proof that the file it made is still there.
     if (step case StepReuse(:final result)) {
       final gone = missingArtifact(result);
-      if (policy == RetryPolicy.reuseResult &&
-          (gone != null || artifactPaths(result).isEmpty)) {
+      if (policy == RetryPolicy.reuseResult && (gone != null || artifactPaths(result).isEmpty)) {
         store.redoStep(step.stepId);
         step = StepRun(step.stepId);
       } else if (gone != null) {
         return {
           'ok': false,
           'alreadyDone': true,
-          'error':
-              'This finished earlier, but its file is no longer there. Tell the creator. '
+          'error': 'This finished earlier, but its file is no longer there. Tell the creator. '
               'It is not made again unless they ask for it.',
         };
       }
@@ -505,8 +397,7 @@ class CreatorBridgeServer {
             'ok': false,
             'outcomeUnknown': true,
             'checking': true,
-            'error':
-                'Checking previous result: the stopped attempt is still doing this. Do not do it again. '
+            'error': 'Checking previous result: the stopped attempt is still doing this. Do not do it again. '
                 'Tell the creator to retry in a moment.',
           };
         }
@@ -514,8 +405,7 @@ class CreatorBridgeServer {
         return {
           'ok': false,
           'outcomeUnknown': true,
-          'error':
-              'This was interrupted earlier and may already have happened. Tell the creator to check it. '
+          'error': 'This was interrupted earlier and may already have happened. Tell the creator to check it. '
               'It runs again only if the creator retries after checking.',
         };
       case StepRun():
@@ -535,87 +425,45 @@ class CreatorBridgeServer {
         // Saved by the tool's own save together with its change, so a restart
         // can tell a saved change from one that never happened.
         final marks = savedWithWorkspace.contains(tool)
-            ? workspace.data.putIfAbsent(
-                openStepsKey,
-                () => <String, dynamic>{},
-              ) as Map
+            ? workspace.data.putIfAbsent(openStepsKey, () => <String, dynamic>{}) as Map
             : null;
         marks?[step.stepId] = tool;
         try {
-          return result = await _checked(
-            tool,
-            args,
-            await _run(tool, args, caller, who, accepted),
-            who,
-          );
+          return result = await _checked(tool, args, await _run(tool, args, caller, who, accepted), who);
         } finally {
           marks?.remove(step.stepId);
-          final screen =
-              spec.effect == ToolEffect.browser ||
-              spec.effect == ToolEffect.desktop;
-          store.endStep(
-            step.stepId,
-            result,
-            keep:
-                !screen && !(tool == 'ca_get_metrics' && accountBroker != null),
-          );
+          final screen = spec.effect == ToolEffect.browser || spec.effect == ToolEffect.desktop;
+          store.endStep(step.stepId, result, keep: !screen && !(tool == 'ca_get_metrics' && accountBroker != null));
         }
     }
   }
 
   /// A step is done only when the saved record or file agrees with its report.
-  Future<Map<String, dynamic>> _checked(
-    String tool,
-    Map<String, dynamic> args,
-    Map<String, dynamic> result,
-    ToolCaller who,
-  ) async {
+  Future<Map<String, dynamic>> _checked(String tool, Map<String, dynamic> args, Map<String, dynamic> result, ToolCaller who) async {
     final checked = await _verify(tool, args, result, who);
     if (checked['unverified'] == true) {
       // Nothing that failed its check stays listed as a project file.
-      final reported = {
-        for (final v in result.values)
-          if (v is String && v.isNotEmpty) v,
-      };
+      final reported = {for (final v in result.values) if (v is String && v.isNotEmpty) v};
       final before = workspace.artifacts.length;
       workspace.artifacts.removeWhere((a) => reported.contains(a['path']));
       if (workspace.artifacts.length != before) workspace.save();
-      workspace.recordAudit(
-        actor: who.agentId,
-        projectId: who.projectId,
-        action: tool,
-        outcome: 'unverified',
-        detail: '${checked['error']}',
-      );
+      workspace.recordAudit(actor: who.agentId, projectId: who.projectId, action: tool, outcome: 'unverified', detail: '${checked['error']}');
     }
     return checked;
   }
 
-  Future<Map<String, dynamic>> _verify(
-    String tool,
-    Map<String, dynamic> args,
-    Map<String, dynamic> result,
-    ToolCaller who,
-  ) => verifySaved(
-    tool,
-    {
-      ...args,
-      if (args['projectId'] == null && who.projectId != null)
-        'projectId': who.projectId,
-    },
-    result,
-    posts: workspace.rows('posts'),
-    sources: (pid) {
-      final p = workspace.find(pid);
-      return p == null ? const [] : workspace.projectSources(p);
-    },
-    probe: (path) => toolkit.invoke(
-      'media_probe',
-      {'path': path},
-      projectId: who.projectId,
-      timeout: const Duration(seconds: 30),
-    ),
-  );
+  Future<Map<String, dynamic>> _verify(String tool, Map<String, dynamic> args, Map<String, dynamic> result, ToolCaller who) =>
+      verifySaved(
+        tool,
+        {...args, if (args['projectId'] == null && who.projectId != null) 'projectId': who.projectId},
+        result,
+        posts: workspace.rows('posts'),
+        sources: (pid) {
+          final p = workspace.find(pid);
+          return p == null ? const [] : workspace.projectSources(p);
+        },
+        probe: (path) => toolkit.invoke('media_probe', {'path': path}, projectId: who.projectId, timeout: const Duration(seconds: 30)),
+      );
 
   Future<Map<String, dynamic>> _run(
     String tool,
@@ -626,29 +474,15 @@ class CreatorBridgeServer {
   ) async {
     // Every wait on the toolkit or browser ends with the gate asked again, so
     // a project archived or a role removed meanwhile records nothing.
-    final toolkit = RecheckedToolkit(
-      this.toolkit,
-      () => _gate(tool, args, caller, grant: grant).refusal,
-    );
-    final browser = RecheckedBrowser(
-      this.browser,
-      () => _gate(tool, args, caller, grant: grant).refusal,
-    );
+    final toolkit = RecheckedToolkit(this.toolkit, () => _gate(tool, args, caller, grant: grant).refusal);
+    final browser = RecheckedBrowser(this.browser, () => _gate(tool, args, caller, grant: grant).refusal);
     Map<String, dynamic> browserRequest(Map<String, dynamic> args) =>
-        this.browser.browserRequest({
-          ...args,
-          'fromAgent': true,
-          'actor_role': who.agentId,
-        });
-    Map<String, dynamic> browserResult(
-      Map<String, dynamic> result,
-      String pid,
-    ) => {
+        this.browser.browserRequest({...args, 'fromAgent': true, 'actor_role': who.agentId});
+    Map<String, dynamic> browserResult(Map<String, dynamic> result, String pid) => {
       ...result,
       'projectId': pid,
       'role': who.agentId,
-      if (accountBroker != null || who.agentId == 'researcher')
-        'anonymous': true,
+      if (accountBroker != null || who.agentId == 'researcher') 'anonymous': true,
     };
     final guard = ScopeGuard(workspace);
     final callerThread = who.thread;
@@ -667,17 +501,12 @@ class CreatorBridgeServer {
         final byId = workspace.find(pid);
         if (byId != null) return byId;
       }
-      final name =
-          args['projectName']?.toString().trim().toLowerCase() ??
+      final name = args['projectName']?.toString().trim().toLowerCase() ??
           args['name']?.toString().trim().toLowerCase() ??
           '';
       if (name.isNotEmpty) {
         return workspace.projects
-            .where(
-              (x) =>
-                  canAccessProject(x['id'].toString()) &&
-                  x['name'].toString().toLowerCase() == name,
-            )
+            .where((x) => canAccessProject(x['id'].toString()) && x['name'].toString().toLowerCase() == name)
             .firstOrNull;
       }
       return null;
@@ -687,42 +516,34 @@ class CreatorBridgeServer {
     // same answer for another project's task as for one that does not exist.
     Data? taskFor(Object? id) => guard.visible(who, workspace.tasks, id);
 
-    Map<String, dynamic>? archived(Object? projectId) =>
-        workspace.find('$projectId')?['closed'] == true
-        ? {
-            'ok': false,
-            'error': 'This project is archived. Reopen it before changing it.',
-          }
+    Map<String, dynamic>? archived(Object? projectId) => workspace.find('$projectId')?['closed'] == true
+        ? {'ok': false, 'error': 'This project is archived. Reopen it before changing it.'}
         : null;
 
     switch (tool) {
       case 'ca_list_tools':
         final probe = await toolkit.probeCapabilities();
-        if (_gate(tool, args, caller, grant: grant).refusal case final no?)
-          return no;
+        if (_gate(tool, args, caller, grant: grant).refusal case final no?) return no;
         final allowed = grant.tools.toList();
         return {
           'ok': true,
           'agentId': inferredAgentId,
           'allowedTools': allowed,
-          'capabilities': {...probe, 'windowsComputer': computer.available},
+          'capabilities': {...probe, 'windowsComputer':computer.available},
         };
 
       case 'ca_list_projects':
         final includeArchived = args['includeArchived'] == true;
         final query = (args['query']?.toString() ?? '').toLowerCase();
-        final list = workspace.projects
-            .where((p) {
-              if (!includeArchived && p['closed'] == true) return false;
-              if (!canAccessProject(p['id'].toString())) return false;
-              if (query.isNotEmpty &&
-                  !p['name'].toString().toLowerCase().contains(query)) {
-                return false;
-              }
-              return true;
-            })
-            .map(_projectSummary)
-            .toList();
+        final list = workspace.projects.where((p) {
+          if (!includeArchived && p['closed'] == true) return false;
+          if (!canAccessProject(p['id'].toString())) return false;
+          if (query.isNotEmpty &&
+              !p['name'].toString().toLowerCase().contains(query)) {
+            return false;
+          }
+          return true;
+        }).map(_projectSummary).toList();
         return {'ok': true, 'projects': list};
 
       case 'ca_find_project':
@@ -763,46 +584,28 @@ class CreatorBridgeServer {
             ? (args['limit'] as num).toInt().clamp(1, 20)
             : 10;
         final tk = '${p["id"]}/$roleIdx';
-        final msgs = workspace
-            .messages(tk)
-            .where(
-              (m) =>
-                  workspace.canRecall(m) ||
-                  (workspace.recallEnabled &&
-                      m['me'] == false &&
-                      m['origin'] == null &&
-                      m['source'] == roleName &&
-                      m['noRecall'] != true &&
-                      m['state'] == null &&
-                      !workspace.containsProtectedContent(m['body'])),
-            )
-            .toList();
-        final slice = msgs.length <= limit
-            ? msgs
-            : msgs.sublist(msgs.length - limit);
+        final msgs = workspace.messages(tk).where((m)=>workspace.canRecall(m)||
+          (workspace.recallEnabled && m['me']==false && m['origin']==null && m['source']==roleName &&
+            m['noRecall']!=true && m['state']==null && !workspace.containsProtectedContent(m['body']))).toList();
+        final slice = msgs.length <= limit ? msgs : msgs.sublist(msgs.length - limit);
         return {
           'ok': true,
           'project': p['name'],
           'role': roleName,
           'threadKey': tk,
           'messages': slice
-              .map(
-                (m) => {
-                  'from': m['me'] == true
-                      ? 'Owner/Caller'
-                      : (m['source'] ?? roleName),
-                  'state': m['state'],
-                  'at': m['at'],
-                  'body': clip(m['body'].toString(), 600),
-                },
-              )
+              .map((m) => {
+                    'from': m['me'] == true ? 'Owner/Caller' : (m['source'] ?? roleName),
+                    'state': m['state'],
+                    'at': m['at'],
+                    'body': clip(m['body'].toString(), 600),
+                  })
               .toList(),
         };
 
       case 'ca_create_project':
         final name = clean(args['name']?.toString() ?? '');
-        if (name.isEmpty)
-          return {'ok': false, 'error': 'Project name is required.'};
+        if (name.isEmpty) return {'ok': false, 'error': 'Project name is required.'};
         final goal = (args['goal']?.toString() ?? '').trim();
         final kindStr = args['kind']?.toString();
         final kindIdx = kindStr != null && kinds.contains(kindStr)
@@ -820,8 +623,7 @@ class CreatorBridgeServer {
           return {'ok': false, 'error': 'Access denied outside project scope.'};
         }
         final step = workspace.step(p, title);
-        if (step == null)
-          return {'ok': false, 'error': 'Milestone title required.'};
+        if (step == null) return {'ok': false, 'error': 'Milestone title required.'};
         workspace.save();
         return {'ok': true, 'milestone': step, 'status': Workspace.status(p)};
 
@@ -837,28 +639,19 @@ class CreatorBridgeServer {
             .where((s) => s['id'] == mid)
             .firstOrNull;
         if (m == null) return {'ok': false, 'error': 'Milestone not found.'};
-        workspace.flip(
-          p,
-          m,
-          value: args['done'] is bool ? args['done'] as bool : null,
-        );
+        workspace.flip(p, m, value: args['done'] is bool ? args['done'] as bool : null);
         workspace.save();
         return {'ok': true, 'milestone': m, 'progress': Workspace.progress(p)};
 
       case 'ca_list_tasks':
         final pid = args['projectId']?.toString() ?? scopedProjectId;
         final includeDone = args['includeDone'] == true;
-        final list = workspace.tasks
-            .where((t) {
-              if (!includeDone && t['done'] == true) return false;
-              if (!isGlobalManager && t['project'] != scopedProjectId)
-                return false;
-              if (pid != null && pid.isNotEmpty && t['project'] != pid)
-                return false;
-              return true;
-            })
-            .map((t) => {...t, 'scope': guard.marker(ScopeGuard.projectOf(t))})
-            .toList();
+        final list = workspace.tasks.where((t) {
+          if (!includeDone && t['done'] == true) return false;
+          if (!isGlobalManager && t['project'] != scopedProjectId) return false;
+          if (pid != null && pid.isNotEmpty && t['project'] != pid) return false;
+          return true;
+        }).map((t) => {...t, 'scope': guard.marker(ScopeGuard.projectOf(t))}).toList();
         return {'ok': true, 'tasks': list};
 
       case 'ca_add_task':
@@ -868,13 +661,8 @@ class CreatorBridgeServer {
         }
         DateTime? due;
         final dueRaw = args['due']?.toString();
-        if (dueRaw != null && dueRaw.isNotEmpty)
-          due = DateTime.tryParse(dueRaw);
-        final t = workspace.task(
-          args['text']?.toString() ?? '',
-          project: pid,
-          due: due,
-        );
+        if (dueRaw != null && dueRaw.isNotEmpty) due = DateTime.tryParse(dueRaw);
+        final t = workspace.task(args['text']?.toString() ?? '', project: pid, due: due);
         if (t == null) return {'ok': false, 'error': 'Task text required.'};
         workspace.save();
         return {'ok': true, 'task': t};
@@ -892,8 +680,7 @@ class CreatorBridgeServer {
         final to = DateTime.tryParse('${args['due']}');
         if (moved == null) return {'ok': false, 'error': 'Task not found.'};
         if (archived(moved['project']) case final no?) return no;
-        if (to == null || day(to) != args['due'])
-          return {'ok': false, 'error': 'That date does not exist.'};
+        if (to == null || day(to) != args['due']) return {'ok': false, 'error': 'That date does not exist.'};
         workspace.rescheduleTask('${moved['id']}', to);
         workspace.save();
         return {'ok': true, 'task': moved};
@@ -901,42 +688,25 @@ class CreatorBridgeServer {
       case 'ca_get_brief':
         final dateStr = args['date']?.toString();
         final when = dateStr != null ? DateTime.tryParse(dateStr) : null;
-        if (!isGlobalManager)
-          return {
-            'ok': false,
-            'error':
-                'The brief covers every project, so only Main Chat reads it.',
-          };
+        if (!isGlobalManager) return {'ok': false, 'error': 'The brief covers every project, so only Main Chat reads it.'};
         return {'ok': true, 'brief': workspace.brief(when)};
 
       case 'ca_get_metrics':
         final ch = args['channel']?.toString();
-        final days = (args['days'] is num)
-            ? (args['days'] as num).toInt().clamp(1, 90)
-            : 7;
+        final days = (args['days'] is num) ? (args['days'] as num).toInt().clamp(1, 90) : 7;
         if (accountBroker case final broker?) {
-          final access = _accountGrant(
-            who,
-            AccountOperation.analytics,
-            provider: ch?.toLowerCase(),
-          );
+          final access = _accountGrant(who, AccountOperation.analytics, provider: ch?.toLowerCase());
           if (access == null) return _accountDenied;
           final summary = broker.projectMetricsForResearch(access, days: days);
           return summary == null
-              ? {
-                  'ok': false,
-                  'error': 'No approved metrics summary is available.',
-                }
+              ? {'ok': false, 'error': 'No approved metrics summary is available.'}
               : {'ok': true, 'review': summary};
         }
         return {
           'ok': true,
           'review': workspace.channelReview(channel: ch, windowDays: days),
-          if (isGlobalManager)
-            'manualPostObservations': workspace.evidenceSummary(
-              channel: ch,
-              from: DateTime.now().subtract(Duration(days: days)),
-            ),
+          if (isGlobalManager) 'manualPostObservations': workspace.evidenceSummary(
+            channel: ch, from: DateTime.now().subtract(Duration(days: days))),
         };
 
       case 'ca_record_draft':
@@ -945,10 +715,7 @@ class CreatorBridgeServer {
         final linkedInText = (args['linkedInText']?.toString() ?? '').trim();
         final pid = args['projectId']?.toString() ?? scopedProjectId;
         if (source.isEmpty || xText.isEmpty || linkedInText.isEmpty) {
-          return {
-            'ok': false,
-            'error': 'source, xText, and linkedInText are required.',
-          };
+          return {'ok': false, 'error': 'source, xText, and linkedInText are required.'};
         }
         if (pid != null && !canAccessProject(pid)) {
           return {'ok': false, 'error': 'Access denied outside project scope.'};
@@ -956,20 +723,8 @@ class CreatorBridgeServer {
         // Compare with the drafts this chat may read. A match elsewhere is a
         // warning without the other project's words.
         final angle = args['angle']?.toString();
-        final repeat =
-            QualityGate.draftNovelty(
-              workspace,
-              source,
-              angle: angle,
-              where: (x) => guard.seesRecord(who, x),
-            ) ??
-            (QualityGate.draftNovelty(
-                      workspace,
-                      source,
-                      angle: angle,
-                      where: (x) => !guard.seesRecord(who, x),
-                    ) ==
-                    null
+        final repeat = QualityGate.draftNovelty(workspace, source, angle: angle, where: (x) => guard.seesRecord(who, x)) ??
+            (QualityGate.draftNovelty(workspace, source, angle: angle, where: (x) => !guard.seesRecord(who, x)) == null
                 ? null
                 : 'A similar idea was drafted outside this project recently.');
         final key = callerThread;
@@ -993,20 +748,13 @@ class CreatorBridgeServer {
       case 'ca_revise_draft':
         final channel = args['channel'].toString();
         final text = args['text'].toString().trim();
-        final post = workspace
-            .rows('posts')
-            .where((p) => p['id'] == args['postId'])
-            .firstOrNull;
-        if (post == null ||
-            !isGlobalManager && post['projectId'] != scopedProjectId) {
+        final post = workspace.rows('posts').where((p) => p['id'] == args['postId']).firstOrNull;
+        if (post == null || !isGlobalManager && post['projectId'] != scopedProjectId) {
           return {'ok': false, 'error': 'Draft not found.'};
         }
         if (archived(post['projectId']) case final no?) return no;
         if (text.isEmpty || channel == 'X' && text.length > 1000) {
-          return {
-            'ok': false,
-            'error': 'Draft text is empty or too long for $channel.',
-          };
+          return {'ok': false, 'error': 'Draft text is empty or too long for $channel.'};
         }
         final versions = post[channel] as List;
         if (args['baseVersion'] != versions.length) {
@@ -1038,57 +786,35 @@ class CreatorBridgeServer {
 
       case 'ca_list_recent_drafts':
         if (args['postId'] != null) {
-          final post = workspace
-              .rows('posts')
-              .where((p) => p['id'] == args['postId'])
-              .firstOrNull;
-          if (post == null ||
-              !isGlobalManager && post['projectId'] != scopedProjectId) {
+          final post = workspace.rows('posts').where((p) => p['id'] == args['postId']).firstOrNull;
+          if (post == null || !isGlobalManager && post['projectId'] != scopedProjectId) {
             return {'ok': false, 'error': 'Draft not found.'};
           }
           return {
             'ok': true,
             'draft': {
-              for (final k in [
-                'id',
-                'at',
-                'source',
-                'angle',
-                'X',
-                'LinkedIn',
-                'editNotes',
-                'revisions',
-              ])
+              for (final k in ['id', 'at', 'source', 'angle', 'X', 'LinkedIn', 'editNotes', 'revisions'])
                 if (post[k] != null) k: post[k],
             },
           };
         }
-        final limit = (args['limit'] is num)
-            ? (args['limit'] as num).toInt().clamp(1, 30)
-            : 10;
-        final posts = workspace
-            .rows('posts')
-            .where((p) {
-              if (isGlobalManager) return true;
-              return p['projectId'] == scopedProjectId;
-            })
-            .take(limit)
-            .map(
-              (p) => {
-                'id': p['id'],
-                'projectId': p['projectId'],
-                'scope': guard.marker(ScopeGuard.projectOf(p)),
-                'at': p['at'],
-                'source': clip(p['source'].toString(), 200),
-                'origin': p['origin'],
-                'angle': p['angle'],
-                'xVersions': (p['X'] as List).length,
-                'linkedInVersions': (p['LinkedIn'] as List).length,
-                'x': clip((p['X'] as List).last.toString(), 300),
-                'linkedIn': clip((p['LinkedIn'] as List).last.toString(), 300),
-              },
-            )
-            .toList();
+        final limit = (args['limit'] is num) ? (args['limit'] as num).toInt().clamp(1, 30) : 10;
+        final posts = workspace.rows('posts').where((p) {
+          if (isGlobalManager) return true;
+          return p['projectId'] == scopedProjectId;
+        }).take(limit).map((p) => {
+              'id': p['id'],
+              'projectId': p['projectId'],
+              'scope': guard.marker(ScopeGuard.projectOf(p)),
+              'at': p['at'],
+              'source': clip(p['source'].toString(), 200),
+              'origin': p['origin'],
+              'angle': p['angle'],
+              'xVersions': (p['X'] as List).length,
+              'linkedInVersions': (p['LinkedIn'] as List).length,
+              'x': clip((p['X'] as List).last.toString(), 300),
+              'linkedIn': clip((p['LinkedIn'] as List).last.toString(), 300),
+            }).toList();
         return {'ok': true, 'drafts': posts};
 
       case 'ca_memory_search':
@@ -1102,34 +828,16 @@ class CreatorBridgeServer {
           includeHistorical: args['includeHistorical'] == true,
           includePrivate: false,
         );
-        final query = args['query']?.toString().trim() ?? '';
-        final searchKey = pid == null ? 'home' : '$pid/0';
-        return {
-          'ok': true,
-          'items': items
-              .where((m) => !workspace.containsProtectedContent(m['text']))
-              .take(20)
-              .map(
-                (m) => {
-                  ...m,
-                  if (m['scope'] != null) 'memoryScope': m['scope'],
-                  'scope': guard.marker(ScopeGuard.projectOf(m)),
-                },
-              )
-              .toList(),
-          if (query.isNotEmpty && (isGlobalManager || scopedProjectId != null))
-            'conversationMatches': workspace.recall(
-              searchKey,
-              query,
-              searchOnly: true,
-              limit: 6,
-            ),
-          if (query.isNotEmpty && (isGlobalManager || scopedProjectId != null))
-            ...workspace.memoryEvidence(
-              isGlobalManager ? searchKey : '$scopedProjectId/0',
-              query,
-            ),
-        };
+        final query=args['query']?.toString().trim()??'';
+        final searchKey=pid==null?'home':'$pid/0';
+        return {'ok': true, 'items': items.where((m) => !workspace.containsProtectedContent(m['text'])).take(20)
+            .map((m) => {
+              ...m,
+              if (m['scope'] != null) 'memoryScope': m['scope'],
+              'scope': guard.marker(ScopeGuard.projectOf(m)),
+            }).toList(),
+          if(query.isNotEmpty && (isGlobalManager||scopedProjectId!=null))'conversationMatches':workspace.recall(searchKey,query,searchOnly:true,limit:6),
+          if(query.isNotEmpty && (isGlobalManager||scopedProjectId!=null))...workspace.memoryEvidence(isGlobalManager?searchKey:'$scopedProjectId/0',query)};
 
       case 'ca_memory_save':
         final pid = args['projectId']?.toString() ?? scopedProjectId;
@@ -1137,26 +845,11 @@ class CreatorBridgeServer {
           return {'ok': false, 'error': 'Access denied outside project scope.'};
         }
         if (workspace.isOneOffRequest(args['text']?.toString() ?? '')) {
-          return {
-            'ok': false,
-            'error': 'This applies once, so it is not saved as a lasting preference.',
-          };
+          return {'ok': false, 'error': 'This applies once, so it is not saved as a lasting preference.'};
         }
-        final oldId = args['supersedesId']?.toString();
-        if (oldId != null &&
-            oldId.isNotEmpty &&
-            !workspace.memoryItems.any(
-              (m) =>
-                  m['id'] == oldId &&
-                  m['projectId'] == pid &&
-                  m['status'] == 'active' &&
-                  m['private'] != true &&
-                  m['source'] == inferredAgentId,
-            )) {
-          return {
-            'ok': false,
-            'error': 'Ask the creator to correct this memory.',
-          };
+        final oldId=args['supersedesId']?.toString();
+        if(oldId!=null&&oldId.isNotEmpty&&!workspace.memoryItems.any((m)=>m['id']==oldId&&m['projectId']==pid&&m['status']=='active'&&m['private']!=true&&m['source']==inferredAgentId)){
+          return {'ok':false,'error':'Ask the creator to correct this memory.'};
         }
         final rec = workspace.saveMemory(
           category: args['category']?.toString() ?? 'decision',
@@ -1168,33 +861,19 @@ class CreatorBridgeServer {
           expiresAt: args['expiresAt']?.toString(),
           reason: args['reason']?.toString(),
         );
-        workspace.tagAgentMemory(
-          rec,
-          kind: args['kind']?.toString(),
-          channel: args['channel']?.toString(),
-          account: args['account']?.toString(),
-        );
+        workspace.tagAgentMemory(rec, kind: args['kind']?.toString(), channel: args['channel']?.toString(), account: args['account']?.toString());
         workspace.save();
-        return {
-          'ok': true,
-          'memory': rec,
-          'note': 'Saved as your note. It is not the creator\'s decision until the creator confirms it.',
-        };
+        return {'ok': true, 'memory': rec, 'note': 'Saved as your note. It is not the creator\'s decision until the creator confirms it.'};
 
       case 'ca_list_approvals':
         final pid = args['projectId']?.toString() ?? scopedProjectId;
         final onlyPending = args['onlyPending'] == true;
-        final list = workspace.approvals
-            .where((a) {
-              if (onlyPending && a['status'] != 'pending') return false;
-              if (!isGlobalManager && a['projectId'] != scopedProjectId)
-                return false;
-              if (pid != null && pid.isNotEmpty && a['projectId'] != pid)
-                return false;
-              return true;
-            })
-            .map((a) => {...a, 'scope': guard.marker(ScopeGuard.projectOf(a))})
-            .toList();
+        final list = workspace.approvals.where((a) {
+          if (onlyPending && a['status'] != 'pending') return false;
+          if (!isGlobalManager && a['projectId'] != scopedProjectId) return false;
+          if (pid != null && pid.isNotEmpty && a['projectId'] != pid) return false;
+          return true;
+        }).map((a) => {...a, 'scope': guard.marker(ScopeGuard.projectOf(a))}).toList();
         return {'ok': true, 'approvals': list};
 
       case 'ca_request_approval':
@@ -1214,8 +893,7 @@ class CreatorBridgeServer {
         return {
           'ok': true,
           'approval': rec,
-          'note':
-              'Stopped for human approval. Do NOT claim this action succeeded.',
+          'note': 'Stopped for human approval. Do NOT claim this action succeeded.',
         };
 
       case 'ca_delegate_to_role':
@@ -1244,10 +922,7 @@ class CreatorBridgeServer {
           return {'ok': false, 'error': 'Delegation runner is unavailable.'};
         }
         if (!(p['team'] as List).contains(roleIdx)) {
-          return {
-            'ok': false,
-            'error': 'That role is not assigned to this workspace.',
-          };
+          return {'ok': false, 'error': 'That role is not assigned to this workspace.'};
         }
         return onDelegate!(
           fromThread: callerThread,
@@ -1259,145 +934,49 @@ class CreatorBridgeServer {
 
       // --- Real Research, Scraping & Social Intelligence Tools ---
       case 'ca_web_search':
-        return _auditAndReturn(
-          inferredAgentId,
-          scopedProjectId,
-          tool,
-          await toolkit.invoke(
-            'web_search',
-            args,
-            projectId: scopedProjectId,
-            timeout: const Duration(seconds: 30),
-          ),
-        );
+        return _auditAndReturn(inferredAgentId, scopedProjectId, tool, await toolkit.invoke('web_search', args, projectId: scopedProjectId, timeout: const Duration(seconds: 30)));
       case 'ca_web_fetch':
-        final result = await toolkit.invoke(
-          'web_fetch',
-          args,
-          projectId: scopedProjectId,
-          timeout: const Duration(seconds: 40),
-        );
+        final result = await toolkit.invoke('web_fetch', args, projectId:scopedProjectId, timeout:const Duration(seconds:40));
         final text = result['text']?.toString().trim() ?? '';
         // A successfully fetched JavaScript shell has no useful answer. Use
         // the existing isolated profile once. Never retry a denied request.
-        if (result['ok'] == true &&
-            result['engine'] == 'urllib' &&
-            result['status'] == 200 &&
-            (text.isEmpty ||
-                (text.length < 600 &&
-                    RegExp(
-                      r'enable javascript|requires javascript|javascript is disabled',
-                      caseSensitive: false,
-                    ).hasMatch(text))) &&
-            grant.tools.contains('ca_browser_open') &&
-            _gate(tool, args, caller, grant: grant).refusal == null) {
-          final rendered = await dispatch(
-            'ca_browser_open',
-            {
-              'url': args['url'],
-              if (requestedId.isNotEmpty) 'projectId': requestedId,
-            },
-            caller,
-            grant: grant,
-          );
-          return _auditAndReturn(inferredAgentId, scopedProjectId, tool, {
-            ...rendered,
-            'fallback': 'ca_browser_open',
-            'reason': 'Static page required rendering.',
-          });
+        if (result['ok']==true && result['engine']=='urllib' &&
+            result['status']==200 && (text.isEmpty || (text.length<600 &&
+            RegExp(r'enable javascript|requires javascript|javascript is disabled',caseSensitive:false).hasMatch(text))) &&
+            grant.tools.contains('ca_browser_open') && _gate(tool, args, caller, grant: grant).refusal == null) {
+          final rendered = await dispatch('ca_browser_open', {
+            'url':args['url'], if(requestedId.isNotEmpty)'projectId':requestedId,
+          },caller,grant:grant);
+          return _auditAndReturn(inferredAgentId,scopedProjectId,tool,
+            {...rendered, 'fallback':'ca_browser_open', 'reason':'Static page required rendering.'});
         }
-        return _auditAndReturn(inferredAgentId, scopedProjectId, tool, result);
+        return _auditAndReturn(inferredAgentId,scopedProjectId,tool,result);
       case 'ca_youtube_search':
-        return _auditAndReturn(
-          inferredAgentId,
-          scopedProjectId,
-          tool,
-          await toolkit.invoke(
-            'youtube_search',
-            args,
-            projectId: scopedProjectId,
-            timeout: const Duration(seconds: 45),
-          ),
-        );
+        return _auditAndReturn(inferredAgentId, scopedProjectId, tool, await toolkit.invoke('youtube_search', args, projectId: scopedProjectId, timeout: const Duration(seconds: 45)));
       case 'ca_youtube_channel':
-        return _auditAndReturn(
-          inferredAgentId,
-          scopedProjectId,
-          tool,
-          await toolkit.invoke(
-            'youtube_channel',
-            args,
-            projectId: scopedProjectId,
-            timeout: const Duration(seconds: 50),
-          ),
-        );
+        return _auditAndReturn(inferredAgentId, scopedProjectId, tool, await toolkit.invoke('youtube_channel', args, projectId: scopedProjectId, timeout: const Duration(seconds: 50)));
       case 'ca_youtube_transcript':
-        return _auditAndReturn(
-          inferredAgentId,
-          scopedProjectId,
-          tool,
-          await toolkit.invoke(
-            'youtube_transcript',
-            args,
-            projectId: scopedProjectId,
-            timeout: const Duration(seconds: 55),
-          ),
-        );
+        return _auditAndReturn(inferredAgentId, scopedProjectId, tool, await toolkit.invoke('youtube_transcript', args, projectId: scopedProjectId, timeout: const Duration(seconds: 55)));
       case 'ca_x_search':
-        return _auditAndReturn(
-          inferredAgentId,
-          scopedProjectId,
-          tool,
-          await toolkit.invoke(
-            'x_search',
-            args,
-            projectId: scopedProjectId,
-            timeout: const Duration(seconds: 30),
-          ),
-        );
+        return _auditAndReturn(inferredAgentId, scopedProjectId, tool, await toolkit.invoke('x_search', args, projectId: scopedProjectId, timeout: const Duration(seconds: 30)));
       case 'ca_reddit_search':
-        return _auditAndReturn(
-          inferredAgentId,
-          scopedProjectId,
-          tool,
-          await toolkit.invoke(
-            'reddit_search',
-            args,
-            projectId: scopedProjectId,
-            timeout: const Duration(seconds: 30),
-          ),
-        );
+        return _auditAndReturn(inferredAgentId, scopedProjectId, tool, await toolkit.invoke('reddit_search', args, projectId: scopedProjectId, timeout: const Duration(seconds: 30)));
       case 'ca_feed_fetch':
-        return _auditAndReturn(
-          inferredAgentId,
-          scopedProjectId,
-          tool,
-          await toolkit.invoke(
-            'feed_fetch',
-            args,
-            projectId: scopedProjectId,
-            timeout: const Duration(seconds: 30),
-          ),
-        );
+        return _auditAndReturn(inferredAgentId, scopedProjectId, tool, await toolkit.invoke('feed_fetch', args, projectId: scopedProjectId, timeout: const Duration(seconds: 30)));
 
       // --- Project Sources, Shots & Experiments ---
       case 'ca_add_source':
         final p = resolveProjectArg();
         final title = clean(args['title']?.toString() ?? '');
-        if (p == null ||
-            !canAccessProject(p['id'].toString()) ||
-            title.isEmpty) {
-          return {
-            'ok': false,
-            'error': 'Project and source title are required.',
-          };
+        if (p == null || !canAccessProject(p['id'].toString()) || title.isEmpty) {
+          return {'ok': false, 'error': 'Project and source title are required.'};
         }
         final src = workspace.addProjectSource(
           p,
           title: title,
           url: args['url']?.toString() ?? '',
           claim: args['claim']?.toString() ?? '',
-          status: args['status'] == 'disputed' ? 'disputed' : 'unverified',
+          status: args['status']=='disputed'?'disputed':'unverified',
           note: args['note']?.toString() ?? '',
         );
         workspace.save();
@@ -1408,18 +987,12 @@ class CreatorBridgeServer {
         if (p == null || !canAccessProject(p['id'].toString())) {
           return {'ok': false, 'error': 'Project not found or outside scope.'};
         }
-        return {
-          'ok': true,
-          'project': p['name'],
-          'shots': workspace.projectShots(p),
-        };
+        return {'ok': true, 'project': p['name'], 'shots': workspace.projectShots(p)};
 
       case 'ca_set_shots':
         final p = resolveProjectArg();
         final rawShots = args['shots'];
-        if (p == null ||
-            !canAccessProject(p['id'].toString()) ||
-            rawShots is! List) {
+        if (p == null || !canAccessProject(p['id'].toString()) || rawShots is! List) {
           return {'ok': false, 'error': 'Project and shots[] are required.'};
         }
         final parsed = <Data>[];
@@ -1435,12 +1008,8 @@ class CreatorBridgeServer {
             'visual': clean(item['visual']?.toString() ?? ''),
             'narration': clean(item['narration']?.toString() ?? ''),
             'caption': clean(item['caption']?.toString() ?? ''),
-            'assetStatus':
-                const [
-                  'ready',
-                  'needed',
-                  'optional',
-                ].contains(item['assetStatus']?.toString())
+            'assetStatus': const ['ready', 'needed', 'optional']
+                    .contains(item['assetStatus']?.toString())
                 ? item['assetStatus'].toString()
                 : 'needed',
           });
@@ -1448,13 +1017,8 @@ class CreatorBridgeServer {
         if (parsed.isEmpty) {
           return {'ok': false, 'error': 'At least one valid shot is required.'};
         }
-        workspace.replaceProjectShots(
-          p,
-          parsed,
-          by: isGlobalManager
-              ? 'Creator manager'
-              : roles[callerRoleIdx % roles.length],
-        );
+        workspace.replaceProjectShots(p, parsed,
+            by: isGlobalManager ? 'Creator manager' : roles[callerRoleIdx % roles.length]);
         workspace.save();
         return {'ok': true, 'shotsCount': parsed.length, 'shots': parsed};
 
@@ -1462,10 +1026,7 @@ class CreatorBridgeServer {
         final ch = args['channel']?.toString() ?? 'YouTube';
         final exp = clean(args['experiment']?.toString() ?? '');
         if (!channels.contains(ch) || exp.isEmpty) {
-          return {
-            'ok': false,
-            'error': 'Valid channel and experiment text required.',
-          };
+          return {'ok': false, 'error': 'Valid channel and experiment text required.'};
         }
         final rec = workspace.addExperiment(
           channel: ch,
@@ -1479,13 +1040,8 @@ class CreatorBridgeServer {
 
       // --- Producer, Editor & Designer Media Tools ---
       case 'ca_tts_generate':
-        if (workspace.containsProtectedContent(
-          args['text']?.toString() ?? '',
-        )) {
-          return {
-            'ok': false,
-            'error': 'Remove private details before generating speech.',
-          };
+        if (workspace.containsProtectedContent(args['text']?.toString() ?? '')) {
+          return {'ok': false, 'error': 'Remove private details before generating speech.'};
         }
         final p = resolveProjectArg();
         final voice = workspace.data['voice'] is Map
@@ -1524,20 +1080,12 @@ class CreatorBridgeServer {
           );
           workspace.save();
         }
-        return _auditAndReturn(
-          inferredAgentId,
-          p?['id']?.toString() ?? scopedProjectId,
-          tool,
-          res,
-        );
+        return _auditAndReturn(inferredAgentId, p?['id']?.toString() ?? scopedProjectId, tool, res);
 
       case 'ca_transcribe_audio':
         final path = args['path']?.toString() ?? '';
         if (!_isAllowedMediaPath(path)) {
-          return {
-            'ok': false,
-            'error': 'Provide an existing local audio/video file.',
-          };
+          return {'ok': false, 'error': 'Provide an existing local audio/video file.'};
         }
         final p = resolveProjectArg();
         final res = await toolkit.invoke(
@@ -1546,10 +1094,7 @@ class CreatorBridgeServer {
           projectId: p?['id']?.toString() ?? scopedProjectId,
           timeout: const Duration(seconds: 150),
         );
-        if (!goalJob &&
-            res['ok'] == true &&
-            p != null &&
-            res['srtPath'] != null) {
+        if (!goalJob && res['ok'] == true && p != null && res['srtPath'] != null) {
           workspace.addArtifact(
             projectId: p['id'].toString(),
             role: 5,
@@ -1560,35 +1105,19 @@ class CreatorBridgeServer {
           );
           workspace.save();
         }
-        return _auditAndReturn(
-          inferredAgentId,
-          p?['id']?.toString() ?? scopedProjectId,
-          tool,
-          res,
-        );
+        return _auditAndReturn(inferredAgentId, p?['id']?.toString() ?? scopedProjectId, tool, res);
 
       case 'ca_media_probe':
         final path = args['path']?.toString() ?? '';
         if (!_isAllowedMediaPath(path)) {
-          return {
-            'ok': false,
-            'error': 'Provide an existing local media file.',
-          };
+          return {'ok': false, 'error': 'Provide an existing local media file.'};
         }
-        return await toolkit.invoke(
-          'media_probe',
-          args,
-          projectId: scopedProjectId,
-          timeout: const Duration(seconds: 30),
-        );
+        return await toolkit.invoke('media_probe', args, projectId: scopedProjectId, timeout: const Duration(seconds: 30));
 
       case 'ca_extract_frames':
         final path = args['path']?.toString() ?? '';
         if (!_isAllowedMediaPath(path)) {
-          return {
-            'ok': false,
-            'error': 'Provide an existing local video file.',
-          };
+          return {'ok': false, 'error': 'Provide an existing local video file.'};
         }
         final p = resolveProjectArg();
         final res = await toolkit.invoke(
@@ -1597,10 +1126,7 @@ class CreatorBridgeServer {
           projectId: p?['id']?.toString() ?? scopedProjectId,
           timeout: const Duration(seconds: 60),
         );
-        if (res['ok'] == true &&
-            p != null &&
-            res['frames'] is List &&
-            (res['frames'] as List).isNotEmpty) {
+        if (res['ok'] == true && p != null && res['frames'] is List && (res['frames'] as List).isNotEmpty) {
           workspace.addArtifact(
             projectId: p['id'].toString(),
             role: 5,
@@ -1611,12 +1137,7 @@ class CreatorBridgeServer {
           );
           workspace.save();
         }
-        return _auditAndReturn(
-          inferredAgentId,
-          p?['id']?.toString() ?? scopedProjectId,
-          tool,
-          res,
-        );
+        return _auditAndReturn(inferredAgentId, p?['id']?.toString() ?? scopedProjectId, tool, res);
 
       case 'ca_generate_cover':
         final p = resolveProjectArg();
@@ -1630,31 +1151,20 @@ class CreatorBridgeServer {
           workspace.addProjectCover(
             p,
             title: args['title']?.toString() ?? 'Cover',
-            hook:
-                args['subtitle']?.toString() ??
-                '${args["palette"] ?? "twilight"} cover',
+            hook: args['subtitle']?.toString() ?? '${args["palette"] ?? "twilight"} cover',
             path: res['path'].toString(),
           );
           workspace.save();
         }
-        return _auditAndReturn(
-          inferredAgentId,
-          p?['id']?.toString() ?? scopedProjectId,
-          tool,
-          res,
-        );
+        return _auditAndReturn(inferredAgentId, p?['id']?.toString() ?? scopedProjectId, tool, res);
 
       case 'ca_render_hyperframes':
         final p = resolveProjectArg();
-        final shots =
-            (args['shots'] is List && (args['shots'] as List).isNotEmpty)
+        final shots = (args['shots'] is List && (args['shots'] as List).isNotEmpty)
             ? args['shots']
             : (p != null ? workspace.projectShots(p) : const []);
         if ((shots as List).isEmpty) {
-          return {
-            'ok': false,
-            'error': 'No shots found. Add scene notes with visuals, timing, and narration.',
-          };
+          return {'ok': false, 'error': 'No shots found. Add scene notes with visuals, timing, and narration.'};
         }
         final renderArgs = {
           ...args,
@@ -1674,28 +1184,18 @@ class CreatorBridgeServer {
             kind: 'video',
             title: 'HyperFrames 9:16 (${res["durationSec"]}s)',
             path: res['path'].toString(),
-            summary: res['hasAudio'] == true
-                ? 'With voiceover audio'
-                : 'Visual cut (no narration audio attached)',
+            summary: res['hasAudio'] == true ? 'With voiceover audio' : 'Visual cut (no narration audio attached)',
           );
           workspace.save();
         }
-        return _auditAndReturn(
-          inferredAgentId,
-          p?['id']?.toString() ?? scopedProjectId,
-          tool,
-          res,
-        );
+        return _auditAndReturn(inferredAgentId, p?['id']?.toString() ?? scopedProjectId, tool, res);
 
       case 'ca_scaffold_remotion':
         final p = resolveProjectArg();
         final shots = p != null ? workspace.projectShots(p) : const [];
         final res = await toolkit.invoke(
           'scaffold_remotion',
-          {
-            'title': args['title'] ?? p?['name'] ?? 'Creator Short',
-            'shots': shots,
-          },
+          {'title': args['title'] ?? p?['name'] ?? 'Creator Short', 'shots': shots},
           projectId: p?['id']?.toString() ?? scopedProjectId,
           timeout: const Duration(seconds: 30),
         );
@@ -1710,18 +1210,12 @@ class CreatorBridgeServer {
           );
           workspace.save();
         }
-        return _auditAndReturn(
-          inferredAgentId,
-          p?['id']?.toString() ?? scopedProjectId,
-          tool,
-          res,
-        );
+        return _auditAndReturn(inferredAgentId, p?['id']?.toString() ?? scopedProjectId, tool, res);
 
       case 'ca_assemble_timeline':
         final p = resolveProjectArg();
         final shots = p != null ? workspace.projectShots(p) : const [];
-        final scenes =
-            (args['scenes'] as List?) ??
+        final scenes = (args['scenes'] as List?) ??
             [
               for (final s in shots)
                 {
@@ -1752,101 +1246,62 @@ class CreatorBridgeServer {
           );
           workspace.save();
         }
-        return _auditAndReturn(
-          inferredAgentId,
-          p?['id']?.toString() ?? scopedProjectId,
-          tool,
-          res,
-        );
+        return _auditAndReturn(inferredAgentId, p?['id']?.toString() ?? scopedProjectId, tool, res);
 
       // --- 0.13.0 Per-Project, Per-Agent Persistent Native Browser Tools ---
       case 'ca_computer_observe':
       case 'ca_computer_act':
         if (caller['agentId'] != inferredAgentId ||
-            allowDesktop?.call(callerThread) != true ||
-            requestedId.isNotEmpty) {
-          return _auditAndReturn(
-            inferredAgentId,
-            scopedProjectId,
-            tool,
-            ComputerUse.blocked(
-              'Computer use needs a direct owner request in the current thread.',
-            ),
-          );
+            allowDesktop?.call(callerThread) != true || requestedId.isNotEmpty) {
+          return _auditAndReturn(inferredAgentId, scopedProjectId, tool,
+            ComputerUse.blocked('Computer use needs a direct owner request in the current thread.'));
         }
-        final owner = scopedProjectId == null
-            ? 'Main Chat'
-            : '$inferredAgentId · project $scopedProjectId';
-        final res = await computer.execute(
-          callerThread,
-          owner,
-          tool,
-          args,
-          privateText: workspace.containsProtectedContent,
-        );
-        return _auditAndReturn(inferredAgentId, scopedProjectId, tool, res);
+        final owner = scopedProjectId == null ? 'Main Chat' : '$inferredAgentId · project $scopedProjectId';
+        final res = await computer.execute(callerThread,owner,tool,args,
+            privateText: workspace.containsProtectedContent);
+        return _auditAndReturn(inferredAgentId, scopedProjectId, tool,res);
 
       case 'ca_browser_open':
         final p = resolveProjectArg();
         final pid = p?['id']?.toString() ?? scopedProjectId ?? 'home';
         final outDir = toolkit.outputDirFor(pid).path;
-        final res = await browser.call(
-          browserRequest({
-            'action': 'open',
-            'projectId': pid,
-            'role': inferredAgentId,
-            'url': args['url']?.toString() ?? '',
-            'newTab': args['newTab'] == true,
-            'fromAgent': true,
-            'outputDir': outDir,
-          }),
-        );
-        return _auditAndReturn(
-          inferredAgentId,
-          pid == 'home' ? null : pid,
-          tool,
-          browserResult(res, pid),
-        );
+        final res = await browser.call(browserRequest({
+          'action': 'open',
+          'projectId': pid,
+          'role': inferredAgentId,
+          'url': args['url']?.toString() ?? '',
+          'newTab': args['newTab'] == true,
+          'fromAgent': true,
+          'outputDir': outDir,
+        }));
+        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, browserResult(res, pid));
 
       case 'ca_browser_snapshot':
         final p = resolveProjectArg();
         final pid = p?['id']?.toString() ?? scopedProjectId ?? 'home';
         final outDir = toolkit.outputDirFor(pid).path;
-        final res = await browser.call(
-          browserRequest({
-            'action': 'snapshot',
-            'projectId': pid,
-            'role': inferredAgentId,
-            if ((args['url']?.toString() ?? '').trim().isNotEmpty)
-              'url': args['url'].toString().trim(),
-            'screenshot': args['screenshot'] != false,
-            'includeBase64': false,
-            'fromAgent': true,
-            'outputDir': outDir,
-          }),
-        );
-        if (res['ok'] == true &&
-            p != null &&
-            res['path'] != null &&
-            args['saveArtifact'] != false) {
+        final res = await browser.call(browserRequest({
+          'action': 'snapshot',
+          'projectId': pid,
+          'role': inferredAgentId,
+          if ((args['url']?.toString() ?? '').trim().isNotEmpty) 'url': args['url'].toString().trim(),
+          'screenshot': args['screenshot'] != false,
+          'includeBase64': false,
+          'fromAgent': true,
+          'outputDir': outDir,
+        }));
+        if (res['ok'] == true && p != null && res['path'] != null && args['saveArtifact'] != false) {
           workspace.addArtifact(
             projectId: p['id'].toString(),
             role: callerRoleIdx,
             kind: 'snapshot',
-            title:
-                'Snapshot · ${clip(res["title"]?.toString() ?? res["url"]?.toString() ?? "Page", 42)}',
+            title: 'Snapshot · ${clip(res["title"]?.toString() ?? res["url"]?.toString() ?? "Page", 42)}',
             path: res['path'].toString(),
-            summary:
-                res['url']?.toString() ?? 'Isolated agent browser snapshot',
+            summary: res['url']?.toString() ?? 'Isolated agent browser snapshot',
           );
           workspace.save();
         }
-        return _auditAndReturn(
-          inferredAgentId,
-          pid == 'home' ? null : pid,
-          tool,
-          browserResult(res, pid),
-        );
+        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, browserResult(res, pid));
 
       case 'ca_browser_act':
         const allowedAgentActions = {
@@ -1864,35 +1319,25 @@ class CreatorBridgeServer {
           'switch_tab',
           'close_tab',
         };
-        final requestedAction = (args['action']?.toString() ?? '')
-            .trim()
-            .toLowerCase();
+        final requestedAction = (args['action']?.toString() ?? '').trim().toLowerCase();
         if (!allowedAgentActions.contains(requestedAction)) {
           return _auditAndReturn(inferredAgentId, scopedProjectId, tool, {
             'ok': false,
-            'error':
-                'Browser action "$requestedAction" is not allowed for agents.',
+            'error': 'Browser action "$requestedAction" is not allowed for agents.',
           });
         }
         final p = resolveProjectArg();
         final pid = p?['id']?.toString() ?? scopedProjectId ?? 'home';
         final outDir = toolkit.outputDirFor(pid).path;
-        final res = await browser.call(
-          browserRequest({
-            ...args,
-            'action': requestedAction,
-            'projectId': pid,
-            'role': inferredAgentId,
-            'fromAgent': true,
-            'outputDir': outDir,
-          }),
-        );
-        return _auditAndReturn(
-          inferredAgentId,
-          pid == 'home' ? null : pid,
-          tool,
-          browserResult(res, pid),
-        );
+        final res = await browser.call(browserRequest({
+          ...args,
+          'action': requestedAction,
+          'projectId': pid,
+          'role': inferredAgentId,
+          'fromAgent': true,
+          'outputDir': outDir,
+        }));
+        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, browserResult(res, pid));
 
       case 'ca_browser_tabs':
         final p = resolveProjectArg();
@@ -1906,20 +1351,14 @@ class CreatorBridgeServer {
           }),
           allowLazyStart: false,
         );
-        return _auditAndReturn(
-          inferredAgentId,
-          pid == 'home' ? null : pid,
-          tool,
-          browserResult(res, pid),
-        );
+        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, browserResult(res, pid));
 
       case 'ca_sign_in_request':
         final site = args['site']?.toString() ?? '';
         final name = signInSites[site];
         if (name == null) return {'ok': false, 'error': 'Unknown site.'};
         if (accountBroker != null) {
-          if (_accountGrant(who, AccountOperation.read, provider: site) == null)
-            return _accountDenied;
+          if (_accountGrant(who, AccountOperation.read, provider: site) == null) return _accountDenied;
           return {
             'ok': false,
             'needsUser': true,
@@ -1928,21 +1367,11 @@ class CreatorBridgeServer {
         }
         final pid = scopedProjectId ?? 'home';
         final target = {'projectId': pid, 'role': inferredAgentId};
-        final check = await browser.call({
-          ...target,
-          'action': 'signed_in',
-          'site': site,
-          'fromAgent': true,
-        });
+        final check = await browser.call({...target, 'action': 'signed_in', 'site': site, 'fromAgent': true});
         final Map<String, dynamic> res = check['ok'] != true
             ? check
             : check['signedIn'] == true
-            ? {
-                'ok': true,
-                'signedIn': true,
-                'message':
-                    'The creator is already signed in to $name in your browser. Continue with the work.',
-              }
+            ? {'ok': true, 'signedIn': true, 'message': 'The creator is already signed in to $name in your browser. Continue with the work.'}
             : {
                 'ok': true,
                 'signedIn': false,
@@ -1993,24 +1422,15 @@ class CreatorBridgeServer {
         final owner = args['projectId'] == null && scopedProjectId != null
             ? workspace.find(scopedProjectId)
             : resolveProjectArg();
-        if (owner == null)
-          return {
-            'ok': false,
-            'error': 'Name the project whose shared folder to use.',
-          };
+        if (owner == null) return {'ok': false, 'error': 'Name the project whose shared folder to use.'};
         if (!canAccessProject('${owner['id']}')) {
           return {'ok': false, 'error': 'Access denied outside project scope.'};
         }
         final shared = SharedFolder(workspace, dataDir: toolkit.dataDir);
         final res = tool == 'ca_list_shared_folder'
             ? shared.list(owner, '${args['folder'] ?? ''}')
-            : await shared.copy(
-                owner,
-                '${args['file']}',
-                toolkit.outputDirFor('${owner['id']}'),
-              );
-        if (_gate(tool, args, caller, grant: grant).refusal case final no?)
-          return {...no, 'stop': true, 'lateResultDiscarded': true};
+            : await shared.copy(owner, '${args['file']}', toolkit.outputDirFor('${owner['id']}'));
+        if (_gate(tool, args, caller, grant: grant).refusal case final no?) return {...no, 'stop': true, 'lateResultDiscarded': true};
         return _auditAndReturn(inferredAgentId, '${owner['id']}', tool, res);
 
       case 'ca_list_project_files':
@@ -2058,8 +1478,7 @@ class CreatorBridgeServer {
             kind: 'file',
             title: clip(args['relativePath']?.toString() ?? 'Project file', 48),
             path: res['path'].toString(),
-            summary:
-                'Saved inside project output folder (${res["bytes"] ?? 0} bytes)',
+            summary: 'Saved inside project output folder (${res["bytes"] ?? 0} bytes)',
           );
           workspace.save();
         }
@@ -2067,9 +1486,7 @@ class CreatorBridgeServer {
 
       case 'ca_read_pdf':
         final pdfPath = args['path']?.toString() ?? '';
-        if (pdfPath.trim().isEmpty ||
-            !pdfPath.toLowerCase().endsWith('.pdf') ||
-            !File(pdfPath).existsSync()) {
+        if (pdfPath.trim().isEmpty || !pdfPath.toLowerCase().endsWith('.pdf') || !File(pdfPath).existsSync()) {
           return {'ok': false, 'error': 'Provide an existing local .pdf file.'};
         }
         return _auditAndReturn(
@@ -2087,10 +1504,7 @@ class CreatorBridgeServer {
       case 'ca_video_edit':
         final mediaPath = args['path']?.toString() ?? '';
         if (!_isAllowedMediaPath(mediaPath)) {
-          return {
-            'ok': false,
-            'error': 'Provide an existing local video/audio file.',
-          };
+          return {'ok': false, 'error': 'Provide an existing local video/audio file.'};
         }
         final p = resolveProjectArg();
         final pid = p?['id']?.toString() ?? scopedProjectId;
@@ -2129,8 +1543,7 @@ class CreatorBridgeServer {
             kind: 'diagram',
             title: clip(args['title']?.toString() ?? 'Diagram', 46),
             path: res['path'].toString(),
-            summary:
-                '${res["width"] ?? 1280}x${res["height"] ?? 720} visual PNG',
+            summary: '${res["width"] ?? 1280}x${res["height"] ?? 720} visual PNG',
           );
           workspace.save();
         }
@@ -2165,19 +1578,18 @@ class CreatorBridgeServer {
       projectId: projectId,
       action: tool,
       outcome: res['ok'] == true ? 'ok' : 'error',
-      detail: res['ok'] == true
-          ? null
-          : clip(res['error']?.toString() ?? 'failed', 180),
+      detail: res['ok'] == true ? null : clip(res['error']?.toString() ?? 'failed', 180),
     );
     return res;
   }
 
   Map<String, dynamic> _projectSummary(Data p) => {
-    'id': p['id'],
-    'name': p['name'],
-    'kind': kinds[p['kind'] as int],
-    'closed': p['closed'] == true,
-    'progress': Workspace.progress(p),
-    'status': Workspace.status(p),
-  };
+        'id': p['id'],
+        'name': p['name'],
+        'kind': kinds[p['kind'] as int],
+        'closed': p['closed'] == true,
+        'progress': Workspace.progress(p),
+        'status': Workspace.status(p),
+      };
+
 }

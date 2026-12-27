@@ -128,8 +128,9 @@ Keep replies short: one to three sentences. If you did not understand, ask once.
     required String creatorName,
   }) async {
     final voice = _voiceData;
-    if (voice == null)
+    if (voice == null) {
       throw StateError('Workspace data is required for live voice.');
+    }
     final hash = sha256
         .convert(utf8.encode('$prompt\n$voiceId\n${jsonEncode(toolConfig)}'))
         .toString();
@@ -241,8 +242,9 @@ Keep replies short: one to three sentences. If you did not understand, ask once.
 
   Future<WebSocket> connectConversation(String agentId) async {
     final key = _apiKey;
-    if (key == null)
+    if (key == null) {
       throw const ElevenLabsException('ElevenLabs key is not set up.');
+    }
     final uri = _baseUrl.replace(
       scheme: _baseUrl.scheme == 'http' ? 'ws' : 'wss',
       path: '/v1/convai/conversation',
@@ -257,8 +259,9 @@ Keep replies short: one to three sentences. If you did not understand, ask once.
     Map<String, dynamic>? body,
   }) async {
     final key = _apiKey;
-    if (key == null)
+    if (key == null) {
       throw const ElevenLabsException('ElevenLabs key is not set up.');
+    }
     final client = HttpClient();
     try {
       final request = await client.openUrl(method, _baseUrl.resolve(path));

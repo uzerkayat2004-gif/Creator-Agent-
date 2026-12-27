@@ -40,16 +40,13 @@ extension _AppDialogs on _DeskState {
                   ),
                   gap,
                   Flexible(
-                    child: SmoothScroll(
-                      builder: (scroll) => SingleChildScrollView(
-                        controller: scroll,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          mainAxisSize: MainAxisSize.min,
-                          children: body(ctx, update),
-                        ),
+                    child: SmoothScroll(builder: (scroll) => SingleChildScrollView(controller: scroll,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: body(ctx, update),
                       ),
-                    ),
+                    )),
                   ),
                 ],
               ),
@@ -107,108 +104,24 @@ extension _AppDialogs on _DeskState {
     panel<void>(
       'Create & quick actions',
       (c, u) => [
-        choose(
-          c,
-          'Attach a file',
-          'Add a file to your message',
-          Icons.attach_file_rounded,
-          () => unawaited(attachFile()),
-        ),
+        choose(c, 'Attach a file', 'Add a file to your message', Icons.attach_file_rounded, () => unawaited(attachFile())),
         if (project != null)
-          choose(
-            c,
-            'New milestone',
-            'Add a step to this project',
-            Icons.flag_outlined,
-            addStep,
-          ),
-        choose(
-          c,
-          'New project',
-          'Create a brief and workspace',
-          Icons.create_new_folder_outlined,
-          newProject,
-        ),
-        choose(
-          c,
-          'New task',
-          'Add a deadline',
-          Icons.add_task,
-          () => addTask(project),
-        ),
-        choose(
-          c,
-          'Quick capture',
-          'Save a private note from typing or dictation',
-          Icons.edit_note_outlined,
-          () => unawaited(quickCapture()),
-        ),
-        choose(
-          c,
-          'Draft a post',
-          'One story for X and LinkedIn',
-          Icons.edit_note,
-          studio,
-        ),
-        choose(
-          c,
-          'Ideas',
-          'Accept, adapt, save or dismiss suggestions',
-          Icons.lightbulb_outline,
-          ideasDialog,
-        ),
-        choose(
-          c,
-          'Daily brief',
-          'Show today’s factual summary',
-          Icons.wb_twilight,
-          () {
-            unawaited(send('/brief'));
-          },
-        ),
-        choose(
-          c,
-          'Memory & routines',
-          'Preferences, decisions, and schedules',
-          Icons.auto_awesome_motion_outlined,
-          memoryAndRoutines,
-        ),
-        choose(
-          c,
-          'What I remember',
-          'Notes and messages used for your next reply',
-          Icons.psychology_alt_outlined,
-          contextPanel,
-        ),
+          choose(c, 'New milestone', 'Add a step to this project', Icons.flag_outlined, addStep),
+        choose(c, 'New project', 'Create a brief and workspace', Icons.create_new_folder_outlined, newProject),
+        choose(c, 'New task', 'Add a deadline', Icons.add_task, () => addTask(project)),
+        choose(c, 'Quick capture', 'Save a private note from typing or dictation', Icons.edit_note_outlined, () => unawaited(quickCapture())),
+        choose(c, 'Draft a post', 'One story for X and LinkedIn', Icons.edit_note, studio),
+        choose(c, 'Ideas', 'Accept, adapt, save or dismiss suggestions', Icons.lightbulb_outline, ideasDialog),
+        choose(c, 'Daily brief', 'Show today’s factual summary', Icons.wb_twilight, () {
+          unawaited(send('/brief'));
+        }),
+        choose(c, 'Memory & routines', 'Preferences, decisions, and schedules', Icons.auto_awesome_motion_outlined, memoryAndRoutines),
+        choose(c, 'What I remember', 'Notes and messages used for your next reply', Icons.psychology_alt_outlined, contextPanel),
         if (input.text.trim().isNotEmpty)
-          choose(
-            c,
-            'Send straight to the AI',
-            'Skips local commands',
-            Icons.bolt_outlined,
-            () => unawaited(send(null, true)),
-          ),
-        choose(
-          c,
-          'Approvals',
-          '${ws.pendingApprovals.length} pending human decisions',
-          Icons.shield_outlined,
-          approvalsDialog,
-        ),
-        choose(
-          c,
-          'Posting rules',
-          'Which routine posts may go out without asking',
-          Icons.rule_rounded,
-          postingRulesDialog,
-        ),
-        choose(
-          c,
-          'Commands & help',
-          'See local shortcuts and commands',
-          Icons.help_outline,
-          () => unawaited(send('/help')),
-        ),
+          choose(c, 'Send straight to the AI', 'Skips local commands', Icons.bolt_outlined, () => unawaited(send(null, true))),
+        choose(c, 'Approvals', '${ws.pendingApprovals.length} pending human decisions', Icons.shield_outlined, approvalsDialog),
+        choose(c, 'Posting rules', 'Which routine posts may go out without asking', Icons.rule_rounded, postingRulesDialog),
+        choose(c, 'Commands & help', 'See local shortcuts and commands', Icons.help_outline, () => unawaited(send('/help'))),
       ],
     );
   }
@@ -230,42 +143,12 @@ extension _AppDialogs on _DeskState {
           unawaited(send('/brief'));
         }),
         choose(c, 'Tasks', 'Review deadlines', Icons.checklist, tasksDialog),
-        choose(
-          c,
-          'Channel review',
-          'Comparable windows & manual entries',
-          Icons.insights,
-          metrics,
-        ),
-        choose(
-          c,
-          'Ideas',
-          'Accept, adapt, save or dismiss suggestions',
-          Icons.lightbulb_outline,
-          ideasDialog,
-        ),
-        choose(
-          c,
-          'Private drafts',
-          'Review saved versions',
-          Icons.edit_note,
-          draftLibrary,
-        ),
-        choose(
-          c,
-          'Memory & routines',
-          'Inspect preferences & schedules',
-          Icons.schedule,
-          memoryAndRoutines,
-        ),
+        choose(c, 'Channel review', 'Comparable windows & manual entries', Icons.insights, metrics),
+        choose(c, 'Ideas', 'Accept, adapt, save or dismiss suggestions', Icons.lightbulb_outline, ideasDialog),
+        choose(c, 'Private drafts', 'Review saved versions', Icons.edit_note, draftLibrary),
+        choose(c, 'Memory & routines', 'Inspect preferences & schedules', Icons.schedule, memoryAndRoutines),
         for (final p in ws.active)
-          choose(
-            c,
-            p['name'],
-            Workspace.status(p),
-            Icons.folder_outlined,
-            () => enter(p),
-          ),
+          choose(c, p['name'], Workspace.status(p), Icons.folder_outlined, () => enter(p)),
       ],
     );
   }
@@ -328,12 +211,7 @@ extension _AppDialogs on _DeskState {
         FilledButton(
           onPressed: () {
             p['goal'] = goal.trim();
-            ws.add(
-              '${p["id"]}/0',
-              'Brief updated · $goal',
-              source: 'Project log',
-              origin: 'system',
-            );
+            ws.add('${p["id"]}/0', 'Brief updated · $goal', source: 'Project log', origin: 'system');
             refresh();
             Navigator.pop(c);
           },
@@ -342,18 +220,12 @@ extension _AppDialogs on _DeskState {
         gap,
         Row(
           children: [
-            Expanded(
-              child: Text('Suggest archiving finished projects', style: small),
-            ),
+            Expanded(child: Text('Suggest archiving finished projects', style: small)),
             DropdownButton<int>(
               key: const Key('close-after'),
               value: ws.closeAfterDays,
               items: [
-                for (final d in const [1, 3, 7, 14])
-                  DropdownMenuItem(
-                    value: d,
-                    child: Text('After $d day${d == 1 ? '' : 's'}'),
-                  ),
+                for (final d in const [1, 3, 7, 14]) DropdownMenuItem(value: d, child: Text('After $d day${d == 1 ? '' : 's'}')),
                 const DropdownMenuItem(value: 0, child: Text('Never')),
               ],
               onChanged: (v) {
@@ -364,8 +236,7 @@ extension _AppDialogs on _DeskState {
             ),
           ],
         ),
-        Text('Applies to all projects.', style: caption),
-        gap,
+        Text('Applies to all projects.', style: caption),        gap,
         choose(
           c,
           'Archive project',
@@ -446,9 +317,7 @@ extension _AppDialogs on _DeskState {
                   context: c,
                   firstDate: DateTime(2020),
                   lastDate: DateTime(2100),
-                  initialDate:
-                      DateTime.tryParse(t['due']?.toString() ?? '') ??
-                      DateTime.now(),
+                  initialDate: DateTime.tryParse(t['due']?.toString() ?? '') ?? DateTime.now(),
                 );
                 if (picked == null) return;
                 ws.rescheduleTask(t['id'].toString(), picked);
@@ -456,9 +325,7 @@ extension _AppDialogs on _DeskState {
                 refresh();
                 u(() {});
               },
-              child: Text(
-                t['due'] == null ? 'Set deadline' : 'Reschedule ${t["due"]}',
-              ),
+              child: Text(t['due'] == null ? 'Set deadline' : 'Reschedule ${t["due"]}'),
             ),
         ],
       ],
@@ -509,10 +376,7 @@ extension _AppDialogs on _DeskState {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  Text(
-                    'Version ${a["contentVersion"]} · Hash ${clip(a["contentHash"].toString(), 10)}',
-                    style: caption,
-                  ),
+                  Text('Version ${a["contentVersion"]} · Hash ${clip(a["contentHash"].toString(), 10)}', style: caption),
                   const SizedBox(height: 6),
                   SelectableText(a['preview'].toString(), style: small),
                   if (a['status'] == 'pending') ...[
@@ -522,14 +386,10 @@ extension _AppDialogs on _DeskState {
                       children: [
                         Semantics(
                           button: true,
-                          label:
-                              'Approve ${a["action"]} for ${a["destination"]}',
+                          label: 'Approve ${a["action"]} for ${a["destination"]}',
                           child: FilledButton(
                             onPressed: () {
-                              ws.resolveApproval(
-                                a['id'].toString(),
-                                approve: true,
-                              );
+                              ws.resolveApproval(a['id'].toString(), approve: true);
                               refresh();
                               u(() {});
                             },
@@ -541,10 +401,7 @@ extension _AppDialogs on _DeskState {
                           label: 'Deny ${a["action"]} for ${a["destination"]}',
                           child: OutlinedButton(
                             onPressed: () {
-                              ws.resolveApproval(
-                                a['id'].toString(),
-                                approve: false,
-                              );
+                              ws.resolveApproval(a['id'].toString(), approve: false);
                               refresh();
                               u(() {});
                             },
@@ -567,422 +424,307 @@ extension _AppDialogs on _DeskState {
     final e = ws.explainMemory(memoryId);
     if (e.isEmpty) return;
     final history = (e['history'] as List).cast<Map>();
-    panel<void>(
-      'Why this',
-      (c, u) => [
-        Text(
-          e['private'] == true
-              ? 'Private. Not sent to any AI.'
-              : e['text'].toString(),
-        ),
+    panel<void>('Why this', (c, u) => [
+      Text(e['private'] == true ? 'Private. Not sent to any AI.' : e['text'].toString()),
+      gap,
+      Text(e['summary'].toString(), style: small),
+      Text('Type: ${e["type"]} · Source: ${e["source"]} · Date: ${e["date"]}${e["until"] == null ? "" : " · Until: ${e["until"]}"}', style: caption),
+      if (e['reason'] != null) Text('Reason: ${e["reason"]}', style: caption),
+      if (e['evidence'] != null) Text('Evidence: ${e["evidence"]}', style: caption),
+      Text(
+        e['sourceThread'] == null
+            ? 'Saved directly, not taken from a chat message.'
+            : e['sourceAvailable'] == true
+            ? 'Taken from a chat message that is still available.'
+            : 'The chat message it came from is no longer available.',
+        style: caption,
+      ),
+      if (history.length > 1) ...[
         gap,
-        Text(e['summary'].toString(), style: small),
-        Text(
-          'Type: ${e["type"]} · Source: ${e["source"]} · Date: ${e["date"]}${e["until"] == null ? "" : " · Until: ${e["until"]}"}',
-          style: caption,
-        ),
-        if (e['reason'] != null) Text('Reason: ${e["reason"]}', style: caption),
-        if (e['evidence'] != null)
-          Text('Evidence: ${e["evidence"]}', style: caption),
-        Text(
-          e['sourceThread'] == null
-              ? 'Saved directly, not taken from a chat message.'
-              : e['sourceAvailable'] == true
-              ? 'Taken from a chat message that is still available.'
-              : 'The chat message it came from is no longer available.',
-          style: caption,
-        ),
-        if (history.length > 1) ...[
-          gap,
-          Text('Current and history', style: label),
-          for (final v in history)
-            Text(
-              '${v["standing"] == "current"
-                  ? "Current"
-                  : v["standing"] == "forgotten"
-                  ? "Removed"
-                  : "Earlier"} · ${v["from"]}${v["until"] == null ? "" : " to ${v["until"]}"} · ${v["standing"] == "forgotten" ? "words removed" : v["text"]}',
-              style: small,
-            ),
-        ],
+        Text('Current and history', style: label),
+        for (final v in history)
+          Text(
+            '${v["standing"] == "current" ? "Current" : v["standing"] == "forgotten" ? "Removed" : "Earlier"} · ${v["from"]}${v["until"] == null ? "" : " to ${v["until"]}"} · ${v["standing"] == "forgotten" ? "words removed" : v["text"]}',
+            style: small,
+          ),
       ],
-    );
+    ]);
   }
 
   void memoryAndRoutines() {
     var showHistorical = false;
     var query = '';
-    panel<void>('Memory & routines', (c, u) {
-      final items = ws.searchMemory(
-        query: query,
-        includeHistorical: showHistorical,
-        includePrivate: true,
-      );
-      return [
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            OutlinedButton.icon(
-              onPressed: () {
-                Navigator.pop(c);
-                recallPanel();
-              },
-              icon: const Icon(Icons.history, size: 18),
-              label: const Text('Search chats'),
-            ),
-            OutlinedButton.icon(
-              onPressed: () {
-                Navigator.pop(c);
-                managerSettings();
-              },
-              icon: const Icon(Icons.schedule, size: 18),
-              label: const Text('Check-ins'),
-            ),
-          ],
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Conversation recall'),
-          subtitle: Text(
-            'On: relevant excerpts from earlier shared chats go with new requests. Off: no earlier chat text is sent, not even to a newly connected AI. Your current message and saved memories are still used.',
-            style: small,
-          ),
-          value: ws.recallEnabled,
-          onChanged: (v) {
-            ws.data['chatRecall'] = v;
-            refresh();
-            u(() {});
-          },
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Learn from my messages'),
-          subtitle: Text(
-            'On: clear preferences and decisions you state are saved as memories. Off: nothing new is saved from chats. Memories already saved stay until you forget them below.',
-            style: small,
-          ),
-          value: ws.learnEnabled,
-          onChanged: (v) {
-            ws.data['learnPreferences'] = v;
-            refresh();
-            u(() {});
-          },
-        ),
-        Text(
-          'These work on their own. /note saves a line on this device and sends nothing. Starting a message with "off the record" sends it once and keeps it out of recall and learning. Private words block any message or reply that holds them. Hiding an exchange keeps it here for you but out of recall, search, handoffs and exports. Forgetting a memory erases its words everywhere here, including the chat lines that held them, and starts your chats fresh with the AI. Use /remember for a lasting instruction or /recall to look up past conversations. Google or OpenAI may still keep older messages in your account.',
-          style: caption,
-        ),
-        gap,
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            FilledButton.icon(
-              onPressed: () async {
-                Navigator.pop(c);
-                await _addMemoryDialog();
-              },
-              icon: const Icon(Icons.add, size: 17),
-              label: const Text('Add memory'),
-            ),
-            Tooltip(
-              message: memoryActionEffects['export']!,
-              child: OutlinedButton.icon(
+    panel<void>(
+      'Memory & routines',
+      (c, u) {
+        final items = ws.searchMemory(
+          query: query,
+          includeHistorical: showHistorical,
+          includePrivate: true,
+        );
+        return [
+          Wrap(spacing:8,runSpacing:6,children:[
+            OutlinedButton.icon(onPressed:(){Navigator.pop(c);recallPanel();},icon:const Icon(Icons.history,size:18),label:const Text('Search chats')),
+            OutlinedButton.icon(onPressed:(){Navigator.pop(c);managerSettings();},icon:const Icon(Icons.schedule,size:18),label:const Text('Check-ins')),
+          ]),
+          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Conversation recall'),
+             subtitle:Text('On: relevant excerpts from earlier shared chats go with new requests. Off: no earlier chat text is sent, not even to a newly connected AI. Your current message and saved memories are still used.',style:small),
+             value:ws.recallEnabled,onChanged:(v){ws.data['chatRecall']=v;refresh();u((){});}),
+          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Learn from my messages'),
+             subtitle:Text('On: clear preferences and decisions you state are saved as memories. Off: nothing new is saved from chats. Memories already saved stay until you forget them below.',style:small),
+             value:ws.learnEnabled,onChanged:(v){ws.data['learnPreferences']=v;refresh();u((){});}),
+          Text('These work on their own. /note saves a line on this device and sends nothing. Starting a message with "off the record" sends it once and keeps it out of recall and learning. Private words block any message or reply that holds them. Hiding an exchange keeps it here for you but out of recall, search, handoffs and exports. Forgetting a memory erases its words everywhere here, including the chat lines that held them, and starts your chats fresh with the AI. Use /remember for a lasting instruction or /recall to look up past conversations. Google or OpenAI may still keep older messages in your account.',style:caption),
+          gap,
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              FilledButton.icon(
                 onPressed: () async {
-                  await Clipboard.setData(
-                    ClipboardData(text: ws.exportMemory()),
-                  );
-                  ws.save();
-                  tell(
-                    'Memory copied. Private and forgotten items were left out.',
-                  );
+                  Navigator.pop(c);
+                  await _addMemoryDialog();
                 },
-                icon: const Icon(Icons.copy_all_outlined, size: 17),
-                label: const Text('Export memory'),
+                icon: const Icon(Icons.add, size: 17),
+                label: const Text('Add memory'),
               ),
-            ),
-            OutlinedButton.icon(
-              onPressed: () async {
-                Navigator.pop(c);
-                await _addRoutineDialog();
-              },
-              icon: const Icon(Icons.schedule, size: 17),
-              label: const Text('Advanced cron'),
-            ),
-          ],
-        ),
-        gap,
-        field('Filter memory', (s) => u(() => query = s)),
-        SwitchListTile(
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Include historical decisions'),
-          value: showHistorical,
-          onChanged: (v) => u(() => showHistorical = v),
-        ),
-        Text(
-          'What I remember uses the current draft. Correct a note here, then reopen that view.',
-          style: caption,
-        ),
-        if (items.isEmpty) Text('No saved memory entries match.', style: small),
-        for (final m in items.take(20))
-          pane(
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    statusBadge(
-                      '${memoryKinds[ws.kindOf(m)]}${m["private"] == true ? " · private" : ""}',
-                      color: m['status'] == 'active' ? iris : muted,
-                    ),
-                    if (ws.accountOf(m) != null)
-                      statusBadge('${m["account"]} only', color: muted),
-                    if (m['status'] != 'active')
-                      statusBadge(m['status'].toString(), color: muted),
-                    if (m['status'] == 'active' &&
-                        ws.standingAt(m, DateTime.now()) == 'expired')
-                      statusBadge('ended', color: muted),
-                    if (m['status'] == 'active' &&
-                        !ws.ownerConfirmed(m) &&
-                        ws.kindOf(m) != 'measurement')
+              Tooltip(
+                message: memoryActionEffects['export']!,
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: ws.exportMemory()));
+                    ws.save();
+                    tell('Memory copied. Private and forgotten items were left out.');
+                  },
+                  icon: const Icon(Icons.copy_all_outlined, size: 17),
+                  label: const Text('Export memory'),
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  Navigator.pop(c);
+                  await _addRoutineDialog();
+                },
+                icon: const Icon(Icons.schedule, size: 17),
+                label: const Text('Advanced cron'),
+              ),
+            ],
+          ),
+          gap,
+          field('Filter memory', (s) => u(() => query = s)),
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Include historical decisions'),
+            value: showHistorical,
+            onChanged: (v) => u(() => showHistorical = v),
+          ),
+          Text('What I remember uses the current draft. Correct a note here, then reopen that view.', style: caption),
+          if (items.isEmpty)
+            Text('No saved memory entries match.', style: small),
+          for (final m in items.take(20))
+            pane(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
                       statusBadge(
-                        ws.kindOf(m) == 'audience_request'
-                            ? 'from audience'
-                            : 'not confirmed by you',
-                        color: muted,
+                        '${memoryKinds[ws.kindOf(m)]}${m["private"] == true ? " · private" : ""}',
+                        color: m['status'] == 'active' ? iris : muted,
                       ),
-                    IconButton(
-                      tooltip: 'Why this. ${memoryActionEffects["why"]}',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.info_outline, size: 17),
-                      onPressed: () => _whyMemory(m['id'].toString()),
-                    ),
-                    if (m['status'] == 'active') ...[
-                      if (!ws.ownerConfirmed(m) &&
-                          ws.kindOf(m) != 'audience_request' &&
-                          ws.kindOf(m) != 'measurement')
-                        IconButton(
-                          tooltip: 'Confirm. ${memoryActionEffects["confirm"]}',
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(
-                            Icons.check_circle_outline,
-                            size: 17,
-                          ),
-                          onPressed: () {
-                            ws.confirmMemory(m['id'].toString());
-                            ws.save();
-                            refresh();
-                            u(() {});
-                          },
-                        ),
+                      if (ws.accountOf(m) != null) statusBadge('${m["account"]} only', color: muted),
+                      if (m['status'] != 'active')
+                        statusBadge(m['status'].toString(), color: muted),
+                      if (m['status'] == 'active' && ws.standingAt(m, DateTime.now()) == 'expired')
+                        statusBadge('ended', color: muted),
+                      if (m['status'] == 'active' && !ws.ownerConfirmed(m) && ws.kindOf(m) != 'measurement')
+                        statusBadge(ws.kindOf(m) == 'audience_request' ? 'from audience' : 'not confirmed by you', color: muted),
                       IconButton(
-                        tooltip:
-                            'Use until a date. ${memoryActionEffects["temporary"]}',
+                        tooltip: 'Why this. ${memoryActionEffects["why"]}',
                         visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.timelapse, size: 17),
-                        onPressed: () async {
-                          final today = DateTime.now();
-                          final picked = await showDatePicker(
-                            context: c,
-                            firstDate: today,
-                            lastDate: today.add(const Duration(days: 730)),
-                            initialDate: today.add(const Duration(days: 7)),
-                          );
-                          if (picked == null) return;
-                          ws.makeMemoryTemporary(
-                            m['id'].toString(),
-                            DateTime(
-                              picked.year,
-                              picked.month,
-                              picked.day,
-                              23,
-                              59,
-                            ),
-                          );
-                          ws.save();
-                          refresh();
-                          u(() {});
-                        },
+                        icon: const Icon(Icons.info_outline, size: 17),
+                        onPressed: () => _whyMemory(m['id'].toString()),
                       ),
-                      if (m['projectId'] == null && ws.projects.isNotEmpty)
-                        PopupMenuButton<String>(
-                          tooltip:
-                              'Use in one project only. ${memoryActionEffects["project"]}',
-                          icon: const Icon(Icons.folder_outlined, size: 17),
-                          itemBuilder: (_) => [
-                            for (final p in ws.projects)
-                              PopupMenuItem(
-                                value: p['id'].toString(),
-                                child: Text('Only in ${p["name"]}'),
-                              ),
-                          ],
-                          onSelected: (pid) {
-                            ws.limitMemoryToProject(m['id'].toString(), pid);
+                      if (m['status'] == 'active') ...[
+                        if (!ws.ownerConfirmed(m) && ws.kindOf(m) != 'audience_request' && ws.kindOf(m) != 'measurement')
+                          IconButton(
+                            tooltip: 'Confirm. ${memoryActionEffects["confirm"]}',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.check_circle_outline, size: 17),
+                            onPressed: () {
+                              ws.confirmMemory(m['id'].toString());
+                              ws.save();
+                              refresh();
+                              u(() {});
+                            },
+                          ),
+                        IconButton(
+                          tooltip: 'Use until a date. ${memoryActionEffects["temporary"]}',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.timelapse, size: 17),
+                          onPressed: () async {
+                            final today = DateTime.now();
+                            final picked = await showDatePicker(
+                              context: c,
+                              firstDate: today,
+                              lastDate: today.add(const Duration(days: 730)),
+                              initialDate: today.add(const Duration(days: 7)),
+                            );
+                            if (picked == null) return;
+                            ws.makeMemoryTemporary(m['id'].toString(), DateTime(picked.year, picked.month, picked.day, 23, 59));
                             ws.save();
                             refresh();
                             u(() {});
                           },
                         ),
-                      if (m['status'] == 'active')
-                        PopupMenuButton<String>(
-                          tooltip:
-                              'Use for one account only. ${memoryActionEffects["account"]}',
-                          icon: const Icon(Icons.alternate_email, size: 17),
-                          itemBuilder: (_) => [
-                            for (final a in ws.accountNames)
-                              if (a.toLowerCase() != ws.accountOf(m))
-                                PopupMenuItem(
-                                  value: 'a:$a',
-                                  child: Text('Only for $a'),
-                                ),
-                            const PopupMenuItem(
-                              value: 'other',
-                              child: Text('Another account…'),
-                            ),
-                            if (ws.accountOf(m) != null)
-                              const PopupMenuItem(
-                                value: 'all',
-                                child: Text('Every account'),
-                              ),
-                          ],
-                          onSelected: (v) async {
-                            var name = v == 'all'
-                                ? ''
-                                : v.startsWith('a:')
-                                ? v.substring(2)
-                                : null;
-                            if (name == null) {
-                              var typed = '';
-                              name = await panel<String>(
-                                'Use for one account only',
-                                (c2, u2) => [
-                                  field(
-                                    'Account name',
-                                    (s) => u2(() => typed = s),
-                                  ),
+                        if (m['projectId'] == null && ws.projects.isNotEmpty)
+                          PopupMenuButton<String>(
+                            tooltip: 'Use in one project only. ${memoryActionEffects["project"]}',
+                            icon: const Icon(Icons.folder_outlined, size: 17),
+                            itemBuilder: (_) => [
+                              for (final p in ws.projects)
+                                PopupMenuItem(value: p['id'].toString(), child: Text('Only in ${p["name"]}')),
+                            ],
+                            onSelected: (pid) {
+                              ws.limitMemoryToProject(m['id'].toString(), pid);
+                              ws.save();
+                              refresh();
+                              u(() {});
+                            },
+                          ),
+                        if (m['status'] == 'active')
+                          PopupMenuButton<String>(
+                            tooltip: 'Use for one account only. ${memoryActionEffects["account"]}',
+                            icon: const Icon(Icons.alternate_email, size: 17),
+                            itemBuilder: (_) => [
+                              for (final a in ws.accountNames)
+                                if (a.toLowerCase() != ws.accountOf(m))
+                                  PopupMenuItem(value: 'a:$a', child: Text('Only for $a')),
+                              const PopupMenuItem(value: 'other', child: Text('Another account…')),
+                              if (ws.accountOf(m) != null)
+                                const PopupMenuItem(value: 'all', child: Text('Every account')),
+                            ],
+                            onSelected: (v) async {
+                              var name = v == 'all' ? '' : v.startsWith('a:') ? v.substring(2) : null;
+                              if (name == null) {
+                                var typed = '';
+                                name = await panel<String>('Use for one account only', (c2, u2) => [
+                                  field('Account name', (s) => u2(() => typed = s)),
                                   FilledButton(
-                                    onPressed: typed.trim().isEmpty
-                                        ? null
-                                        : () => Navigator.pop(c2, typed.trim()),
+                                    onPressed: typed.trim().isEmpty ? null : () => Navigator.pop(c2, typed.trim()),
                                     child: const Text('Save'),
                                   ),
-                                ],
-                              );
-                              if (name == null) return;
-                            }
-                            ws.limitMemoryToAccount(m['id'].toString(), name);
+                                ]);
+                                if (name == null) return;
+                              }
+                              ws.limitMemoryToAccount(m['id'].toString(), name);
+                              ws.save();
+                              refresh();
+                              u(() {});
+                            },
+                          ),
+                        IconButton(
+                          tooltip: 'Correct. ${memoryActionEffects["correct"]}',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.edit_outlined, size: 17),
+                          onPressed: () async {
+                            Navigator.pop(c);
+                            await _addMemoryDialog(supersedes: m);
+                          },
+                        ),
+                        IconButton(
+                          tooltip: 'Mark private. ${memoryActionEffects["private"]}',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.lock_outline, size: 17),
+                          onPressed: () {
+                            ws.markMemoryPrivate(m['id'].toString());
                             ws.save();
                             refresh();
                             u(() {});
                           },
                         ),
-                      IconButton(
-                        tooltip: 'Correct. ${memoryActionEffects["correct"]}',
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.edit_outlined, size: 17),
-                        onPressed: () async {
-                          Navigator.pop(c);
-                          await _addMemoryDialog(supersedes: m);
-                        },
-                      ),
-                      IconButton(
-                        tooltip:
-                            'Mark private. ${memoryActionEffects["private"]}',
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.lock_outline, size: 17),
-                        onPressed: () {
-                          ws.markMemoryPrivate(m['id'].toString());
-                          ws.save();
-                          refresh();
-                          u(() {});
-                        },
-                      ),
-                      IconButton(
-                        tooltip: 'Exclude from recall',
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(
-                          Icons.visibility_off_outlined,
-                          size: 17,
+                        IconButton(
+                          tooltip: 'Exclude from recall',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.visibility_off_outlined, size: 17),
+                          onPressed: () {
+                            ws.excludeMemory(m['id'].toString());
+                            ws.save();
+                            refresh();
+                            u(() {});
+                          },
                         ),
-                        onPressed: () {
-                          ws.excludeMemory(m['id'].toString());
-                          ws.save();
-                          refresh();
-                          u(() {});
-                        },
-                      ),
-                      IconButton(
-                        tooltip: 'Forget. ${memoryActionEffects["forget"]}',
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(
-                          Icons.delete_outline,
-                          size: 17,
-                          color: coral,
+                        IconButton(
+                          tooltip: 'Forget. ${memoryActionEffects["forget"]}',
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(Icons.delete_outline, size: 17, color: coral),
+                          onPressed: () {
+                            ctrl.forgetMemory(m['id'].toString());
+                            refresh();
+                            u(() {});
+                          },
                         ),
-                        onPressed: () {
-                          ctrl.forgetMemory(m['id'].toString());
-                          refresh();
-                          u(() {});
-                        },
-                      ),
+                      ],
                     ],
-                  ],
-                ),
-                const SizedBox(height: 5),
-                Text(m['text'].toString()),
-                Text(
-                  '${ws.explainMemory(m["id"].toString())["summary"]}${m["reason"] != null ? " Why: ${m["reason"]}" : ""}${m["excluded"] == true ? " · excluded" : ""}',
-                  style: caption,
-                ),
-              ],
+                  ),
+                  const SizedBox(height: 5),
+                  Text(m['text'].toString()),
+                  Text(
+                    '${ws.explainMemory(m["id"].toString())["summary"]}${m["reason"] != null ? " Why: ${m["reason"]}" : ""}${m["excluded"] == true ? " · excluded" : ""}',
+                    style: caption,
+                  ),
+                ],
+              ),
+              color: studioCard,
+              padding: const EdgeInsets.all(12),
             ),
-            color: studioCard,
-            padding: const EdgeInsets.all(12),
+          gap,
+          const Divider(),
+          Text('Advanced routines', style: label),
+          Text(
+            'Routines run only while Creator Agent is open.',
+            style: caption,
           ),
-        gap,
-        const Divider(),
-        Text('Advanced routines', style: label),
-        Text('Routines run only while Creator Agent is open.', style: caption),
-        gap,
-        if (ws.routines.isEmpty) Text('No routines configured.', style: small),
-        for (final r in ws.routines)
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(r['name'].toString()),
-            subtitle: Text(
-              '${r["schedule"]} · ${r["timeZone"]}${r["pausedReason"] != null ? " · ${r["pausedReason"]}" : ""}',
-              style: caption,
+          gap,
+          if (ws.routines.isEmpty)
+            Text('No routines configured.', style: small),
+          for (final r in ws.routines)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(r['name'].toString()),
+              subtitle: Text(
+                '${r["schedule"]} · ${r["timeZone"]}${r["pausedReason"] != null ? " · ${r["pausedReason"]}" : ""}',
+                style: caption,
+              ),
+              value: r['enabled'] == true,
+              onChanged: (v) async {
+                await ctrl.toggleRoutine(r, v);
+                u(() {});
+              },
             ),
-            value: r['enabled'] == true,
-            onChanged: (v) async {
-              await ctrl.toggleRoutine(r, v);
-              u(() {});
+          gap,
+          choose(
+            c,
+            'Copy workspace as JSON',
+            'Excludes DPAPI tokens. May include private notes.',
+            Icons.copy,
+            () async {
+              if (await confirm(
+                'Copy all local data?',
+                'Your clipboard may sync to other devices. Only continue if safe.',
+                'Copy data',
+              )) {
+                await Clipboard.setData(ClipboardData(text: ws.export()));
+                tell('Workspace JSON copied.');
+              }
             },
           ),
-        gap,
-        choose(
-          c,
-          'Copy workspace as JSON',
-          'Excludes DPAPI tokens. May include private notes.',
-          Icons.copy,
-          () async {
-            if (await confirm(
-              'Copy all local data?',
-              'Your clipboard may sync to other devices. Only continue if safe.',
-              'Copy data',
-            )) {
-              await Clipboard.setData(ClipboardData(text: ws.export()));
-              tell('Workspace JSON copied.');
-            }
-          },
-        ),
-      ];
-    });
+        ];
+      },
+    );
   }
 
   Future<void> _addMemoryDialog({Data? supersedes}) async {
@@ -990,9 +732,7 @@ extension _AppDialogs on _DeskState {
     String category = supersedes?['category']?.toString() ?? 'preference';
     bool isPrivate = supersedes?['private'] == true;
     final ok = await panel<bool>(
-      supersedes == null
-          ? 'Add memory'
-          : 'Correct memory (keeps old as historical)',
+      supersedes == null ? 'Add memory' : 'Correct memory (keeps old as historical)',
       (c, u) => [
         Wrap(
           spacing: 7,
@@ -1025,9 +765,7 @@ extension _AppDialogs on _DeskState {
         text: text,
         isPrivate: isPrivate,
         supersedesId: supersedes?['id']?.toString(),
-        projectId: supersedes != null
-            ? supersedes['projectId']?.toString()
-            : project?['id']?.toString(),
+        projectId: supersedes!=null?supersedes['projectId']?.toString():project?['id']?.toString(),
       );
       refresh();
     }
@@ -1037,8 +775,7 @@ extension _AppDialogs on _DeskState {
     String name = 'Daily morning brief';
     String cronExpr = '0 9 * * *';
     String tz = 'This PC';
-    String prompt =
-        'Prepare a concise creator morning brief using real local data.';
+    String prompt = 'Prepare a concise creator morning brief using real local data.';
     final ok = await panel<bool>(
       'Schedule routine',
       (c, u) => [
@@ -1048,16 +785,8 @@ extension _AppDialogs on _DeskState {
         ),
         gap,
         field('Name', (s) => u(() => name = s), initial: name),
-        field(
-          'Cron expression (5-field)',
-          (s) => u(() => cronExpr = s),
-          initial: cronExpr,
-        ),
-        field(
-          'Time zone (this PC, or UTC)',
-          (s) => u(() => tz = s),
-          initial: tz,
-        ),
+        field('Cron expression (5-field)', (s) => u(() => cronExpr = s), initial: cronExpr),
+        field('Time zone (this PC, or UTC)', (s) => u(() => tz = s), initial: tz),
         field('Prompt', (s) => u(() => prompt = s), initial: prompt, lines: 3),
         FilledButton(
           onPressed: name.trim().isEmpty || cronExpr.trim().isEmpty
@@ -1084,30 +813,18 @@ extension _AppDialogs on _DeskState {
     panel<void>(
       'Find work',
       (c, u) => [
-        field(
-          'Search projects and messages',
-          (v) => u(() => q = v.toLowerCase()),
-        ),
+        field('Search projects and messages', (v) => u(() => q = v.toLowerCase())),
         for (final p in ws.active.where(
           (p) => p['name'].toString().toLowerCase().contains(q),
         ))
-          choose(
-            c,
-            p['name'],
-            Workspace.status(p),
-            Icons.folder_open,
-            () => enter(p),
-          ),
+          choose(c, p['name'], Workspace.status(p), Icons.folder_open, () => enter(p)),
         if (q.isNotEmpty)
           for (final k in (ws.data['threads'] as Map).keys.toList()) ...[
-            for (final m
-                in ws
-                    .messages(k.toString())
-                    .reversed
-                    .where(
-                      (m) => m['body'].toString().toLowerCase().contains(q),
-                    )
-                    .take(3))
+            for (final m in ws
+                .messages(k.toString())
+                .reversed
+                .where((m) => m['body'].toString().toLowerCase().contains(q))
+                .take(3))
               choose(
                 c,
                 k == 'home'
@@ -1120,8 +837,7 @@ extension _AppDialogs on _DeskState {
                     go(Scene.chat);
                   } else {
                     final p = ws.find(k.toString().split('/').first);
-                    if (p != null)
-                      enter(p, role: int.parse(k.toString().split('/').last));
+                    if (p != null) enter(p, role: int.parse(k.toString().split('/').last));
                   }
                 },
               ),
@@ -1165,7 +881,7 @@ extension _AppDialogs on _DeskState {
       }
       ws.save();
     }
-    panel<void>(
+    await panel<void>(
       'Voice',
       (c, u) => [
         Text(
@@ -1178,7 +894,7 @@ extension _AppDialogs on _DeskState {
         const SizedBox(height: 8),
         if (api.configured && voices.isNotEmpty)
           DropdownButtonFormField<String>(
-            value: voices.any((v) => v['id'] == voice['voiceId'])
+            initialValue: voices.any((v) => v['id'] == voice['voiceId'])
                 ? '${voice['voiceId']}'
                 : '${voices.first['id']}',
             decoration: const InputDecoration(labelText: 'Voice'),
@@ -1186,16 +902,14 @@ extension _AppDialogs on _DeskState {
               for (final v in voices)
                 DropdownMenuItem(
                   value: '${v['id']}',
-                  child: Text(
-                    '${v['name']}${v['accent'] == null ? '' : ' · ${v['accent']}'}',
-                  ),
+                  child: Text('${v['name']}${v['accent'] == null ? '' : ' · ${v['accent']}'}'),
                 ),
             ],
             onChanged: (value) {
-              final selected = voices
-                  .where((v) => '${v['id']}' == value)
-                  .firstOrNull;
-              if (selected == null) return;
+              final selected = voices.where((v) => '${v['id']}' == value).firstOrNull;
+              if (selected == null) {
+                return;
+              }
               voice['voiceId'] = selected['id'];
               voice['voiceName'] = selected['name'];
               ws.save();
@@ -1204,28 +918,23 @@ extension _AppDialogs on _DeskState {
           ),
         if (api.configured)
           DropdownButtonFormField<String>(
-            value:
-                const [
-                  'eleven_multilingual_v2',
-                  'eleven_v3',
-                  'eleven_flash_v2_5',
-                ].contains(voice['model'])
+            initialValue: const [
+              'eleven_multilingual_v2',
+              'eleven_v3',
+              'eleven_flash_v2_5',
+            ].contains(voice['model'])
                 ? '${voice['model']}'
                 : 'eleven_multilingual_v2',
             decoration: const InputDecoration(labelText: 'Voiceover model'),
             items: const [
-              DropdownMenuItem(
-                value: 'eleven_multilingual_v2',
-                child: Text('Eleven Multilingual v2'),
-              ),
+              DropdownMenuItem(value: 'eleven_multilingual_v2', child: Text('Eleven Multilingual v2')),
               DropdownMenuItem(value: 'eleven_v3', child: Text('Eleven v3')),
-              DropdownMenuItem(
-                value: 'eleven_flash_v2_5',
-                child: Text('Eleven Flash v2.5'),
-              ),
+              DropdownMenuItem(value: 'eleven_flash_v2_5', child: Text('Eleven Flash v2.5')),
             ],
             onChanged: (value) {
-              if (value == null) return;
+              if (value == null) {
+                return;
+              }
               voice['model'] = value;
               ws.save();
               u(() {});
@@ -1239,17 +948,13 @@ extension _AppDialogs on _DeskState {
               final key = await panel<String>(
                 'Add ElevenLabs key',
                 (dialog, update) => [
-                  const Text(
-                    'The key is encrypted in the app vault and is never added to workspace data.',
-                  ),
+                  const Text('The key is encrypted in the app vault and is never added to workspace data.'),
                   TextField(
                     controller: input,
                     obscureText: true,
                     autocorrect: false,
                     enableSuggestions: false,
-                    decoration: const InputDecoration(
-                      labelText: 'API key (starts with sk_)',
-                    ),
+                    decoration: const InputDecoration(labelText: 'API key (starts with sk_)'),
                     onChanged: (_) => update(() {}),
                   ),
                   FilledButton(
@@ -1261,13 +966,14 @@ extension _AppDialogs on _DeskState {
                 ],
               );
               input.dispose();
-              if (key == null || key.isEmpty) return;
+              if (key == null || key.isEmpty) {
+                return;
+              }
               try {
                 await api.saveKey(key);
                 account = await api.account();
                 if (account['ok'] != true) {
-                  error =
-                      '${account['error'] ?? 'ElevenLabs rejected the key.'}';
+                  error = '${account['error'] ?? 'ElevenLabs rejected the key.'}';
                   await api.removeKey();
                 } else {
                   voices = await api.voices();
@@ -1357,20 +1063,8 @@ extension _AppDialogs on _DeskState {
           ),
         ),
         groupCard([
-          choose(
-            c,
-            'Creator profile',
-            'Review or retake the working interview',
-            Icons.person_outline,
-            () => unawaited(profile()),
-          ),
-          choose(
-            c,
-            'Profile fields',
-            'Every field, channel, and provenance',
-            Icons.badge_outlined,
-            () => unawaited(profileEditor()),
-          ),
+          choose(c, 'Creator profile', 'Review or retake the working interview', Icons.person_outline, () => unawaited(profile())),
+          choose(c, 'Profile fields', 'Every field, channel, and provenance', Icons.badge_outlined, () => unawaited(profileEditor())),
           choose(
             c,
             'Models & usage',
@@ -1380,20 +1074,8 @@ extension _AppDialogs on _DeskState {
             Icons.hub_outlined,
             modelSettings,
           ),
-          choose(
-            c,
-            'Accounts',
-            'YouTube, LinkedIn, X · read is not publish',
-            Icons.manage_accounts_outlined,
-            accountsDialog,
-          ),
-          choose(
-            c,
-            'Built-in tools',
-            'Local engines and role scopes',
-            Icons.extension_outlined,
-            tools,
-          ),
+          choose(c, 'Accounts', 'YouTube, LinkedIn, X · read is not publish', Icons.manage_accounts_outlined, accountsDialog),
+          choose(c, 'Built-in tools', 'Local engines and role scopes', Icons.extension_outlined, tools),
         ]),
         groupLabel('Voice'),
         groupCard([
@@ -1424,134 +1106,100 @@ extension _AppDialogs on _DeskState {
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Chat send',
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: ink,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  'Publishing, deletes, and spend always ask separately.',
-                  style: caption,
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final mode in const [
-                      (chatModeDirect, 'Direct send'),
-                      (chatModeReview, 'Review first'),
-                    ])
-                      ChoiceChip(
-                        visualDensity: VisualDensity.compact,
-                        selected: ws.chatMode == mode.$1,
-                        label: Text(mode.$2),
-                        onSelected: (_) {
-                          ws.chatMode = mode.$1;
-                          refresh();
-                          u(() {});
-                        },
-                      ),
-                  ],
-                ),
-                Divider(height: 22, color: studioLine),
-                if (Platform.isWindows)
-                  Material(
-                    type: MaterialType.transparency,
-                    child: SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Start with Windows'),
-                      subtitle: Text(
-                        'Off by default. Opens minimized to the tray so the 9 AM brief can still run.',
-                        style: caption,
-                      ),
-                      value: ws.data['startWithWindows'] == true,
-                      onChanged: (v) async {
-                        ws.data['startWithWindows'] = v;
-                        ws.save();
-                        await DesktopShell.setStartsWithWindows(v);
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Chat send', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ink)),
+              const SizedBox(height: 3),
+              Text('Publishing, deletes, and spend always ask separately.', style: caption),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final mode in const [
+                    (chatModeDirect, 'Direct send'),
+                    (chatModeReview, 'Review first'),
+                  ])
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      selected: ws.chatMode == mode.$1,
+                      label: Text(mode.$2),
+                      onSelected: (_) {
+                        ws.chatMode = mode.$1;
+                        refresh();
                         u(() {});
                       },
                     ),
+                ],
+              ),
+              Divider(height: 22, color: studioLine),
+              if (Platform.isWindows)
+                Material(
+                  type: MaterialType.transparency,
+                  child: SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Start with Windows'),
+                    subtitle: Text('Off by default. Opens minimized to the tray so the 9 AM brief can still run.', style: caption),
+                    value: ws.data['startWithWindows'] == true,
+                    onChanged: (v) async {
+                      ws.data['startWithWindows'] = v;
+                      ws.save();
+                      await DesktopShell.setStartsWithWindows(v);
+                      u(() {});
+                    },
                   ),
-                Divider(height: 22, color: studioLine),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Sky appearance',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          color: ink,
-                        ),
-                      ),
+                ),
+              Divider(height: 22, color: studioLine),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('Sky appearance', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ink)),
+                  ),
+                  Text(
+                    ws.skyMode == 'auto' ? 'Now: ${ws.resolveSkyPhase()}' : 'Pinned',
+                    style: caption,
+                  ),
+                ],
+              ),
+              tile(
+                ws.place == null ? 'Set your city' : ws.place!['name'],
+                'Real sunrise, sunset and weather for the sky',
+                Icons.location_on_outlined,
+                () => unawaited(chooseCity()),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final phase in const [
+                    ('auto', 'Auto'),
+                    ('dawn', 'Dawn'),
+                    ('morning', 'Morning'),
+                    ('afternoon', 'Afternoon'),
+                    ('dusk', 'Dusk'),
+                    ('night', 'Night'),
+                  ])
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      selected: ws.skyMode == phase.$1,
+                      label: Text(phase.$2),
+                      onSelected: (_) {
+                        ws.skyMode = phase.$1;
+                        applySky();
+                        u(() {});
+                      },
                     ),
-                    Text(
-                      ws.skyMode == 'auto'
-                          ? 'Now: ${ws.resolveSkyPhase()}'
-                          : 'Pinned',
-                      style: caption,
-                    ),
-                  ],
-                ),
-                tile(
-                  ws.place == null ? 'Set your city' : ws.place!['name'],
-                  'Real sunrise, sunset and weather for the sky',
-                  Icons.location_on_outlined,
-                  () => unawaited(chooseCity()),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final phase in const [
-                      ('auto', 'Auto'),
-                      ('dawn', 'Dawn'),
-                      ('morning', 'Morning'),
-                      ('afternoon', 'Afternoon'),
-                      ('dusk', 'Dusk'),
-                      ('night', 'Night'),
-                    ])
-                      ChoiceChip(
-                        visualDensity: VisualDensity.compact,
-                        selected: ws.skyMode == phase.$1,
-                        label: Text(phase.$2),
-                        onSelected: (_) {
-                          ws.skyMode = phase.$1;
-                          applySky();
-                          u(() {});
-                        },
-                      ),
-                  ],
-                ),
-              ],
-            ),
+                ],
+              ),
+            ],
+          ),
           ),
         ),
         groupLabel('Memory, data & updates'),
         groupCard([
-          choose(
-            c,
-            'Daily check-ins',
-            'Morning brief and idea prompt',
-            Icons.psychology_outlined,
-            memoryDialog,
-          ),
-          choose(
-            c,
-            'Export & erase',
-            'Export without secrets · erase a project or everything',
-            Icons.folder_zip_outlined,
-            dataDialog,
-          ),
+          choose(c, 'Daily check-ins', 'Morning brief and idea prompt', Icons.psychology_outlined, memoryDialog),
+          choose(c, 'Export & erase', 'Export without secrets · erase a project or everything', Icons.folder_zip_outlined, dataDialog),
           choose(
             c,
             ctrl.updates.updateAvailable ? 'Update available' : 'Updates',
@@ -1559,37 +1207,13 @@ extension _AppDialogs on _DeskState {
             Icons.system_update_alt,
             () => unawaited(updatesDialog(manual: true)),
           ),
-          choose(
-            c,
-            'Help',
-            'Open the local docs folder',
-            Icons.help_outline,
-            () => unawaited(DesktopShell.openHelp()),
-          ),
-          choose(
-            c,
-            'Studio workflows',
-            'Streaming, sponsors, collaborators, connectors',
-            Icons.workspaces_outlined,
-            laterWorkflows,
-          ),
-          choose(
-            c,
-            'Connect a phone',
-            'Your gateway, pairing code and PC-off brief',
-            Icons.phonelink,
-            () => unawaited(pairPhone()),
-          ),
+          choose(c, 'Help', 'Open the local docs folder', Icons.help_outline, () => unawaited(DesktopShell.openHelp())),
+          choose(c, 'Studio workflows', 'Streaming, sponsors, collaborators, connectors', Icons.workspaces_outlined, laterWorkflows),
+          choose(c, 'Connect a phone', 'Your gateway, pairing code and PC-off brief', Icons.phonelink, () => unawaited(pairPhone())),
         ]),
         groupLabel('Safety & system'),
         groupCard([
-          choose(
-            c,
-            'Approvals',
-            'Publishing, spend, and deletes wait here',
-            Icons.lock_outline,
-            permissions,
-          ),
+          choose(c, 'Approvals', 'Publishing, spend, and deletes wait here', Icons.lock_outline, permissions),
         ]),
         const SizedBox(height: 14),
         Wrap(
@@ -1602,10 +1226,7 @@ extension _AppDialogs on _DeskState {
             TextButton.icon(
               onPressed: () async {
                 await Clipboard.setData(
-                  ClipboardData(
-                    text: const JsonEncoder.withIndent('  ')
-                        .convert(ctrl.diagnostics()),
-                  ),
+                  ClipboardData(text: const JsonEncoder.withIndent('  ').convert(ctrl.diagnostics())),
                 );
                 tell('Sanitized diagnostics copied.');
               },
@@ -1640,7 +1261,7 @@ extension _AppDialogs on _DeskState {
           tile(
             s,
             s == 'Live voice'
-                ? 'ElevenLabs when a key is added · approvals never by voice'
+                ? 'ElevenLabs handles conversation; the app manager handles requests. The API key stays in the vault; approvals never by voice.'
                 : s == 'Cloud computers'
                 ? 'Planned later · not in this upgrade'
                 : s == 'Cloud sync'
@@ -1680,7 +1301,10 @@ extension _AppDialogs on _DeskState {
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => OnboardingDialog(workspace: ws, onSaved: refresh),
+      builder: (_) => OnboardingDialog(
+        workspace: ws,
+        onSaved: refresh,
+      ),
     );
   }
 
@@ -1757,9 +1381,7 @@ extension _AppDialogs on _DeskState {
       builder: (_) => ChannelReviewPanel(
         workspace: ws,
         initialTab: tab,
-        pickPicture: Platform.isWindows
-            ? AttachmentService(dataDir: ctrl.dataDir).pickPath
-            : null,
+        pickPicture: Platform.isWindows ? AttachmentService(dataDir: ctrl.dataDir).pickPath : null,
         onChanged: refresh,
         onProblem: (r) => unawaited(reportWrongPostDialog(r)),
         onPostSummary: (summary) {
@@ -1769,11 +1391,8 @@ extension _AppDialogs on _DeskState {
         },
         onDraftReply: (f) {
           go(Scene.chat);
-          final fixing = ws.tasks.any(
-            (t) => t['id'] == f['taskId'] && t['done'] != true,
-          );
-          input.text =
-              'Draft a short reply to this ${f["channel"]} ${f["kind"]} for me to send myself: "${f["text"]}". '
+          final fixing = ws.tasks.any((t) => t['id'] == f['taskId'] && t['done'] != true);
+          input.text = 'Draft a short reply to this ${f["channel"]} ${f["kind"]} for me to send myself: "${f["text"]}". '
               '${fixing ? 'It is on my task list, so you may say I am looking into it.' : 'Do not say that I am working on it.'}';
           focus.requestFocus();
         },
@@ -1820,10 +1439,7 @@ extension _AppDialogs on _DeskState {
         Text(ws.capacityNote(), style: small),
         gap,
         if (ws.openIdeas.isEmpty)
-          Text(
-            'No open ideas yet. The manager will suggest next moves from your goals and work.',
-            style: small,
-          ),
+          Text('No open ideas yet. The manager will suggest next moves from your goals and work.', style: small),
         for (final idea in ws.openIdeas.take(8))
           pane(
             Column(
@@ -1849,8 +1465,7 @@ extension _AppDialogs on _DeskState {
                     ),
                     TextButton(
                       onPressed: () {
-                        input.text =
-                            'Adapt this idea: ${idea["title"]}. ${idea["reason"]}';
+                        input.text = 'Adapt this idea: ${idea["title"]}. ${idea["reason"]}';
                         ws.setIdeaStatus(idea['id'].toString(), 'adapted');
                         ws.save();
                         Navigator.pop(c);
@@ -1999,9 +1614,7 @@ extension _AppDialogs on _DeskState {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Daily brief'),
-          subtitle: Text(
-            'Arrives at ${ws.dailyTime} while this app is open or in the tray. Last run: ${ws.data["lastBriefAt"] ?? "not yet"}.',
-          ),
+          subtitle: Text('Arrives at ${ws.dailyTime} while this app is open or in the tray. Last run: ${ws.data["lastBriefAt"] ?? "not yet"}.'),
           value: ws.dailyEnabled,
           onChanged: (v) {
             ws.data['offerDailyBrief'] = v;
@@ -2013,9 +1626,7 @@ extension _AppDialogs on _DeskState {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Daily idea prompt'),
-          subtitle: const Text(
-            'Off unless you turn it on. Around 17:00, asks for one real moment from your day. Nothing is drafted or posted.',
-          ),
+          subtitle: const Text('Off unless you turn it on. Around 17:00, asks for one real moment from your day. Nothing is drafted or posted.'),
           value: ws.data['ideaPrompt'] == true,
           onChanged: (v) {
             ws.data['ideaPrompt'] = v;
@@ -2023,10 +1634,7 @@ extension _AppDialogs on _DeskState {
             u(() {});
           },
         ),
-        Text(
-          'Say “casual tone today” to save a today-only preference.',
-          style: small,
-        ),
+        Text('Say “casual tone today” to save a today-only preference.', style: small),
       ],
     );
   }
@@ -2042,10 +1650,7 @@ extension _AppDialogs on _DeskState {
       (c, u) => [
         Text('Export', style: label),
         const SizedBox(height: 4),
-        Text(
-          'Save a copy of your workspace as a file. Sign-in keys are not included.',
-          style: small,
-        ),
+        Text('Save a copy of your workspace as a file. Sign-in keys are not included.', style: small),
         gap,
         FilledButton(
           onPressed: () async {
@@ -2057,8 +1662,7 @@ extension _AppDialogs on _DeskState {
         gapLg,
         const Divider(),
         gap,
-        if (restorePoints(ctrl.dataDir) case final points
-            when points.isNotEmpty) ...[
+        if (restorePoints(ctrl.dataDir) case final points when points.isNotEmpty) ...[
           Text('Restore', style: label),
           const SizedBox(height: 4),
           Text(
@@ -2077,9 +1681,7 @@ extension _AppDialogs on _DeskState {
                 if (!yes) return;
                 try {
                   prepareRestore(ctrl.dataDir, point);
-                  tell(
-                    'Quit Creator Agent from the tray and open it again to finish restoring.',
-                  );
+                  tell('Quit Creator Agent from the tray and open it again to finish restoring.');
                 } on UpgradeException catch (e) {
                   tell(e.message);
                 }
@@ -2092,10 +1694,7 @@ extension _AppDialogs on _DeskState {
         ],
         Text('Erase', style: label),
         const SizedBox(height: 4),
-        Text(
-          'Erased work cannot be recovered. Export a copy first if you may need it.',
-          style: small,
-        ),
+        Text('Erased work cannot be recovered. Export a copy first if you may need it.', style: small),
         gap,
         if (p != null) ...[
           OutlinedButton(
