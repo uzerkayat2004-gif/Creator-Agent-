@@ -347,8 +347,6 @@ class _DeskState extends State<Desk> {
         if (!mounted) return;
         if (ws.profile.isEmpty && ws.data['interview'] == null) {
           unawaited(profile());
-        } else if (ws.data['interview'] != null) {
-          unawaited(profile());
         }
         ws.refreshIdeas();
         ws.save();
@@ -2200,18 +2198,23 @@ class _DeskState extends State<Desk> {
       ),
     );
 
-    return ColoredBox(
-      color: studioBg,
-      child: SafeArea(
-        child: Row(
-          children: [
-            if (MediaQuery.sizeOf(context).width >= 1000)
-              SizedBox(width: 264, child: _workspaceSidebar(p)),
-            Expanded(child: !_browserOpen && !wide && details ? inspection() : talk),
-            if (!_browserOpen && wide && details) SizedBox(width: 316, child: inspection()),
-          ],
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        RepaintBoundary(
+          child: CustomPaint(painter: LiveSkyPainter(), isComplex: true),
         ),
-      ),
+        SafeArea(
+          child: Row(
+            children: [
+              if (MediaQuery.sizeOf(context).width >= 1000)
+                SizedBox(width: 264, child: _workspaceSidebar(p)),
+              Expanded(child: !_browserOpen && !wide && details ? inspection() : talk),
+              if (!_browserOpen && wide && details) SizedBox(width: 316, child: inspection()),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -2644,7 +2647,7 @@ class _DeskState extends State<Desk> {
                         onPressed: () => unawaited(_triggerQuickRoleAction(p, agent)),
                         icon: const Icon(Icons.bolt_rounded, size: 16),
                         label: Text(switch (agent) {
-                          0 => 'Plan milestones & delegate',
+                          0 => 'Plan the steps',
                           1 => 'Research live trends',
                           2 => 'Open channel review',
                           3 => 'Draft X & LinkedIn',
@@ -2666,7 +2669,7 @@ class _DeskState extends State<Desk> {
                       OutlinedButton.icon(
                         onPressed: () => unawaited(startGoalPrompt(p)),
                         icon: Icon(Icons.flag_outlined, size: 16, color: mint),
-                        label: const Text('Run full Goal pipeline'),
+                        label: const Text('Do the whole project'),
                       ),
                     ],
                   ],
@@ -2709,7 +2712,7 @@ class _DeskState extends State<Desk> {
                       onPressed: () => unawaited(_triggerQuickRoleAction(p, agent)),
                       icon: const Icon(Icons.bolt_rounded, size: 16),
                       label: Text(switch (agent) {
-                        0 => 'Plan milestones & delegate',
+                        0 => 'Plan the steps',
                         1 => 'Research live trends',
                         2 => 'Open channel review',
                         3 => 'Draft X & LinkedIn',

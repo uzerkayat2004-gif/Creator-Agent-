@@ -2,9 +2,19 @@ part of '../main.dart';
 
 /// Main-screen cards, header and day/night handling.
 extension _HomeLook on _DeskState {
-  Widget innerTile({required Widget child, VoidCallback? onTap, EdgeInsets? padding}) => Material(
-    color: glassTile,
-    borderRadius: BorderRadius.circular(15),
+  Widget innerTile({
+    required Widget child,
+    VoidCallback? onTap,
+    EdgeInsets? padding,
+    bool selected = false,
+  }) => Material(
+    color: selected ? tone(0x183C70B8, 0x404B78C0) : glassTile,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(15),
+      side: selected
+          ? BorderSide(color: iris.withValues(alpha: .55))
+          : BorderSide.none,
+    ),
     clipBehavior: Clip.antiAlias,
     child: InkWell(
       onTap: onTap,

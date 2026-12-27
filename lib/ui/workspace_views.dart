@@ -75,104 +75,148 @@ extension _WorkspaceViews on _DeskState {
     final pid = project['id'] as String;
     final items = ws.itemsForWorkspace(pid);
     final selected = _activeWorkspaceItem(project);
-    final otherProjects = ws.active.where((p) => p['id'] != pid).take(6);
+    final projects = ws.active;
     return Container(
       decoration: BoxDecoration(
         color: tone(0x14304050, 0x2E05080E),
-        border: Border(right: BorderSide(color: studioLine)),
+        border: Border(right: BorderSide(color: glassEdge)),
       ),
-      child: ListView(
-        padding: const EdgeInsets.all(12),
+      child: Stack(
         children: [
-          railCard([
-            cardTitle(Icons.movie_outlined, 'Items'),
-            if (items.isEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-                child: Text('No items yet', style: small),
-              ),
-            for (final item in items)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Material(
-                  color: selected?.id == item.id
-                      ? tone(0x183C70B8, 0x404B78C0)
-                      : Colors.transparent,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    side: BorderSide(
-                      color: selected?.id == item.id ? iris : studioLine,
+          EdgeFade(
+            top: 58,
+            topInset: 18,
+            bottom: 26,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 78, 16, 22),
+              children: [
+                railCard([
+                  cardTitle(Icons.movie_outlined, 'Items'),
+                  if (items.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+                      child: Text('No items yet', style: small),
                     ),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () => _openWorkspaceItem(item.id),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 7,
-                      ),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 42,
-                            height: 42,
-                            child: FittedBox(
-                              fit: BoxFit.cover,
-                              child: _itemThumbnail(item) ??
-                                  Icon(Icons.movie_outlined, color: muted),
-                            ),
+                  for (final item in items)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Material(
+                        color: selected?.id == item.id
+                            ? tone(0x183C70B8, 0x404B78C0)
+                            : Colors.transparent,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(
+                            color: selected?.id == item.id ? iris : studioLine,
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => _openWorkspaceItem(item.id),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 7,
+                            ),
                             child: Row(
                               children: [
-                                Expanded(
-                                  child: Text(
-                                    item.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: small.copyWith(color: ink),
+                                SizedBox(
+                                  width: 42,
+                                  height: 42,
+                                  child: FittedBox(
+                                    fit: BoxFit.cover,
+                                    child: _itemThumbnail(item) ??
+                                        Icon(Icons.movie_outlined, color: muted),
                                   ),
                                 ),
-                                const SizedBox(width: 5),
-                                ConstrainedBox(
-                                  constraints: const BoxConstraints(maxWidth: 62),
-                                  child: Text(
-                                    item.stage,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: caption,
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          item.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: small.copyWith(color: ink),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 5),
+                                      ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          maxWidth: 62,
+                                        ),
+                                        child: Text(
+                                          item.stage,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: caption,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                        ],
+                        ),
                       ),
                     ),
-                  ),
-                ),
-              ),
-          ]),
-          if (otherProjects.isNotEmpty) ...[
-            gap,
-            railCard([
-              cardTitle(Icons.folder_outlined, 'Other projects'),
-              for (final other in otherProjects)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: innerTile(
-                    onTap: () => enter(other),
-                    child: Text(
-                      other['name'].toString(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                ]),
+                gap,
+                railCard([
+                  cardTitle(Icons.folder_outlined, 'Projects'),
+                  for (final other in projects)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: KeyedSubtree(
+                        key: other['id'] == pid
+                            ? const ValueKey('current-workspace-project')
+                            : ValueKey('workspace-project-${other["id"]}'),
+                        child: innerTile(
+                          selected: other['id'] == pid,
+                          onTap: other['id'] == pid
+                              ? null
+                              : () => enter(other),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                other['name'].toString(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: small.copyWith(
+                                  color: ink,
+                                  fontWeight: other['id'] == pid
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                              bar(other),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-            ]),
-          ],
+                ]),
+              ],
+            ),
+          ),
+          Positioned(
+            left: 16,
+            top: 16,
+            child: roundButton(
+              Icons.home_outlined,
+              'Home',
+              () => go(Scene.chat),
+              solid: true,
+              size: 46,
+            ),
+          ),
         ],
       ),
     );

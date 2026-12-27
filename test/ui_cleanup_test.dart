@@ -78,6 +78,10 @@ void main() {
   testWidgets('wide project sidebar lists six items; compact project page omits it', (tester) async {
     final workspace = Workspace(sqlite3.openInMemory());
     final project = workspace.create('Smoke workspace', 'Six items', 0);
+    final otherProjects = [
+      for (var i = 1; i <= 7; i++)
+        workspace.create('Other project $i', 'Test project', 0),
+    ];
     for (var i = 1; i <= 6; i++) {
       workspace.createContentItem(
         workspaceId: project['id'].toString(),
@@ -91,11 +95,24 @@ void main() {
     final desk = tester.state(find.byType(Desk)) as dynamic;
     desk.enter(project);
     await tester.pumpAndSettle();
+    expect(find.byTooltip('Home'), findsOneWidget);
+    expect(find.text('Projects'), findsOneWidget);
+    expect(find.byKey(const ValueKey('current-workspace-project')), findsOneWidget);
+    expect(find.text('Smoke workspace'), findsWidgets);
+    for (final other in otherProjects) {
+      final name = other['name'].toString();
+      await tester.ensureVisible(find.text(name));
+      expect(find.text(name), findsOneWidget);
+    }
     for (var i = 1; i <= 6; i++) {
       final title = find.text('Sidebar item $i');
       await tester.ensureVisible(title);
       expect(title, findsOneWidget);
     }
+    await tester.ensureVisible(find.text('Other project 7'));
+    await tester.tap(find.text('Other project 7'));
+    await tester.pumpAndSettle();
+    expect(desk.project['id'], otherProjects.last['id']);
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('workspace-navigation')),

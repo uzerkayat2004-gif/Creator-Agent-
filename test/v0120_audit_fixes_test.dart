@@ -354,7 +354,8 @@ void main() {
             );
             expect(find.text('Production library ready'), findsOneWidget);
             expect(find.text('1 source'), findsOneWidget);
-            expect(find.text('Plan milestones & delegate'), findsOneWidget);
+            expect(find.text('Plan the steps'), findsOneWidget);
+            expect(find.text('Do the whole project'), findsOneWidget);
             expect(find.textContaining('Auto'), findsWidgets);
 
             // Plan tab renders clickable source artifact instead of dead row.
