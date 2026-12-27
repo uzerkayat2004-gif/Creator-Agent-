@@ -250,10 +250,8 @@ Yes — **3D animation explainers** are strong **evergreen** formats.
       expect(find.descendant(of: find.byType(Dialog), matching: find.text('Private drafts')), findsNothing);
       expect(find.descendant(of: find.byType(Dialog), matching: find.text('Channel review')), findsNothing);
       // Verify inline preference toggles work cleanly.
-      await t.ensureVisible(find.widgetWithText(ChoiceChip, 'Fast'));
-      await t.tap(find.widgetWithText(ChoiceChip, 'Fast'));
-      await t.pumpAndSettle();
-      expect(ws.thinkingMode, 'low');
+      // Thinking is picked next to the model in the message box, not here.
+      expect(find.text('Thinking speed'), findsNothing);
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
       ws.dispose();
@@ -316,8 +314,8 @@ Yes — **3D animation explainers** are strong **evergreen** formats.
 
       await ctrl.sendMessage(rawText: 'sounds great', threadKey: '${p["id"]}/0', project: p, roleIdx: 0, forceAi: true);
       await Future<void>.delayed(const Duration(milliseconds: 25));
-      // An explicit speed picks that version of the Google model.
-      expect(sock.sent.last['params']['model'], 'antigravity-cli/gemini-helium-low');
+      // A Google model's level is part of the chosen name, so it stays as picked.
+      expect(sock.sent.last['params']['model'], 'antigravity-cli/gemini-helium-high');
       expect(lastSentMsg!.length, lessThan(450));
     } finally {
       ctrl.dispose();

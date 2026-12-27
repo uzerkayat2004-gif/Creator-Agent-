@@ -4,7 +4,6 @@ import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/accounts.dart';
 import 'package:creator_agent/engine/agent_controller.dart';
 import 'package:creator_agent/engine/engine.dart';
-import 'package:creator_agent/engine/engine_events.dart';
 import 'package:creator_agent/engine/model_catalog.dart';
 import 'package:creator_agent/ui/model_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -96,6 +95,11 @@ void main() {
     expect(ctrl.activeModel, 'openai/gpt-6.2-sol');
     expect(ws.thinkingMode, 'xhigh');
     expect(ctrl.classifyTurnEffort('hi'), 'xhigh');
+    // A level this model lacks is left out, so ChatGPT uses the model's usual one.
+    ws.thinkingMode = 'ultra';
+    expect(ctrl.supportedEffort(ctrl.activeModel, ctrl.classifyTurnEffort('hi')), 'auto');
+    ws.thinkingMode = 'xhigh';
+    expect(ctrl.supportedEffort(ctrl.activeModel, 'xhigh'), 'xhigh');
 
     await t.tap(find.text('Gemini 3.8 Flash'));
     await t.pumpAndSettle();

@@ -286,6 +286,17 @@ class AgentController extends ChangeNotifier {
   /// program rejects a separate effort setting, so the chosen name is used as is.
   String _routedModel([String? forThisMessage]) => (forThisMessage ?? activeModel).trim();
 
+  /// [effort] when [model] offers it. A level the model lacks would be refused
+  /// by ChatGPT's program, so the model's usual level is used instead.
+  String supportedEffort(String model, String effort) {
+    for (final c in modelCatalog) {
+      if (c.provider == 'openai' && c.owns(model) && c.levels.isNotEmpty && !c.levels.contains(effort)) {
+        return 'auto';
+      }
+    }
+    return effort;
+  }
+
   /// Every model of the connected accounts, once each.
   List<ModelChoice> get modelCatalog => buildModelCatalog(availableModels);
 
@@ -693,7 +704,7 @@ class AgentController extends ChangeNotifier {
         .lastOrNull?['route'];
     final isFollowUp = engine.remembers(sessionKey, routedModel) &&
         (lastRoute == null || CreatorEngine.providerFor('$lastRoute') == CreatorEngine.providerFor(routedModel));
-    final effort = classifyTurnEffort(text, isPairDraft: isPairDraft);
+    final effort = supportedEffort(routedModel, classifyTurnEffort(text, isPairDraft: isPairDraft));
 
     final scopedPrompt = buildScopedPrompt(
       text,

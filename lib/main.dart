@@ -3157,7 +3157,7 @@ class _DeskState extends State<Desk> {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  if (Platform.isWindows) ModelChip(ctrl: ctrl, onManage: modelSettings, compact: compact),
+                  if (!Platform.isAndroid) ModelChip(ctrl: ctrl, onManage: modelSettings, compact: compact),
                   action(Icons.add_rounded, 'Create or quick actions', quickMenu, color: muted),
                   if (Platform.isWindows || Platform.isAndroid)
                     action(
