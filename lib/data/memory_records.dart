@@ -108,6 +108,7 @@ extension MemoryRecords on Workspace {
     ['colour', 'color', 'palette'],
     ['photo', 'photos', 'picture', 'pictures', 'image', 'images'],
     ['spelling', 'spell', 'spelt', 'spelled'],
+    ['destination', 'going', 'headed', 'heading', 'travelling', 'traveling'],
   ];
   static final Map<String, String> _canon = () {
     final map = <String, String>{};
@@ -122,7 +123,7 @@ extension MemoryRecords on Workspace {
     'one', 'make', 'made', 'get', 'got', 'thing', 'things', 'here', 'also',
     'does', 'doing', 'done', 'had', 'has', 'its', 'not', 'any', 'all', 'but',
     'they', 'them', 'who', 'why', 'where', 'into', 'than', 'too', 'very',
-    'still', 'going', 'said', 'say', 'told', 'know', 'think', 'need', 'let',
+    'still', 'said', 'say', 'told', 'know', 'think', 'need', 'let',
     'lets', 'keep', 'using', 'used', 'same', 'way', 'these', 'those', 'something',
     'anything', 'ever', 'only', 'more', 'most', 'much', 'many', 'her', 'his',
     'she', 'him', 'out', 'off', 'over', 'back', 'time', 'new', 'old', 'put',
@@ -141,6 +142,7 @@ extension MemoryRecords on Workspace {
     var w = word.toLowerCase();
     if (w.length > 5 && w.endsWith('ies')) return '${w.substring(0, w.length - 3)}y';
     for (final s in const ['ations', 'ation', 'ings', 'ing', 'ed', 'ly', 'es', 's']) {
+      if (s == 'es' && !RegExp(r'(?:s|x|z|ch|sh)es$').hasMatch(w)) continue;
       if (w.length - s.length >= 3 && w.endsWith(s) && !w.endsWith('ss')) {
         w = w.substring(0, w.length - s.length);
         break;
