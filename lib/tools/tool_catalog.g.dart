@@ -1,7 +1,7 @@
 // Generated from contracts/tools/tools.json by tool/generate_tools.dart. Do not edit.
 import 'tool_spec.dart';
 
-const toolContractVersion = '0.15.0-tools.2';
+const toolContractVersion = '0.15.0-tools.3';
 
 const toolCatalog = <String, ToolSpec>{
   'ca_list_tools': ToolSpec(
@@ -379,6 +379,14 @@ const toolCatalog = <String, ToolSpec>{
     effect: ToolEffect.browser,
     roles: ['creator-manager', 'project-manager', 'researcher', 'analyst', 'social-manager', 'producer', 'editor', 'designer'],
     input: {'type': 'object', 'additionalProperties': false, 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}}},
+  ),
+  'ca_sign_in_request': ToolSpec(
+    id: 'ca_sign_in_request',
+    label: 'Ask the creator to sign in',
+    description: 'Put a \'Sign in to <site>\' button in this chat so the creator can sign in by hand to the exact account they want. Use it when a site needs an account or the creator asks to connect one. If the creator is already signed in, it says so and you continue. Never ask for passwords or codes.',
+    effect: ToolEffect.browser,
+    roles: ['creator-manager', 'project-manager', 'researcher', 'analyst', 'social-manager', 'producer', 'editor', 'designer'],
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['site'], 'properties': {'site': {'type': 'string', 'enum': ['x', 'linkedin', 'youtube', 'google', 'instagram', 'facebook', 'tiktok']}}},
   ),
   'ca_media_search': ToolSpec(
     id: 'ca_media_search',

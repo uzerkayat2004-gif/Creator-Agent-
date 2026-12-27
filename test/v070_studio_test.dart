@@ -14,10 +14,10 @@ import 'package:sqlite3/sqlite3.dart';
 import 'fake_engine.dart';
 
 void main() {
-  test('Updated contract assigns all 58 ca_* tools with strict role isolation', () {
-    expect(creatorContractVersion, '0.15.0-tools.2');
+  test('Updated contract assigns all 59 ca_* tools with strict role isolation', () {
+    expect(creatorContractVersion, '0.15.0-tools.3');
     final allAssigned = roleToolAllowlist.values.expand((e) => e).toSet();
-    expect(allAssigned.length, 58);
+    expect(allAssigned.length, 59);
     for (final t in const [
       'ca_browser_open',
       'ca_browser_snapshot',

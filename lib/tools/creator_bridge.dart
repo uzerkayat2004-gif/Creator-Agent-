@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'browser_service.dart';
+import 'sign_in_sites.dart';
 import 'computer_use.dart';
 import 'creator_toolkit.dart';
 import '../engine/run_store.dart';
@@ -945,7 +946,7 @@ class CreatorBridgeServer {
           'fromAgent': true,
           'outputDir': outDir,
         });
-        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, res);
+        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, {...res, 'projectId': pid, 'role': inferredAgentId});
 
       case 'ca_browser_snapshot':
         final p = resolveProjectArg();
@@ -972,7 +973,7 @@ class CreatorBridgeServer {
           );
           workspace.save();
         }
-        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, res);
+        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, {...res, 'projectId': pid, 'role': inferredAgentId});
 
       case 'ca_browser_act':
         const allowedAgentActions = {
@@ -1008,7 +1009,7 @@ class CreatorBridgeServer {
           'fromAgent': true,
           'outputDir': outDir,
         });
-        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, res);
+        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, {...res, 'projectId': pid, 'role': inferredAgentId});
 
       case 'ca_browser_tabs':
         final p = resolveProjectArg();
@@ -1022,7 +1023,28 @@ class CreatorBridgeServer {
           },
           allowLazyStart: false,
         );
-        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, res);
+        return _auditAndReturn(inferredAgentId, pid == 'home' ? null : pid, tool, {...res, 'projectId': pid, 'role': inferredAgentId});
+
+      case 'ca_sign_in_request':
+        final site = args['site']?.toString() ?? '';
+        final name = signInSites[site];
+        if (name == null) return {'ok': false, 'error': 'Unknown site.'};
+        final pid = scopedProjectId ?? 'home';
+        final who = {'projectId': pid, 'role': inferredAgentId};
+        final check = await browser.call({...who, 'action': 'signed_in', 'site': site, 'fromAgent': true});
+        final Map<String, dynamic> res = check['ok'] != true
+            ? check
+            : check['signedIn'] == true
+            ? {'ok': true, 'signedIn': true, 'message': 'The creator is already signed in to $name in your browser. Continue with the work.'}
+            : {
+                'ok': true,
+                'signedIn': false,
+                'needsUser': true,
+                'signIn': {...who, 'site': site},
+                'message':
+                    'A "Sign in to $name" button is now under your reply. Tell the creator in one short sentence to press it and sign in to the account they want. Do not ask for a password or code, and do not say they are signed in.',
+              };
+        return _auditAndReturn(inferredAgentId, scopedProjectId, tool, res);
 
       case 'ca_media_search':
         return _auditAndReturn(

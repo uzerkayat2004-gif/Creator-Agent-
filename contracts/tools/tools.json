@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contract": "0.15.0-tools.2",
+  "contract": "0.15.0-tools.3",
   "tools": [
     {
       "id": "ca_list_tools",
@@ -1751,6 +1751,43 @@
           "projectId": {
             "type": "string",
             "maxLength": 4000
+          }
+        }
+      }
+    },
+    {
+      "id": "ca_sign_in_request",
+      "label": "Ask the creator to sign in",
+      "description": "Put a 'Sign in to <site>' button in this chat so the creator can sign in by hand to the exact account they want. Use it when a site needs an account or the creator asks to connect one. If the creator is already signed in, it says so and you continue. Never ask for passwords or codes.",
+      "effect": "browser",
+      "roles": [
+        "creator-manager",
+        "project-manager",
+        "researcher",
+        "analyst",
+        "social-manager",
+        "producer",
+        "editor",
+        "designer"
+      ],
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "site"
+        ],
+        "properties": {
+          "site": {
+            "type": "string",
+            "enum": [
+              "x",
+              "linkedin",
+              "youtube",
+              "google",
+              "instagram",
+              "facebook",
+              "tiktok"
+            ]
           }
         }
       }

@@ -18,6 +18,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "toolkit"))
 import browser_service as b
 
 
+class Addresses(unittest.TestCase):
+    def test_a_site_reached_through_a_translated_address_opens_and_a_local_one_does_not(self):
+        import ipaddress
+        for text, blocked in (("64:ff9b::ac42:e3", False), ("162.159.140.229", False),
+                              ("64:ff9b::c0a8:1", True), ("64:ff9b::7f00:1", True),
+                              ("::ffff:10.0.0.1", True), ("::ffff:8.8.8.8", False),
+                              ("::1", True), ("192.168.1.1", True), ("fe80::1", True)):
+            self.assertEqual(b._is_blocked_ip(ipaddress.ip_address(text)), blocked, text)
+        answer = [(0, 0, 0, "", ("64:ff9b::ac42:e3", 0, 0, 0)), (0, 0, 0, "", ("162.159.140.229", 0))]
+        with patch.object(b.socket, "getaddrinfo", return_value=answer):
+            self.assertTrue(b.is_safe_public_url("https://x.com/home")[0])
+
+
 class Scheduler(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -138,6 +151,74 @@ class BrowserSessions(unittest.TestCase):
         response = self.manager.dispatch(dict(action=action, projectId=project, role=role, **kwargs))
         self.assertTrue(response.get("ok"), response.get("error"))
         return response
+
+    def test_sign_in_window_is_an_ordinary_browser_and_agents_resume_when_it_closes(self):
+        class Window:
+            code = None
+            def poll(self):
+                return self.code
+        window, started = Window(), []
+        def open_window(args):
+            started.append(args)
+            return window
+        target = dict(project="p", role="social-manager", shared=True)
+        with patch.object(b.subprocess, "Popen", open_window):
+            asked = self.manager.dispatch(dict(action="sign_in", projectId="p", role="social-manager",
+                                               shared=True, site="x", fromAgent=True))
+            self.assertFalse(asked["ok"])
+            self.assertEqual(started, [])
+            opened = self.run_action("sign_in", site="x", **target)
+        self.assertTrue(opened["signInOpen"])
+        args = started[0]
+        self.assertEqual(args[-1], "https://x.com/i/flow/login")
+        self.assertIn(f"--user-data-dir={self.root / 'shared-browser' / 'site-data'}", args)
+        self.assertFalse([a for a in args if "remote-debugging" in a or "automation" in a])
+        # Every agent waits while the creator types, in any project.
+        held = self.manager.dispatch(dict(action="open", projectId="other", role="researcher", shared=True,
+                                          url=self.origin + "/start", fromAgent=True))
+        self.assertTrue(held["pausedByUser"])
+        self.assertTrue(self.run_action("status", **target)["signInOpen"])
+        window.code = 0
+        after = self.run_action("status", **target)
+        self.assertFalse(after.get("signInOpen", False))
+        self.assertFalse(after["pausedByUser"])
+        self.assertTrue(self.run_action("open", url=self.origin + "/start", fromAgent=True, **target)["ok"])
+        # A pause the creator set earlier outlasts the sign-in window.
+        self.run_action("set_paused", paused=True, **target)
+        window.code = None
+        with patch.object(b.subprocess, "Popen", open_window):
+            self.run_action("sign_in", site="x", **target)
+        window.code = 0
+        self.assertTrue(self.run_action("status", **target)["pausedByUser"])
+        self.run_action("set_paused", paused=False, **target)
+
+    def test_signed_in_reads_only_whether_the_site_cookie_exists(self):
+        target = dict(project="p", role="social-manager")
+        self.assertFalse(self.run_action("signed_in", site="linkedin", **target)["signedIn"])
+        self.run_action("open", url=self.origin + "/start", **target)
+        worker = self.manager._workers[("p", "social-manager")]
+        context = next(iter(worker._sessions.values())).context
+        worker.executor.submit(context.add_cookies, [dict(
+            name="li_at", value="secret-value", domain=".linkedin.com", path="/",
+            secure=True, expires=time.time() + 3600)]).result()
+        answer = self.run_action("signed_in", site="linkedin", fromAgent=True, **target)
+        self.assertTrue(answer["signedIn"])
+        self.assertNotIn("secret-value", json.dumps(answer))
+        self.assertFalse(self.run_action("signed_in", site="x", **target)["signedIn"])
+        # The sign-in is still there after the browser has been closed and reopened.
+        self.restart()
+        self.assertTrue(self.run_action("signed_in", site="linkedin", **target)["signedIn"])
+        self.assertFalse(self.run_action("signed_in", site="linkedin", project="p", role="researcher")["signedIn"])
+
+    def test_pages_see_the_real_browser_version(self):
+        page = self.run_action("open", url=self.origin + "/start")
+        worker = self.manager._workers[("p", "editor")]
+        session = next(iter(worker._sessions.values()))
+        seen = worker.executor.submit(lambda: session.active_page().evaluate("navigator.userAgent")).result()
+        real = worker.executor.submit(lambda: session.active_page().evaluate(
+            "navigator.userAgentData.getHighEntropyValues(['uaFullVersion']).then(v => v.uaFullVersion)")).result()
+        self.assertNotIn("Headless", seen)
+        self.assertIn(f"Chrome/{real.split('.')[0]}.0.0.0 Safari", seen)
 
     def test_shared_popout_resume_and_preview(self):
         launch = b._ProfileWorker._launch

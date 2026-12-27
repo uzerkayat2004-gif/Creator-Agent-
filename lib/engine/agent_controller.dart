@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../ui/agent_timeline.dart';
 import '../platform/app_version.dart';
 import '../tools/creator_bridge.dart';
+import '../tools/sign_in_sites.dart';
 import '../tools/creator_toolkit.dart';
 import 'accounts.dart';
 import '../platform/gateway_client.dart';
@@ -1469,6 +1470,16 @@ class AgentController extends ChangeNotifier {
       step['preview'] = 'Found ${cards.length} result${cards.length == 1 ? '' : 's'}';
       run.sourceCards.addAll(cards.where((c) => !run.sourceCards.any((x) => x['url'] == c['url'])));
       msg['sourceCards'] = List<Data>.from(run.sourceCards);
+    }
+    final signIn = signInAsked(
+      tool,
+      result,
+      project: run.threadKey == 'home' ? 'home' : run.threadKey.split('/').first,
+      role: run.agentId,
+    );
+    if (signIn != null) {
+      final asked = List<Data>.from((msg['signIns'] as List?)?.whereType<Map>().map(Data.from) ?? const <Data>[]);
+      if (!asked.any((x) => x['site'] == signIn['site'])) msg['signIns'] = asked..add(signIn);
     }
     final path = result['path'] ?? result['srtPath'] ?? result['projectDir'];
     if (path is String && path.isNotEmpty) msg['artifactPath'] = run.lastArtifactPath = path;
