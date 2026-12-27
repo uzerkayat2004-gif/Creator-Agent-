@@ -417,34 +417,101 @@ class AgentController extends ChangeNotifier {
     }
   }
 
+  /// The gateway route follows the local one: the request is saved under a
+  /// fixed id before anything leaves the device, a repeat reuses that id, and
+  /// an outcome nobody confirmed is reported as unknown, never sent again
+  /// unless the creator retries.
   Future<SendResult> _sendViaOwnerGateway({
     required String text,
     required String threadKey,
     required Data? project,
     required int roleIdx,
     required String scopedPrompt,
+    required String agentId,
+    String? messageId,
+    String? retryUserMessageId,
+    bool automated = false,
   }) async {
-    workspace.add(threadKey, text, me: true, origin: 'local', state: 'sent');
-    final reply = await gateway.chat(scopedPrompt);
-    if (reply['ok'] != true) {
-      workspace.save();
-      notifyListeners();
+    if (allPaused) {
+      return const SendResult(SendOutcome.failed, message: 'You paused all work here. Resume it in Activity, then retry.');
+    }
+    final requestId = retryUserMessageId ?? messageId ?? id();
+    final asked = workspace.findMessageById(threadKey, requestId) ??
+        (workspace.add(threadKey, text, me: true, origin: 'local', state: 'sending', clientMessageId: requestId)
+          ..['automated'] = automated);
+    final RunInfo saved;
+    try {
+      final earlier = runs.latest(requestId);
+      if (retryUserMessageId != null && earlier != null && runs.toldUncertain(earlier.id)) runs.allowRepeat(earlier.id);
+      saved = runs.accept(
+        requestId: requestId,
+        thread: threadKey,
+        role: agentId,
+        source: automated ? 'automation' : 'chat',
+        project: project?['id']?.toString(),
+        route: 'gateway',
+      );
+    } on StateError catch (e) {
+      return SendResult(SendOutcome.failed, message: e.message);
+    }
+    if (!runs.move(saved.id, RunState.running)) {
       return SendResult(
         SendOutcome.failed,
-        message: reply['error']?.toString() ?? 'Owner gateway chat failed.',
+        message: saved.state == RunState.needsConfirmation
+            ? 'This may already have been answered. Check the chat, then press retry to send it again.'
+            : 'This message was already answered.',
       );
     }
-    workspace.add(
-      threadKey,
-      reply['text']?.toString() ?? '',
-      source: project == null ? 'Creator manager' : roles[roleIdx],
-      origin: 'openclaw',
-      state: 'complete',
-      project: project?['id']?.toString(),
-    );
+    asked['state'] = 'sending';
     workspace.save();
     notifyListeners();
-    return const SendResult(SendOutcome.sentToAi);
+
+    // The prompt is bound to the id, so the id cannot fetch another input's answer.
+    final reply = await gateway.chat(scopedPrompt, requestId: '$requestId.${contentHash(scopedPrompt)}');
+    if (_disposed) return const SendResult(SendOutcome.failed);
+    final stillWanted = workspace.findMessageById(threadKey, requestId) != null &&
+        runs.find(saved.id)?.state == RunState.running &&
+        !allPaused &&
+        (project == null || workspace.find('${project['id']}')?['closed'] != true);
+    if (!stillWanted) {
+      runs.move(saved.id, RunState.cancelled);
+      asked['state'] = 'aborted';
+      workspace.save();
+      notifyListeners();
+      return const SendResult(SendOutcome.failed, message: 'This was stopped before the reply arrived.');
+    }
+    final body = reply['text']?.toString() ?? '';
+    if (reply['ok'] == true && body.trim().isNotEmpty && !isBlockedContent(body)) {
+      asked['state'] = 'sent';
+      workspace.add(
+        threadKey,
+        body,
+        source: project == null ? 'Creator manager' : roles[roleIdx],
+        origin: 'openclaw',
+        state: 'complete',
+        project: project?['id']?.toString(),
+      )['record'] = saved.id;
+      runs.move(saved.id, RunState.completed);
+      workspace.save();
+      notifyListeners();
+      return const SendResult(SendOutcome.sentToAi);
+    }
+    // Refused before sending or answered with an error: nothing ran. No answer
+    // at all: it may have run, so it is not sent again without the creator.
+    final known = reply['sent'] == false || reply['answered'] == true;
+    final why = reply['ok'] == true
+        ? 'The gateway reply was empty or held a private word. Nothing was saved.'
+        : reply['error']?.toString() ?? 'Owner gateway chat failed.';
+    asked['state'] = 'error';
+    if (known) {
+      runs.move(saved.id, RunState.failed, error: clip(why, 200));
+    } else {
+      runs.move(saved.id, RunState.needsConfirmation, error: 'No answer from the gateway.');
+      asked['errorDetail'] = 'The gateway did not answer, so this may or may not have been received. Retry sends it again.';
+    }
+    workspace.save();
+    notifyListeners();
+    return SendResult(SendOutcome.failed, message: known ? why : asked['errorDetail'].toString());
   }
 
   int _statusAsk = 0;
@@ -742,6 +809,10 @@ class AgentController extends ChangeNotifier {
           project: project,
           roleIdx: roleIdx,
           scopedPrompt: scopedPrompt,
+          agentId: route.agentId,
+          messageId: messageId,
+          retryUserMessageId: retryUserMessageId,
+          automated: automated,
         );
       }
       return const SendResult(
@@ -779,7 +850,7 @@ class AgentController extends ChangeNotifier {
     try {
       final earlierRun = runs.latest(clientMsgId);
       if (retryUserMessageId != null && earlierRun != null && runs.toldUncertain(earlierRun.id)) {
-        runs.allowRepeat(earlierRun!.id);
+        runs.allowRepeat(earlierRun.id);
       }
       saved = runs.accept(
         requestId: clientMsgId,

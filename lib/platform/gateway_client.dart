@@ -44,11 +44,18 @@ class GatewayClient {
     return _send('POST', '$root/v1/tool', token: token, body: {'tool': name, 'args': args});
   }
 
-  Future<Map<String, dynamic>> chat(String prompt) async {
+  /// [requestId] lets the gateway answer a repeated delivery with the first
+  /// result. A reply without `sent: false` means the request may have arrived.
+  Future<Map<String, dynamic>> chat(String prompt, {String? requestId}) async {
     final root = url;
-    if (root == null) return {'ok': false, 'error': 'Gateway URL is not set.'};
-    final token = await ensureToken();
-    return _send('POST', '$root/v1/chat', token: token, body: {'prompt': prompt});
+    if (root == null) return {'ok': false, 'sent': false, 'error': 'Gateway URL is not set.'};
+    final String token;
+    try {
+      token = await ensureToken();
+    } catch (e) {
+      return {'ok': false, 'sent': false, 'error': 'Gateway sign-up failed: $e'};
+    }
+    return _send('POST', '$root/v1/chat', token: token, body: {'prompt': prompt, 'requestId': ?requestId});
   }
 
   Future<Map<String, dynamic>> quota() async {
@@ -78,7 +85,8 @@ class GatewayClient {
       final res = await req.close().timeout(const Duration(seconds: 45));
       final text = await utf8.decodeStream(res);
       final decoded = jsonDecode(text.isEmpty ? '{}' : text);
-      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      // An answer from the gateway is a known outcome; anything else is not.
+      if (decoded is Map) return {...Map<String, dynamic>.from(decoded), 'answered': true, 'status': res.statusCode};
       return {'ok': false, 'error': 'Gateway returned a non-object response.'};
     } catch (e) {
       return {'ok': false, 'error': 'Gateway request failed: $e'};

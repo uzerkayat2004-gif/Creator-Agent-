@@ -310,8 +310,9 @@ CREATE TABLE engine_events(
   /// outcome. Only then can a retry count as an informed choice to repeat it.
   bool toldUncertain(String run) {
     final info = find(run);
-    if (info == null || !info.uncertain) return false;
-    return info.state == RunState.needsConfirmation ||
+    if (info == null) return false;
+    if (info.state == RunState.needsConfirmation) return true;
+    return info.uncertain &&
         _db.select("SELECT 1 FROM engine_events WHERE run_id=? AND kind='uncertain_reported' LIMIT 1", [run]).isNotEmpty;
   }
 

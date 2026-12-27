@@ -47,7 +47,7 @@ void main() {
   }
 
   test('A crash before the change is recorded lets the retry run it once', () {
-    final first = attempt();
+    attempt();
     restart();
     expect(store.recover().single.state, RunState.failed);
     expect(apply(attempt().id), isTrue);

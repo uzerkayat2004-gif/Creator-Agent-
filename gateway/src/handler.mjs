@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { consume, remaining } from './quota.mjs';
 import { assertPublicHttpUrl } from './ssrf.mjs';
 import {
@@ -24,6 +24,78 @@ import {
 import { syncErase, syncExchange } from './shared.mjs';
 
 const installs = new Map();
+
+// Results by install and request id, so a request delivered twice does its
+// work once. Kept in memory only: replies are never written to disk here, and
+// a restart forgets them.
+const answered = new Map();
+const REQUEST_TTL_MS = 24 * 60 * 60 * 1000;
+const REQUEST_LIMIT = 2000;
+const RESULT_LIMIT = 256 * 1024;
+
+function sorted(value) {
+  if (Array.isArray(value)) return value.map(sorted);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().map((k) => [k, sorted(value[k])]));
+  }
+  return value;
+}
+
+export function resetRequestsForTests() {
+  answered.clear();
+}
+
+/**
+ * Runs `work` once per (install, requestId). The same id with the same input
+ * gets the first result; the same id with other input is refused. A request
+ * without an id runs as before.
+ */
+async function once(installId, kind, body, work) {
+  const id = body.requestId;
+  if (id === undefined || id === null) return work();
+  if (typeof id !== 'string' || !/^[\w.:-]{8,128}$/.test(id)) {
+    const err = new Error('requestId is not valid.');
+    err.status = 400;
+    throw err;
+  }
+  const { requestId, ...input } = body;
+  const hash = createHash('sha256').update(kind + JSON.stringify(sorted(input))).digest('hex');
+  const key = `${installId}:${id}`;
+  const now = Date.now();
+  for (const [k, v] of answered) {
+    if (now - v.at > REQUEST_TTL_MS || answered.size > REQUEST_LIMIT) answered.delete(k);
+    else break;
+  }
+  const seen = answered.get(key);
+  if (seen) {
+    if (seen.hash !== hash) {
+      const err = new Error('This request id was already used for something else.');
+      err.status = 409;
+      throw err;
+    }
+    const first = await seen.result;
+    return { ...first, requestId: id, repeated: true };
+  }
+  let full;
+  const entry = { hash, at: now, result: null };
+  entry.result = (async () => {
+    full = await work();
+    // A large result is not kept; a repeat is told it ran instead of running again.
+    return JSON.stringify(full).length > RESULT_LIMIT
+      ? { ok: false, alreadyDone: true, error: 'This already ran. Its result is no longer kept.' }
+      : full;
+  })();
+  entry.result.catch(() => {});
+  answered.set(key, entry);
+  try {
+    await entry.result;
+  } catch (err) {
+    // A known failure did nothing, so the same id may try again.
+    answered.delete(key);
+    throw err;
+  }
+  return { ...full, requestId: id };
+}
 
 function json(status, body) {
   return {
@@ -111,7 +183,7 @@ export async function handle(req) {
   if (req.method === 'POST' && url.pathname === '/v1/tool') {
     const body = await readBody(req);
     try {
-      const result = await runTool(installId, body);
+      const result = await once(installId, 'tool', body, () => runTool(installId, body));
       return json(200, result);
     } catch (err) {
       return json(err.status || 400, { ok: false, error: err.message });
@@ -121,8 +193,10 @@ export async function handle(req) {
   if (req.method === 'POST' && url.pathname === '/v1/chat') {
     const body = await readBody(req);
     try {
-      consume(installId, 'chat', 1);
-      const result = await runChat(body);
+      const result = await once(installId, 'chat', body, () => {
+        consume(installId, 'chat', 1);
+        return runChat(body);
+      });
       return json(200, result);
     } catch (err) {
       return json(err.status || 400, { ok: false, error: err.message });

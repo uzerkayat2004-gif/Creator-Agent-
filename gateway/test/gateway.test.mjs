@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handle, mintInstallToken, verifyInstallToken } from '../src/handler.mjs';
+import { handle, mintInstallToken, resetRequestsForTests, verifyInstallToken } from '../src/handler.mjs';
 import { consume, remaining, resetForTests } from '../src/quota.mjs';
 import { workerTick } from '../src/sync.mjs';
 import { assertPublicHttpUrl } from '../src/ssrf.mjs';
@@ -218,4 +218,90 @@ test('two devices exchange changes without overwriting or reviving anything', as
 
   await call(phone, 'pair_remove');
   assert.deepEqual((await swap(phone, { since: 0 })).changes, {}, 'an unlinked phone reads nothing');
+});
+
+async function withModel(run) {
+  const keep = { fetch: globalThis.fetch, key: process.env.OPENAI_API_KEY, xai: process.env.XAI_API_KEY };
+  let calls = 0;
+  let fail = false;
+  delete process.env.XAI_API_KEY;
+  process.env.OPENAI_API_KEY = 'test-key';
+  globalThis.fetch = async (_url, init) => {
+    calls += 1;
+    if (fail) return { ok: false, status: 500, json: async () => ({ error: { message: 'model down' } }) };
+    await new Promise((r) => setTimeout(r, 5));
+    const prompt = JSON.parse(init.body).messages[0].content;
+    return { ok: true, json: async () => ({ choices: [{ message: { content: `reply ${calls} to ${prompt}` } }] }) };
+  };
+  resetRequestsForTests();
+  resetForTests();
+  try {
+    await run({ calls: () => calls, fail: (v) => { fail = v; } });
+  } finally {
+    globalThis.fetch = keep.fetch;
+    if (keep.key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = keep.key;
+    if (keep.xai !== undefined) process.env.XAI_API_KEY = keep.xai;
+  }
+}
+
+const chat = async (token, body) => {
+  const out = await handle(req('POST', '/v1/chat', { token, body }));
+  return { status: out.status, ...JSON.parse(out.body) };
+};
+
+test('a chat request delivered twice is answered once and charged once', async () => {
+  await withModel(async (model) => {
+    const token = mintInstallToken('idem-a');
+    const before = remaining('idem-a').remaining.chat;
+    const first = await chat(token, { prompt: 'hello', requestId: 'req-00000001' });
+    const again = await chat(token, { requestId: 'req-00000001', prompt: 'hello' });
+    assert.equal(first.text, again.text);
+    assert.equal(again.repeated, true);
+    assert.equal(first.requestId, 'req-00000001');
+    assert.equal(model.calls(), 1);
+    assert.equal(before - remaining('idem-a').remaining.chat, 1);
+  });
+});
+
+test('two deliveries at the same moment share one run', async () => {
+  await withModel(async (model) => {
+    const token = mintInstallToken('idem-b');
+    const [a, b] = await Promise.all([
+      chat(token, { prompt: 'hello', requestId: 'req-00000002' }),
+      chat(token, { prompt: 'hello', requestId: 'req-00000002' }),
+    ]);
+    assert.equal(a.text, b.text);
+    assert.equal(model.calls(), 1);
+  });
+});
+
+test('the same id with other input, or from another install, never reuses a result', async () => {
+  await withModel(async (model) => {
+    const a = mintInstallToken('idem-c');
+    const b = mintInstallToken('idem-d');
+    const first = await chat(a, { prompt: 'hello', requestId: 'req-00000003' });
+    const changed = await chat(a, { prompt: 'something else', requestId: 'req-00000003' });
+    assert.equal(changed.status, 409);
+    assert.equal(changed.text, undefined);
+    const other = await chat(b, { prompt: 'hello', requestId: 'req-00000003' });
+    assert.equal(other.status, 200);
+    assert.notEqual(other.text, first.text);
+    assert.equal(other.repeated, undefined);
+    assert.equal(model.calls(), 2);
+  });
+});
+
+test('a known failure can be tried again with the same id, and a bad id is refused', async () => {
+  await withModel(async (model) => {
+    const token = mintInstallToken('idem-e');
+    model.fail(true);
+    const failed = await chat(token, { prompt: 'hello', requestId: 'req-00000004' });
+    assert.equal(failed.ok, false);
+    model.fail(false);
+    const ok = await chat(token, { prompt: 'hello', requestId: 'req-00000004' });
+    assert.equal(ok.ok, true);
+    assert.equal((await chat(token, { prompt: 'hello', requestId: 'x y' })).status, 400);
+    const plain = await chat(token, { prompt: 'hello' });
+    assert.equal(plain.requestId, undefined);
+  });
 });
