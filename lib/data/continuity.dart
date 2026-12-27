@@ -149,6 +149,7 @@ extension Continuity on Workspace {
       return;
     }
     msg['learnChecked'] = true;
+    if (learnInstruction(key, msg)) return;
     final raw = clean(msg['body']);
     if (raw.length > 380 || raw.contains('?') || raw.contains('://')) return;
     if (RegExp(

@@ -420,6 +420,37 @@ extension _AppDialogs on _DeskState {
     );
   }
 
+  void _whyMemory(String memoryId) {
+    final e = ws.explainMemory(memoryId);
+    if (e.isEmpty) return;
+    final history = (e['history'] as List).cast<Map>();
+    panel<void>('Why this', (c, u) => [
+      Text(e['private'] == true ? 'Private. Not sent to any AI.' : e['text'].toString()),
+      gap,
+      Text(e['summary'].toString(), style: small),
+      Text('Type: ${e["type"]} · Source: ${e["source"]} · Date: ${e["date"]}${e["until"] == null ? "" : " · Until: ${e["until"]}"}', style: caption),
+      if (e['reason'] != null) Text('Reason: ${e["reason"]}', style: caption),
+      if (e['evidence'] != null) Text('Evidence: ${e["evidence"]}', style: caption),
+      Text(
+        e['sourceThread'] == null
+            ? 'Saved directly, not taken from a chat message.'
+            : e['sourceAvailable'] == true
+            ? 'Taken from a chat message that is still available.'
+            : 'The chat message it came from is no longer available.',
+        style: caption,
+      ),
+      if (history.length > 1) ...[
+        gap,
+        Text('Current and history', style: label),
+        for (final v in history)
+          Text(
+            '${v["standing"] == "current" ? "Current" : v["standing"] == "forgotten" ? "Removed" : "Earlier"} · ${v["from"]}${v["until"] == null ? "" : " to ${v["until"]}"} · ${v["standing"] == "forgotten" ? "words removed" : v["text"]}',
+            style: small,
+          ),
+      ],
+    ]);
+  }
+
   void memoryAndRoutines() {
     var showHistorical = false;
     var query = '';
@@ -456,6 +487,18 @@ extension _AppDialogs on _DeskState {
                 icon: const Icon(Icons.add, size: 17),
                 label: const Text('Add memory'),
               ),
+              Tooltip(
+                message: memoryActionEffects['export']!,
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: ws.exportMemory()));
+                    ws.save();
+                    tell('Memory copied. Private and forgotten items were left out.');
+                  },
+                  icon: const Icon(Icons.copy_all_outlined, size: 17),
+                  label: const Text('Export memory'),
+                ),
+              ),
               OutlinedButton.icon(
                 onPressed: () async {
                   Navigator.pop(c);
@@ -489,14 +532,70 @@ extension _AppDialogs on _DeskState {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       statusBadge(
-                        '${m["category"]}${m["private"] == true ? " · private" : ""}',
+                        '${memoryKinds[ws.kindOf(m)]}${m["private"] == true ? " · private" : ""}',
                         color: m['status'] == 'active' ? iris : muted,
                       ),
                       if (m['status'] != 'active')
                         statusBadge(m['status'].toString(), color: muted),
+                      if (m['status'] == 'active' && ws.standingAt(m, DateTime.now()) == 'expired')
+                        statusBadge('ended', color: muted),
+                      if (m['status'] == 'active' && !ws.ownerConfirmed(m) && ws.kindOf(m) != 'measurement')
+                        statusBadge(ws.kindOf(m) == 'audience_request' ? 'from audience' : 'not confirmed by you', color: muted),
+                      IconButton(
+                        tooltip: 'Why this. ${memoryActionEffects["why"]}',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.info_outline, size: 17),
+                        onPressed: () => _whyMemory(m['id'].toString()),
+                      ),
                       if (m['status'] == 'active') ...[
+                        if (!ws.ownerConfirmed(m) && ws.kindOf(m) != 'audience_request' && ws.kindOf(m) != 'measurement')
+                          IconButton(
+                            tooltip: 'Confirm. ${memoryActionEffects["confirm"]}',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.check_circle_outline, size: 17),
+                            onPressed: () {
+                              ws.confirmMemory(m['id'].toString());
+                              ws.save();
+                              refresh();
+                              u(() {});
+                            },
+                          ),
                         IconButton(
-                          tooltip: 'Replace / correct',
+                          tooltip: 'Use until a date. ${memoryActionEffects["temporary"]}',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.timelapse, size: 17),
+                          onPressed: () async {
+                            final today = DateTime.now();
+                            final picked = await showDatePicker(
+                              context: c,
+                              firstDate: today,
+                              lastDate: today.add(const Duration(days: 730)),
+                              initialDate: today.add(const Duration(days: 7)),
+                            );
+                            if (picked == null) return;
+                            ws.makeMemoryTemporary(m['id'].toString(), DateTime(picked.year, picked.month, picked.day, 23, 59));
+                            ws.save();
+                            refresh();
+                            u(() {});
+                          },
+                        ),
+                        if (m['projectId'] == null && ws.projects.isNotEmpty)
+                          PopupMenuButton<String>(
+                            tooltip: 'Use in one project only. ${memoryActionEffects["project"]}',
+                            icon: const Icon(Icons.folder_outlined, size: 17),
+                            itemBuilder: (_) => [
+                              for (final p in ws.projects)
+                                PopupMenuItem(value: p['id'].toString(), child: Text('Only in ${p["name"]}')),
+                            ],
+                            onSelected: (pid) {
+                              ws.limitMemoryToProject(m['id'].toString(), pid);
+                              ws.save();
+                              refresh();
+                              u(() {});
+                            },
+                          ),
+                        IconButton(
+                          tooltip: 'Correct. ${memoryActionEffects["correct"]}',
                           visualDensity: VisualDensity.compact,
                           icon: const Icon(Icons.edit_outlined, size: 17),
                           onPressed: () async {
@@ -505,7 +604,7 @@ extension _AppDialogs on _DeskState {
                           },
                         ),
                         IconButton(
-                          tooltip: 'Mark private',
+                          tooltip: 'Mark private. ${memoryActionEffects["private"]}',
                           visualDensity: VisualDensity.compact,
                           icon: const Icon(Icons.lock_outline, size: 17),
                           onPressed: () {
@@ -527,7 +626,7 @@ extension _AppDialogs on _DeskState {
                           },
                         ),
                         IconButton(
-                          tooltip: 'Forget',
+                          tooltip: 'Forget. ${memoryActionEffects["forget"]}',
                           visualDensity: VisualDensity.compact,
                           icon: Icon(Icons.delete_outline, size: 17, color: coral),
                           onPressed: () {
@@ -542,7 +641,7 @@ extension _AppDialogs on _DeskState {
                   const SizedBox(height: 5),
                   Text(m['text'].toString()),
                   Text(
-                    'Source: ${m["source"]} · ${m["scope"]} · ${m["createdAt"] ?? ""}${m["reason"] != null ? " · Why: ${m["reason"]}" : ""}${m["excluded"] == true ? " · excluded" : ""}',
+                    '${ws.explainMemory(m["id"].toString())["summary"]}${m["reason"] != null ? " Why: ${m["reason"]}" : ""}${m["excluded"] == true ? " · excluded" : ""}',
                     style: caption,
                   ),
                 ],

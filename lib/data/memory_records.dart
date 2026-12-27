@@ -78,7 +78,7 @@ extension MemoryRecords on Workspace {
   static const _synonyms = <List<String>>[
     ['morning', 'mornings', 'am', 'early', 'breakfast', 'sunrise'],
     ['night', 'nights', 'evening', 'evenings', 'late', 'pm', 'midnight'],
-    ['stream', 'livestream', 'live', 'broadcast'],
+    ['stream', 'livestream', 'broadcast'],
     ['thumbnail', 'cover', 'thumb'],
     ['title', 'headline', 'heading'],
     ['short', 'shorts', 'reel', 'reels', 'vertical'],
@@ -100,7 +100,8 @@ extension MemoryRecords on Workspace {
     ['decide', 'decided', 'decision', 'agreed', 'chose', 'chosen', 'settled', 'pick', 'picked'],
     ['emoji', 'emojis', 'emoticon', 'emoticons'],
     ['hashtag', 'hashtags', 'tags'],
-    ['narration', 'narrator', 'voiceover'],
+    ['narration', 'narrator', 'narrate', 'narrated', 'voiceover', 'voiceovers'],
+    ['microphone', 'mic', 'mics', 'microphones'],
     ['guest', 'guests', 'interview', 'interviews', 'interviewee'],
     ['shorten', 'shorter', 'tighter', 'tighten', 'trim', 'trimmed', 'brief', 'concise', 'cut'],
     ['email', 'newsletter', 'mailing'],
@@ -270,7 +271,7 @@ extension MemoryRecords on Workspace {
     if (topic != null) saved['topic'] = topic;
     if (thread != null) saved['thread'] = thread;
     if (messageId != null) saved['messageId'] = messageId;
-    if (evidence != null) saved['evidenceNote'] = clean(evidence);
+    if (evidence != null) saved['evidence'] = clean(evidence);
     if (at != null) saved['createdAt'] = at.toIso8601String();
     if (from != null) saved['effectiveFrom'] = from.toIso8601String();
     final old = supersedesId == null
@@ -381,7 +382,7 @@ extension MemoryRecords on Workspace {
     caseSensitive: false,
   );
   static final _recordCue = RegExp(
-    r"\b(decid\w*|agree\w*|remember\w*|recall\w*|last time|previous\w*|prefer\w*|told you|we said|i said|you said|our (?:rule|plan)|my (?:rule|preference|voice|tone|schedule)|on record|did (?:we|i)|what (?:was|were|is|are) (?:the|our|my)|which .{0,40} did (?:we|i))\b",
+    r"\b(decid\w*|agree\w*|remember\w*|recall\w*|last time|previous\w*|prefer\w*|told you|we said|i said|you said|our (?:rule|plan)|my (?:rule|preference|voice|tone|schedule)|on record|did (?:we|i)|what (?:was|were|is|are) (?:the|our|my)|which .{0,40} did (?:we|i)|(?:who|what|where|when|which|how) (?:is|are|was|were|do|did|does) (?:my|our|i|we))\b",
     caseSensitive: false,
   );
   static final _draftCue = RegExp(
@@ -534,12 +535,15 @@ extension MemoryRecords on Workspace {
   }) {
     final at = now ?? DateTime.now();
     final pid = key == 'home' ? null : key.split('/').first;
-    final own = <String, double>{for (final w in searchWords(query)) w: 1.0};
+    final range = dateRange(query, at);
+    // A written date says when, not what.
+    final own = <String, double>{
+      for (final w in searchWords(range == null ? query : query.replaceAll(RegExp(r'\b20\d\d-\d\d-\d\d\b'), ' '))) w: 1.0,
+    };
     final carried = followUps && recallEnabled
         ? _carry(key, query, own.length)
         : (words: const <String, double>{}, resolved: null);
     final words = {...carried.words, ...own};
-    final range = dateRange(query, at);
     final history = range != null || _historyCue.hasMatch(query);
     final askedChannels = channelsIn(query);
     final named = pid == null ? projectsNamed(query) : <String>{};
@@ -547,7 +551,10 @@ extension MemoryRecords on Workspace {
       for (final e in _kindCues.entries)
         if (RegExp(e.value, caseSensitive: false).hasMatch(query)) e.key,
     };
-    final drafting = _draftCue.hasMatch(query);
+    // Asking about a rule is not the same as asking for the work.
+    final asking = query.trim().endsWith('?') ||
+        RegExp(r'^\s*(?:what|when|where|which|who|why|how|do|does|did|can|should|is|are|am)\b', caseSensitive: false).hasMatch(query);
+    final drafting = _draftCue.hasMatch(query) && !asking;
 
     // 1. Permission and privacy. Nothing below can bring a record back.
     final eligible = <Data>[];
@@ -595,6 +602,7 @@ extension MemoryRecords on Workspace {
     final weightAll = words.entries.fold<double>(0, (sum, e) => sum + e.value * rarity(e.key));
 
     final hits = <MemoryHit>[];
+    final standingRules = <String>{};
     for (final m in eligible) {
       final id = m['id'].toString();
       final body = docs[id]!;
@@ -618,7 +626,7 @@ extension MemoryRecords on Workspace {
       final kind = kindOf(m);
       final state = standing[id]!;
       final project = m['projectId']?.toString();
-      final temporaryNow = state == 'current' && kind == 'temporary';
+      final temporaryNow = state == 'current' && (kind == 'temporary' || untilOf(m) != null);
       // A standing instruction applies to the work in hand even when the
       // message does not repeat its words.
       final applies = drafting &&
@@ -628,14 +636,21 @@ extension MemoryRecords on Workspace {
           (project == null || project == pid) &&
           (channelOf(m) == null || askedChannels.contains(channelOf(m)));
       if (matchedWords == 0 && !(applies && (kind == 'temporary' || channelOf(m) != null || project != null))) {
-        if (!(range != null && words.isEmpty)) continue;
+        // A dated question also takes what began on those days.
+        final began = range != null && !fromOf(m).isBefore(range.from) && fromOf(m).isBefore(range.to);
+        if (!began || m['virtual'] == true) continue;
+        if (pid == null && project != null && !named.contains(project) && words.isNotEmpty) continue;
+        score = 0.5;
       }
       final coverage = weightAll <= 0 ? 0.0 : matched / weightAll;
       if (matchedWords > 0 && coverage < 0.2 && !applies) continue;
-      if (pid == null && project != null && !named.contains(project) && matchedWords < 2 && coverage < 0.5) {
+      if (pid == null && project != null && !named.contains(project) && (matchedWords < 2 || coverage < 0.5)) {
         continue;
       }
-      if (applies) score += 0.6;
+      if (applies) {
+        score += 0.6;
+        standingRules.add(id);
+      }
       if (wantKinds.contains(kind)) score *= 1.3;
       final tier = temporaryNow ? 4 : project != null ? 3 : channelOf(m) != null ? 2 : 1;
       score *= 1 + 0.06 * tier;
@@ -646,7 +661,7 @@ extension MemoryRecords on Workspace {
       if (range != null) {
         final began = !start.isBefore(range.from) && start.isBefore(range.to);
         final inForce = start.isBefore(range.to) && (end == null || !end.isBefore(range.from));
-        score = (score + (words.isEmpty ? 1 : 0)) * (began ? 2.0 : inForce ? 1.4 : 0.25);
+        score = score * (began ? 2.0 : inForce ? 1.4 : 0.25);
       } else if (state != 'current') {
         score *= 0.9;
       }
@@ -677,6 +692,9 @@ extension MemoryRecords on Workspace {
     for (final h in hits) {
       final topic = h.row['topic']?.toString();
       if (topic == null || topic.isEmpty || h.standing == 'history' || h.standing == 'expired') continue;
+      // Another project's rule is not a narrower rule for this message.
+      final project = h.row['projectId']?.toString();
+      if (project != null && project != pid && !named.contains(project)) continue;
       byTopic.putIfAbsent(topic, () => []).add(h);
     }
     for (final group in byTopic.values) {
@@ -709,13 +727,19 @@ extension MemoryRecords on Workspace {
       }
     }
     hits.removeWhere((h) => h.score <= 0);
+    // A standing instruction for this work is sent even when another record
+    // shares more words with the message.
+    final best = hits.fold<double>(0, (v, h) => max(v, h.score));
+    for (final h in hits) {
+      if (standingRules.contains(h.id) && h.standing != 'overridden') h.score = max(h.score, best * 0.8);
+    }
     hits.sort((a, b) {
       final s = b.score.compareTo(a.score);
       return s != 0 ? s : fromOf(b.row).compareTo(fromOf(a.row));
     });
     if (hits.isNotEmpty) {
       final floor = hits.first.score * 0.4;
-      hits.removeWhere((h) => h.score < floor);
+      hits.removeWhere((h) => h.score < floor && h.standing != 'overridden');
     }
 
     // 4. A history question gets the change, not one half of it.
@@ -980,16 +1004,16 @@ extension MemoryRecords on Workspace {
       'private': m['private'] == true || m['excluded'] == true,
       if (until != null) 'until': day(until),
       if ((m['reason']?.toString() ?? '').isNotEmpty) 'reason': m['reason'],
-      if (m['evidenceNote'] != null) 'evidence': m['evidenceNote'],
+      if (m['evidence'] != null) 'evidence': m['evidence'],
       if (thread != null) 'sourceThread': thread,
       if (message != null) 'sourceMessage': message['id'],
       'sourceAvailable': message != null && message['noRecall'] != true,
       'summary': whyThis(
-        MemoryHit(m, 0, state == 'current' && kindOf(m) == 'temporary' ? 'temporary' : state, ''),
+        MemoryHit(m, 0, state == 'current' && (kindOf(m) == 'temporary' || until != null) ? 'temporary' : state, ''),
         at: time,
       ),
       'history': [
-        for (final v in memoryChain(id))
+        for (final v in memoryChain(id).reversed)
           {
             'id': v['id'],
             'text': v['text'],
@@ -1100,6 +1124,122 @@ extension MemoryRecords on Workspace {
       'privateItemsLeftOut': withheld,
       'forgottenItemsLeftOut': forgotten,
     });
+  }
+
+  /// Ranked evidence for a tool caller, with the same scope and privacy rules
+  /// as the prompt.
+  Data memoryEvidence(String key, String query, {DateTime? now}) {
+    final found = retrieveMemory(key, query, now: now, followUps: false);
+    return {
+      'evidence': [
+        for (final h in found.hits) {...jsonDecode(memoryLine(h)) as Map, 'id': h.id, 'why': h.why},
+      ],
+      'insufficient': found.insufficient,
+      if (found.question != null) 'askCreator': found.question,
+    };
+  }
+
+  /// A role's save is a note from that role. It can name what kind of record
+  /// it is, but it cannot make it the creator's fact or approval.
+  void tagAgentMemory(Data rec, {String? kind, String? channel}) {
+    const allowed = {
+      'preference', 'platform_voice', 'temporary', 'project_decision', 'production_version',
+      'audience_request', 'measurement', 'hypothesis', 'rejected_idea', 'lesson',
+    };
+    if (kind != null && allowed.contains(kind)) rec['kind'] = kind;
+    if (channel != null && channels.contains(channel)) rec['channel'] = channel;
+    rec['confirmed'] = false;
+  }
+
+  static final _lasting = RegExp(
+    r"^(?:please )?(?:from now on|going forward|as a rule|always|never|don'?t ever|do not ever|stop (?:using|adding|writing|posting|suggesting|making))\b[, ]+(.{6,})$",
+    caseSensitive: false,
+  );
+  static final _forNow = RegExp(
+    r"\b(?:for|during|through) (?:the )?(?:this|next) (week|month)\b|\bthis (week|month)\b|\buntil (monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|(20\d\d-\d\d-\d\d))\b",
+    caseSensitive: false,
+  );
+  /// When a "for now" instruction stops applying.
+  DateTime? endOfSpan(String text, DateTime at) {
+    final m = _forNow.firstMatch(text);
+    if (m == null) return null;
+    final today = DateTime(at.year, at.month, at.day, 23, 59);
+    final unit = (m[1] ?? m[2])?.toLowerCase();
+    final next = RegExp(r'\bnext (week|month)\b', caseSensitive: false).hasMatch(m[0]!);
+    if (unit == 'week') return today.add(Duration(days: 7 - at.weekday + (next ? 7 : 0)));
+    if (unit == 'month') return DateTime(at.year, at.month + (next ? 2 : 1), 0, 23, 59);
+    if (m[4] != null) return DateTime.parse(m[4]!).add(const Duration(hours: 23, minutes: 59));
+    final name = m[3]!.toLowerCase();
+    if (name == 'tomorrow') return today.add(const Duration(days: 1));
+    const names = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+    var ahead = (names.indexOf(name) + 1 - at.weekday) % 7;
+    if (ahead == 0) ahead = 7;
+    return today.add(Duration(days: ahead));
+  }
+
+  /// Standing rules, "for now" instructions and nicknames said in the
+  /// creator's own message. Returns true when it kept something.
+  bool learnInstruction(String key, Data msg, {DateTime? now}) {
+    final raw = clean(msg['body']);
+    if (raw.length > 380 || raw.contains('?') || raw.contains('://')) return false;
+    if (isOneOffRequest(raw) || containsProtectedContent(raw)) return false;
+    final pid = key == 'home' ? null : key.split('/').first;
+    final at = now ?? DateTime.tryParse(msg['at']?.toString() ?? '')?.toLocal() ?? DateTime.now();
+    Data keep(Data saved) {
+      saved['thread'] = key;
+      saved['messageId'] = msg['id'];
+      return saved;
+    }
+
+    if (pid == null) {
+      for (final project in projects) {
+        final n = RegExp.escape(project['name'].toString());
+        final m = RegExp(
+          '^(?:please )?(?:call (?:the )?$n(?: project)? ["“]?(.{2,30}?)["”]?(?: for short| from now on)?|(?:when|if) i say ["“]?(.{2,30}?)["”]?,? i mean (?:the )?$n(?: project)?)\\.?\$',
+          caseSensitive: false,
+        ).firstMatch(raw);
+        final name = (m?[1] ?? m?[2])?.trim();
+        if (name == null) continue;
+        final old = memoryItems
+            .where((x) => x['kind'] == 'nickname' && x['status'] == 'active' && x['alias'].toString().toLowerCase() == name.toLowerCase())
+            .firstOrNull;
+        final saved = keep(remember(
+          kind: 'nickname',
+          text: '“$name” means the ${project["name"]} project',
+          source: 'Your chat',
+          supersedesId: old?['id'],
+          reason: 'Explicit statement on ${day(at)}',
+        ));
+        saved['alias'] = name;
+        saved['targetProject'] = project['id'];
+        return true;
+      }
+    }
+    final lasting = _lasting.firstMatch(raw);
+    final until = endOfSpan(raw, at);
+    if (lasting == null && until == null) return false;
+    if (lasting == null &&
+        !RegExp(r"^(?:please )?(?:for|during|through|this|until|no |keep|use|don'?t|do not|only|skip|hold|pause)\b", caseSensitive: false).hasMatch(raw)) {
+      return false;
+    }
+    if (memoryItems.any((m) => m['projectId'] == pid && m['status'] == 'active' && m['text'].toString().toLowerCase() == raw.toLowerCase())) {
+      return true;
+    }
+    final named = channelsIn(raw);
+    keep(remember(
+      kind: until != null
+          ? 'temporary'
+          : named.length == 1 && RegExp(r'\b(voice|tone|sound|write|wording|emoji)\b', caseSensitive: false).hasMatch(raw)
+          ? 'platform_voice'
+          : 'preference',
+      text: raw,
+      projectId: pid,
+      channel: named.length == 1 ? named.first : null,
+      source: 'Your chat',
+      until: until,
+      reason: 'Explicit statement on ${day(at)}',
+    ));
+    return true;
   }
 
   // --- A plain answer from the records ---------------------------------------

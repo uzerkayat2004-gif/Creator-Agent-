@@ -544,7 +544,8 @@ class CreatorBridgeServer {
         final query=args['query']?.toString().trim()??'';
         final searchKey=pid==null?'home':'$pid/0';
         return {'ok': true, 'items': items.where((m)=>!workspace.containsProtectedContent(m['text'])).take(20).toList(),
-          if(query.isNotEmpty && (isGlobalManager||scopedProjectId!=null))'conversationMatches':workspace.recall(searchKey,query,searchOnly:true,limit:6)};
+          if(query.isNotEmpty && (isGlobalManager||scopedProjectId!=null))'conversationMatches':workspace.recall(searchKey,query,searchOnly:true,limit:6),
+          if(query.isNotEmpty && (isGlobalManager||scopedProjectId!=null))...workspace.memoryEvidence(isGlobalManager?searchKey:'$scopedProjectId/0',query)};
 
       case 'ca_memory_save':
         final pid = args['projectId']?.toString() ?? scopedProjectId;
@@ -568,8 +569,9 @@ class CreatorBridgeServer {
           expiresAt: args['expiresAt']?.toString(),
           reason: args['reason']?.toString(),
         );
+        workspace.tagAgentMemory(rec, kind: args['kind']?.toString(), channel: args['channel']?.toString());
         workspace.save();
-        return {'ok': true, 'memory': rec};
+        return {'ok': true, 'memory': rec, 'note': 'Saved as your note. It is not the creator\'s decision until the creator confirms it.'};
 
       case 'ca_list_approvals':
         final pid = args['projectId']?.toString() ?? scopedProjectId;
