@@ -738,6 +738,8 @@ class BrowserManager:
             return {"ok": False, "error": "Browser timed out. Check the page before retrying.",
                     "outcomeUnknown": True}
         with self._changed:
+            if result.get("error") == TAKEOVER:
+                result["pausedByUser"] = worker._pause_file(worker._profile_dir(project, role)).is_file()
             return {**result, **self._counts()}
 
     def _drain(self, deadline: float) -> dict[str, Any]:

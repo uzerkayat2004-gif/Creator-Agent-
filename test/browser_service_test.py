@@ -781,6 +781,76 @@ class OwnerControl(unittest.TestCase):
         self.assertFalse([r for r in self.site.reads if "attente" in r])
         self.assertEqual(self.site.effects, [])
 
+    def test_queued_takeover_reports_the_pause_state_when_its_result_returns(self):
+        self.sign_in()
+        page = self.home()
+        search = self.ref(page, "Rechercher")
+        worker = self.manager._workers[("p", "producer")]
+        pause_file = worker._pause_file(worker._profile_dir("p", "producer"))
+        self.assertFalse(pause_file.exists())
+
+        wait_started = threading.Event()
+        pause_requested = threading.Event()
+        takeover_created = threading.Event()
+        pause_written = threading.Event()
+        raw_results = []
+        original_still_agent = b._ProfileWorker._still_agent
+        original_handle = b._ProfileWorker._handle
+
+        def signal_wait(worker, req, pause):
+            if req.get("fromAgent") and req.get("action") == "wait":
+                wait_started.set()
+            return original_still_agent(worker, req, pause)
+
+        def defer_pause_file(worker, req):
+            pause_requested.set()
+
+        def hold_takeover_result(worker, req):
+            result = original_handle(worker, req)
+            if req.get("fromAgent") and req.get("action") == "type" and result.get("error") == b.TAKEOVER:
+                raw_results.append(dict(result))
+                takeover_created.set()
+                if not pause_written.wait(5):
+                    raise TimeoutError("Owner pause was not written.")
+            return result
+
+        enter(self, patch.object(b._ProfileWorker, "_still_agent", signal_wait))
+        enter(self, patch.object(b._ProfileWorker, "pause_now", defer_pause_file))
+        enter(self, patch.object(b._ProfileWorker, "_handle", hold_takeover_result))
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            with self.manager._changed:
+                self.assertTrue(self.manager._changed.wait_for(lambda: worker.pending == 0, timeout=5))
+            running = pool.submit(self.agent, "wait", waitMs=8000)
+            self.assertTrue(wait_started.wait(5))
+            queued = pool.submit(self.agent, "type", ref=search, text="en attente", submit=True)
+            with self.manager._changed:
+                self.assertTrue(self.manager._changed.wait_for(lambda: worker.pending >= 2, timeout=5))
+            owner = pool.submit(self.owner, "set_paused", paused=True)
+            try:
+                self.assertTrue(pause_requested.wait(5))
+                self.assertTrue(takeover_created.wait(5))
+                self.assertFalse(raw_results[0]["pausedByUser"])
+                pause_file.touch()
+                pause_written.set()
+
+                queued_result = queued.result(timeout=5)
+                owner_result = owner.result(timeout=5)
+                running_result = running.result(timeout=5)
+            finally:
+                pause_file.touch()
+                pause_written.set()
+
+        self.assertFalse(queued_result["ok"], queued_result)
+        self.assertEqual(queued_result["error"], b.TAKEOVER)
+        self.assertTrue(queued_result["pausedByUser"], queued_result)
+        self.assertTrue(queued_result["staleSnapshot"], queued_result)
+        self.assertFalse(running_result["ok"], running_result)
+        self.assertTrue(owner_result["pausedByUser"], owner_result)
+        self.assertEqual(self.site.effects, [])
+        self.assertFalse([result for result in self.site.reads if "en attente" in result])
+        self.owner("set_paused", paused=False)
+
     def test_access_the_creator_took_back_stays_taken_back(self):
         self.sign_in()
         page = self.home()
