@@ -39,7 +39,11 @@ class _TrialToolkit extends CreatorToolkit {
     );
     if (tool == 'assemble_timeline' &&
         !secondRender.isCompleted &&
-        '${args['scenes']}'.contains('/short-b/')) {
+        (args['scenes'] as List).any(
+          (scene) => (scene['path'] as String)
+              .split(Platform.pathSeparator)
+              .contains('short-b'),
+        )) {
       secondRender.complete();
     }
     return result;
@@ -96,6 +100,8 @@ void main() {
       'Roadside drainage',
     ];
     const backgrounds = ['0x203e55', '0x553428', '0x184435'];
+    const labelFont = 'assets/fonts/Inter.ttf';
+    expect(File(labelFont).existsSync(), isTrue);
     Future<ContentItem> create(
       String title,
       String folder, {
@@ -163,7 +169,7 @@ void main() {
           'drawgrid=w=90:h=90:t=2:c=white@0.13,'
               'drawbox=x=235:y=260:w=70:h=410:c=tan:t=fill,'
               'drawbox=x=260:y=260:w=20:h=410:c=white@0.6:t=fill,'
-              'drawtext=text=${shot['visual']}:fontcolor=white:fontsize=32:x=(w-tw)/2:y=130',
+              'drawtext=fontfile=$labelFont:text=${shot['visual']}:fontcolor=white:fontsize=32:x=(w-tw)/2:y=130',
           '-t',
           '10',
           '-an',

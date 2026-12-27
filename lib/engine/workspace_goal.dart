@@ -290,6 +290,10 @@ Future<Data> _runWorkspaceGoal(
     }
   }
 
+  String outputPathKey(String path) => Platform.isWindows
+      ? path.replaceAll('/', Platform.pathSeparator).toLowerCase()
+      : path;
+
   String? fileFrom(
     Data answer,
     Set<String> extensions, {
@@ -300,8 +304,8 @@ Future<Data> _runWorkspaceGoal(
         path is! String ||
         !extensions.any(path.toLowerCase().endsWith) ||
         !WorkspaceContractCompat.isCanonicalItemPath(root, current.id, path) ||
-        !File(path).absolute.path
-            .startsWith('${output.path}${Platform.pathSeparator}') ||
+        !outputPathKey(File(path).absolute.path)
+            .startsWith('${outputPathKey(output.path)}${Platform.pathSeparator}') ||
         !File(path).existsSync() ||
         File(path).lengthSync() == 0) {
       return null;

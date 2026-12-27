@@ -17,11 +17,17 @@ class _Media extends CreatorBridgeServer {
         dataDir: dir.path,
       );
   bool fail = false;
+  bool returnPreviousNarration = false;
+  String? previousNarration;
+  int renderAttempts = 0;
   @override
   Future<Data> dispatch(String tool, Data args, Data caller, {CapabilityGrant? grant}) async {
-    if (fail &&
-        (tool == 'ca_render_hyperframes' || tool == 'ca_assemble_timeline')) {
-      return {'ok': false};
+    if (tool == 'ca_render_hyperframes' || tool == 'ca_assemble_timeline') {
+      renderAttempts++;
+      if (fail) return {'ok': false};
+    }
+    if (tool == 'ca_tts_generate' && returnPreviousNarration) {
+      return {'ok': true, 'path': previousNarration!};
     }
     if (tool == 'ca_media_search') {
       return {'ok': true, 'images': <Map<String, dynamic>>[]};
@@ -40,6 +46,7 @@ class _Media extends CreatorBridgeServer {
     }[tool]!;
     final name = args['palette'] ?? 'test';
     final file = File('${toolkit.outputDirFor(null).path}/$name.$ext')..writeAsStringSync('fixture');
+    if (tool == 'ca_tts_generate') previousNarration = file.path;
     return {
       'ok': true,
       'path': file.path,
@@ -153,9 +160,16 @@ void main() {
         'awaiting_review',
         reason: stale['reason']?.toString(),
       );
+      expect(media.renderAttempts, 2);
       File(stale['files'][0]).writeAsStringSync('changed bytes');
       expect(ws.resolveApproval(stale['approvalId'], approve: true), isFalse);
       expect(stale['status'], 'needs_input');
+      media.returnPreviousNarration = true;
+      final wrongJob = await run();
+      expect(wrongJob['status'], 'failed');
+      expect(wrongJob['reason'], startsWith('Voiceover failed'));
+      expect(media.renderAttempts, 2);
+      media.returnPreviousNarration = false;
       final current = await run();
       expect(ws.pendingApprovals.single['action'], 'review_cut');
       expect(ws.resolveApproval(current['approvalId'], approve: true), isTrue);
