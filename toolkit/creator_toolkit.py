@@ -518,6 +518,8 @@ def web_fetch(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
                     break
             except urllib.error.HTTPError as he:
                 if he.code in (301, 302, 303, 307, 308):
+                    if args.get("exactPublicSource") is True:
+                        return {"ok": False, "error": "Redirect is outside the approved source scope."}
                     nxt = urllib.parse.urljoin(cur, he.headers.get("Location", ""))
                     ok2, nxt_safe = is_safe_public_url(nxt)
                     if not ok2:

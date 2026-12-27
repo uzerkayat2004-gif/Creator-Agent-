@@ -2,6 +2,8 @@ import json
 import re
 import sys
 import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolkit"))
@@ -28,6 +30,19 @@ class Revision(unittest.TestCase):
         self.assertEqual([c["start"] for c in before], [0, 6, 10])
         self.assertEqual([c["start"] for c in after], [0, 4, 8])
         self.assertEqual([c["caption"] for c in after], [c["caption"] for c in before])
+
+    def test_exact_public_source_does_not_follow_redirects(self):
+        source = "https://source.example/approved"
+        with patch.object(kit, "is_safe_public_url", return_value=(True, source)) as validate:
+            with patch.object(kit.urllib.request, "build_opener") as opener:
+                opener.return_value.open.side_effect = HTTPError(
+                    source, 302, "Moved", {"Location": "https://other.example/"}, None
+                )
+                result = kit.web_fetch({"url": source, "exactPublicSource": True}, Path("."))
+        self.assertFalse(result["ok"])
+        self.assertIn("outside the approved source scope", result["error"])
+        validate.assert_called_once_with(source)
+        opener.return_value.open.assert_called_once()
 
 
 if __name__ == "__main__":

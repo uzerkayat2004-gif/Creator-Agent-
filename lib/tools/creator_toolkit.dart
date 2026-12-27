@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../platform/runtime_paths.dart';
+import '../engine/background_scheduler.dart';
 
 /// Invokes the bundled `toolkit/creator_toolkit.py` helper for real
 /// key-free research, scraping, YouTube yt-dlp, X public search/oEmbed, Reddit,
@@ -20,6 +21,13 @@ class CreatorToolkit {
   final String? scriptOverride;
   String? gatewayUrl;
   String? gatewayToken;
+  BackgroundScheduler? background;
+  static final _interactiveWork = Object();
+  static final _workCurrent = Object();
+
+  Future<T> withWorkPriority<T>(bool interactive, Future<T> Function() work,
+      {bool Function()? isCurrent}) =>
+      runZoned(work, zoneValues: {_interactiveWork: interactive, _workCurrent: isCurrent});
 
   Map<String, dynamic>? _cachedProbe;
   DateTime? _probeAt;
@@ -87,6 +95,29 @@ class CreatorToolkit {
     Map<String, dynamic> args, {
     String? projectId,
     Duration timeout = const Duration(seconds: 120),
+  }) async {
+    final scheduler = background;
+    if (scheduler != null &&
+        const {'video_edit', 'assemble_timeline', 'render_hyperframes'}.contains(tool)) {
+      try {
+        return await scheduler.run(DeviceWork.render, () async {
+          final current = Zone.current[_workCurrent] as bool Function()?;
+          if (current?.call() == false) throw const DeviceWorkStopped();
+          final result = await _invoke(tool, args, projectId: projectId, timeout: timeout);
+          if (current?.call() == false) throw const DeviceWorkStopped();
+          return result;
+        },
+            interactive: Zone.current[_interactiveWork] == true);
+      } on DeviceWorkStopped {
+        return {'ok': false, 'stop': true, 'error': 'Rendering was stopped or paused.'};
+      }
+    }
+    return _invoke(tool, args, projectId: projectId, timeout: timeout);
+  }
+
+  Future<Map<String, dynamic>> _invoke(
+    String tool, Map<String, dynamic> args, {
+    required String? projectId, required Duration timeout,
   }) async {
     final script = locateScript();
     if (script == null) {

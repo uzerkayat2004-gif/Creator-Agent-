@@ -29,6 +29,11 @@ extension CreatorSchedule on AgentController {
         'Select a model in Models before scheduling AI work.',
       );
     }
+    final duplicate = schedules.where((job) => job['enabled'] == true &&
+        job['prompt'] == prompt.trim() && job['minute'] == minute &&
+        job['thread'] == key && job['cadence'] == cadence &&
+        job['model'] == activeModel).firstOrNull;
+    if (duplicate != null) return duplicate;
     final item = <String, dynamic>{
       'id': id(),
       'name': clean(title),
@@ -353,6 +358,8 @@ extension CreatorSchedule on AgentController {
   /// Stops running replies and holds everything scheduled. Finished work stays.
   Future<void> pauseAll() async {
     workspace.data['allPaused'] = true;
+    background.invalidate();
+    _interruptResearch(ResearchState.paused);
     workspace.recordAudit(actor: 'creator', action: 'all_work_paused', outcome: 'ok');
     workspace.save();
     for (final thread in busyThreads.toList()) {
@@ -384,6 +391,7 @@ extension CreatorSchedule on AgentController {
       if (due == null || !due.isAfter(at ?? timeNow())) _waitingRetries.remove(thread);
     }
     workspace.data.remove('allPaused');
+    background.wake();
     workspace.recordAudit(actor: 'creator', action: 'all_work_resumed', outcome: 'ok');
     workspace.save();
     _scheduleChanged();
