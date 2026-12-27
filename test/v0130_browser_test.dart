@@ -140,7 +140,7 @@ void main() {
     expect(find.byType(AgentBrowserPanel),findsNothing);
     await t.pumpWidget(const SizedBox());
     ctrl.dispose();
-  },skip:!Platform.isWindows);
+  }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
 
   test('Windows client restores pause across daemon restarts without starting Chrome',
       () => HttpOverrides.runWithHttpOverrides(() async {
