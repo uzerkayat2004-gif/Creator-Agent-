@@ -96,15 +96,23 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Project manager'), findsWidgets);
       expect(t.takeException(), isNull);
-      expect(find.text('Researcher'), findsNothing);
-      await t.tap(find.text('Content'));
+      if (size.width < 1000) {
+        await t.tap(find.byKey(const ValueKey('workspace-sidebar-open-button')));
+        await t.pumpAndSettle();
+      }
+      final sidebar = find.byKey(const ValueKey('workspace-sidebar'));
+      expect(
+        find.descendant(of: sidebar, matching: find.text('Researcher')),
+        findsOneWidget,
+      );
+      await t.tap(find.descendant(of: sidebar, matching: find.text('Content')));
       await t.pumpAndSettle();
       expect(find.text('No content items yet.'), findsOneWidget);
       await t.tap(find.text('Previous work'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Researcher'));
+      await t.tap(find.text('Researcher').last);
       await t.pumpAndSettle();
-      expect(find.text('Earlier research on Roman bridges.'), findsOneWidget);
+      expect(find.text('Earlier research on Roman bridges.'), findsWidgets);
       await t.tap(find.text('Continue with manager'));
       await t.pumpAndSettle();
       expect(w.messages('$pid/0').last['fromHistory'], '$pid/1');
@@ -115,7 +123,11 @@ void main() {
         await t.tap(find.byTooltip('Close details'));
         await t.pumpAndSettle();
       }
-      await t.tap(find.byTooltip('Back to chat'));
+      if (size.width < 1000) {
+        await t.tap(find.byKey(const ValueKey('workspace-sidebar-open-button')));
+        await t.pumpAndSettle();
+      }
+      await t.tap(find.descendant(of: sidebar, matching: find.text('Main chat')));
       await t.pumpAndSettle();
       expect(find.text('Keep this note'), findsOneWidget);
       await t.pumpWidget(const SizedBox());

@@ -92,7 +92,12 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Previous work'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Researcher'));
+      await t.tap(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.text('Researcher'),
+        ),
+      );
       await t.pumpAndSettle();
       final history = find.byType(Dialog);
       final scroll = find.descendant(of: history, matching: find.byType(SingleChildScrollView));

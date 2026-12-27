@@ -1469,6 +1469,15 @@ class _DeskState extends State<Desk> {
         if (!popped) back();
       },
       child: Scaffold(
+        drawer: scene == Scene.project &&
+                project != null &&
+                MediaQuery.sizeOf(context).width < 1000
+            ? Drawer(
+                key: const ValueKey('workspace-sidebar-drawer'),
+                width: 272,
+                child: _workspaceSidebar(project!, drawer: true),
+              )
+            : null,
         body: CallbackShortcuts(
           bindings: {
             const SingleActivator(LogicalKeyboardKey.keyM, control: true):
@@ -2085,117 +2094,61 @@ class _DeskState extends State<Desk> {
   Widget workspace() {
     final p = project!;
     final viewWidth = MediaQuery.sizeOf(context).width;
-    final workspaceWidth =
-        viewWidth -
-        (viewWidth >= 1000 ? 264 : 0) -
-        (!_browserOpen && wide && details ? 316 : 0);
-    final navigationInHeader = workspaceWidth >= 1120;
-    final talk = Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-            child: Row(
-              children: [
-                action(Icons.chevron_left, 'Back to chat', () => go(Scene.chat)),
-                symbol(agent, size: 34),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: InkWell(
-                    onTap: projectSettings,
-                    borderRadius: BorderRadius.circular(12),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            recipient,
-                            style: label.copyWith(letterSpacing: -0.3),
-                          ),
-                          Tooltip(
-                            message: ctrl.isBusy(thread) ? 'Working' : _engineLabel(),
-                            child: Text(
-                              p['name'] as String,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: caption,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+    final talk = Stack(
+      key: const ValueKey('workspace-chat-column'),
+      fit: StackFit.expand,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 20),
+          child: conversation(),
+        ),
+        Positioned(
+          top: 8,
+          right: 8,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              roundButton(
+                Icons.web_rounded,
+                '$recipient browser',
+                () => _browserOpen ? _hideBrowser() : _showBrowser(),
+                size: 40,
+              ),
+              const SizedBox(width: 8),
+              roundButton(
+                Icons.desktop_windows_outlined,
+                'Work details',
+                () {
+                  if (_browserOpen) {
+                    _hideBrowser();
+                    setState(() => details = true);
+                  } else {
+                    setState(() => details = !details);
+                  }
+                },
+                size: 40,
+              ),
+            ],
+          ),
+        ),
+        if (viewWidth < 1000)
+          Positioned(
+            top: 8,
+            left: 8,
+            child: KeyedSubtree(
+              key: const ValueKey('workspace-sidebar-open-button'),
+              child: Builder(
+                builder: (buttonContext) => roundButton(
+                  Icons.menu_rounded,
+                  'Open project chats',
+                  () => Scaffold.of(buttonContext).openDrawer(),
+                  size: 40,
                 ),
-                if (navigationInHeader)
-                  Expanded(
-                    child: Center(child: _workspaceNavigation(p)),
-                  ),
-                if (!compact && MediaQuery.sizeOf(context).width >= 980) ...[
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 184),
-                    child: InkWell(
-                      onTap: modelSettings,
-                      borderRadius: BorderRadius.circular(99),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: studioCard,
-                          borderRadius: BorderRadius.circular(99),
-                          border: Border.all(color: studioLine),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.bolt_rounded, size: 14, color: _engineColor()),
-                            const SizedBox(width: 4),
-                            Flexible(
-                              child: Text(
-                                _engineLabel(),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: caption.copyWith(color: ink, fontWeight: FontWeight.w500),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                action(
-                  Icons.web_rounded,
-                  '$recipient browser',
-                  () => _browserOpen ? _hideBrowser() : _showBrowser(),
-                  color: _browserOpen ? iris : dim,
-                ),
-                action(
-                  Icons.desktop_windows_outlined,
-                  'Work details',
-                  () {
-                    if (_browserOpen) {
-                      _hideBrowser();
-                      setState(()=>details=true);
-                    } else {
-                      setState(()=>details = !details);
-                    }
-                  },
-                  color: details ? ink : dim,
-                ),
-              ],
+              ),
             ),
           ),
-          if (!navigationInHeader)
-            Center(child: _workspaceNavigation(p)),
-          Expanded(
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 20),
-              child: conversation(),
-            ),
-          ),
-        ],
+      ],
     );
-
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -2206,13 +2159,51 @@ class _DeskState extends State<Desk> {
           child: Row(
             children: [
               if (MediaQuery.sizeOf(context).width >= 1000)
-                SizedBox(width: 264, child: _workspaceSidebar(p)),
+                SizedBox(width: 272, child: _workspaceSidebar(p)),
               Expanded(child: !_browserOpen && !wide && details ? inspection() : talk),
               if (!_browserOpen && wide && details) SizedBox(width: 316, child: inspection()),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildAgentRow(String pid, int i, {VoidCallback? afterTap}) {
+    final threadKey = '$pid/$i';
+    final last = ws.messages(threadKey).lastOrNull;
+    final busy = ctrl.isBusy(threadKey);
+    final hasPendingApproval = ws.pendingApprovals.any(
+      (approval) => approval['projectId'] == pid && approval['role'] == i,
+    );
+    final stateLabel = busy
+        ? 'Working'
+        : hasPendingApproval
+        ? 'Needs review'
+        : last?['state'] == 'error'
+        ? 'Error'
+        : null;
+    final stateColor = busy
+        ? mint
+        : hasPendingApproval
+        ? amber
+        : coral;
+    return KeyedSubtree(
+      key: ValueKey('workspace-thread-$pid-$i'),
+      child: AgentBadge(
+        index: i,
+        preview: last?['body']?.toString().isNotEmpty == true
+            ? stripMarkdown(last!['body'].toString())
+            : '',
+        time: last != null ? clock(last['at'].toString()) : null,
+        stateLabel: stateLabel,
+        stateColor: stateColor,
+        active: agent == i,
+        tap: () {
+          enter(project!, role: i);
+          afterTap?.call();
+        },
+      ),
     );
   }
 

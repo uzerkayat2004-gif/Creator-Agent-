@@ -336,18 +336,13 @@ void main() {
           await t.tap(find.text('Shorts Studio Test').first);
           await t.pumpAndSettle();
 
-          if (size.width < 980 && find.text('Project manager').evaluate().isNotEmpty) {
-            await t.tap(find.text('Project manager').first);
-            await t.pumpAndSettle();
-          }
-
           expect(find.text('Retry'), findsOneWidget);
           expect(find.text('Check Models'), findsOneWidget);
 
           if (size.width >= 980) {
             expect(
               find.descendant(
-                of: find.byKey(const ValueKey('workspace-navigation')),
+                of: find.byKey(const ValueKey('workspace-sidebar')),
                 matching: find.text('Built-in tools'),
               ),
               findsNothing,
@@ -380,7 +375,10 @@ void main() {
             expect(find.textContaining('Open link'), findsOneWidget);
 
             // The project navigation row opens the file list.
-            final filesChip = find.widgetWithText(TextButton, 'Files');
+            final filesChip = find.descendant(
+              of: find.byKey(const ValueKey('workspace-sidebar')),
+              matching: find.text('Files'),
+            );
             await t.ensureVisible(filesChip);
             await t.pumpAndSettle();
             await t.tap(filesChip);

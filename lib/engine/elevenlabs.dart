@@ -25,6 +25,7 @@ class ElevenLabs {
     : _baseUrl = Uri.parse(baseUrl ?? 'https://api.elevenlabs.io');
 
   static const keyName = 'elevenlabs-api-key';
+  static const _callModelId = 'eleven_flash_v2';
   static const prompt = '''You are the voice of the creator's Creator Agent manager on a live call. You only handle the conversation: listening, short spoken replies, and asking the manager.
 At the start of the call, and after the manager does something, you receive a CALL BRIEFING from the app with the creator's current tasks, active projects, open items and waiting decisions. You may answer simple questions directly from the latest briefing, and only with what it says.
 For anything not in the briefing, and for anything about project details, drafts, videos, channels, memory, accounts, results, or any request to do, change, research, create or check something, call ask_creator_manager with the creator's request in their own words. Do not answer those from your own knowledge.
@@ -207,7 +208,11 @@ Keep replies short: one to three sentences. If you did not understand, ask once.
       throw StateError('Workspace data is required for live voice.');
     }
     final hash = sha256
-        .convert(utf8.encode('$prompt\n$voiceId\n${jsonEncode(toolConfig)}'))
+        .convert(
+          utf8.encode(
+            '$prompt\n$voiceId\n$_callModelId\n${jsonEncode(toolConfig)}',
+          ),
+        )
         .toString();
     final existing = voice['agent'];
     var toolId = existing is Map ? existing['toolId']?.toString() : null;
@@ -254,23 +259,32 @@ Keep replies short: one to three sentences. If you did not understand, ask once.
     String creatorName,
     String hash,
   ) async {
-    final toolResponse = await _request(
-      'POST',
-      '/v1/convai/tools',
-      body: {'tool_config': toolConfig},
-    );
-    if (toolResponse.status < 200 || toolResponse.status >= 300) {
-      throw ElevenLabsException(
-        _mappedError(toolResponse.status, toolResponse.body),
-      );
+    var toolId = voice['agent'] is Map
+        ? (voice['agent'] as Map)['toolId']?.toString()
+        : null;
+    if (toolId == null || toolId.isEmpty) {
+      toolId = await _listedToolId();
     }
-    final toolJson = _decode(toolResponse.body);
-    final toolId = (toolJson['tool_id'] ?? toolJson['id'])?.toString();
+    if (toolId == null || toolId.isEmpty) {
+      final toolResponse = await _request(
+        'POST',
+        '/v1/convai/tools',
+        body: {'tool_config': toolConfig},
+      );
+      if (toolResponse.status < 200 || toolResponse.status >= 300) {
+        throw ElevenLabsException(
+          _mappedError(toolResponse.status, toolResponse.body),
+        );
+      }
+      final toolJson = _decode(toolResponse.body);
+      toolId = (toolJson['tool_id'] ?? toolJson['id'])?.toString();
+    }
     if (toolId == null || toolId.isEmpty) {
       throw const ElevenLabsException(
         'ElevenLabs did not return a client tool ID.',
       );
     }
+    voice['agent'] = {'toolId': toolId};
     final agentResponse = await _request(
       'POST',
       '/v1/convai/agents/create',
@@ -288,6 +302,32 @@ Keep replies short: one to three sentences. If you did not understand, ask once.
     }
     voice['agent'] = {'agentId': agentId, 'toolId': toolId, 'configHash': hash};
     return agentId;
+  }
+
+  Future<String?> _listedToolId() async {
+    final response = await _request('GET', '/v1/convai/tools');
+    if (response.status < 200 || response.status >= 300) {
+      throw ElevenLabsException(_mappedError(response.status, response.body));
+    }
+    final tools = _decode(response.body)['tools'];
+    if (tools is! List) return null;
+    for (final tool in tools.whereType<Map>()) {
+      final config = tool['tool_config'];
+      if (config is! Map || config['name'] != 'ask_creator_manager') continue;
+      final id = (tool['tool_id'] ?? tool['id'])?.toString();
+      if (id == null || id.isEmpty) continue;
+      final updated = await _request(
+        'PATCH',
+        '/v1/convai/tools/$id',
+        body: {'tool_config': toolConfig},
+      );
+      if (updated.status == HttpStatus.notFound) return null;
+      if (updated.status < 200 || updated.status >= 300) {
+        throw ElevenLabsException(_mappedError(updated.status, updated.body));
+      }
+      return id;
+    }
+    return null;
   }
 
   Map<String, dynamic> _agentBody(
@@ -308,7 +348,7 @@ Keep replies short: one to three sentences. If you did not understand, ask once.
       },
       'tts': {
         'voice_id': voiceId,
-        'model_id': 'eleven_flash_v2_5',
+        'model_id': _callModelId,
         'agent_output_audio_format': 'pcm_16000',
       },
       'asr': {'user_input_audio_format': 'pcm_16000'},
@@ -386,6 +426,18 @@ Keep replies short: one to three sentences. If you did not understand, ask once.
       final permission = _missingPermissionName(body) ?? 'required';
       return 'This ElevenLabs key is missing the $permission permission. In ElevenLabs → API keys, edit the key and allow Text to Speech, Voices, User (read) and ElevenLabs Agents, or turn off key restrictions.';
     }
+    if (status == HttpStatus.badRequest ||
+        status == HttpStatus.unprocessableEntity) {
+      final decoded = _decodeSafely(body);
+      final detail = decoded['detail'];
+      final error = detail is Map ? detail : decoded;
+      final type = '${error['type'] ?? ''}'.toLowerCase();
+      final code = '${error['code'] ?? decoded['code'] ?? ''}'.toLowerCase();
+      if (type == 'validation_error' || code == 'invalid_parameters') {
+        final message = '${error['message'] ?? decoded['message'] ?? ''}';
+        return "ElevenLabs rejected the call setup: ${message.isEmpty ? 'Invalid conversation configuration.' : message}";
+      }
+    }
     if (normalized.contains('api_key_id_used_as_api_key')) {
       return "That is the key's ID; paste the key that starts with sk_.";
     }
@@ -396,10 +448,18 @@ Keep replies short: one to three sentences. If you did not understand, ask once.
     if (status == HttpStatus.tooManyRequests) {
       return 'ElevenLabs is busy; try again shortly.';
     }
-    if (status == HttpStatus.paymentRequired || normalized.contains('quota')) {
+    if (RegExp(r'\b(?:quota|credits?)\b').hasMatch(normalized)) {
       return 'ElevenLabs credits are used up.';
     }
     return 'ElevenLabs returned an unexpected response.';
+  }
+
+  static Data _decodeSafely(String body) {
+    try {
+      return _decode(body);
+    } catch (_) {
+      return <String, dynamic>{};
+    }
   }
 
   static String? _missingPermissionName(String body) {

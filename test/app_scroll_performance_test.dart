@@ -81,7 +81,12 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Previous work'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Researcher'));
+      await t.tap(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.text('Researcher'),
+        ),
+      );
       await t.pumpAndSettle();
       await t.enterText(find.widgetWithText(TextFormField, 'Search this history'), 'Research note 42.');
       await t.pumpAndSettle();
@@ -90,7 +95,7 @@ void main() {
       await t.tap(find.byTooltip('Close').last);
       await t.pumpAndSettle();
       expect(managerList().offset, closeTo(500, 1));
-      await t.tap(find.byTooltip('Back to chat'));
+      await t.tap(find.text('Main chat'));
       await t.pumpAndSettle();
       expect(find.widgetWithText(TextButton, 'Activity'), findsNothing);
       expect(find.widgetWithText(TextButton, 'Chat'), findsOneWidget);

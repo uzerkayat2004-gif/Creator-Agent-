@@ -22,213 +22,248 @@ extension _WorkspaceViews on _DeskState {
     unawaited(_itemDetails(item));
   }
 
-  Widget _workspaceNavigation(Data project) {
-    final selected = _activeWorkspaceItem(project);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Frosted(
-        radius: 32,
-        color: glassStrong,
-        child: SingleChildScrollView(
-          key: const ValueKey('workspace-navigation'),
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final entry in [
-                ('Content', () => _workspaceContent(project)),
-                ('Research', () => _workspaceResearch(project)),
-                ('Calendar', () => _workspaceCalendar(project)),
-                ('Files', () => _workspaceFiles(project)),
-              ])
-                TextButton(
-                  onPressed: entry.$2,
-                  style: TextButton.styleFrom(
-                    minimumSize: const Size(76, 42),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    foregroundColor: muted,
-                    shape: const StadiumBorder(),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  child: Text(entry.$1),
-                ),
-              IconButton(
-                tooltip: 'Project settings',
-                onPressed: projectSettings,
-                style: IconButton.styleFrom(
-                  minimumSize: const Size(42, 42),
-                  foregroundColor: muted,
-                ),
-                icon: const Icon(Icons.tune_rounded),
-              ),
-              if (selected != null)
-                InputChip(
-                  key: const ValueKey('active-workspace-item'),
-                  label: Text(
-                    selected.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  tooltip: 'Open active item',
-                  onPressed: () => _openWorkspaceItem(selected.id),
-                  onDeleted: () =>
-                      _selectWorkspaceItem(selected.workspaceId, null),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _workspaceSidebar(Data project) {
+  Widget _workspaceSidebar(Data project, {bool drawer = false}) {
     final pid = project['id'] as String;
     final items = ws.itemsForWorkspace(pid);
     final selected = _activeWorkspaceItem(project);
-    final projects = ws.active;
-    return Container(
-      decoration: BoxDecoration(
-        color: tone(0x14304050, 0x2E05080E),
-        border: Border(right: BorderSide(color: glassEdge)),
-      ),
-      child: Stack(
-        children: [
-          EdgeFade(
-            top: 58,
-            topInset: 18,
-            bottom: 26,
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 78, 16, 22),
+    return Builder(
+      builder: (sidebarContext) {
+        void closeDrawer() {
+          if (drawer) Scaffold.of(sidebarContext).closeDrawer();
+        }
+
+        void runFromSidebar(VoidCallback action) {
+          closeDrawer();
+          action();
+        }
+
+        Widget navigationTile(
+          String title,
+          IconData icon,
+          VoidCallback action,
+        ) => SizedBox(
+          width: 98,
+          child: innerTile(
+            onTap: () => runFromSidebar(action),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+            child: Row(
               children: [
-                railCard([
-                  cardTitle(Icons.movie_outlined, 'Items'),
-                  if (items.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-                      child: Text('No items yet', style: small),
-                    ),
-                  for (final item in items)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Material(
-                        color: selected?.id == item.id
-                            ? tone(0x183C70B8, 0x404B78C0)
-                            : Colors.transparent,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          side: BorderSide(
-                            color: selected?.id == item.id ? iris : studioLine,
-                          ),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () => _openWorkspaceItem(item.id),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 7,
-                            ),
-                            child: Row(
-                              children: [
-                                SizedBox(
-                                  width: 42,
-                                  height: 42,
-                                  child: FittedBox(
-                                    fit: BoxFit.cover,
-                                    child: _itemThumbnail(item) ??
-                                        Icon(Icons.movie_outlined, color: muted),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          item.title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: small.copyWith(color: ink),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 5),
-                                      ConstrainedBox(
-                                        constraints: const BoxConstraints(
-                                          maxWidth: 62,
-                                        ),
-                                        child: Text(
-                                          item.stage,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: caption,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ]),
-                gap,
-                railCard([
-                  cardTitle(Icons.folder_outlined, 'Projects'),
-                  for (final other in projects)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: KeyedSubtree(
-                        key: other['id'] == pid
-                            ? const ValueKey('current-workspace-project')
-                            : ValueKey('workspace-project-${other["id"]}'),
-                        child: innerTile(
-                          selected: other['id'] == pid,
-                          onTap: other['id'] == pid
-                              ? null
-                              : () => enter(other),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 10,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                other['name'].toString(),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: small.copyWith(
-                                  color: ink,
-                                  fontWeight: other['id'] == pid
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
-                                ),
-                              ),
-                              bar(other),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                ]),
+                Icon(icon, size: 17, color: iris),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: small.copyWith(color: ink),
+                  ),
+                ),
               ],
             ),
           ),
-          Positioned(
-            left: 16,
-            top: 16,
-            child: roundButton(
-              Icons.home_outlined,
-              'Home',
-              () => go(Scene.chat),
-              solid: true,
-              size: 46,
-            ),
+        );
+
+        return Container(
+          key: const ValueKey('workspace-sidebar'),
+          decoration: BoxDecoration(
+            color: tone(0x14304050, 0x2E05080E),
+            border: Border(right: BorderSide(color: glassEdge)),
           ),
-        ],
-      ),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+                child: Row(
+                  children: [
+                    roundButton(
+                      Icons.chevron_left_rounded,
+                      'Back to projects',
+                      () => runFromSidebar(() => go(Scene.list)),
+                      size: 38,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        project['name'].toString(),
+                        key: const ValueKey('workspace-project-title'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: label.copyWith(fontSize: 15),
+                      ),
+                    ),
+                    roundButton(
+                      Icons.tune_rounded,
+                      'Project settings',
+                      () => runFromSidebar(projectSettings),
+                      size: 38,
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: EdgeFade(
+                  top: 16,
+                  topInset: 0,
+                  bottom: 20,
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
+                    children: [
+                      KeyedSubtree(
+                        key: const ValueKey('workspace-chats'),
+                        child: railCard([
+                          cardTitle(Icons.chat_bubble_outline_rounded, 'Chats'),
+                          _buildAgentRow(pid, 0, afterTap: closeDrawer),
+                          for (final threadKey
+                              in historicalSpecialistThreads(ws, pid))
+                            _buildAgentRow(
+                              pid,
+                              int.parse(threadKey.split('/').last),
+                              afterTap: closeDrawer,
+                            ),
+                        ]),
+                      ),
+                      if (items.isNotEmpty) ...[
+                        gap,
+                        railCard([
+                          cardTitle(Icons.movie_outlined, 'Items'),
+                          for (final item in items)
+                            KeyedSubtree(
+                              key: selected?.id == item.id
+                                  ? const ValueKey('active-workspace-item')
+                                  : ValueKey('workspace-item-${item.id}'),
+                              child: Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: Material(
+                                  color: selected?.id == item.id
+                                      ? tone(0x183C70B8, 0x404B78C0)
+                                      : Colors.transparent,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    side: BorderSide(
+                                      color: selected?.id == item.id
+                                          ? iris
+                                          : studioLine,
+                                    ),
+                                  ),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: InkWell(
+                                    onTap: () => runFromSidebar(
+                                      () => _openWorkspaceItem(item.id),
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 7,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          SizedBox(
+                                            width: 42,
+                                            height: 42,
+                                            child: FittedBox(
+                                              fit: BoxFit.cover,
+                                              child: _itemThumbnail(item) ??
+                                                  Icon(
+                                                    Icons.movie_outlined,
+                                                    color: muted,
+                                                  ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Row(
+                                              children: [
+                                                Expanded(
+                                                  child: Text(
+                                                    item.title,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: small.copyWith(
+                                                      color: ink,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 5),
+                                                ConstrainedBox(
+                                                  constraints:
+                                                      const BoxConstraints(
+                                                        maxWidth: 62,
+                                                      ),
+                                                  child: Text(
+                                                    item.stage,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: caption,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ]),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 2, 14, 12),
+                child: railCard([
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      navigationTile(
+                        'Content',
+                        Icons.dashboard_outlined,
+                        () => unawaited(_workspaceContent(project)),
+                      ),
+                      navigationTile(
+                        'Research',
+                        Icons.travel_explore_outlined,
+                        () => unawaited(_workspaceResearch(project)),
+                      ),
+                      navigationTile(
+                        'Calendar',
+                        Icons.calendar_month_outlined,
+                        () => unawaited(_workspaceCalendar(project)),
+                      ),
+                      navigationTile(
+                        'Files',
+                        Icons.folder_open_outlined,
+                        () => unawaited(_workspaceFiles(project)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  innerTile(
+                    onTap: () => runFromSidebar(() => go(Scene.chat)),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.home_outlined, size: 18),
+                        const SizedBox(width: 8),
+                        Text('Main chat', style: small.copyWith(color: ink)),
+                      ],
+                    ),
+                  ),
+                ]),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 

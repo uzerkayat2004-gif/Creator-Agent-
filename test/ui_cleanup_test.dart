@@ -40,13 +40,6 @@ void main() {
     expect(find.text('Export & erase'), findsOneWidget);
     expect(find.text('Troubleshooting'), findsOneWidget);
     expect(find.text('Creator profile'), findsNothing);
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('workspace-navigation')),
-        matching: find.text('Built-in tools'),
-      ),
-      findsNothing,
-    );
     expect(find.text('Profile fields'), findsNothing);
     expect(find.text('Daily check-ins'), findsNothing);
     expect(find.text('Help'), findsNothing);
@@ -75,13 +68,13 @@ void main() {
     workspace.dispose();
   });
 
-  testWidgets('wide project sidebar lists six items; compact project page omits it', (tester) async {
+  testWidgets('project chat rail and compact drawer expose workspace actions', (tester) async {
     final workspace = Workspace(sqlite3.openInMemory());
     final project = workspace.create('Smoke workspace', 'Six items', 0);
-    final otherProjects = [
-      for (var i = 1; i <= 7; i++)
-        workspace.create('Other project $i', 'Test project', 0),
-    ];
+    final emptyProject = workspace.create('Empty workspace', 'No items', 0);
+    for (var i = 1; i <= 7; i++) {
+      workspace.create('Other project $i', 'Test project', 0);
+    }
     for (var i = 1; i <= 6; i++) {
       workspace.createContentItem(
         workspaceId: project['id'].toString(),
@@ -95,29 +88,42 @@ void main() {
     final desk = tester.state(find.byType(Desk)) as dynamic;
     desk.enter(project);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Home'), findsOneWidget);
-    expect(find.text('Projects'), findsOneWidget);
-    expect(find.byKey(const ValueKey('current-workspace-project')), findsOneWidget);
-    expect(find.text('Smoke workspace'), findsWidgets);
-    for (final other in otherProjects) {
-      final name = other['name'].toString();
-      await tester.ensureVisible(find.text(name));
-      expect(find.text(name), findsOneWidget);
+    final sidebar = find.byKey(const ValueKey('workspace-sidebar'));
+    expect(find.byTooltip('Back to projects'), findsOneWidget);
+    expect(find.text('Chats'), findsOneWidget);
+    expect(find.byKey(ValueKey('workspace-thread-${project['id']}-0')), findsOneWidget);
+    expect(find.text('Smoke workspace'), findsOneWidget);
+    expect(
+      find.descendant(of: sidebar, matching: find.text('Projects')),
+      findsNothing,
+    );
+    for (final title in ['Content', 'Research', 'Calendar', 'Files', 'Main chat']) {
+      expect(
+        find.descendant(of: sidebar, matching: find.text(title)),
+        findsOneWidget,
+      );
     }
     for (var i = 1; i <= 6; i++) {
       final title = find.text('Sidebar item $i');
       await tester.ensureVisible(title);
       expect(title, findsOneWidget);
     }
-    await tester.ensureVisible(find.text('Other project 7'));
-    await tester.tap(find.text('Other project 7'));
+    desk.enter(emptyProject);
     await tester.pumpAndSettle();
-    expect(desk.project['id'], otherProjects.last['id']);
     expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('workspace-navigation')),
-        matching: find.text('Built-in tools'),
-      ),
+      find.descendant(of: sidebar, matching: find.text('Items')),
+      findsNothing,
+    );
+    expect(find.text('No items yet'), findsNothing);
+    desk.enter(project);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Back to projects'));
+    await tester.pumpAndSettle();
+    final lastProject = find.text('Other project 7').last;
+    await tester.ensureVisible(lastProject);
+    expect(lastProject, findsOneWidget);
+    expect(
+      find.text('Built-in tools'),
       findsNothing,
     );
     expect(tester.takeException(), isNull);
@@ -129,15 +135,17 @@ void main() {
     final compactDesk = tester.state(find.byType(Desk)) as dynamic;
     compactDesk.enter(project);
     await tester.pumpAndSettle();
-    expect(find.text('Items'), findsNothing);
-    expect(find.text('No items yet'), findsNothing);
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('workspace-navigation')),
-        matching: find.text('Built-in tools'),
-      ),
-      findsNothing,
-    );
+    expect(find.byKey(const ValueKey('workspace-sidebar-open-button')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('workspace-sidebar-open-button')));
+    await tester.pumpAndSettle();
+    final drawer = find.byKey(const ValueKey('workspace-sidebar-drawer'));
+    expect(drawer, findsOneWidget);
+    for (final title in ['Chats', 'Content', 'Research', 'Calendar', 'Files', 'Main chat']) {
+      expect(
+        find.descendant(of: drawer, matching: find.text(title)).hitTestable(),
+        findsOneWidget,
+      );
+    }
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox());

@@ -93,7 +93,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Football notes'), findsWidgets);
 
-    await t.tap(find.byTooltip('Back to chat'));
+    await t.tap(find.text('Main chat'));
     await t.pumpAndSettle();
     await t.tap(find.widgetWithText(TextButton, 'Projects'));
     await t.pumpAndSettle();

@@ -16,8 +16,15 @@ void main() {
   var voicesErrorBody = '';
   var subscriptionErrorBody = '';
   var toolCreates = 0;
+  var toolPatches = 0;
   var agentCreates = 0;
   var patches = 0;
+  var listedTools = <Map<String, dynamic>>[];
+  var toolPatchStatus = HttpStatus.ok;
+  var agentCreateStatus = HttpStatus.ok;
+  var agentCreateErrorBody = '{}';
+  final agentBodies = <Map<String, dynamic>>[];
+  final toolPatchBodies = <Map<String, dynamic>>[];
   final seenHeaders = <String>[];
   final requestPaths = <String>[];
 
@@ -35,8 +42,15 @@ void main() {
       'detail': {'status': 'invalid_api_key'},
     });
     toolCreates = 0;
+    toolPatches = 0;
     agentCreates = 0;
     patches = 0;
+    listedTools = [];
+    toolPatchStatus = HttpStatus.ok;
+    agentCreateStatus = HttpStatus.ok;
+    agentCreateErrorBody = '{}';
+    agentBodies.clear();
+    toolPatchBodies.clear();
     seenHeaders.clear();
     requestPaths.clear();
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -72,14 +86,31 @@ void main() {
                 })
               : voicesErrorBody,
         );
-      } else if (request.uri.path == '/v1/convai/tools') {
+      } else if (request.uri.path == '/v1/convai/tools' &&
+          request.method == 'GET') {
+        request.response.write(jsonEncode({'tools': listedTools}));
+      } else if (request.uri.path == '/v1/convai/tools' &&
+          request.method == 'POST') {
         jsonDecode(body);
         toolCreates++;
         request.response.write(jsonEncode({'tool_id': 'tool-$toolCreates'}));
+      } else if (request.uri.path.startsWith('/v1/convai/tools/') &&
+          request.method == 'PATCH') {
+        toolPatchBodies.add(Map<String, dynamic>.from(jsonDecode(body) as Map));
+        toolPatches++;
+        request.response.statusCode = toolPatchStatus;
+        request.response.write('{}');
       } else if (request.uri.path == '/v1/convai/agents/create') {
-        jsonDecode(body);
+        agentBodies.add(
+          Map<String, dynamic>.from(jsonDecode(body) as Map),
+        );
         agentCreates++;
-        request.response.write(jsonEncode({'agent_id': 'agent-$agentCreates'}));
+        request.response.statusCode = agentCreateStatus;
+        request.response.write(
+          agentCreateStatus == HttpStatus.ok
+              ? jsonEncode({'agent_id': 'agent-$agentCreates'})
+              : agentCreateErrorBody,
+        );
       } else if (request.method == 'GET' &&
           request.uri.path.startsWith('/v1/convai/agents/')) {
         if (agentMissing) {
@@ -158,11 +189,15 @@ void main() {
       );
       expect(toolCreates, 1);
       expect(agentCreates, 1);
+      final callConfig =
+          agentBodies.first['conversation_config'] as Map<String, dynamic>;
+      expect((callConfig['tts'] as Map)['model_id'], 'eleven_flash_v2');
       await service.ensureAgent(voiceId: 'voice-b', creatorName: 'Creator');
       expect(patches, 1);
       agentMissing = true;
       await service.ensureAgent(voiceId: 'voice-b', creatorName: 'Creator');
       expect(agentCreates, 2);
+      expect(toolCreates, 1);
       expect((workspaceData['voice'] as Map)['agent'], contains('configHash'));
       expect(jsonEncode(workspaceData), isNot(contains('sk_')));
       await service.removeKey();
@@ -170,6 +205,98 @@ void main() {
       expect((workspaceData['voice'] as Map).containsKey('agent'), isFalse);
     },
   );
+
+  test('listed client tool is patched and reused without another POST', () async {
+    await configure();
+    listedTools = [
+      {
+        'tool_id': 'listed-tool',
+        'tool_config': {'name': 'ask_creator_manager'},
+      },
+    ];
+
+    final agentId = await api().ensureAgent(
+      voiceId: 'voice-a',
+      creatorName: 'Creator',
+    );
+
+    expect(agentId, 'agent-1');
+    expect(toolCreates, 0);
+    expect(toolPatches, 1);
+    expect(
+      (toolPatchBodies.single['tool_config'] as Map)['name'],
+      'ask_creator_manager',
+    );
+    expect(agentCreates, 1);
+    expect(
+      ((agentBodies.single['conversation_config'] as Map)['agent'] as Map)['prompt']
+          ['tool_ids'],
+      ['listed-tool'],
+    );
+    expect((workspaceData['voice'] as Map)['agent']['toolId'], 'listed-tool');
+  });
+
+  test('a listed tool that returns 404 on PATCH falls back to POST', () async {
+    await configure();
+    listedTools = [
+      {
+        'tool_id': 'stale-tool',
+        'tool_config': {'name': 'ask_creator_manager'},
+      },
+    ];
+    toolPatchStatus = HttpStatus.notFound;
+
+    await api().ensureAgent(voiceId: 'voice-a', creatorName: 'Creator');
+
+    expect(toolPatches, 1);
+    expect(toolCreates, 1);
+    expect((workspaceData['voice'] as Map)['agent']['toolId'], 'tool-1');
+  });
+
+  test('tool ID is persisted before agent creation and reused on retry', () async {
+    await configure();
+    agentCreateStatus = HttpStatus.internalServerError;
+
+    await expectLater(
+      api().ensureAgent(voiceId: 'voice-a', creatorName: 'Creator'),
+      throwsA(isA<ElevenLabsException>()),
+    );
+    expect(toolCreates, 1);
+    expect((workspaceData['voice'] as Map)['agent'], {'toolId': 'tool-1'});
+
+    agentCreateStatus = HttpStatus.ok;
+    await api().ensureAgent(voiceId: 'voice-a', creatorName: 'Creator');
+
+    expect(toolCreates, 1);
+    expect(agentCreates, 2);
+    expect((workspaceData['voice'] as Map)['agent']['toolId'], 'tool-1');
+  });
+
+  test('call setup validation errors show the API detail message', () async {
+    await configure();
+    agentCreateStatus = HttpStatus.badRequest;
+    agentCreateErrorBody = jsonEncode({
+      'detail': {
+        'type': 'validation_error',
+        'code': 'invalid_parameters',
+        'message':
+            'Invalid conversation config: English Agents must use turbo or flash v2.',
+      },
+    });
+
+    await expectLater(
+      api().ensureAgent(voiceId: 'voice-a', creatorName: 'Creator'),
+      throwsA(
+        isA<ElevenLabsException>().having(
+          (error) => error.message,
+          'message',
+          'ElevenLabs rejected the call setup: Invalid conversation config: English Agents must use turbo or flash v2.',
+        ),
+      ),
+    );
+    expect(toolCreates, 1);
+    expect((workspaceData['voice'] as Map)['agent'], {'toolId': 'tool-1'});
+  });
 
   test('401 errors are mapped without returning response body', () async {
     await configure();
