@@ -152,7 +152,12 @@ class CreatorEngine extends ChangeNotifier {
 
   Future<List<EngineModel>> _openAiModels() async {
     final out = <EngineModel>[
-      const EngineModel(id: 'default', provider: 'openai', label: 'ChatGPT default'),
+      const EngineModel(
+        id: 'default',
+        provider: 'openai',
+        label: 'ChatGPT default',
+        levels: ['low', 'medium', 'high'],
+      ),
     ];
     // The app's own profile has no list until its first ChatGPT reply, so the
     // list ChatGPT's program keeps for this Windows account fills in.

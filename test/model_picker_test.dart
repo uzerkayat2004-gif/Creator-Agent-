@@ -13,7 +13,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'fake_engine.dart';
 
 const _listed = [
-  EngineModel(id: 'default', provider: 'openai', label: 'ChatGPT default'),
+  EngineModel(id: 'default', provider: 'openai', label: 'ChatGPT default', levels: ['low', 'medium', 'high']),
   EngineModel(
     id: 'gpt-6.2-sol',
     provider: 'openai',
@@ -119,6 +119,9 @@ void main() {
     await t.tap(find.text('ChatGPT default'));
     await t.pumpAndSettle();
     expect(ws.thinkingMode, 'auto');
+    await t.tap(find.widgetWithText(ChoiceChip, 'High'));
+    await t.pumpAndSettle();
+    expect(ws.thinkingMode, 'high');
     // The saved name is one that scheduled work accepts.
     expect(ctrl.activeModel, openAiDefaultModel);
 
