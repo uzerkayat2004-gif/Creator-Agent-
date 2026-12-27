@@ -163,19 +163,24 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
             time.sleep(2)
             capture(hwnd, root / f"build/{options['page']}-smoke.png")
 
+        # --wheel-x=<logical px> scrolls a list outside the main pane, such as the project list.
+        wheel_x = float(options.get('wheel-x', (main_left + logical_w) / 2))
+        # Pages other than Chat open at the top, so they must be scrolled down to move.
+        first = -60 if 'page' in options else 60
+
         def hold_pointer():
             # Flutter scrolls whatever is under the real pointer, not the posted position.
             left, top, right, bottom = win32gui.GetWindowRect(child)
-            win32api.SetCursorPos((left + int((main_left + logical_w) / 2 * dpi), (top + bottom) // 2))
+            win32api.SetCursorPos((left + int(wheel_x * dpi), (top + bottom) // 2))
 
         def page_moves():
             # Frame times mean nothing if the page is too short to scroll.
             left, top, right, bottom = win32gui.GetWindowRect(child)
-            at = (((top + bottom) // 2) << 16) | ((left + int((main_left + logical_w) / 2 * dpi)) & 0xFFFF)
+            at = (((top + bottom) // 2) << 16) | ((left + int(wheel_x * dpi)) & 0xFFFF)
             print('wheel at', at & 0xFFFF, at >> 16, 'page', (left, top, right, bottom), 'scale', dpi)
-            for name, step in (('before', 0), ('after', 60)):
+            for name, step in (('before', 0), ('after', first)):
                 for _ in range(60 if step else 0):
-                    win32gui.PostMessage(child, 0x020A, step << 16, at)
+                    win32gui.PostMessage(child, 0x020A, (step & 0xFFFF) << 16, at)
                     time.sleep(0.016)
                 time.sleep(1)
                 capture(hwnd, root / f'build/scroll-{name}.png')
@@ -220,12 +225,12 @@ with tempfile.TemporaryDirectory(prefix='creator-smoke-', ignore_cleanup_errors=
             idle = frame_log.read_text()
             frame_log.write_text('')
             left, top, right, bottom = win32gui.GetWindowRect(child)
-            at = (((top + bottom) // 2) << 16) | ((left + int((main_left + logical_w) / 2 * dpi)) & 0xFFFF)
+            at = (((top + bottom) // 2) << 16) | ((left + int(wheel_x * dpi)) & 0xFFFF)
             pointer = win32api.GetCursorPos()
             hold_pointer()
             end, tick = time.time() + span, 0
             while time.time() < end:
-                step = 60 if (tick // 90) % 2 == 0 else -60
+                step = first if (tick // 90) % 2 == 0 else -first
                 win32gui.PostMessage(child, 0x020A, (step & 0xFFFF) << 16, at)
                 tick += 1
                 time.sleep(0.016)
