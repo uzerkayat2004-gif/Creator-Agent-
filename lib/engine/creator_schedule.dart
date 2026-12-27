@@ -128,7 +128,8 @@ extension CreatorSchedule on AgentController {
           job.remove('replyId');
           final done = ['complete', 'recovered'].contains(state);
           setScheduledStatus(job, done ? 'Completed · see chat' : 'Interrupted · check chat');
-          _record(job, 'schedule', time, done ? 'done' : 'interrupted',
+          // Recorded under the day it was sent, not the day it was noticed.
+          _record(job, 'schedule', DateTime.tryParse('${job["lastAt"]}') ?? time, done ? 'done' : 'interrupted',
               changed: done ? 'One AI turn finished in the chat.' : 'The turn stopped before it finished.',
               owner: done ? '' : 'Check the chat before running it again.');
         }
