@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.1+38 · Windows local build
+
+- Questions about what is winning, most watched or trending now are always looked up, on every platform you name. What could not be checked is said, and figures or winners no source backs are left out.
+- Views, scores and likes from different platforms are never turned into one overall winner.
+- Every result is checked by itself: subject, date, length and views. “This week” starts on Monday in your time zone; “the last seven days” ends now.
+- Saved results are read correctly in Main Chat and in projects with approved access. Zero, missing and old figures are told apart.
+- The morning brief takes projects and platforms in turn, two a day, and names the ones still waiting.
+
 ## 0.16.6+33 · Windows local build
 
 - Includes the 0.16.5 project sidebar, optional Researcher, first-message morning brief and voice call changes.

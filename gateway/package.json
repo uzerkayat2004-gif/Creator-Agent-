@@ -1,6 +1,6 @@
 {
   "name": "creator-agent-gateway",
-  "version": "0.17.0+37",
+  "version": "0.17.1+38",
   "private": true,
   "type": "module",
   "description": "Owner-run Creator Agent gateway. Holds vendor keys and meters per-install quotas.",
