@@ -262,12 +262,12 @@ class RealEncodeWithoutX264(unittest.TestCase):
         identity = kit._ffmpeg_identity(self.ffmpeg)
         cache = kit._encoder_cache_file(identity)
         cache.parent.mkdir(parents=True)
-        cache.write_text(json.dumps({"identity": identity, "name": "h264_mf", "tried": []}))
+        cache.write_text(json.dumps({"identity": identity, "name": "h264_removed", "tried": []}))
         cut = kit.assemble_timeline(
             {"scenes": [{"path": str(self.image), "durationSec": 1}]}, self.root
         )
         self.assertTrue(cut["ok"], cut)
-        self.assertNotEqual(cut["videoEncoder"], "h264_mf")
+        self.assertNotEqual(cut["videoEncoder"], "h264_removed")
 
     def test_an_unreadable_source_fails_plainly_and_leaves_no_file(self):
         broken = self.root / "broken.mp4"
