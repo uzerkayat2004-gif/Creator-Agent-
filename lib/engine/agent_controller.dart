@@ -1631,7 +1631,7 @@ class AgentController extends ChangeNotifier {
                   review: review,
                 ));
       if (reply != null) {
-        workspace.add(threadKey, text, me: true, origin: 'local');
+        workspace.add(threadKey, text, me: true, clientMessageId: messageId, origin: 'local');
         workspace.add(
           threadKey,
           reply,

@@ -267,6 +267,38 @@ class RealEncodeWithoutX264(unittest.TestCase):
         self.assertEqual([f.name for f in self.root.glob("*.mp4")], ["broken.mp4"])
 
 
+class NarrationTiming(RealEncodeWithoutX264):
+    test_timeline_and_every_edit_export_and_decode = None
+
+    def test_voice_is_fitted_padded_and_captions_move_with_it(self):
+        self.make("-f", "lavfi", "-i", "sine=frequency=430:duration=11", self.audio)
+        self.srt.write_text("1\n00:00:00,000 --> 00:00:11,000\nRoman bridges\n", encoding="utf-8")
+        out = kit.fit_narration({"path": str(self.audio), "srtPath": str(self.srt), "targetSec": 10}, self.root)
+        self.assertTrue(out["ok"], out)
+        info = kit._ffmpeg_probe(Path(out["path"]))
+        self.assertAlmostEqual(float(info["format"]["duration"]), 10, delta=0.05)
+        self.assertIn("--> 00:00:09,800", Path(out["captionsPath"]).read_text(encoding="utf-8"))
+        short = kit.fit_narration({"path": str(self.audio), "targetSec": 20}, self.root)
+        self.assertEqual(short["speed"], 1.0)
+
+    def test_too_long_or_silent_voice_is_refused(self):
+        self.make("-f", "lavfi", "-i", "sine=frequency=430:duration=11", self.audio)
+        self.assertTrue(kit.fit_narration({"path": str(self.audio), "targetSec": 5}, self.root)["tooLong"])
+        self.make("-f", "lavfi", "-i", "anullsrc=r=44100", "-t", "3", self.audio)
+        self.assertTrue(kit.fit_narration({"path": str(self.audio), "targetSec": 5}, self.root)["silent"])
+
+    def test_the_creators_own_sound_is_joined_in_scene_order(self):
+        clip, mute = self.root / "take.mp4", self.root / "mute.mp4"
+        codec = kit._encoder_choices(self.ffmpeg)[0] if hasattr(kit, "_encoder_choices") else "libopenh264"
+        video = ["-f", "lavfi", "-i", "color=c=teal:s=540x960:r=30"]
+        self.make(*video, "-i", self.audio, "-t", "2", "-c:v", codec, "-c:a", "aac", clip)
+        self.make(*video, "-t", "2", "-c:v", codec, "-an", mute)
+        out = kit.clip_audio({"scenes": [{"path": str(clip), "durationSec": 2}, {"path": str(clip), "durationSec": 3}]}, self.root)
+        self.assertTrue(out["ok"], out)
+        self.assertAlmostEqual(float(kit._ffmpeg_probe(Path(out["path"]))["format"]["duration"]), 5, delta=0.05)
+        self.assertIn("no sound", kit.clip_audio({"scenes": [{"path": str(mute), "durationSec": 2}]}, self.root)["error"])
+
+
 class ElevenLabsTts(unittest.TestCase):
     def setUp(self):
         self.status = 200

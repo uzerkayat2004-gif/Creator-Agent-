@@ -201,6 +201,7 @@ class PrivateWork {
       (g) => g['itemId'] == item!.id && _open.contains(g['status']),
     )) {
       old['status'] = 'cancelled';
+      old['replaced'] = true;
       old['reason'] = 'Replaced by your newer request.';
     }
     final job = ws.createGoal(projectId: pid, title: topic, steps: []);
@@ -279,7 +280,12 @@ class PrivateWork {
 
   void _launch(Data job) {
     final jobId = job['id'] as String;
-    if (_running.containsKey(jobId) || ctrl._disposed) return;
+    if (ctrl._disposed) return;
+    if (_running.containsKey(jobId)) {
+      // The stopped step is still winding down; go on right after it.
+      if (job['status'] != 'running') job['status'] = 'queued';
+      return;
+    }
     job['status'] = 'running';
     job.remove('reason');
     job.remove('gate');
@@ -444,7 +450,7 @@ class PrivateWork {
     if (job['status'] == 'needs_input' && gate != null && !_answered(job)) {
       return '${job['reason']}';
     }
-    if (_running.containsKey(job['id'])) return describe(job);
+    if (const {'running', 'queued'}.contains(job['status'])) return describe(job);
     job['attempts'] = 0;
     _launch(job);
     ctrl._goalChanged();
@@ -455,7 +461,8 @@ class PrivateWork {
       job['work'] == true && _open.contains(job['status']);
   bool canContinue(Data job) =>
       job['work'] == true &&
-      (const {'paused', 'failed', 'interrupted'}.contains(job['status']) ||
+      job['replaced'] != true &&
+      (const {'paused', 'failed', 'interrupted', 'cancelled'}.contains(job['status']) ||
           job['status'] == 'needs_input' &&
               (job['gate'] == null || _answered(job)));
 
@@ -545,6 +552,9 @@ class PrivateWork {
     r'^(?:please\s+)?(stop|cancel|pause|resume|continue|carry on|go on|retry|try again)(?:\s+(?:it|that|this|the (?:short|video|cut|reel|work|job)))?[.!]?$',
     caseSensitive: false,
   );
+  static bool _resumes(String text) => const {
+    'resume', 'continue', 'carry on', 'retry', 'try again', //
+  }.contains(_stopWords.firstMatch(text)?[1]?.toLowerCase());
   static final _checked = RegExp(
     r"\b(?:i(?:'ve| have)?\s+)?(?:checked|verified|confirmed?)\b",
     caseSensitive: false,
@@ -619,9 +629,12 @@ class PrivateWork {
         if (answer != null) return answer;
       }
     }
-    if (_status.hasMatch(text)) {
-      final last = _jobFor(threadKey, open: false);
-      if (last != null) return describe(last);
+    final last = _jobFor(threadKey, open: false);
+    if (last != null) {
+      if (_status.hasMatch(text)) return describe(last);
+      if (_resumes(text) && last['status'] == 'cancelled' && canContinue(last)) {
+        return resume(last);
+      }
     }
     final read = ctrl.readIntent;
     final intent = read?.call(ws, text, threadKey: threadKey);

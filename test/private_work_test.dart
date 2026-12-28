@@ -212,6 +212,11 @@ void main() {
     await p.app.runChecks();
     expect(p.job['status'], 'cancelled');
     expect(p.toolkit.calls, isEmpty);
+    project = p.ws.find(project['id'] as String)!;
+    expect(await p.say('resume', project: project), contains('Carrying on'));
+    await p.settle();
+    expect(p.job['status'], 'awaiting_review', reason: '${p.job['reason']}');
+    expect(p.toolkit.count('tts_generate'), 0);
   });
 
   test('pause, pause all and resume use the finished steps', () async {

@@ -102,7 +102,7 @@ extension CreatorSchedule on AgentController {
 
   bool dueTurn(Data job, DateTime time) {
     if (!isTurn(job) ||
-        !_wellFormed(job) ||
+        job['minute'] is! num ||
         job['status'] == 'paused_migration' ||
         job['enabled'] != true ||
         // Travelling west can bring back a day that already ran.
