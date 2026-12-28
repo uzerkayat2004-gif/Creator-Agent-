@@ -14,6 +14,7 @@ import '../phase1_contracts.dart';
 import '../project_brief.dart';
 import '../read_intent.dart';
 import '../turn_policy.dart';
+import 'timeline_store.dart';
 
 enum DesiredOutcome {
   advice,
@@ -1113,10 +1114,8 @@ Set<String> directionTools(
   };
 }
 
-typedef DirectionExecutor = Future<({bool complete, String message})> Function(
-  Data job,
-  Direction direction,
-);
+bool hasSavedTimeline(Directory project, String itemId) =>
+    TimelineStore(project).file(itemId, 'state.json').existsSync();
 
 bool usesFootage(Direction d, String text) =>
     const {
@@ -1340,8 +1339,8 @@ Future<void> checkDirectionMedia(
 
 typedef DirectionStep = ({bool complete, String message});
 
-/// Dispatch inside the existing workspace job. Null lets legacy script, copy
-/// and narrated-video work proceed through their normal approval gates.
+/// Stop for input or review, or stage the existing job for timeline dispatch.
+/// A rehearsal continues through the private writing path.
 Future<DirectionStep?> directProduction({
   required Workspace ws,
   required Data job,
@@ -1349,7 +1348,7 @@ Future<DirectionStep?> directProduction({
   required Future<Data> Function(String, Data) tool,
   required Set<String> tools,
   required void Function() checkCurrent,
-  DirectionExecutor? execute,
+  required bool savedTimeline,
 }) async {
   if (job['direction'] == null) return null;
   final d = Direction.fromJson(job['direction']);
@@ -1392,14 +1391,16 @@ Future<DirectionStep?> directProduction({
     };
     return null;
   }
-  final footage = usesFootage(d, request);
-  final timeline =
-      footage ||
-      d.outcome == DesiredOutcome.export ||
-      d.outcome == DesiredOutcome.revise &&
-          job['kind'] != 'text' &&
-          execute != null;
-  if (!timeline) return null;
+  if (d.outcome == DesiredOutcome.export) {
+    return blocked(
+      'The private export request is saved. This build needs the packaging service to continue.',
+    );
+  }
+  final inspection =
+      d.outcome == DesiredOutcome.analyzeOnly ||
+      d.outcome == DesiredOutcome.recordingDirection;
+  final footage = usesFootage(d, request) && (inspection || !savedTimeline);
+  if (!footage && !savedTimeline) return null;
   job['timelineCues'] = d.timelineCues();
   if (footage) {
     if (!tools.contains('ca_analyze_footage')) {
@@ -1411,6 +1412,24 @@ Future<DirectionStep?> directProduction({
     );
     final prior = service.loadPlan(projectId: d.projectId, itemId: d.itemId);
     final known = service.inventory(projectId: d.projectId, itemId: d.itemId);
+    // A read-only check of an existing edit must not replace its versioned
+    // source plan with an analysis-only plan that cannot be rendered.
+    if (inspection &&
+        job['replacement'] == null &&
+        prior != null &&
+        !prior.analyzeOnly &&
+        prior.missingInputRequests.isEmpty &&
+        prior.decisions.isNotEmpty) {
+      await checkDirectionMedia(root, d, known, prior);
+      checkCurrent();
+      job['planVersion'] = prior.planVersion;
+      job['missingRoles'] = <String>[];
+      return done(
+        '${known.assets.length} recordings checked, ${prior.decisions.length} selected. '
+                'All the requested shots are covered. ${prior.qualityFlags.join(' ')}'
+            .trim(),
+      );
+    }
     final missing = List<String>.from(job['missingRoles'] ?? const []);
     final assets = await directionInputs(
       ws,
@@ -1436,11 +1455,25 @@ Future<DirectionStep?> directProduction({
       'itemId': d.itemId,
       'assets': assets,
       'plannedBeats': roles,
-      'analyzeOnly': true,
+      'analyzeOnly': inspection,
       'brief': {
         'shots': [
           for (final role in roles)
-            if (d.beats.where((b) => b.needs.contains(role)).firstOrNull
+            if (role == 'main' && roles.length == 1 && d.beats.isNotEmpty)
+              {
+                'shotRole': role,
+                'purpose': d.beats.first.purpose,
+                'action': d.beats.map((beat) => beat.action).join('. '),
+                'durationSec': d.beats.fold<double>(
+                  0,
+                  (sum, beat) => sum + beat.durationSec,
+                ),
+                'framing': 'Start with an eye-level medium shot.',
+                'lighting': 'Use soft, even light facing the subject.',
+                'microphone':
+                    'Check a short sample and keep speech clear of clipping.',
+              }
+            else if (d.beats.where((b) => b.needs.contains(role)).firstOrNull
                 case final beat?)
               {
                 'shotRole': role,
@@ -1493,17 +1526,16 @@ Future<DirectionStep?> directProduction({
       return done('$report All the requested shots are covered.');
     }
   }
-  if (execute == null) {
-    return blocked(
-      'The plan is saved. This build needs the private editing or export service to continue.',
-    );
+  if (!tools.contains('ca_timeline')) {
+    return blocked('Editing is unavailable for this item. The plan is saved.');
   }
   checkCurrent();
   job['phase'] = 'editing';
   job['directionTools'] = tools.toList()..sort();
-  final result = await execute(job, d);
-  checkCurrent();
-  return result;
+  if (job['planVersion'] != null) {
+    job['direction']['planVersion'] = job['planVersion'];
+  }
+  return null;
 }
 
 void recordPlannedBeats(Data job, ContentItem item) {
