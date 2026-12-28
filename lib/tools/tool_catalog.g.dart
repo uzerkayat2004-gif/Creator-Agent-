@@ -350,11 +350,11 @@ const toolCatalog = <String, ToolSpec>{
   ),
   'ca_assemble_timeline': ToolSpec(
     id: 'ca_assemble_timeline',
-    label: 'Assemble 1080x1920 Short timeline',
-    description: 'Build a real 1080x1920 cut from scene assets, narration audio, and timed SRT captions using bundled FFmpeg. Prefer this for history Shorts.',
+    label: 'Assemble a video timeline',
+    description: 'Build a private cut with scene audio, optional replacement narration and timed SRT. Defaults to 1080x1920 with padding. Set even width and height for other formats.',
     effect: ToolEffect.media,
     roles: ['project-manager', 'producer', 'editor'],
-    input: {'type': 'object', 'additionalProperties': false, 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'audioPath': {'type': 'string', 'maxLength': 4000}, 'srtPath': {'type': 'string', 'maxLength': 4000}, 'scenes': {'type': 'array', 'items': {'type': 'object', 'properties': {'path': {'type': 'string', 'maxLength': 4000}, 'durationSec': {'type': 'number'}}, 'additionalProperties': false}, 'maxItems': 200}}},
+    input: {'type': 'object', 'additionalProperties': false, 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'audioPath': {'type': 'string', 'maxLength': 4000}, 'srtPath': {'type': 'string', 'maxLength': 4000}, 'width': {'type': 'integer', 'minimum': 64, 'maximum': 4096}, 'height': {'type': 'integer', 'minimum': 64, 'maximum': 4096}, 'fit': {'type': 'string', 'enum': ['pad', 'contain', 'cover']}, 'includeClipAudio': {'type': 'boolean'}, 'scenes': {'type': 'array', 'items': {'type': 'object', 'properties': {'path': {'type': 'string', 'maxLength': 4000}, 'durationSec': {'type': 'number'}}, 'additionalProperties': false}, 'maxItems': 200}}},
   ),
   'ca_computer_observe': ToolSpec(
     id: 'ca_computer_observe',

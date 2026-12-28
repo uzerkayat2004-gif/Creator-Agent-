@@ -67,7 +67,7 @@ const Map<String, String> toolSummaries = {
       'Render animated HTML->9:16 1080x1920 MP4 (HyperFrames)',
   'ca_scaffold_remotion': 'Scaffold editable Remotion React video project',
   'ca_assemble_timeline':
-      'Assemble 1080x1920 Short from scenes, narration, and captions',
+      'Assemble scenes with original audio, narration and captions at the requested dimensions',
   'ca_browser_open': 'Open a public URL in this agent\'s isolated browser',
   'ca_browser_snapshot':
       'Inspect page text, [eN] interactive refs, errors & PNG screenshot',

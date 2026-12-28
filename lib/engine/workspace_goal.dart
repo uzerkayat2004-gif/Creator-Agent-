@@ -656,8 +656,8 @@ Future<Data> _runWorkspaceGoal(
               ].join('\n'),
       );
     }
-    if (shots.length > 12) {
-      return stop('This renderer supports up to 12 scenes per cut.');
+    if (shots.length > 200) {
+      return stop('Split the plan into chapters of up to 200 scenes each.');
     }
     if (shots.any((shot) => shot['assetStatus'] == 'needed')) {
       return stop(
@@ -1137,7 +1137,7 @@ Future<Data> _runWorkspaceGoal(
     post(
       work == null
           ? 'Your narrated cut and covers are ready for private review in Approvals. Nothing was published.'
-          : '${job['explanation'] is String && job['explanation'] != '' && job['revisionOf'] == null ? '${job['explanation']}\n\n' : ''}The private cut of “${current.title}” is ready: ${actualDuration.toStringAsFixed(1)} seconds, vertical 1080 × 1920, with voice, captions and two covers. I checked that it plays to the end. Please judge the look and the wording yourself. It is in Approvals for your review; nothing was published.${package.isEmpty ? '' : '\n\n$package'}',
+          : '${job['explanation'] is String && job['explanation'] != '' && job['revisionOf'] == null ? '${job['explanation']}\n\n' : ''}The private cut of “${current.title}” is ready: ${actualDuration.toStringAsFixed(1)} seconds, ${videoStream?['width']} × ${videoStream?['height']}, with voice, captions and two covers. I checked that it plays to the end. Please judge the look and the wording yourself. It is in Approvals for your review; nothing was published.${package.isEmpty ? '' : '\n\n$package'}',
       path: video,
     );
     persist();

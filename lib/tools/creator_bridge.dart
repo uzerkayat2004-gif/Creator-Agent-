@@ -2342,21 +2342,25 @@ class CreatorBridgeServer {
           'assemble_timeline',
           {
             'scenes': scenes,
+            for (final field in ['width', 'height', 'fit', 'includeClipAudio'])
+              if (args.containsKey(field)) field: args[field],
             'audioPath': args['audioPath'],
             'srtPath': args['srtPath'],
           },
           projectId: p?['id']?.toString() ?? scopedProjectId,
-          timeout: const Duration(seconds: 180),
+          timeout: Duration(seconds: 180 + scenes.whereType<Map>().fold<int>(
+            0, (sum, scene) => sum + 8 * ((scene['durationSec'] as num?) ?? 4).ceil(),
+          ).clamp(0, 14400).toInt()),
         );
         if (!goalJob && res['ok'] == true && p != null && res['path'] != null) {
           workspace.addArtifact(
             projectId: p['id'].toString(),
             role: 5,
             kind: 'video',
-            title: 'Assembled vertical cut',
+            title: 'Assembled cut',
             path: res['path'].toString(),
             summary: res['ready'] == true
-                ? '1080x1920 with audio and captions'
+                ? '${res['width']}×${res['height']} with audio and captions'
                 : 'Timeline assembled; quality gate still open',
           );
           workspace.save();

@@ -2215,8 +2215,8 @@
     },
     {
       "id": "ca_assemble_timeline",
-      "label": "Assemble 1080x1920 Short timeline",
-      "description": "Build a real 1080x1920 cut from scene assets, narration audio, and timed SRT captions using bundled FFmpeg. Prefer this for history Shorts.",
+      "label": "Assemble a video timeline",
+      "description": "Build a private cut with scene audio, optional replacement narration and timed SRT. Defaults to 1080x1920 with padding. Set even width and height for other formats.",
       "effect": "media",
       "roles": [
         "project-manager",
@@ -2238,6 +2238,23 @@
           "srtPath": {
             "type": "string",
             "maxLength": 4000
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 64,
+            "maximum": 4096
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 64,
+            "maximum": 4096
+          },
+          "fit": {
+            "type": "string",
+            "enum": ["pad", "contain", "cover"]
+          },
+          "includeClipAudio": {
+            "type": "boolean"
           },
           "scenes": {
             "type": "array",
