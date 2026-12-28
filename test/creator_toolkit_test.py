@@ -43,6 +43,24 @@ class FootageMediaTools(unittest.TestCase):
                     )
 
 
+    def test_probe_resolves_from_chocolatey_package_for_path_shim(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            chocolatey = Path(tmp) / "Chocolatey"
+            shim = chocolatey / "bin" / "ffmpeg.exe"
+            probe = chocolatey / "lib" / "ffmpeg" / "tools" / "ffmpeg" / "bin" / "ffprobe.exe"
+            shim.parent.mkdir(parents=True)
+            probe.parent.mkdir(parents=True)
+            shim.touch()
+            with patch.dict(os.environ, {"PATH": str(shim.parent)}, clear=True):
+                with patch("footage_analyzer.shutil.which", side_effect={"ffmpeg": str(shim), "ffprobe": None}.get):
+                    self.assertEqual(resolve_media_tools(), (str(shim), "ffprobe"))
+                    probe.touch()
+                    self.assertEqual(resolve_media_tools(), (str(shim), str(probe)))
+                    nearby = shim.with_name("ffprobe.exe")
+                    nearby.touch()
+                    self.assertEqual(resolve_media_tools(), (str(shim), str(nearby)))
+
+
 class Revision(unittest.TestCase):
     def test_shortening_the_opening_moves_every_later_caption(self):
         """VID-04"""

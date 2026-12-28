@@ -7,6 +7,7 @@ import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/capability_policy.dart';
 import 'package:creator_agent/engine/monid_client.dart';
 import 'package:creator_agent/engine/research/research_contracts.dart';
+import 'package:creator_agent/engine/research/research_intake.dart';
 import 'package:creator_agent/engine/research/research_quota.dart';
 import 'package:creator_agent/engine/research/research_service.dart';
 import 'package:creator_agent/engine/research/research_synthesis.dart';
@@ -76,6 +77,7 @@ void main() {
   final helperCalls = <String>[];
   late TregReply Function(Uri url, Object? body) tregReply;
   var monidOutput = <String, dynamic>{};
+  final monidOutputByEndpoint = <String, Map<String, dynamic>>{};
   var monidPrice = 0.0;
   var monidCharge = 0.0;
   var helperFails = false;
@@ -111,7 +113,7 @@ void main() {
       jsonEncode({
         'status': 'COMPLETED',
         'providerResponse': {'httpStatus': 200},
-        'output': monidOutput,
+        'output': monidOutputByEndpoint[endpoint] ?? monidOutput,
         if (monidCharge > 0)
           'billing': {
             'actualCost': {'value': monidCharge},
@@ -173,6 +175,7 @@ void main() {
     helperFails = false;
     monidPrice = 0;
     monidCharge = 0;
+    monidOutputByEndpoint.clear();
     monidOutput = {
       'videos': [
         {
@@ -235,19 +238,54 @@ void main() {
       );
 
   test('six platforms go to their own provider and combine', () async {
-    final result = await topic([
-      'youtube',
-      'instagram',
-      'x',
-      'threads',
-      'reddit',
-      'tiktok',
-    ]);
+    monidOutputByEndpoint.addAll({
+      '/free/reddit/search': {
+        'posts': [
+          {
+            'id': 'abc123',
+            'permalink': '/r/history/comments/abc123/roman_aqueducts/',
+            'title': 'Aqueducts',
+          },
+        ],
+      },
+      '/free/tiktok/search': {
+        'videos': [
+          {
+            'videoId': '1234567890123456789',
+            'videoUrl':
+                'https://www.tiktok.com/@maker/video/1234567890123456789',
+            'description': 'Aqueducts',
+          },
+        ],
+      },
+    });
+    final plan = planTopicResearch(
+      requestId: 'six',
+      caller: owner,
+      topic: 'roman aqueducts',
+      platforms: ['youtube', 'instagram', 'x', 'reddit', 'tiktok'],
+    );
+    final result = await runResearch(service.dispatcher, [
+      ...plan.requests,
+      ResearchRequest(
+        operationId: 'six:linkedin:member',
+        purpose: ResearchPurpose.answer,
+        caller: owner,
+        need: ResearchNeed(
+          platform: ResearchPlatform.linkedin,
+          operation: ResearchOperation.memberPosts,
+          resource: ResearchResource.parse(
+            ResearchPlatform.linkedin,
+            'https://www.linkedin.com/in/someone',
+          )!,
+        ),
+      ),
+    ], skipped: plan.skipped);
     expect(result.responses, hasLength(6));
     expect(tregCalls().toSet(), {
       'treg treg.instagram.search.reels:free',
       'treg treg.x.search.posts:free',
-      'treg scrapecreators.v1-threads-search:free',
+      'treg treg.linkedin.user.posts:free',
     });
     expect(log.where((l) => l.startsWith('monid /v1/inspect')).toSet(), {
       'monid /v1/inspect /free/youtube/search',
@@ -256,8 +294,38 @@ void main() {
     });
     expect(helperCalls, isEmpty);
     expect(result.toToolJson()['coverage'], hasLength(6));
-    expect(result.sources, isNotEmpty);
+    expect(result.complete, isTrue);
+    expect(result.sources, hasLength(6));
+    for (final response in result.responses) {
+      expect(
+        response.status,
+        ResearchStatus.ok,
+        reason: response.platform.name,
+      );
+      expect(response.evidence.single.platform, response.platform);
+      expect(response.evidence.single.url, isNotNull);
+    }
     expect(jsonEncode(result.toToolJson()), isNot(contains(_token)));
+  });
+
+  test('Threads public search keeps its own free route', () async {
+    final result = await topic(['threads']);
+    expect(tregCalls(), ['treg scrapecreators.v1-threads-search:free']);
+    expect(result.responses.single.status, ResearchStatus.ok);
+    expect(result.sources.single.platform, ResearchPlatform.threads);
+  });
+
+  test('a YouTube fixture is malformed for Reddit and TikTok', () async {
+    final result = await topic(['reddit', 'tiktok']);
+    for (final response in result.responses) {
+      expect(response.status, ResearchStatus.malformed);
+      expect(response.evidence, isEmpty);
+      expect(
+        response.reason,
+        'The results could not be identified as ${response.platform.name}.',
+      );
+    }
+    expect(result.responses, hasLength(2));
   });
 
   test('a YouTube transcript is read through Monid only', () async {

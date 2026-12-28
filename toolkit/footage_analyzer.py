@@ -211,10 +211,15 @@ def resolve_media_tools(ffmpeg=None, ffprobe=None):
     if not ffprobe:
         ffprobe = shutil.which("ffprobe")
         if not ffprobe and Path(ffmpeg).is_file():
-            suffix = ".exe" if os.name == "nt" or Path(ffmpeg).suffix.lower() == ".exe" else ""
-            sibling = Path(ffmpeg).absolute().with_name(f"ffprobe{suffix}")
+            binary = Path(ffmpeg).absolute()
+            suffix = ".exe" if os.name == "nt" or binary.suffix.lower() == ".exe" else ""
+            sibling = binary.with_name(f"ffprobe{suffix}")
             if sibling.is_file():
                 ffprobe = str(sibling)
+            elif suffix == ".exe" and tuple(part.lower() for part in binary.parent.parts[-2:]) == ("chocolatey", "bin"):
+                packaged = binary.parent.parent / "lib" / "ffmpeg" / "tools" / "ffmpeg" / "bin" / "ffprobe.exe"
+                if packaged.is_file():
+                    ffprobe = str(packaged)
     return ffmpeg, ffprobe or "ffprobe"
 
 
