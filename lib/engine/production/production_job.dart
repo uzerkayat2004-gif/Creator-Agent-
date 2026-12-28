@@ -831,6 +831,7 @@ class ProductionJob {
       final checked = await invoke('timeline_check', {
         ...common,
         'videoPath': file.path,
+        'quality': preview ? 'preview' : 'final',
       });
       check();
       final findings = checked['findings'];

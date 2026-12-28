@@ -1136,6 +1136,10 @@ def media_probe(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
             "error": "The bundled FFmpeg decoder is unavailable.",
         }
     try:
+        duration = float((info.get("format") or {}).get("duration") or 0)
+    except (AttributeError, TypeError, ValueError):
+        duration = 0.0
+    try:
         decoded = subprocess.run(
             [
                 ffmpeg,
@@ -1153,7 +1157,7 @@ def media_probe(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
             ],
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=max(30.0, 2 * duration),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {
