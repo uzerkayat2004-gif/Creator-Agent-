@@ -131,7 +131,7 @@ ProjectBrief planFromChat(Workspace ws, {String latest = '', String? account, bo
       for (final line in normalizeCreatorText(s).split(RegExp(r'(?<=[.!?])\s+|\n+')))
         if (line.trim().isNotEmpty && !hidden.contains(line) && !_personal.hasMatch(line)) line.trim(),
   ];
-  String tidy(String s) => clip(s.trim().replaceAll(RegExp(r'[.!?,;:\s]+$'), ''), 160);
+  String tidy(String s) => clip(_onTopic(s).trim().replaceAll(RegExp(r'[.!?,;:\s]+$'), ''), 160);
   String? first(RegExp r, String s) => r.firstMatch(s)?[1];
   RegExp re(String p) => RegExp(p, caseSensitive: false);
 
@@ -171,7 +171,7 @@ ProjectBrief planFromChat(Workspace ws, {String latest = '', String? account, bo
     if (no != null && !asks && !re(r"\b(?:idea|problem|worries|rush|clue|project|yet)\b").hasMatch(no[1]!) && re(r'\b(?:music|talking|heads?|face|voice\w*|captions?|text|emoji\w*|hashtags?|jargon|hype|stock|footage|ai|clickbait|logos?|memes?|claims?|filler|intros?|sales\w*|prices?|competitors?|names?|slang|effects?|transitions?|ads?|cta|swearing|dancing|trends?|politics)\b').hasMatch(no[1]!)) {
       avoid.add(tidy(no[1]!));
     }
-    if (!asks && re(r"\b(?:let's go with|we(?:'ll| will) (?:go with|use|do|film|post|stick)|i(?:'ve| have)? decided|decision:|we agreed|agreed on|stick(?:ing)? with|always)\b").hasMatch(s)) decisions.add(tidy(s));
+    if (!asks && re(r"\b(?:let's go with|we(?:'ll| will) (?:go with|use|do|film|post|stick)|i(?:'ve| have)? decided|decision:|we agreed|agreed on|stick(?:ing)? with|always)\b").hasMatch(s)) decisions.add(s);
   }
   if (!f.containsKey('niche')) {
     // "Twice-weekly Instagram demos for beginner founders": the thing itself.
@@ -181,11 +181,13 @@ ProjectBrief planFromChat(Workspace ws, {String latest = '', String? account, bo
       if (what != null) break;
     }
   }
-  if (decisions.isNotEmpty) f['decisions'] = decisions.toSet().take(5).join('; ');
   if (avoid.isNotEmpty) f['exclusions'] = avoid.toSet().take(6).join('; ');
 
   final picked = _agreedConcept(talk, sentences, hidden);
   if (picked.concept != null) f['concept'] = picked.concept!;
+  final known = _stems([for (final k in const ['platform', 'format', 'audience', 'niche', 'voice', 'cadence', 'exclusions', 'metric', 'concept']) f[k] ?? ''].join(' '));
+  final kept = {for (final d in decisions) ?_projectDecision(d, known)};
+  if (kept.isNotEmpty) f['decisions'] = kept.take(5).map((d) => clip(d, 160)).join('; ');
   if (picked.others.isNotEmpty) f['candidates'] = picked.others.take(4).join('; ');
   final urls = <String>[];
   for (final m in talk.where((m) => m['me'] != true)) {
@@ -202,14 +204,88 @@ ProjectBrief planFromChat(Workspace ws, {String latest = '', String? account, bo
     f['limits'] = 'I can research and write this. The finished ${f['format']!.toLowerCase()} file has to be made outside this app.';
   }
   final open = [
-    if (!f.containsKey('platform')) 'where it is posted',
-    if (!f.containsKey('audience')) 'who it is for',
-    if (!f.containsKey('cadence')) 'how often',
-    if (!f.containsKey('metric')) 'how success is measured',
-    if (account == null) 'which account it uses',
+    for (final e in _openLines.entries)
+      if (e.key == 'account' ? account == null : !f.containsKey(e.key)) e.value,
   ];
   if (open.isNotEmpty) f['open'] = open.join(', ');
   return ProjectBrief(f);
+}
+
+const _openLines = {
+  'platform': 'where it is posted',
+  'audience': 'who it is for',
+  'cadence': 'how often',
+  'metric': 'how success is measured',
+  'account': 'which account it uses',
+};
+
+/// The brief with answered questions taken off its "Still open" line.
+String _settled(String text) {
+  final f = ProjectBrief.of({'goal': text}).fields;
+  if ((f['open'] ?? '').isEmpty) return text;
+  final answered = {
+    for (final e in _openLines.entries)
+      if ((f[e.key] ?? '').isNotEmpty && f[e.key] != 'Not chosen yet') e.value,
+  };
+  final left = f['open']!.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty && !answered.contains(s)).join(', ');
+  final label = ProjectBrief.labels['open']!;
+  return [
+    for (final line in text.split('\n'))
+      if (!line.trimLeft().toLowerCase().startsWith('${label.toLowerCase()}:'))
+        line
+      else if (left.isNotEmpty)
+        '$label: $left',
+  ].join('\n').trim();
+}
+
+/// A creator often gives a reason or a side story in the same breath. Only the
+/// part before it belongs to the project.
+/// A second clause of four words or more is treated as a side story too.
+String _onTopic(String s) => s
+    .split(RegExp(
+      r"\s*(?:\s[–—-]\s|[;(]|,?\s*\b(?:(?:because|cause|since|now that|given (?:that|how)|seeing as|even though|although|ever since|after (?:i|we|my|our|the)|until (?:i|we|my|our)|while (?:i|we|my|our|he|she|they))\b|(?:as|and|but|so|plus) (?:i|i'm|i've|we're|my|our|he|she|they|his|her|their))\b|,\s*(?:and |but |so )?(?:\S+\s+){3}\S|\s(?:and|but|plus)\s(?:\S+\s+){3}\S)",
+      caseSensitive: false,
+    ))
+    .first;
+
+/// Words a production decision is made of. Anything else in a decision must
+/// already be part of this project's brief, or the decision is not copied.
+final _craft = _stems('''
+a an the this that these those it its them they we i you us our me one ones each every all both any some more most less only just also too
+ll ve re s d m will would should can must do does be is are was have has had not no never without don t won
+go going with stick sticking use using film filming post posting make making keep keeping show showing start starting begin open opening end ending close write writing record recording cut cutting edit editing put publish share shoot shooting try add include skip avoid
+decide decided decision agree agreed always let lets on at in of to for from by about into over under up out off per then first last before after next instead rather and or as so than when
+video videos vid reel reels short shorts clip clips post posts thread threads carousel carousels slide slides article articles episode episodes podcast newsletter series caption captions subtitle subtitles hook hooks intro intros outro title titles thumbnail thumbnails cover script scripts voice voiceover narration narrator music sound audio text image images photo photos footage broll roll scene scenes shot shots screen screenshot screenshots recording recordings demo demos tutorial tutorials story stories tip tips recipe recipes review reviews question questions example examples step steps source sources link links hashtag hashtags emoji emojis call action cta comment comments face faces talking head heads hand hands product close-up closeup vertical horizontal landscape square wide
+instagram tiktok youtube linkedin x twitter threads facebook blog
+time times once twice weekly daily monthly day days week weeks month months monday tuesday wednesday thursday friday saturday sunday morning mornings evening evenings noon weekend weekends second seconds minute minutes hour hours one two three four five six seven eight nine ten thirty sixty
+long short shorter longer quick slow fast simple plain calm casual warm funny serious direct honest real own same new old finished final result ready big small bright dark clean bold loud quiet style tone look format length topic topics idea ideas point points
+''');
+
+Set<String> _stems(String s) => {
+  for (final w in s.toLowerCase().split(RegExp(r'[^\p{L}\p{N}]+', unicode: true)))
+    if (w.isNotEmpty) _stem(w),
+};
+String _stem(String w) => w.length < 5 ? w : w.replaceFirst(RegExp(r'(?:ing|ers|er|ies|es|s|e|y)$'), '');
+
+/// The part of a decision that is only about the content, or null.
+String? _projectDecision(String said, Set<String> known) {
+  final mark = RegExp(
+    r"\b(?:let's go with|we(?:'ll| will) (?:go with|use|do|film|post|stick)|i(?:'ve| have)? decided|decision:|we agreed|agreed on|stick(?:ing)? with|always)\b",
+    caseSensitive: false,
+  );
+  bool clean(String s) => _stems(s).every((w) => known.contains(w) || _craft.contains(w) || RegExp(r'^\d+$').hasMatch(w));
+  final parts = said.split(RegExp(r"(?=\s*(?:,|;|\s[–—-]\s|\(|\b(?:and|but|because|since|so|while|although|though|except|unless|after|until|now that|plus)\b))", caseSensitive: false));
+  final from = parts.indexWhere(mark.hasMatch);
+  if (from < 0) return null;
+  var end = from;
+  while (end < parts.length && clean(parts[end])) {
+    end++;
+  }
+  // "except…" and "unless…" change the decision, so half of it would mislead.
+  if (end == from || parts.skip(end).any((p) => RegExp(r'^\W*(?:except|unless)\b', caseSensitive: false).hasMatch(p))) return null;
+  final kept = parts.sublist(from, end).join().trim().replaceAll(RegExp(r'^\W+|(?:\W|\b(?:and|but|so)\b)+$'), '');
+  // The verb alone says nothing.
+  return _stems(kept.replaceFirst(mark, '')).difference(_stems('a the to on that it we i ll will be with for')).isEmpty ? null : kept;
 }
 
 /// The idea the creator accepted from the ones listed, by position or wording.
@@ -245,11 +321,13 @@ ProjectBrief planFromChat(Workspace ws, {String latest = '', String? account, bo
         others = [for (final (j, o) in options.indexed) if (j != pick) clip(o, 100)];
       }
     }
-    final own = RegExp(
+    final started = RegExp(
       r"\b(?:(?:the )?first (?:one|video|reel|post|short|episode|piece)(?: (?:should|will|can|could|would))? (?:be|is|covers?|shows?)(?: about| on)?|start with|let's go with|go with|agreed on|topic (?:one )?is|begin with)\s+([^.;!?]+)",
       caseSensitive: false,
-    ).firstMatch(body)?[1]?.trim();
-    if (own != null && own.split(' ').length > 1 && !RegExp(r'^(?:the |number |option |idea )*(?:first|second|third|last|\d|that|it|this)\b(?: one)?\s*$', caseSensitive: false).hasMatch(own) && !RegExp(r'\b(?:first|second|third|last|that) one\b', caseSensitive: false).hasMatch(own) && safe(own) && !hidden.any((h) => h.contains(own))) {
+    ).firstMatch(body)?[1];
+    final own = started == null ? null : _onTopic(started).trim();
+    // A choice about captions or length is a decision, not a subject.
+    if (own != null && !_stems(own).every(_craft.contains) && own.split(' ').length > 1 && !RegExp(r'^(?:the |number |option |idea )*(?:first|second|third|last|\d|that|it|this)\b(?: one)?\s*$', caseSensitive: false).hasMatch(own) && !RegExp(r'\b(?:first|second|third|last|that) one\b', caseSensitive: false).hasMatch(own) && safe(own) && !hidden.any((h) => h.contains(own))) {
       final match = [for (final o in options) if (_terms(o).intersection(_terms(own)).isNotEmpty) o];
       concept = match.length == 1 ? clip(match.single, 120) : clip(own, 120);
     }
@@ -355,7 +433,8 @@ void updateProjectBrief(Workspace ws, Data project, String text) {
   final before = '${project['goal'] ?? ''}';
   if (before.trim() == text.trim()) return;
   ((project['briefHistory'] ??= <Data>[]) as List).add({'at': now(), 'text': before});
-  project['goal'] = text.trim();
+  text = _settled(text.trim());
+  project['goal'] = text;
   ws.add('${project['id']}/0', 'Brief updated. It applies from the next piece on; finished work is unchanged.\n\n${text.trim()}', source: 'Project log', origin: 'system');
   ws.save();
 }
@@ -372,5 +451,5 @@ void updateProjectBrief(Workspace ws, Data project, String text) {
   final label = ProjectBrief.labels[key]!;
   final labelled = '${project['goal']}'.contains(RegExp('^(?:${ProjectBrief.labels.values.join('|')}):', multiLine: true));
   final text = labelled ? ProjectBrief({...now.fields, key: m[2]!.trim()}).text : '${project['goal']}\n$label: ${m[2]!.trim()}'.trim();
-  return (label: label, text: text);
+  return (label: label, text: _settled(text));
 }

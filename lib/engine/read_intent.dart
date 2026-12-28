@@ -10,7 +10,7 @@ import 'turn_policy.dart';
 /// with a spelling tolerance, so typing mistakes and new wordings still count.
 
 const _makeVerbs = {
-  'make', 'create', 'produce', 'build', 'draft', 'write', 'generate', 'render', 'turn', 'prepare',
+  'make', 'create', 'produce', 'build', 'draft', 'write', 'generate', 'render', 'turn', 'prepare', 'record',
   'compose', 'craft', 'film', 'whip', 'knock', 'put', 'assemble', 'start', 'begin', 'do', 'develop', 'convert', 'spin',
 };
 const _strongMake = {'make', 'create', 'produce', 'build', 'draft', 'write', 'generate', 'render', 'prepare', 'compose', 'craft', 'develop'};
@@ -268,11 +268,11 @@ String? namedFormat(String text) {
   if (has(r'\blong[- ]?(?:form|er)?(?: \w+){0,2} (?:videos?|documentary|docs?|episodes?|uploads?|vlogs?)\b|\blong[- ]form\b|\bdocumentar(?:y|ies)\b|\bfull[- ]length\b|\b(?:[2-9]\d|1[0-9])[- ]?min(?:ute)?s?\b')) return 'long_video';
   if (has(r'\breels?\b|\btik ?toks?\b|\bshorts\b|\bvertical (?:video|clip)\b|\bshort (?:\w+ )?(?:video|clip)s?\b|\b(?:video|clip)s?\b')) return 'short_video';
   if (namedDestinations(low).contains('youtube') && has(r'\bshorts?\b')) return 'short_video';
-  if (has(r'\bcarousels?\b|\bslideshow\b')) return 'carousel';
+  if (has(r'\bcarr?[ou]+s+[ae]l+s?\b|\bslide ?shows?\b|\bswipe[- ]?(?:through|able)?s?\b|\bslides?[- ](?:posts?|decks?)\b|\b(?:\w+[- ])slides?\b(?= (?:about|on|for|showing))')) return 'carousel';
   if (has(r'\b(?:a|as a|into a|x|twitter|ordered|tweet) thread\b')) return 'thread';
   if (has(r'\barticle\b|\bblog\b|\bessay\b|\bnewsletter\b')) return 'article';
   if (has(r'\b(?:thumbnail|cover|image|photo|graphic|visual)\b')) return 'image';
-  if (has(r'\bpodcast\b')) return 'audio';
+  if (has(r'\bpodcasts?\b|\bvoice ?(?:note|memo)s?\b|\baudio[- ](?:version|piece|story|clip|post|episode|only|edition|note)s?\b|\b(?:as|in) audio\b|\bspoken (?:version|piece|story)\b')) return 'audio';
   if (has(r'\btweets?\b|\btext\b|\b(?:linkedin|x|twitter|facebook) (?:post|reflection|update|note)s?\b|\bcaptions?\b')) return 'text';
   return null;
 }
@@ -404,9 +404,10 @@ CreatorIntent readIntent(Workspace workspace, String text, {required String thre
       final verb = w[i];
       if (!_in(verb, _makeVerbs)) continue;
       final strong = _in(verb, _strongMake);
-      final object = c.at(_things, i + 1), about = object >= 0 || RegExp(r'\b(?:it|this|that|these|those|one|both|something|anything)\b').hasMatch(w.sublist(i + 1).join(' '));
+      final object = c.at(_things, i + 1), about = object >= 0 || RegExp(r'\b(?:it|this|that|these|those|one|both|something|anything)\b').hasMatch(w.sublist(i + 1).join(' ')) || namedFormat(w.sublist(i + 1).join(' ')) != null;
       final shaping = RegExp(r"^(?:it|this|that|the|my|our|them|these|both|paragraph)\b(?: \w+){0,4}? (?:\w+er|more|less|sound|feel|read|look|funny|simple|clear|punchy|personal|bolder)\b").hasMatch(w.sublist(i + 1).join(' ')) &&
           _in(verb, const {'make'});
+      if (_in(verb, const {'record'}) && namedFormat(w.sublist(i + 1).join(' ')) == null) continue;
       if (verb == 'put' && !RegExp(r'\bput (?:\w+ )?(?:together|out)\b').hasMatch(w.sublist(i).join(' '))) continue;
       if (verb == 'do' && (object < 0 && !RegExp(r'^do (?:the |a |another |it|that|this|one|both)').hasMatch(w.sublist(i).join(' ')) || i > 0 && w[i - 1] == 'you')) continue;
       if (verb == 'start' && !about && !RegExp(r'\bstart (?:making|producing|filming|on|with)\b').hasMatch(w.sublist(i).join(' '))) continue;

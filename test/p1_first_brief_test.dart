@@ -106,6 +106,57 @@ void main() {
     expect(briefs(b), hasLength(2));
   });
 
+  test('sending the same message again never brings a second brief', () async {
+    final b = await bench(brief: true);
+    project(b);
+    await b.say('hello', id: 'm1');
+    await ready(b);
+    final body = briefs(b).single['body'];
+    await b.say('hello', id: 'm1');
+    await b.restart();
+    await b.say('hello', id: 'm1');
+    await ready(b);
+    expect(briefs(b).single['body'], body);
+    expect(b.log.where((c) => c.$1 == 'youtube_search'), hasLength(1));
+  });
+
+  test('the timezone setting decides the day and the times shown', () async {
+    final b = await bench(brief: true);
+    project(b);
+    b.now = DateTime.utc(2026, 3, 11, 2, 30);
+    b.ws.data['timeZoneOffsetMinutes'] = -420;
+    await b.say('evening');
+    await ready(b);
+    expect(b.ws.data['dailyBriefShownDate'], '2026-03-10');
+    expect(briefs(b).single['body'], contains('checked 2026-03-10 19:30'));
+    // Changed to Tokyo, where it is already the 11th: a new day, one brief.
+    b.now = b.now.add(const Duration(minutes: 10));
+    b.ws.data['timeZoneOffsetMinutes'] = 540;
+    await b.say('landed');
+    await b.say('hello');
+    await ready(b);
+    expect(briefs(b), hasLength(2));
+    expect(briefs(b).last['body'], contains('checked 2026-03-11 11:30'), reason: 'ten-minute-old evidence is reused');
+    expect(b.log.where((c) => c.$1 == 'youtube_search'), hasLength(1));
+    // Back west, where it is the 10th again.
+    b.ws.data['timeZoneOffsetMinutes'] = -420;
+    await b.say('home again');
+    expect(briefs(b), hasLength(2));
+  });
+
+  test('a second device that only reads never makes its own brief', () async {
+    final b = await bench(brief: true);
+    project(b);
+    b.ws.data['phoneLink'] = <String, dynamic>{'reader': true, 'shared': <String, dynamic>{'on': true}};
+    await b.say('hey');
+    expect(briefs(b), isEmpty);
+    expect(b.ws.data['dailyBriefShownDate'], isEmpty);
+    expect(b.log, isEmpty);
+    b.ws.data.remove('phoneLink');
+    await b.say('hey from the main one');
+    expect(briefs(b), hasLength(1));
+  });
+
   test('work asked for in the first message starts at once and only once, before slow sources', () async {
     final b = await bench(brief: true)..acceptWork();
     project(b);

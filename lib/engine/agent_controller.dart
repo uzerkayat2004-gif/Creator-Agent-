@@ -1520,7 +1520,7 @@ class AgentController extends ChangeNotifier {
     }
     if (workspace.heldReason('morning', time, quiet: false) != null) return;
     final said = workspace.messages('home').where((m) => m['me'] == true).lastOrNull;
-    _prepareFirstBrief(time, '${said?['body'] ?? ''}');
+    _prepareFirstBrief(timeNow(), '${said?['body'] ?? ''}');
   }
 
   /// The day whose brief is being completed now.
