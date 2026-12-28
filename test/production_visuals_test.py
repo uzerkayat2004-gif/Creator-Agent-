@@ -71,7 +71,7 @@ def package(root, assets):
     variant = dict(
         destination="linkedin",
         accountRef="demo",
-        format="document",
+        format="document" if any(a["role"] == "document" for a in assets) else "post",
         revision=2,
         text="I lost two days to a sound check. Now I watch the last clap too.",
         title="Two days late",
@@ -151,6 +151,9 @@ class VisualTests(unittest.TestCase):
         for f in opened["manifest"]["files"]:
             actual = (fresh / opened["path"] / f["path"]).read_bytes()
             self.assertEqual(hashlib.sha256(actual).hexdigest(), f["sha256"])
+        (self.root / final["pdfPath"]).write_bytes(b"modified")
+        retry = invoke(self.root, "visual_render", kind="document", pages=slides)
+        self.assertEqual(retry["code"], "stale_source")
 
     def test_story_feed_and_approved_photo(self):
         story = self.render("story", SLIDES[:2], format="jpeg")
@@ -165,7 +168,15 @@ class VisualTests(unittest.TestCase):
             title="A timing lesson",
             altText="Two calendar sheets on a square illustrated poster.",
         )
-        self.render("feed", [page])
+        feed = self.render("feed", [page])
+        nested = dict(
+            feed["assets"][0],
+            dependencies=[dict(still["assets"][0], dependencies=[story["assets"][0]])],
+        )
+        self.assertFalse(package(self.root, [nested, still["assets"][0]])["ok"])
+        permitted = package(self.root, [nested, still["assets"][0], story["assets"][0]])
+        self.assertTrue(permitted["ok"], permitted)
+        self.assertTrue(invoke(self.root, "package_open", path=permitted["path"])["ok"])
         page["image"]["rightsStatus"] = "permittedReference"
         result = invoke(self.root, "visual_render", kind="feed", pages=[page])
         self.assertEqual(result["code"], "rights")
@@ -193,7 +204,7 @@ class VisualTests(unittest.TestCase):
             accountRef="demo",
             text="Test",
             revision=1,
-            format="short",
+            format="thumbnail",
             assets=[asset],
         )
         for change in [
@@ -210,10 +221,21 @@ class VisualTests(unittest.TestCase):
                 invoke(
                     self.root,
                     "package_build",
-                    variants=[dict(row, text=text, assets=[])],
+                    variants=[dict(row, format="post", text=text, assets=[])],
                 )["ok"]
             )
         good = package(self.root, [asset])
+        with zipfile.ZipFile(self.root / good["path"]) as src, zipfile.ZipFile(
+            self.root / "bad.zip", "w"
+        ) as dst:
+            for name in src.namelist():
+                data = src.read(name)
+                if name == "manifest.json":
+                    manifest = json.loads(data)
+                    manifest["variants"][0]["thumbnail"] = "../outside.png"
+                    data = json.dumps(manifest).encode()
+                dst.writestr(name, data)
+        self.assertFalse(invoke(self.root, "package_open", path="bad.zip")["ok"])
         with zipfile.ZipFile(self.root / good["path"], "a") as archive:
             archive.writestr("../foreign", "outside")
         self.assertFalse(invoke(self.root, "package_open", path=good["path"])["ok"])

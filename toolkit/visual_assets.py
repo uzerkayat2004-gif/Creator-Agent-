@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 from creator_toolkit import MediaStageError, _pick_font
 from packages import (
     checked_file,
+    dependencies,
     digest,
     identifier,
     production_dir,
@@ -34,6 +35,8 @@ def _key(value):
 
 def _asset(file, root, role, **extra):
     return dict(
+        projectId=root.name,
+        itemId=file.parent.parent.name,
         path=file.relative_to(root).as_posix(),
         sha256=digest(file),
         role=role,
@@ -430,9 +433,12 @@ def visual_render(args, out_dir):
                 if "image" in page
                 else None
             )
+            if source:
+                for dep in dependencies(page["image"]):
+                    checked_file(out_dir, args["itemId"], dep)
             key = _key([2, size, fmt, page])
-            file = folder / f"{key}.{fmt}"
-            receipt = folder / f"{key}.json"
+            file = scoped(folder, item.name, f"{key}.{fmt}")
+            receipt = scoped(folder, item.name, f"{key}.json")
             reused = file.is_file() and receipt.is_file()
             if reused:
                 info = json.loads(receipt.read_text("utf-8"))
@@ -465,6 +471,7 @@ def visual_render(args, out_dir):
                 )
             )
             if source:
+                checked_file(out_dir, args["itemId"], page["image"])
                 assets[-1]["dependencies"] = [page["image"]]
         base = folder / _key([layout, assets])
         layout_file = base.with_suffix(".layout.json")
@@ -480,8 +487,14 @@ def visual_render(args, out_dir):
             layoutAsset=_asset(layout_file, out_dir, "layout"),
         )
         if kind == "document":
-            pdf = base.with_suffix(".pdf")
-            if not pdf.exists():
+            pdf = scoped(folder, item.name, base.name + ".pdf")
+            checksum = scoped(folder, item.name, base.name + ".pdf.sha256")
+            if pdf.exists() and checksum.exists():
+                if digest(pdf) != checksum.read_text("ascii"):
+                    raise MediaStageError(
+                        "design", "The saved document changed.", "stale_source"
+                    )
+            else:
                 with ExitStack() as stack:
                     images = [
                         stack.enter_context(Image.open(out_dir / file))
@@ -497,13 +510,15 @@ def visual_render(args, out_dir):
                         quality=95,
                     )
                 temp.replace(pdf)
+                temp.write_text(digest(pdf), "ascii")
+                temp.replace(checksum)
             result.update(
                 pdfPath=pdf.relative_to(out_dir).as_posix(),
                 pdfAsset=_asset(pdf, out_dir, "document"),
             )
-        dependencies = [p["image"] for p in pages if "image" in p]
-        if dependencies:
-            result["layoutAsset"]["dependencies"] = dependencies
+        sources = [p["image"] for p in pages if "image" in p]
+        if sources:
+            result["layoutAsset"]["dependencies"] = sources
             if "pdfAsset" in result:
-                result["pdfAsset"]["dependencies"] = dependencies
+                result["pdfAsset"]["dependencies"] = sources
         return result
