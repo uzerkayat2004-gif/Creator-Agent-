@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../engine/production/timeline.dart' show TimelineRefusal;
 import '../design.dart';
 import 'review.dart';
 import 'review_variant.dart';
@@ -104,9 +105,12 @@ class _ReviewPageState extends State<ReviewPage> {
       );
       _refresh(force: true);
       return _question.isEmpty;
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
-        _message = 'Couldn’t finish that change. Check the current version and try again.';
+        _message = plain(
+          error is TimelineRefusal ? error.message : null,
+          'Couldn’t finish that change. Check the current version and try again.',
+        );
         _refresh(force: true);
       }
       return false;

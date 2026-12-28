@@ -33,6 +33,7 @@ enum ReviewAction {
   approve,
   export,
   preview,
+  finish,
 }
 
 /// An adapter must recheck the scope and current revision before writing.
@@ -105,6 +106,7 @@ class ReviewVariant {
     this.accountRef = '',
     this.accountLabel = '',
     this.draftDigest,
+    this.renderTarget,
     this.before,
     this.actions = const {},
     this.approved = false,
@@ -113,6 +115,7 @@ class ReviewVariant {
   });
   final String id, destination, accountRef, accountLabel;
   final String? draftDigest;
+  final ({String layout, int version, String? account})? renderTarget;
   final ReviewVersion current;
   final ReviewVersion? before;
   final bool approved, pinned;
@@ -138,6 +141,7 @@ class ReviewVersion {
     this.slides = const [],
     this.cover,
     this.notes = const [],
+    this.warnings = const [],
     this.missingMedia = false,
   });
   final String id, title, copy, description, changed;
@@ -147,7 +151,7 @@ class ReviewVersion {
   final ReviewTimeline? timeline;
   final List<ReviewImage> covers, slides;
   final int? cover;
-  final List<String> notes;
+  final List<String> notes, warnings;
   final bool missingMedia;
 }
 

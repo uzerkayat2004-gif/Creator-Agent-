@@ -17,6 +17,7 @@ extension _DraftReview on WorkspaceReviewStore {
   }
 
   Future<ReviewVariant> _destination(
+    Timeline? main,
     String id,
     String name,
     Data? draft,
@@ -33,6 +34,9 @@ extension _DraftReview on WorkspaceReviewStore {
         ? await _version(null, draft: draft, channel: name, previous: count - 1)
         : null;
     final digest = draft == null ? null : ws.draftDigest(draft, name);
+    final layout = main?.variants.keys
+        .where((key) => key.toLowerCase() == name.toLowerCase())
+        .singleOrNull;
     final textOnly =
         draft != null &&
         ws.draftFiles(draft, name).isEmpty &&
@@ -47,14 +51,24 @@ extension _DraftReview on WorkspaceReviewStore {
       accountRef: '$account',
       accountLabel: plain(row?['account'] ?? revision?.content['accountLabel']),
       draftDigest: digest,
+      renderTarget: layout == null
+          ? null
+          : (
+              layout: layout,
+              version: main!.version,
+              account: ws.find(scope.projectId)?['accountRef'] as String?,
+            ),
       approved: draft == null
           ? revision?.approvalState == PublicationState.approvedPrivate
           : ws.draftReview(draft, name) == 'approved',
       feedback: _feedback(id, current.id, digest, '$account'),
       actions: {
         ReviewAction.feedback,
+        if (layout != null && plain(name).isNotEmpty && !_renderBusy)
+          ReviewAction.finish,
         if (draft != null &&
             name == plain(name) &&
+            revision?.approvalState != PublicationState.stale &&
             draft['needsRecheck'] != true)
           ReviewAction.approve,
         if (delivery != null)
@@ -73,13 +87,18 @@ extension _DraftReview on WorkspaceReviewStore {
     String? digest,
     String account,
   ) => [
-    for (final note
-        in (job['privateReviewNotes'] as List? ?? const []).whereType<Map>())
-      if (note['variantId'] == id &&
-          note['revisionId'] == revision &&
-          note['digest'] == digest &&
-          note['accountRef'] == account)
-        plain(note['text'], 'Private note saved.'),
+    for (final record in ctrl.work.jobs)
+      if (reviewScope(record) case final previous?
+          when previous.projectId == scope.projectId &&
+              previous.itemId == scope.itemId)
+        for (final note
+            in (record['privateReviewNotes'] as List? ?? const [])
+                .whereType<Map>())
+          if (note['variantId'] == id &&
+              note['revisionId'] == revision &&
+              note['digest'] == digest &&
+              note['accountRef'] == account)
+            plain(note['text'], 'Private note saved.'),
   ];
 
   ReviewResult _note(ReviewCommand command) {

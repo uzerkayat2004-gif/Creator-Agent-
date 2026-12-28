@@ -2,17 +2,19 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:creator_agent/data/workspace.dart';
+import 'package:creator_agent/engine/production/timeline_store.dart';
 import 'package:creator_agent/main.dart';
 import 'package:creator_agent/ui/appearance.dart';
 import 'package:creator_agent/ui/production/review.dart';
 import 'package:creator_agent/ui/production/review_page.dart';
 import 'package:creator_agent/ui/production/review_store.dart';
-import 'package:creator_agent/ui/production/review_timeline.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'private_work_support.dart';
+import 'production_ops_test.dart' show reaction;
 
 const scope = (projectId: 'history', itemId: 'arches', jobId: 'cut');
 const timeline = {
@@ -126,6 +128,7 @@ class TestReview implements ReviewStore {
             current: film(2),
             before: film(1),
             actions: ReviewAction.values.skip(4).toSet()
+              ..remove(ReviewAction.finish)
               ..remove(ReviewAction.preview),
           ),
           const ReviewVariant(
@@ -420,7 +423,7 @@ void main() {
         await File('assets/app_icon.png').copy(picture.path);
         await File('${dir.path}/timeline_v1.json').writeAsString(
           jsonEncode({
-            ...timeline,
+            ...reaction().toJson(),
             'projectId': key.projectId,
             'itemId': key.itemId,
             'version': 1,
@@ -541,108 +544,209 @@ void main() {
     },
   );
 
-  test('TimelineStore binding saves only a resolved request and moves the main cursor', () async {
-    final p = WorkProfile(
-      (Directory(
+  test(
+    'review edits, reconciles drafts and compares real checked renders',
+    () async {
+      final root = (Directory(
         'build',
-      )..createSync()).createTempSync('review-cursor-').absolute,
-    );
-    try {
-      final item = p.ws.startBrief(p.ws.homeWork, 'Arches');
-      final folder = 'production/${item.id}/renders';
-      final first = p.ws.createGoal(
-        projectId: item.workspaceId,
-        title: item.title,
-        steps: [],
-      )..addAll({
-        'work': true,
-        'itemId': item.id,
-        'phase': 'ready_for_review',
-        'timelineVersion': 1,
-        'videoPath': '$folder/first.mp4',
+      )..createSync()).createTempSync('review cuts ').absolute;
+      final p = WorkProfile(root, media: true);
+      addTearDown(() {
+        p.close();
+        root.deleteSync(recursive: true);
       });
-      final job = p.ws.createGoal(
-        projectId: item.workspaceId,
-        title: item.title,
-        steps: [],
-      );
-      job.addAll({'work': true, 'itemId': item.id, 'phase': 'preview_ready'});
-      final key = reviewScope(job)!;
-      final saved = <int, Data>{
-        1: {
-          ...timeline,
-          'schema': 'creator-timeline',
-          'schemaVersion': 1,
-          'projectId': item.workspaceId,
-          'itemId': item.id,
-          'version': 1,
-        },
-      };
-      var cursor = 1;
-      int? pin;
-      final binding = TimelineBinding<Data>(
-        load: (id, [v]) {
-          expect(id, item.id);
-          return saved[v ?? cursor];
-        },
-        toJson: (value) => value,
-        versions: (id) => saved.keys.toList(),
-        save: (value) => saved[++cursor] = {...value, 'version': cursor},
-        parse: (value, text) => text == 'trim the start'
-            ? (
-                timeline: <String, dynamic>{
-                  ...value,
-                  'basedOn': cursor,
-                  'reason': 'Shortened the opening.',
-                },
-                question: null,
-              )
-            : (timeline: null, question: 'Which take?'),
-        pin: (id, n) => pin = n,
-        readPin: (id) => pin,
-        undo: (id) => saved[--cursor],
-        redo: (id) => saved[++cursor],
-      );
-      final store = WorkspaceReviewStore(p.app, key, timeline: binding);
-      for (final name in ['first', 'second']) {
-        File('${store.root.path}/$folder/$name.mp4').createSync(recursive: true);
+      final project = p.ws.create('Private cuts', 'History', 0);
+      final pid = project['id'] as String;
+      final item = p.ws.startBrief(project, 'Arches').id;
+      final history = TimelineStore(p.toolkit.workspaceOutputDir(pid));
+      final base = reaction();
+      final assets = <Data>[];
+      final ffmpeg = await p.toolkit.ffmpeg();
+      for (final (i, asset) in base.assets.indexed) {
+        final file = projectFile(history.projectDir, asset.path);
+        final made = await Process.run(ffmpeg, [
+          '-nostdin',
+          '-v',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          'testsrc2=s=320x180:r=30:d=30,hue=h=${i * 60}',
+          '-f',
+          'lavfi',
+          '-i',
+          'sine=frequency=${220 + i * 110}:sample_rate=48000:duration=30',
+          '-c:v',
+          'mpeg4',
+          '-q:v',
+          '5',
+          '-c:a',
+          'aac',
+          file.path,
+        ]);
+        expect(made.exitCode, 0, reason: '${made.stderr}');
+        assets.add({
+          ...asset.data,
+          'sha256': '${sha256.convert(file.readAsBytesSync())}',
+          if (asset.id == 'mic') ...{
+            'syncUnverified': true,
+            'videoStartSec': 0,
+            'audioStartSec': 0,
+          },
+        });
       }
+      history.save(
+        base.withChanges({
+          'projectId': pid,
+          'itemId': item,
+          'assets': assets,
+          'captions': [
+            {...base.captions.single.data, 'uncertain': true},
+          ],
+          'variants': {
+            'X': {
+              'canvas': {'width': 320, 'height': 180},
+              'layouts': {},
+            },
+          },
+        }),
+      );
+      final post = p.ws.saveDrafts(
+        source: 'The arch',
+        drafts: {'X': 'First cut', 'LinkedIn': 'A different story'},
+        origin: 'private',
+        key: '$pid/0',
+        projectId: pid,
+        itemId: item,
+        emitBubble: false,
+      );
+      await p.say('preview', project: project);
+      await p.settle();
+      expect(p.job['phase'], 'preview_ready', reason: '${p.job['reason']}');
+      final first = p.job;
+      final firstPath = first['files'].first;
+      final store = productionReviewStore(p.app, reviewScope(first)!);
+      final destinations = await store.load();
+      final target = destinations.singleWhere((v) => v.destination == 'X');
+      expect(target.actions, contains(ReviewAction.finish));
+      expect(
+        destinations.singleWhere((v) => v.destination == 'LinkedIn').actions,
+        isNot(contains(ReviewAction.finish)),
+      );
+      await store.apply(
+        ReviewCommand(
+          store.status().scope,
+          ReviewAction.feedback,
+          variant: destinations.first,
+          text: 'Keep the pause.',
+        ),
+      );
+      await store.apply(
+        ReviewCommand(
+          store.status().scope,
+          ReviewAction.finish,
+          variant: target,
+        ),
+      );
+      await p.settle();
+      expect(store.status().scope.jobId, p.job['id']);
+      expect(p.job['variant'], 'X');
+      expect(p.job['checked']['width'], 320);
+      expect(p.job['phase'], 'ready_for_review', reason: '${p.job['reason']}');
+      Future<ReviewVariant> mainCut() async => (await store.load()).first;
       Future<ReviewResult> act(ReviewAction action, [String text = '']) async =>
           store.apply(
             ReviewCommand(
-              key,
+              store.status().scope,
               action,
-              variant: (await store.load()).single,
+              variant: await mainCut(),
               text: text,
             ),
           );
+      final initial = await mainCut();
+      expect(initial.feedback, ['Keep the pause.']);
+      expect(initial.current.video, firstPath);
+      expect(initial.current.warnings.join(), contains('Sync not verified'));
+      expect(initial.current.warnings.join(), contains('uncertain words'));
+      expect(initial.current.notes.join(), contains('600 frames checked'));
+      expect(initial.current.notes.join(), contains('2 chapters'));
+      expect(
+        initial.current.timeline!.captions.single.text,
+        contains('check wording'),
+      );
+      final x = (await store.load()).singleWhere((v) => v.destination == 'X');
+      expect(x.current.video, p.job['files'].first);
+      await store.apply(
+        ReviewCommand(store.status().scope, ReviewAction.approve, variant: x),
+      );
+      p.ws.reviewDraft(post, 'LinkedIn', keep: true);
+      expect(p.ws.draftReview(post, 'X'), 'approved');
       expect(
         (await act(ReviewAction.revise, 'replace it')).question,
-        'Which take?',
+        endsWith('?'),
       );
-      expect(saved, hasLength(1));
-      await act(ReviewAction.revise, 'trim the start');
-      job.addAll({'timelineVersion': 2, 'previewPath': '$folder/second.mp4'});
-      final revised = (await store.load()).single;
-      expect(revised.current.changed, 'Shortened the opening.');
-      expect(revised.before!.number, 1);
-      expect(revised.current.video, endsWith('second.mp4'));
-      expect(revised.before!.video, endsWith('first.mp4'));
-      first['variantId'] = 'another destination';
-      expect((await store.load()).single.before!.video, isNull);
-      first.remove('variantId');
+      expect(history.versions(item), [1]);
+      await act(
+        ReviewAction.revise,
+        'Replace 00:08–00:12 with take B, leave the rest alone',
+      );
+      expect(
+        history
+            .load(item)!
+            .clips
+            .any(
+              (c) => c.assetId == 'take-b' && c.start == 240 && c.end == 360,
+            ),
+        isTrue,
+      );
+      expect(p.ws.draftReview(post, 'X'), 'changed');
+      await expectLater(
+        store.apply(
+          ReviewCommand(store.status().scope, ReviewAction.approve, variant: x),
+        ),
+        throwsStateError,
+      );
+      expect(p.ws.draftReview(post, 'LinkedIn'), 'approved');
+      await act(ReviewAction.preview);
+      await p.settle();
+      expect(
+        store.status().phase,
+        ReviewPhase.preview,
+        reason: '${p.job['reason']}',
+      );
+      final second = await mainCut();
+      expect(second.before!.number, 1);
+      expect(second.before!.video, firstPath);
+      expect(second.current.video, p.job['files'].first);
+      expect(second.current.video, isNot(firstPath));
+      expect(second.current.changed, isNotEmpty);
+      expect(second.current.changed, contains('Frames 240–359'));
+      expect(second.feedback, isEmpty);
+      await expectLater(
+        store.apply(
+          ReviewCommand(store.status().scope, ReviewAction.finish, variant: x),
+        ),
+        throwsStateError,
+      );
+      expect(p.job['checked']['decoded'], true);
+      expect(p.job['checked']['width'], lessThan(1920));
+      expect(p.job['measured']['decodedFrames'], 600);
+      first['accountRef'] = 'another account';
+      expect((await mainCut()).before!.video, isNull);
+      first.remove('accountRef');
       await act(ReviewAction.pin);
-      expect(pin, 2);
+      expect(history.pinned(item), 2);
       await act(ReviewAction.undo);
-      expect(cursor, 1);
+      expect(history.load(item)!.version, 1);
+      expect((await mainCut()).feedback, ['Keep the pause.']);
       await act(ReviewAction.redo);
-      expect(cursor, 2);
-      expect((await store.load()).single.pinned, isTrue);
-    } finally {
-      p.close();
-      p.root.deleteSync(recursive: true);
-    }
-  });
+      expect(history.load(item)!.version, 2);
+      expect((await mainCut()).pinned, isTrue);
+      expect(p.model.prompts, isEmpty);
+      expect(p.ws.rows('publications'), isEmpty);
+    },
+    timeout: const Timeout(Duration(minutes: 8)),
+  );
 
   for (final home in [true, false]) {
     test(

@@ -6,16 +6,17 @@ import 'package:crypto/crypto.dart';
 import '../../data/workspace.dart';
 import '../../data/workspace_contracts.dart';
 import '../../engine/agent_controller.dart';
-import '../../tools/creator_toolkit.dart';
-import '../../tools/tool_catalog.g.dart';
+import '../../engine/production/plan_import.dart';
+import '../../engine/production/timeline.dart';
+import '../../engine/production/timeline_ops.dart' show diff;
+import '../../engine/production/timeline_store.dart';
 import '../video_view.dart';
 import 'review.dart';
-import 'review_timeline.dart';
 
 part 'review_drafts.dart';
+part 'review_timeline.dart';
 
-/// The one binding point for TimelineStore and deliverables. Use the same
-/// project output root as production. No editing on load or on job updates.
+/// Keep reading a review separate from requesting edits or renders.
 ReviewStore productionReviewStore(AgentController ctrl, ReviewScope scope) =>
     WorkspaceReviewStore(ctrl, scope);
 
@@ -46,20 +47,14 @@ ReviewScope? reviewScope(Data job) {
 }
 
 class WorkspaceReviewStore implements ReviewStore {
-  WorkspaceReviewStore(this.ctrl, this.scope, {this.timeline, this.delivery});
+  WorkspaceReviewStore(this.ctrl, this.scope, {this.delivery});
 
   final AgentController ctrl;
-  final ReviewScope scope;
-  final ReviewTimelineStore? timeline;
-  bool get _managerAvailable =>
-      timeline != null &&
-      ctrl.bridge != null &&
-      toolCatalog.containsKey('ca_timeline');
+  ReviewScope scope;
+  late final timelines = TimelineStore(root);
   final ReviewDelivery? delivery;
   Workspace get ws => ctrl.workspace;
-  Directory get root =>
-      (ctrl.bridge?.toolkit ?? CreatorToolkit(dataDir: ctrl.dataDir))
-          .outputDirFor(scope.projectId);
+  Directory get root => ctrl.toolkit.workspaceOutputDir(scope.projectId);
 
   ContentItem get item {
     final item = ws.contentItem(scope.itemId);
@@ -86,8 +81,8 @@ class WorkspaceReviewStore implements ReviewStore {
   ReviewStatus status() {
     final data = job;
     final state = data['status'];
-    final phase = state == 'failed'
-        ? ReviewPhase.failed
+    final phase = state == 'superseded'
+        ? ReviewPhase.editing
         : ReviewPhase.read(data['phase'])!;
     final paused = state == 'paused' || state == 'interrupted';
     final cancelled = state == 'cancelled';
@@ -133,6 +128,9 @@ class WorkspaceReviewStore implements ReviewStore {
       paused: paused,
       cancelled: cancelled,
       revision: (
+        scope.jobId,
+        state,
+        data['fileVersion'],
         current.currentRevisionId,
         current.updatedAt,
         data['revisionId'],
@@ -141,12 +139,13 @@ class WorkspaceReviewStore implements ReviewStore {
         data['previewPath'],
         data['videoPath'],
       ),
-      progress: fraction?.clamp(0, 1).toDouble(),
+      progress: state == 'superseded' ? null : fraction?.clamp(0, 1).toDouble(),
       decision: question,
       detail: detail == question ? '' : detail,
       steps: [
         for (final step in steps)
-          if (plain(step['title']).isNotEmpty &&
+          if (state != 'superseded' &&
+              plain(step['title']).isNotEmpty &&
               plain(step['title']) != question &&
               plain(step['title']) != detail)
             (title: plain(step['title']), done: step['status'] == 'done'),
@@ -201,15 +200,21 @@ class WorkspaceReviewStore implements ReviewStore {
       }
       status();
       if (command.action == ReviewAction.feedback) return _note(command);
-      if (requested.id == _mainCut) {
-        if (command.action == ReviewAction.preview) {
-          return _manager(command);
+      if (requested.id == _mainCut) return _manager(command);
+      if (command.action == ReviewAction.finish) {
+        if (requested.renderTarget == null ||
+            latest.renderTarget != requested.renderTarget) {
+          throw StateError('Layout changed');
         }
-        return timeline!.apply(command);
+        return _manager(command);
       }
       if (requested.draftDigest != null &&
           (command.action == ReviewAction.approve ||
               command.action == ReviewAction.export && delivery == null)) {
+        if (command.action == ReviewAction.approve &&
+            latest.current.video != null) {
+          await _verifyDraftVideo(latest);
+        }
         return _reviewDraft(command);
       }
       if (command.action == ReviewAction.cover && delivery == null) {
@@ -220,7 +225,7 @@ class WorkspaceReviewStore implements ReviewStore {
     if (!statusNow.controls.contains(command.action)) {
       throw StateError('Refresh this review');
     }
-    if (_managerAvailable) return _manager(command);
+    if (job['timelineJob'] == true) return _manager(command);
     switch (command.action) {
       case ReviewAction.pause:
         ctrl.work.pause(job);
@@ -240,42 +245,11 @@ class WorkspaceReviewStore implements ReviewStore {
     return const ReviewResult();
   }
 
-  Future<ReviewResult> _manager(ReviewCommand command) async {
-    if (ctrl.allPaused &&
-        !{ReviewAction.cancel, ReviewAction.pause}.contains(command.action)) {
-      return const ReviewResult(
-        message: 'Turn off Pause all work in Settings first.',
-      );
-    }
-    final thread = HomeWork.isHome(scope.projectId)
-        ? 'home'
-        : '${scope.projectId}/0';
-    final result = await ctrl.bridge!.dispatch(
-      'ca_timeline',
-      {
-        'action': command.action.name,
-        'projectId': scope.projectId,
-        'itemId': scope.itemId,
-        'jobId': scope.jobId,
-        if (command.variant case final variant?)
-          'version': variant.current.number,
-      },
-      {
-        'agentId': routeForThread(thread).agentId,
-        'sessionKey': ws.sessionKeyFor(thread),
-      },
-    );
-    if (result['ok'] != true) throw StateError('Job unavailable');
-    return ReviewResult(
-      question: plain(result['question']),
-      message: plain(result['message']),
-    );
-  }
-
   @override
   Future<List<ReviewVariant>> load() async {
     status();
     final variants = <ReviewVariant>[];
+    final main = timelines.load(scope.itemId);
     final draft = _post;
     final channels = draft == null
         ? <String>[]
@@ -314,6 +288,7 @@ class WorkspaceReviewStore implements ReviewStore {
       if (channel != null) channels.remove(channel);
       variants.add(
         await _destination(
+          main,
           variant.id,
           channel ?? entry.key,
           channel == null ? null : draft,
@@ -325,6 +300,7 @@ class WorkspaceReviewStore implements ReviewStore {
     for (final channel in channels) {
       variants.add(
         await _destination(
+          main,
           'draft:${draft!['id']}:$channel',
           channel,
           draft,
@@ -333,81 +309,11 @@ class WorkspaceReviewStore implements ReviewStore {
         ),
       );
     }
-    final main = timeline?.read(scope);
-    if (main != null) {
-      final parent = main['basedOn'] as int?;
-      final before = parent == null ? null : timeline!.read(scope, parent);
-      final number = main['version'] as int;
-      variants.insert(
-        0,
-        ReviewVariant(
-          id: _mainCut,
-          destination: 'Main cut',
-          current: _cut(main),
-          before: before == null ? null : _cut(before),
-          pinned: timeline!.pinned(scope.itemId) == number,
-          feedback: _feedback(_mainCut, 'timeline:$number', null, ''),
-          actions: {
-            ReviewAction.feedback,
-            if (_managerAvailable) ReviewAction.preview,
-            ReviewAction.pin,
-            ReviewAction.revise,
-            if (parent != null) ReviewAction.undo,
-            ReviewAction.redo,
-          },
-        ),
-      );
-    }
+    if (main != null) variants.insert(0, _mainVariant(main));
     return variants;
   }
 
   static const _mainCut = 'timeline:main';
-
-  // An edit can start a new job. Only use an earlier picture for the
-  // exact immutable version and destination that produced it.
-  String? _pictureFor(int version) {
-    final active = job;
-    for (final candidate in ctrl.work.jobs) {
-      if (candidate['timelineVersion'] != version ||
-          candidate['variantId'] != active['variantId'] ||
-          candidate['accountRef'] != active['accountRef'] ||
-          candidate['status'] == 'failed' ||
-          candidate['status'] == 'cancelled') {
-        continue;
-      }
-      final owner = reviewScope(candidate);
-      if (owner == null ||
-          owner.projectId != scope.projectId ||
-          owner.itemId != scope.itemId) {
-        continue;
-      }
-      if (owner != scope &&
-          candidate['phase'] != ReviewPhase.ready.key &&
-          candidate['phase'] != ReviewPhase.preview.key) {
-        continue;
-      }
-      final path = localFile(candidate['previewPath'] ?? candidate['videoPath']);
-      return path != null && isVideoFile(path) ? path : null;
-    }
-    return null;
-  }
-
-  ReviewVersion _cut(Data data) {
-    final number = data['version'] as int;
-    final path = _pictureFor(number);
-    final cues = ReviewTimeline.fromJson(data);
-    return ReviewVersion(
-      id: 'timeline:$number',
-      number: number,
-      timeline: cues,
-      changed: plain(data['reason']),
-      durationMs: cues.chapters.lastOrNull?.endMs ?? 0,
-      video: path,
-      description: path == null && !_managerAvailable
-          ? 'Request a preview of this cut in chat.'
-          : '',
-    );
-  }
 
   /// Only allow finished files from this item's production tree. Legacy
   /// workspace revisions can instead have canonical absolute item paths.
@@ -547,23 +453,35 @@ class WorkspaceReviewStore implements ReviewStore {
         missingMedia = true;
       }
     }
-    ReviewTimeline? timeline;
+    ReviewTimeline? cues;
+    final warnings = <String>[];
+    if (revision?.approvalState == PublicationState.stale) {
+      warnings.add(
+        'The cut changed. Render this version again before approval.',
+      );
+    }
     final number = content['timelineVersion'];
     if (number is int && number > 0) {
-      final path = localFile(
-        'production/${scope.itemId}/timeline_v$number.json',
-      );
-      if (path != null) {
-        final json = jsonDecode(await File(path).readAsString()) as Data;
-        if (json['projectId'] != scope.projectId ||
-            json['itemId'] != scope.itemId ||
-            json['version'] != number ||
-            json['schema'] != 'creator-timeline' ||
-            json['schemaVersion'] != 1) {
-          throw StateError('Timeline mismatch');
+      try {
+        final cut = timelines.load(scope.itemId, number)!;
+        cues = ReviewTimeline.fromJson(cut.toJson());
+        final render = ctrl.work.jobs
+            .where(
+              (j) =>
+                  j['timelineJob'] == true &&
+                  j['id'] == content['jobId'] &&
+                  j['workspaceId'] == scope.projectId &&
+                  j['itemId'] == scope.itemId &&
+                  j['timelineVersion'] == number,
+            )
+            .firstOrNull;
+        if (video != null &&
+            (render == null || _checkedVideo(render) != video)) {
+          missingMedia = true;
         }
-        timeline = ReviewTimeline.fromJson(json);
-      } else {
+        warnings.addAll(_warnings(cut, render));
+        notes.addAll(_measurements(render));
+      } on TimelineRefusal {
         missingMedia = true;
       }
     }
@@ -588,8 +506,9 @@ class WorkspaceReviewStore implements ReviewStore {
       title: plain(content['title']),
       description: plain(content['description']),
       notes: notes.toList(),
+      warnings: warnings,
       video: video,
-      timeline: timeline,
+      timeline: cues,
       durationMs: ((content['durationSec'] as num? ?? 0) * 1000).round(),
       slides: slides,
       covers: covers,

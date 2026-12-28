@@ -299,6 +299,11 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
           ),
           gap,
           if (inline) ...[_versionBar(), gap],
+          for (final warning in v.warnings)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(warning, style: small.copyWith(color: amber)),
+            ),
           if (v.missingMedia)
             Text(
               'Some media is unavailable. Check the original files.',
@@ -400,6 +405,11 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
                   FilledButton(
                     onPressed: _submit(ReviewAction.preview),
                     child: const Text('Make preview'),
+                  ),
+                if (has(ReviewAction.finish))
+                  OutlinedButton(
+                    onPressed: _submit(ReviewAction.finish),
+                    child: const Text('Render private cut'),
                   ),
                 if (has(ReviewAction.pin) || variant.pinned)
                   TextButton.icon(
