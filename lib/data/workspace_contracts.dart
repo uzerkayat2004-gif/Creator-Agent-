@@ -175,6 +175,8 @@ final class WorkspacePolicy {
   static bool defaultOptionalResearchForKind(String kind) =>
       const {
         'YouTube Short',
+        'Reels / TikTok',
+        'Long video',
         'Channel review',
         'Daily content',
         'Live stream',
@@ -202,6 +204,8 @@ final class WorkspacePolicy {
       'General',
       'Live stream',
       'Daily content',
+      'Reels / TikTok',
+      'Long video',
     ];
     final kind = project['kind'];
     return WorkspacePolicy(

@@ -1,7 +1,7 @@
 // Generated from contracts/tools/tools.json by tool/generate_tools.dart. Do not edit.
 import 'tool_spec.dart';
 
-const toolContractVersion = '0.16.6-tools.4';
+const toolContractVersion = '0.16.9-tools.5';
 
 const toolCatalog = <String, ToolSpec>{
   'ca_list_tools': ToolSpec(
@@ -39,10 +39,10 @@ const toolCatalog = <String, ToolSpec>{
   'ca_create_project': ToolSpec(
     id: 'ca_create_project',
     label: 'Create project',
-    description: 'Create a Creator Agent project idempotently (returns existing record if the name matches).',
+    description: 'Set up a project the creator has clearly agreed to. The app carries over the agreed plan from the chat. Returns the existing record when it is already set up.',
     effect: ToolEffect.write,
     roles: ['creator-manager'],
-    input: {'type': 'object', 'additionalProperties': false, 'required': ['name'], 'properties': {'name': {'type': 'string', 'minLength': 1, 'maxLength': 120}, 'goal': {'type': 'string', 'maxLength': 2000}, 'kind': {'type': 'string', 'enum': ['YouTube Short', 'Founder story', 'Channel review', 'General', 'Live stream', 'Daily content']}}},
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['name'], 'properties': {'name': {'type': 'string', 'minLength': 1, 'maxLength': 120}, 'goal': {'type': 'string', 'maxLength': 2000}, 'kind': {'type': 'string', 'enum': ['YouTube Short', 'Founder story', 'Channel review', 'General', 'Live stream', 'Daily content', 'Reels / TikTok', 'Long video']}}},
   ),
   'ca_add_milestone': ToolSpec(
     id: 'ca_add_milestone',
@@ -201,7 +201,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'YouTube channel videos',
     description: 'Fetch recent Shorts or videos from a public YouTube @handle or channel URL via yt-dlp.',
     effect: ToolEffect.network,
-    roles: ['researcher', 'analyst'],
+    roles: ['creator-manager', 'project-manager', 'researcher', 'analyst'],
     input: {'type': 'object', 'additionalProperties': false, 'properties': {'handle': {'type': 'string', 'maxLength': 4000}, 'channelUrl': {'type': 'string', 'maxLength': 4000}, 'shorts': {'type': 'boolean'}, 'maxResults': {'type': 'integer', 'minimum': 1, 'maximum': 20}}},
   ),
   'ca_youtube_transcript': ToolSpec(
@@ -209,7 +209,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'YouTube video transcript',
     description: 'Extract public captions/transcript text from a YouTube video URL via yt-dlp (no API key).',
     effect: ToolEffect.network,
-    roles: ['researcher', 'producer'],
+    roles: ['creator-manager', 'project-manager', 'researcher', 'producer'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['url'], 'properties': {'url': {'type': 'string', 'minLength': 10, 'maxLength': 4000}, 'lang': {'type': 'string', 'maxLength': 4000}, 'maxChars': {'type': 'integer', 'minimum': 500, 'maximum': 30000}}},
   ),
   'ca_x_search': ToolSpec(
@@ -479,9 +479,9 @@ const toolCatalog = <String, ToolSpec>{
   'ca_social_search': ToolSpec(
     id: 'ca_social_search',
     label: 'Monid public social search',
-    description: 'Search public YouTube, Reddit or TikTok through Monid\'s allowlisted free API. Use only when the creator asks for Monid or it clearly adds coverage; this never runs a paid provider.',
+    description: 'Search public YouTube, Reddit or TikTok through Monid\'s allowlisted free API. Preferred for public YouTube, Reddit and TikTok evidence when it is connected. It does not cover Instagram, X or LinkedIn, and never runs a paid provider.',
     effect: ToolEffect.network,
-    roles: ['project-manager', 'researcher'],
+    roles: ['creator-manager', 'project-manager', 'researcher'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'query'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok']}, 'query': {'type': 'string', 'minLength': 1, 'maxLength': 300}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 25}, 'postedWithin': {'type': 'string', 'enum': ['yesterday', 'this-week', 'this-month', 'this-year', 'all-time']}, 'sort': {'type': 'string', 'enum': ['relevance', 'new', 'top', 'comments', 'most-liked', 'date-posted']}}},
   ),
   'ca_social_post': ToolSpec(
@@ -489,7 +489,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Monid public post details',
     description: 'Read one public YouTube video, Reddit post or TikTok video through Monid\'s free API.',
     effect: ToolEffect.network,
-    roles: ['project-manager', 'researcher'],
+    roles: ['creator-manager', 'project-manager', 'researcher'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'id'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok']}, 'id': {'type': 'string', 'minLength': 3, 'maxLength': 500}}},
   ),
   'ca_social_comments': ToolSpec(
@@ -497,7 +497,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Monid public post comments',
     description: 'Read comments from a public YouTube, Reddit or TikTok post through Monid\'s free API. Commenter names are discarded.',
     effect: ToolEffect.network,
-    roles: ['project-manager', 'researcher'],
+    roles: ['creator-manager', 'project-manager', 'researcher'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'id'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok']}, 'id': {'type': 'string', 'minLength': 3, 'maxLength': 500}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 25}}},
   ),
   'ca_social_channel': ToolSpec(
@@ -505,7 +505,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Monid public channel profile',
     description: 'Read a public YouTube or TikTok creator channel, or a relevant public Reddit creator profile, through Monid\'s free API.',
     effect: ToolEffect.network,
-    roles: ['project-manager', 'researcher'],
+    roles: ['creator-manager', 'project-manager', 'researcher'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'handle'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok']}, 'handle': {'type': 'string', 'minLength': 1, 'maxLength': 500}}},
   ),
   'ca_social_channel_posts': ToolSpec(
@@ -513,7 +513,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Monid public channel posts',
     description: 'Read public YouTube channel videos, TikTok creator videos or subreddit posts through Monid\'s free API.',
     effect: ToolEffect.network,
-    roles: ['project-manager', 'researcher'],
+    roles: ['creator-manager', 'project-manager', 'researcher'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'handle'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok']}, 'handle': {'type': 'string', 'minLength': 2, 'maxLength': 500}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 25}, 'postedWithin': {'type': 'string', 'enum': ['yesterday', 'this-week', 'this-month', 'this-year', 'all-time']}, 'sort': {'type': 'string', 'enum': ['hot', 'new', 'top']}}},
   ),
   'ca_social_transcript': ToolSpec(
@@ -521,7 +521,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Monid public transcript',
     description: 'Read a public YouTube or TikTok transcript through Monid\'s free API.',
     effect: ToolEffect.network,
-    roles: ['project-manager', 'researcher'],
+    roles: ['creator-manager', 'project-manager', 'researcher'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'id'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'tiktok']}, 'id': {'type': 'string', 'minLength': 11, 'maxLength': 500}, 'language': {'type': 'string', 'pattern': '^[A-Za-z]{2}\$'}}},
   ),
   'ca_github_activity': ToolSpec(

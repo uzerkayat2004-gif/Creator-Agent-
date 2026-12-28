@@ -93,6 +93,8 @@ abstract final class CapabilityPolicy {
   static WorkspaceProfile profileFor(WorkspacePolicy policy) =>
       switch (policy.kind) {
         'YouTube Short' => WorkspaceProfile.historyShorts,
+        'Reels / TikTok' => WorkspaceProfile.reels,
+        'Long video' => WorkspaceProfile.longVideo,
         'Founder story' => WorkspaceProfile.founderPresence,
         'Channel review' => WorkspaceProfile.researchReview,
         'Live stream' => WorkspaceProfile.liveStream,
