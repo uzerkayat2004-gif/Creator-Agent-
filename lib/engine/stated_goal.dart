@@ -33,7 +33,7 @@ extension StatedGoal on AgentController {
     if (!canRoleUseTool(agent, 'ca_state_goal') || !(threadKey == 'home' || threadKey.endsWith('/0'))) return null;
     final read = readIntent(workspace, text, threadKey: threadKey);
     if (read.private || read.stopAt == 'discussion' || !_open.contains(read.goal)) return null;
-    return 'If this message itself asks to make, revise, set up, save, pause, cancel or resume something, or for progress, call ca_state_goal first with the creator’s exact words, in any language. Not for questions, stories or feelings. If it is refused, ask one short question.';
+    return 'If this message asks, in any language, for work, a pause or progress, call ca_state_goal first. If refused, ask one question.';
   }
 
   static const _open = {CreatorGoal.conversation, CreatorGoal.discussion};

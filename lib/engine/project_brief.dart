@@ -240,7 +240,7 @@ String _settled(String text) {
 
 /// Where a named person or place enters after the choice itself.
 final _someone = RegExp(
-  r"\s*(?:,\s*|\b(?:and|but|or|plus|that|which|who|whom|where|when|while|once|if|unless|like|with|after|before|since|until|because|as)\s+)(?:my |our |the )?(?!(?:Instagram|TikTok|YouTube|LinkedIn|Threads|Facebook|Twitter|X|I|AI|Mondays?|Tuesdays?|Wednesdays?|Thursdays?|Fridays?|Saturdays?|Sundays?)\b)\p{Lu}[\p{L}'’]+",
+  r"\s*(?:,\s*|\b(?:even if|even when|and|but|or|plus|that|which|who|whom|where|when|while|once|if|unless|like|with|after|before|since|until|because|as)\s+)(?:my |our |the )?(?!(?:Instagram|TikTok|YouTube|LinkedIn|Threads|Facebook|Twitter|X|I|AI|Mondays?|Tuesdays?|Wednesdays?|Thursdays?|Fridays?|Saturdays?|Sundays?)\b)\p{Lu}[\p{L}'’]+",
   unicode: true,
 );
 

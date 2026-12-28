@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:creator_agent/data/workspace.dart';
-import 'package:creator_agent/engine/agent_controller.dart';
 import 'package:creator_agent/engine/phase1_contracts.dart';
 import 'package:creator_agent/engine/project_brief.dart';
 import 'package:creator_agent/engine/read_intent.dart';
@@ -117,7 +116,7 @@ void main() {
       ("Let's go with crust tests to start, Pavel owes tax", '', ['Pavel', 'owes']),
       ('The goal is to sell forty loaves or we lose the shop', '', ['lose the shop']),
       ('Keep it calm, we were burgled', '', ['burgled']),
-      ('Voice should be cheerful even if Ines cries daily', '', ['Ines', 'cries']),
+      ('Voice should be cheerful even if Ines cries daily', '', ['Ines cries', 'even']),
       ('Start with proofing baskets that Lena stole from work', '', ['Lena', 'stole']),
       ('Keep the tone calm since Dana walked out', '', ['Dana', 'walked']),
     ]) {
