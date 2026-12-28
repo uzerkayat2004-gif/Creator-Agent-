@@ -74,6 +74,17 @@ extension PreferenceLearning on Workspace {
     return creatorStories.where((s) => _sameStory(marks, s['marks'] as List? ?? const [])).firstOrNull;
   }
 
+  static String? _low(Object? series) => series?.toString().trim().toLowerCase();
+
+  /// Series the creator has named, as they wrote them.
+  Set<String> get seriesNames => {
+    for (final r in [...memoryItems.where((m) => m['status'] != 'forgotten'), ...creatorStories])
+      if ('${r['series'] ?? ''}'.isNotEmpty) '${r['series']}',
+  };
+
+  String? seriesIn(String text) => seriesNamed(text, seriesNames);
+  String? seriesOf(Data m) => _low(m['series']);
+
   /// Finds or starts the story a decision is about.
   Data? noteStory(
     String text, {
@@ -95,13 +106,14 @@ extension PreferenceLearning on Workspace {
         if (key != 'home') 'projectId': key.split('/').first,
         'class': storyClass ?? storyClassOf(text),
         'account': ?account,
+        'series': ?seriesIn(text),
         'marks': marks,
         'messageIds': <String>[],
       };
       creatorStories.insert(0, story);
       if (creatorStories.length > 600) creatorStories.removeRange(600, creatorStories.length);
     }
-    story['class'] ??= storyClass ?? storyClassOf(text);
+    if (story['readBy'] == null) story['class'] ??= storyClass ?? storyClassOf(text);
     final ids = story['messageIds'] as List;
     if (messageId != null && !ids.contains(messageId)) ids.add(messageId);
     return story;
@@ -163,6 +175,7 @@ extension PreferenceLearning on Workspace {
       'key': key,
       'projectId': ?(key == 'home' ? story['projectId'] : key.split('/').first),
       'account': ?(account?.toLowerCase() ?? story['account']?.toString().toLowerCase()),
+      'series': ?_low(story['series']),
       'messageId': ?messageId,
       'postId': ?postId,
       if (oneOff) 'oneOff': true,
@@ -214,14 +227,14 @@ extension PreferenceLearning on Workspace {
     return touched ? (chosen: chosen, refused: refused) : null;
   }
 
-  String _slot(String? projectId, String? account, String? storyClass, String dimension, String? destination) =>
-      [projectId ?? '', account ?? '', storyClass ?? '', dimension, destination ?? ''].join('|');
+  String _slot(String? projectId, String? account, String? storyClass, String dimension, String? destination, [String? series]) =>
+      [projectId ?? '', account ?? '', storyClass ?? '', dimension, destination ?? '', ?series].join('|');
 
   /// Works the patterns out again from the choices that are left.
   void rebuildLearned({DateTime? at}) {
     final time = at ?? readClock();
     final live = <String>{};
-    final slots = <String, ({String? pid, String? account, String cls, String dimension, String? destination})>{};
+    final slots = <String, ({String? pid, String? account, String? series, String cls, String dimension, String? destination})>{};
     final byStory = <String, List<Data>>{};
     for (final c in creatorChoices.reversed) {
       if (c['oneOff'] == true || c['storyClass'] == null) continue;
@@ -230,9 +243,9 @@ extension PreferenceLearning on Workspace {
       final pid = c['projectId']?.toString();
       if (pid != null && find(pid) == null) continue;
       for (final p in _picksOf(c)) {
-        final cls = '${c['storyClass']}', account = c['account']?.toString();
-        slots[_slot(pid, account, cls, p.dimension, p.destination)] =
-            (pid: pid, account: account, cls: cls, dimension: p.dimension, destination: p.destination);
+        final cls = '${c['storyClass']}', account = c['account']?.toString(), series = _low(c['series']);
+        slots[_slot(pid, account, cls, p.dimension, p.destination, series)] =
+            (pid: pid, account: account, series: series, cls: cls, dimension: p.dimension, destination: p.destination);
       }
     }
     for (final e in slots.entries) {
@@ -245,6 +258,7 @@ extension PreferenceLearning on Workspace {
             if (c['storyClass'] == s.cls &&
                 c['projectId'] == s.pid &&
                 c['account'] == s.account &&
+                _low(c['series']) == s.series &&
                 (since == null || _time(c['at'])!.isAfter(since)))
               c,
         ]..sort((a, b) => '${a['at']}'.compareTo('${b['at']}'));
@@ -302,7 +316,7 @@ extension PreferenceLearning on Workspace {
   void _keepPattern(
     String recordId, {
     required String slot,
-    required ({String? pid, String? account, String cls, String dimension, String? destination}) scope,
+    required ({String? pid, String? account, String? series, String cls, String dimension, String? destination}) scope,
     required Object value,
     required String strength,
     required List<Data> backing,
@@ -312,7 +326,8 @@ extension PreferenceLearning on Workspace {
   }) {
     final cls = storyClassName(scope.cls);
     final where = scope.destination == null ? '' : ' on ${destinationLabel(scope.destination!)}';
-    final text = 'For $cls$where, you ${strength == 'usual' ? 'usually choose' : 'have chosen'} ${pickLabel(scope.dimension, value)}.';
+    final name = scope.series == null ? null : seriesNames.where((s) => _low(s) == scope.series).firstOrNull ?? scope.series!;
+    final text = 'For $cls${name == null ? '' : ' in $name'}$where, you ${strength == 'usual' ? 'usually choose' : 'have chosen'} ${pickLabel(scope.dimension, value)}.';
     if (carriesForgotten(text)) return;
     final row = memoryById(recordId) ??
         () {
@@ -328,6 +343,7 @@ extension PreferenceLearning on Workspace {
             'sensitivity': 'creative_preference',
             'projectId': ?scope.pid,
             'account': ?scope.account,
+            'series': ?name,
             'scope': scope.pid == null ? 'global' : 'project',
             'status': 'active',
             'createdAt': first.toIso8601String(),
@@ -381,6 +397,12 @@ extension PreferenceLearning on Workspace {
     final text = '${m['text']}';
     final picks = picksIn(text);
     m['storyClass'] = storyClassNamed(text);
+    if (!m.containsKey('series')) {
+      final here = RegExp(r'\b(?:this|the) series\b', caseSensitive: false).hasMatch(text) && m['thread'] is String;
+      final told = here ? currentStory(m['thread'], time) : null;
+      final named = seriesIn(text) ?? told?['series'];
+      if (named != null) m['series'] = named;
+    }
     if (isPreparationRule(text)) {
       m['preparesPrivately'] = true;
       if (RegExp(r'\bhere\b', caseSensitive: false).hasMatch(text) && m['thread'] != null) m['place'] = m['thread'];
@@ -392,6 +414,7 @@ extension PreferenceLearning on Workspace {
     bool sameScope(Data o) =>
         o['projectId'] == m['projectId'] &&
         accountOf(o) == accountOf(m) &&
+        seriesOf(o) == seriesOf(m) &&
         storyClassOfRule(o) == m['storyClass'] &&
         o['private'] != true;
     for (final o in memoryItems.toList()) {
@@ -520,6 +543,8 @@ extension PreferenceLearning on Workspace {
     if (!learnEnabled || !recallEnabled || data['learnFromEarlier'] == false) return 0;
     if (data['earlierLearned'] == 1 && !force) return 0;
     data['earlierLearned'] = 1;
+    final first = [for (final k in (data['threads'] as Map).keys.cast<String>()) ...messages(k).take(1)].map((m) => _time(m['at'])).nonNulls.toList()..sort();
+    learnFromProfile(at: first.firstOrNull);
     final all = <({String key, Data msg, DateTime at})>[];
     for (final key in (data['threads'] as Map).keys.cast<String>()) {
       if (key != 'home' && find(key.split('/').first) == null) continue;
@@ -583,6 +608,7 @@ extension PreferenceLearning on Workspace {
     if (m['inferred'] != true) return false;
     final time = at ?? readClock();
     _learnedFrom['${m['slot']}'] = time.toIso8601String();
+    _keepForgotten({'slot': '${m['slot']}', 'after': time.toIso8601String()});
     final picks = choicesOf(m);
     final stories = {...(m['evidenceIds'] as List? ?? const [])};
     for (final c in creatorChoices) {
@@ -598,7 +624,7 @@ extension PreferenceLearning on Workspace {
       ..['forgottenAt'] = time.toIso8601String()
       // A fresh pattern later is a new record, not this one again.
       ..['id'] = '${m['id']}-removed-${id()}';
-    for (final k in const ['choices', 'evidence', 'evidenceIds', 'reason', 'slot', 'storyClass']) {
+    for (final k in const ['choices', 'evidence', 'evidenceIds', 'reason', 'slot', 'storyClass', 'series']) {
       m.remove(k);
     }
     rebuildLearned(at: time);

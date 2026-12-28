@@ -84,7 +84,12 @@ class _Resolver {
     final story = ws.knownStory(text);
     final hasStory = storyClassOf(text) != null || ws.storyIn(text).trim().isNotEmpty;
     final earlier = hasStory ? null : ws.currentStory(_key, now, within: const Duration(days: 2));
-    final storyClass = intent.contentClass ?? storyClassOf(text) ?? earlier?['class']?.toString();
+    // A model's reading of the story picks the style, never the permission to
+    // start: that rests on the creator's rule and the words themselves.
+    final read = story?['readBy'] == null ? null : story;
+    final local = intent.contentClass ?? storyClassOf(text) ?? (earlier == null ? null : (earlier['readBy'] == null ? earlier['class'] : earlier['localClass'])?.toString());
+    final storyClass = intent.contentClass ?? (read != null ? read['class']?.toString() : storyClassOf(text) ?? earlier?['class']?.toString());
+    final series = ws.seriesIn(text)?.toLowerCase() ?? (story ?? earlier)?['series']?.toString().toLowerCase();
 
     final rules = <_Rule>[], notes = <CreativeChoice>[];
     final likely = <_Rule>[];
@@ -99,14 +104,16 @@ class _Resolver {
       if (owner != null && owner != projectId) continue;
       final account = ws.accountOf(m);
       if (account != null && !accounts.contains(account)) continue;
+      final inSeries = ws.seriesOf(m);
+      if (inSeries != null && inSeries != series) continue;
       final cls = ws.storyClassOfRule(m);
       var fit = storyClassFit(cls, storyClass);
       // The kind of story is not clear: offer the pattern, never apply it.
-      final unsure = fit == null && hasStory && storyKindUnsure(text, storyClass) && '$cls'.startsWith('founder_');
+      final unsure = fit == null && hasStory && read == null && storyKindUnsure(text, storyClass) && '$cls'.startsWith('founder_');
       if (fit == null && !unsure) continue;
       fit ??= 1;
       if (!unsure && m['preparesPrivately'] == true && (m['place'] == null || m['place'] == _key)) {
-        if (cls != null || storyClass != null) preparation ??= m;
+        if (storyClassFit(cls, local) != null && (cls != null || local != null)) preparation ??= m;
       }
       final found = ws.choicesOf(m);
       final kind = ws.kindOf(m);
@@ -122,7 +129,7 @@ class _Resolver {
         final rule = _Rule(
           m,
           p,
-          {if (owner != null) 'project', if (account != null) 'account', if (fit > 0) 'story', if (p.destination != null) 'platform'},
+          {if (owner != null) 'project', if (account != null) 'account', if (inSeries != null) 'series', if (fit > 0) 'story', if (p.destination != null) 'platform'},
           fit,
           learned,
           ws.fromOf(m),
@@ -340,15 +347,17 @@ final _making = RegExp(
 /// The choices for this message, as a model is told them. Empty when nothing
 /// is being made.
 String briefContext(Workspace ws, String threadKey, String text, {bool draft = false}) {
-  if (!draft && (!_making.hasMatch(text) || keepPrivateCue.hasMatch(text))) return '';
+  final pid = threadKey == 'home' ? null : threadKey.split('/').first;
+  if (!draft && keepPrivateCue.hasMatch(text)) return '';
+  if (!draft && !_making.hasMatch(text)) return _byKind(ws, text, pid);
   final brief = resolveBrief(
     ws,
     text,
     const CreatorIntent(goal: CreatorGoal.make),
-    projectId: threadKey == 'home' ? null : threadKey.split('/').first,
+    projectId: pid,
   );
   final useful = brief.choices.where((c) => c.source != ChoiceSource.currentRequest).toList();
-  if (useful.isEmpty && brief.suggestions.isEmpty && brief.question == null && brief.existingWorkId == null) return '';
+  if (useful.isEmpty && brief.suggestions.isEmpty && brief.question == null && brief.existingWorkId == null) return _byKind(ws, text, pid);
   noteBrief(ws, threadKey, brief);
   return [
     'How the creator wants this kind of work made. What they ask for now comes first. This is about style only and never permission to publish, spend or share. Do not ask for these again.',
@@ -361,5 +370,28 @@ String briefContext(Workspace ws, String threadKey, String text, {bool draft = f
     if (brief.explanation.isNotEmpty) 'Say why in one sentence: ${brief.explanation}',
     if (brief.existingWorkId != null) 'Saved work for this story: draft ${brief.existingWorkId}. Offer to revise it or find a fresh angle; do not make a duplicate.',
     if (brief.question != null) 'Ask only this before making it: ${brief.question}',
+  ].join('\n');
+}
+
+/// The creator's usual ways by kind of story, for a story whose kind the words
+/// alone do not settle, whatever its language. The model says which kind it is
+/// with its tool call; until then nothing here is applied.
+String _byKind(Workspace ws, String text, String? pid) {
+  if (!ws.recallEnabled || text.trim().endsWith('?') || storyClassOf(text) != null) return '';
+  if (ws.knownStory(text)?['readBy'] != null || ws.storyIn(text).isEmpty || ws.containsProtectedContent(text)) return '';
+  final lines = <String>[];
+  for (final kind in storyClassNames.keys) {
+    final brief = resolveBrief(ws, text, CreatorIntent(goal: CreatorGoal.make, contentClass: kind), projectId: pid);
+    final usual = [
+      for (final c in brief.choices)
+        if (c.recordId != null && c.dimension != 'asset' && ws.storyClassOfRule(ws.memoryById(c.recordId!) ?? const {}) == kind)
+          {'choice': c.dimension, 'value': c.value, 'only_for': ?c.destination},
+    ];
+    if (usual.isNotEmpty) lines.add(jsonEncode({'kind': kind, 'means': storyClassName(kind), 'usual': usual.take(8).toList()}));
+  }
+  if (lines.isEmpty) return '';
+  return [
+    'If the creator wants something made from this and its meaning is clearly one of these kinds, make it their usual way and give that kind in reading with your tool call. What they ask for now comes first. This is style only, never permission to start, publish, spend or share.',
+    ...lines.take(4),
   ].join('\n');
 }

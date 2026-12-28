@@ -5,6 +5,10 @@ part of 'agent_controller.dart';
 extension CreatorSchedule on AgentController {
   List<Data> get schedules => workspace.rows('creatorSchedules');
 
+  /// Scheduled chat turns. Topic monitors share the list and have no turn,
+  /// model or name.
+  Iterable<Data> get chatJobs => schedules.where((r) => r['kind'] != 'monitor');
+
   Data createMonitor({
     required String projectId,
     required String topic,
@@ -42,7 +46,7 @@ extension CreatorSchedule on AgentController {
               workspace.carriesForgotten(channel) ||
               isBlockedContent(channel),
         ) ||
-        !['daily', 'weekly'].contains(cadence) ||
+        !['daily', 'weekly', 'check_in'].contains(cadence) ||
         minute < 0 ||
         minute >= 1440 ||
         callBudget < 1 ||
@@ -81,14 +85,53 @@ extension CreatorSchedule on AgentController {
       'status': 'Scheduled',
       'createdAt': timeNow().toIso8601String(),
     };
-    row['nextRun'] = _nextMonitorRun(
-      row,
-      workspace.creatorLocal(timeNow()),
-    ).toIso8601String();
+    if (cadence != 'check_in') {
+      row['nextRun'] = _nextMonitorRun(
+        row,
+        workspace.creatorLocal(timeNow()),
+      ).toIso8601String();
+    }
     schedules.insert(0, row);
     workspace.save();
     _scheduleChanged();
     return row;
+  }
+
+  /// Lets a check-in without an answer look up one public topic the creator
+  /// chose, with the free search topic monitors use. Null turns it off.
+  void setCheckInResearch({String? projectId, String? topic}) {
+    final old = schedules.where((r) => r['kind'] == 'monitor' && r['cadence'] == 'check_in').toList();
+    if (projectId != null && topic != null) {
+      createMonitor(projectId: projectId, topic: topic, channels: const [], cadence: 'check_in', minute: 0, callBudget: 1);
+    }
+    old.forEach(deleteMonitor);
+  }
+
+  Future<void> _researchAfterSilence(DateTime time) async {
+    if (workspace.founderCheckIn.remove('lookUp') == null) return;
+    final monitor = workspace.checkInResearch;
+    final project = workspace.find('${monitor?['projectId']}');
+    if (monitor == null ||
+        monitor['lastRunDay'] == day(time) ||
+        project == null ||
+        project['closed'] == true ||
+        workspace.carriesForgotten(monitor['topic']) ||
+        isBlockedContent('${monitor['topic']}')) {
+      workspace.save();
+      return;
+    }
+    await _runTopicMonitor(monitor, time);
+    final ok = monitor['status'] == 'Checked';
+    workspace.logAutomation(
+      'evening',
+      occurrence: '${day(time)} research',
+      at: time,
+      trigger: 'You did not answer the check-in.',
+      checked: 'Public videos about “${monitor['topic']}”, with a free search.',
+      changed: ok ? 'Saved ${monitor['newResultCount'] ?? 0} new public results privately in ${project['name']}. Nothing was drafted or posted.' : 'Nothing. The search did not finish.',
+      outcome: ok ? 'done' : 'failed',
+    );
+    workspace.save();
   }
 
   void stopMonitor(Data monitor) {
@@ -158,6 +201,7 @@ extension CreatorSchedule on AgentController {
   }
 
   bool _monitorDue(Data monitor, DateTime time) {
+    if (monitor['cadence'] == 'check_in') return false;
     final currentMinute = time.hour * 60 + time.minute;
     if (currentMinute < (monitor['minute'] as num? ?? 0).toInt()) return false;
     if (monitor['cadence'] == 'daily') {
@@ -303,8 +347,10 @@ extension CreatorSchedule on AgentController {
         ..['newResultCount'] = newIds.length
         ..['lastSeenIds'] = allSeen.length > 300
             ? allSeen.sublist(allSeen.length - 300)
-            : allSeen
-        ..['nextRun'] = _nextMonitorRun(monitor, time).toIso8601String();
+            : allSeen;
+      if (monitor['cadence'] != 'check_in') {
+        monitor['nextRun'] = _nextMonitorRun(monitor, time).toIso8601String();
+      }
       if (newIds.isNotEmpty) {
         final topic = [
           '${monitor['topic'] ?? ''}'.trim(),
@@ -527,6 +573,8 @@ extension CreatorSchedule on AgentController {
             (workspace.checkInIfDue(time) || workspace.draftAfterSilence(time));
         final due = workspace.heldReason('alerts', time) == null && workspace.remindDraftsDue(time);
         if (alert || idea || due) _scheduleChanged();
+        await _researchAfterSilence(time);
+        if (_disposed || allPaused) return;
       }
       await runRoutines(time);
       if (_disposed || allPaused) return;
@@ -536,7 +584,7 @@ extension CreatorSchedule on AgentController {
           workspace.heldReason('retry', time, quiet: false) == null) {
         await runWaitingRetries(instant);
       }
-      for (final job in schedules.toList()) {
+      for (final job in chatJobs.toList()) {
         if (_disposed || allPaused) return;
         if (!schedules.contains(job) || job['status'] == 'paused_migration') {
           continue;
@@ -813,7 +861,7 @@ extension CreatorSchedule on AgentController {
         break;
       }
     }
-    for (final job in schedules.where((j) => j['enabled'] == true)) {
+    for (final job in chatJobs.where((j) => j['enabled'] == true)) {
       if (job['model'] == activeModel && (job['account'] ?? mark) == mark) {
         continue;
       }
@@ -942,7 +990,7 @@ extension CreatorSchedule on AgentController {
         j['enabled'] == true &&
             j['cadence'] == 'Once' &&
             '${j["firstDay"]}'.compareTo(day(time)) < 0;
-    for (final job in schedules.where(missed).toList()) {
+    for (final job in chatJobs.where(missed).toList()) {
       job['lastDay'] = day(time);
       if (job['cadence'] == 'Once') job['enabled'] = false;
       setScheduledStatus(job, 'Skipped while paused');

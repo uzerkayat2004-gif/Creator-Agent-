@@ -624,6 +624,8 @@ extension MemoryRecords on Workspace {
         if (channel != null && askedChannels.isNotEmpty && !askedChannels.contains(channel)) continue;
         if (m['kind'] == 'nickname') continue;
         // A rule for one account is not a rule for another account.
+        final itsSeries = seriesOf(m);
+        if (itsSeries != null && seriesIn(query)?.toLowerCase() != itsSeries) continue;
         final recordAccount = accountOf(m);
         if (recordAccount != null &&
             askedAccounts.isNotEmpty &&
@@ -927,7 +929,7 @@ extension MemoryRecords on Workspace {
         ? 'Creator'
         : '${project['name']}${project['closed'] == true ? ' (archived, read only)' : ''}';
     final channel = channelOf(m);
-    return [scope, ?channel, ?m['account']?.toString()].join(' · ');
+    return [scope, ?channel, ?m['account']?.toString(), if (m['series'] != null) '${m['series']} series'].join(' · ');
   }
 
   String whyThis(MemoryHit h, {DateTime? at, Set<String> named = const {}, String? pid}) {
@@ -956,7 +958,9 @@ extension MemoryRecords on Workspace {
       'overridden' => 'A narrower rule applies here first',
       _ => 'Current',
     };
-    return '$who on $since $where. $state.';
+    final only = m['series'] == null ? '' : ', only in the ${m['series']} series';
+    final result = resultNote(m);
+    return '$who on $since $where$only. $state.${result == null ? '' : ' $result'}';
   }
 
   /// One evidence line as it is sent to a model.
@@ -1195,6 +1199,7 @@ extension MemoryRecords on Workspace {
     saved['confirmed'] = true;
     old['supersededBy'] = saved['id'];
     if (old['account'] != null) saved['account'] = old['account'];
+    if (old['series'] != null) saved['series'] ??= old['series'];
     if (old['slot'] != null) _learnedFrom['${old['slot']}'] = readClock().toIso8601String();
     structureRule(saved);
     if (old['storyClass'] != null) saved['storyClass'] ??= old['storyClass'];
@@ -1232,6 +1237,20 @@ extension MemoryRecords on Workspace {
     m['account'] = name;
     if (channel != null && channels.contains(channel)) m['channel'] = channel;
     _memoryChanged(m, 'memory_limited_to_account', narrows: true);
+  }
+
+  /// Limits a rule to one series. An empty [series] lifts the limit.
+  void limitMemoryToSeries(String id, String series) {
+    final m = memoryById(id);
+    if (m == null || m['status'] != 'active') return;
+    final name = clean(series);
+    if (name.isEmpty) {
+      m.remove('series');
+      _memoryChanged(m, 'memory_series_limit_lifted');
+      return;
+    }
+    m['series'] = name;
+    _memoryChanged(m, 'memory_limited_to_series', narrows: true);
   }
 
   void setMemoryPrivate(String id, {bool private = true}) {

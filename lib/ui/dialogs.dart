@@ -722,6 +722,8 @@ extension _AppDialogs on _DeskState {
                     ),
                     if (ws.accountOf(m) != null)
                       statusBadge('${m["account"]} only', color: muted),
+                    if (m['series'] != null)
+                      statusBadge('${m["series"]} series only', color: muted),
                     if (m['status'] != 'active')
                       statusBadge(m['status'].toString(), color: muted),
                     if (m['status'] == 'active' &&
@@ -848,8 +850,20 @@ extension _AppDialogs on _DeskState {
                                 value: 'all',
                                 child: Text('Every account'),
                               ),
+                            for (final s in ws.seriesNames)
+                              if (s.toLowerCase() != ws.seriesOf(m))
+                                PopupMenuItem(value: 's:$s', child: Text('Only the $s series')),
+                            if (m['series'] != null)
+                              const PopupMenuItem(value: 's:', child: Text('Every series')),
                           ],
                           onSelected: (v) async {
+                            if (v.startsWith('s:')) {
+                              ws.limitMemoryToSeries(m['id'].toString(), v.substring(2));
+                              ws.save();
+                              refresh();
+                              u(() {});
+                              return;
+                            }
                             var name = v == 'all'
                                 ? ''
                                 : v.startsWith('a:')
@@ -2292,7 +2306,7 @@ extension _AppDialogs on _DeskState {
               onPressed: () async {
                 final yes = await confirm(
                   'Restore this backup?',
-                  '${restoreLabel(point)}. Creator Agent switches to it the next time it starts.',
+                  '${restoreLabel(point)}. Creator Agent switches to it the next time it starts. Things you asked it to forget stay forgotten.',
                   'Restore',
                 );
                 if (!yes) return;

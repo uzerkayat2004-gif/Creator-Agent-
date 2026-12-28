@@ -421,9 +421,9 @@ Future<Map<String, dynamic>> verifySaved(
     final post = posts.where((p) => p['id'] != null && p['id'] == result['postId']).firstOrNull;
     if (post == null) return _unverified('No saved draft has the id this step reported.');
     if (tool == 'ca_revise_draft') {
-      if ('${args['text'] ?? ''}'.trim().isEmpty) return {...checked, 'verified': 'the note on draft ${post['id']} is saved; nothing was posted'};
+      if ('${args['text'] ?? ''}'.trim().isEmpty && args['restoreVersion'] == null) return {...checked, 'verified': 'the note on draft ${post['id']} is saved; nothing was posted'};
       final versions = post[result['channel']] as List? ?? const [];
-      if (versions.length != result['version'] || '${versions.lastOrNull}'.trim() != '${args['text']}'.trim()) {
+      if (versions.length != result['version'] || '${versions.lastOrNull}'.trim() != '${args['restoreVersion'] is num ? versions.elementAtOrNull((args['restoreVersion'] as num).toInt() - 1) : args['text']}'.trim()) {
         return _unverified('The saved draft is not at the version or text this step reported.');
       }
       return {...checked, 'verified': 'draft ${post['id']} ${result['channel']} version ${versions.length} is saved'};

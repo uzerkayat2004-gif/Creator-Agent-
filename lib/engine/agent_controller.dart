@@ -228,6 +228,7 @@ class AgentController extends ChangeNotifier {
       onDelegate: _handleDelegation,
       computer: computer,
       assignmentItem: assignmentItem ?? workspace.itemForThread,
+      answering: (thread) => _activeRuns[thread]?.automated == false ? _activeRuns[thread]?.userMessageId : null,
       accountBroker: accountBroker ?? _localBroker(workspace, vault, dataDir),
       accountActor: (thread) => _activeRuns[thread]?.accountActor,
       allowDesktop: (thread) =>

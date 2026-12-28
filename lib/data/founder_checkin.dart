@@ -16,6 +16,10 @@ extension FounderCheckIn on Workspace {
     save();
   }
 
+  /// The topic the creator allowed the check-in to look up when they do not
+  /// answer. Null when they did not allow it.
+  Data? get checkInResearch => rows('creatorSchedules').where((r) => r['kind'] == 'monitor' && r['cadence'] == 'check_in' && r['enabled'] == true).firstOrNull;
+
   void skipCheckIn(DateTime time) {
     // After today's check-in, "skip" means the next one.
     founderCheckIn['skip'] = data['ideaPromptShownDate'] == day(time) ? day(time.add(Duration(days: checkInEvery))) : day(time);
@@ -95,7 +99,7 @@ extension FounderCheckIn on Workspace {
       origin: 'local',
       state: 'local',
     )['at'] = time.toIso8601String();
-    if (privateDraftRule) founderCheckIn['waiting'] = time.toIso8601String();
+    if (privateDraftRule || checkInResearch != null) founderCheckIn['waiting'] = time.toIso8601String();
     logAutomation(
       'evening',
       occurrence: today,
@@ -115,10 +119,15 @@ extension FounderCheckIn on Workspace {
   /// that is on record, in the creator's own words. Nothing otherwise.
   bool draftAfterSilence(DateTime time) {
     final since = DateTime.tryParse('${founderCheckIn['waiting'] ?? ''}');
-    if (since == null || !privateDraftRule || time.difference(since) < _wait) return false;
+    if (since == null || !privateDraftRule && checkInResearch == null || time.difference(since) < _wait) return false;
     founderCheckIn.remove('waiting');
     if (time.difference(since) > const Duration(hours: 12) ||
         messages('home').any((m) => m['me'] == true && DateTime.tryParse('${m['at']}')?.isAfter(since) == true)) {
+      save();
+      return false;
+    }
+    if (checkInResearch != null) founderCheckIn['lookUp'] = true;
+    if (!privateDraftRule) {
       save();
       return false;
     }
