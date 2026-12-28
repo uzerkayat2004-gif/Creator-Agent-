@@ -507,6 +507,14 @@ void main() {
     expect(log, hasLength(2));
   });
 
+  test('removing the Monid key leaves no cached answer behind', () async {
+    expect((await topic(['youtube'])).sources, isNotEmpty);
+    monid.disconnect();
+    final after = await topic(['youtube'], id: 'again');
+    expect(after.responses.single.status, ResearchStatus.disconnected);
+    expect(after.sources, isEmpty);
+  });
+
   test('removing the token drops a call in flight', () async {
     hold = Completer();
     final pending = tool('ca_x_search', {'query': 'a'});

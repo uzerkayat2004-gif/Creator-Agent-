@@ -89,7 +89,9 @@ final class ResearchService {
   }) {
     final monidSource = CachedResearchSource(
       MonidSource(monid),
-      // The client keeps its own answers.
+      // Removing or replacing the key starts a new cache.
+      generation: () =>
+          '${monid.ready}:${monid.vault.read(MonidClient.keyName).hashCode}',
       clock: monid.clock,
     );
     final tregSource = CachedResearchSource(
