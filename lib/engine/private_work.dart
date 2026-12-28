@@ -557,7 +557,11 @@ class PrivateWork {
   Future<Data> _perform(Data job) async {
     if (job['status'] != 'running' || ctrl._disposed || recheck(job)) return job;
     job['attempts'] = (job['attempts'] as int? ?? 0) + 1;
-    if (job['timelineJob'] == true) return production.perform(job);
+    if (job['timelineJob'] == true) {
+      return production.runDirection(job, job['direction'] ?? {
+        'itemId': job['itemId'], 'accountRef': job['accountRef'], 'outcome': job['quality'],
+      });
+    }
     final run = _WorkRun(this, job);
     final result = await _runWorkspaceGoal(
       ctrl,
