@@ -107,6 +107,8 @@ extension MessageEntry on AgentController {
   /// where the creator's AI saves the drafts. Anything with a video, a set
   /// format or a project is a job.
   bool _staysInChat(String text, CreatorIntent intent, Data? target) {
+    // A one-off text override still belongs to the private package.
+    if (intent.oneOff && intent.format == 'text') return false;
     if (RegExp(r'^(?:please )?plan (?:the |our |my )?(?:steps|work)\b', caseSensitive: false).hasMatch(text.trim())) return true;
     return target == null &&
         intent.itemId == null &&
