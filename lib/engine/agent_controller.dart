@@ -12,6 +12,7 @@ import '../tools/sign_in_sites.dart';
 import '../tools/creator_toolkit.dart';
 import 'accounts.dart';
 import 'account_broker.dart';
+import 'social_account_store.dart';
 import 'assignment_service.dart';
 import 'capability_policy.dart';
 import 'desktop_request.dart';
@@ -192,6 +193,14 @@ class AgentController extends ChangeNotifier {
       vault: vault,
       gateway: gateway,
     );
+    final localDevice = contentHash(Directory(dataDir).absolute.path);
+    socialAccounts = SocialAccountStore(
+      dataDir: dataDir,
+      ownerId: 'local:$localDevice',
+      deviceId: localDevice,
+      vault: vault,
+      clock: () => this.clock().toUtc(),
+    );
     assignments = AssignmentService(workspace);
     assignments.recoverInterrupted();
     runs = RunStore(workspace.db);
@@ -257,6 +266,7 @@ class AgentController extends ChangeNotifier {
   /// The time source for run-time limits.
   final DateTime Function() clock;
   late final PublishingService publishing;
+  late final SocialAccountStore socialAccounts;
   late final RunStore runs;
   late final AssignmentService assignments;
   late final _tools = ToolServer(
