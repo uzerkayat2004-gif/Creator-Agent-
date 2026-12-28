@@ -59,6 +59,7 @@ const Map<String, String> toolSummaries = {
   'ca_tts_generate': 'Generate narration audio (ElevenLabs when set up, otherwise local voice)',
   'ca_transcribe_audio': 'Local Whisper speech-to-text -> SRT captions',
   'ca_media_probe': 'Probe duration, size & audio via FFmpeg',
+  'ca_timeline': 'Edit, preview and check a private multitrack cut',
   'ca_analyze_footage': 'Review local footage and save a private edit plan without rendering',
   'ca_extract_frames': 'Extract review keyframes via FFmpeg',
   'ca_generate_cover':

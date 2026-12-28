@@ -1,7 +1,7 @@
 // Generated from contracts/tools/tools.json by tool/generate_tools.dart. Do not edit.
 import 'tool_spec.dart';
 
-const toolContractVersion = '0.16.9-tools.6';
+const toolContractVersion = '0.16.9-tools.7';
 
 const toolCatalog = <String, ToolSpec>{
   'ca_list_tools': ToolSpec(
@@ -307,6 +307,14 @@ const toolCatalog = <String, ToolSpec>{
     effect: ToolEffect.read,
     roles: ['project-manager', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['path'], 'properties': {'path': {'type': 'string', 'minLength': 1, 'maxLength': 4000}}},
+  ),
+  'ca_timeline': ToolSpec(
+    id: 'ca_timeline',
+    label: 'Edit a private timeline',
+    description: 'Read the active item before editing. On explicit request only, import a current edit plan, edit at integer frames, preview or finish privately. Supply the version read. Optional ops use {op,id,start,end,assetId,sourceIn} for replace, {op,id,frame} for split or reorder, {op,id,text} for caption, {op,scale} for captionSize. Check status before reporting a render.',
+    effect: ToolEffect.media,
+    roles: ['project-manager'],
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['projectId', 'itemId', 'action'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'itemId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'action': {'type': 'string', 'enum': ['read', 'import', 'edit', 'preview', 'finish', 'status', 'pause', 'resume', 'retry', 'cancel', 'undo', 'redo', 'pin']}, 'version': {'type': 'integer', 'minimum': 1}, 'planVersion': {'type': 'integer', 'minimum': 1}, 'variant': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'ops': {'type': 'array', 'maxItems': 64, 'items': {'type': 'object'}}}},
   ),
   'ca_analyze_footage': ToolSpec(
     id: 'ca_analyze_footage',
