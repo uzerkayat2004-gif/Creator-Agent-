@@ -6,7 +6,6 @@ import hashlib
 import html
 import json
 import math
-import os
 import re
 import shutil
 import subprocess
@@ -154,14 +153,9 @@ class Timeline(Worker):
         self.cache = self.scoped(self.item/"cache")
         self.renders = self.scoped(self.item/"renders")
         require(self.cache.parent == self.item and self.renders.parent == self.item)
-        self.progress = None
-        if args.get("progressPath"):
-            self.progress = self.scoped(args["progressPath"])
-            require(self.progress.parent.is_relative_to(self.item)
-                    and self.progress.suffix == ".json"
-                    and not self.progress.name.startswith(("timeline_", "state."))
-                    and not self.progress.is_relative_to(self.renders)
-                    and not self.progress.is_relative_to(self.cache))
+        self.progress = self.job_file("progressPath")
+        self.receipt = self.job_file("receiptPath")
+        require(not self.receipt or self.receipt != self.progress)
         self.rate = Fraction(doc["rate"])
         self.sr = doc["sampleRate"]
         require(1 <= self.rate <= 120 and self.rate.numerator <= 1000000
@@ -196,7 +190,7 @@ class Timeline(Worker):
                     and ".." not in asset["path"].split("/"))
             path = legacy_paths[key] if self.legacy else self.scoped(asset["path"])
             require(path.is_file(), "A source file is missing.", "missing_input")
-            require(path != self.progress and not path.is_relative_to(self.cache))
+            require(path not in (self.progress, self.receipt) and not path.is_relative_to(self.cache))
             self.sources[key] = path
         self.verify()
         self.clips, self.cues = [], []
@@ -285,8 +279,20 @@ class Timeline(Worker):
         require(start < duration and (self.legacy or start + span <= duration + Fraction(1, self.sr)),
                 "A trim extends beyond the recording.")
 
+    def job_file(self, arg):
+        if not self.args.get(arg):
+            return None
+        path = self.scoped(self.args[arg])
+        require(path.parent.is_relative_to(self.item) and path.suffix == ".json"
+                and not path.name.lower().startswith(("timeline_", "state."))
+                and not path.is_relative_to(self.renders)
+                and not path.is_relative_to(self.cache)
+                and path != self.cancel and not path.is_dir())
+        return path
+
     def update(self, phase, done, total, message):
-        self.poll()
+        if phase not in ("preview_ready", "ready_for_review"):
+            self.poll()
         if self.progress:
             self.progress.parent.mkdir(parents=True, exist_ok=True)
             atomic_text(self.progress, json.dumps(dict(phase=phase, done=done,
@@ -348,14 +354,16 @@ def graphic(generator, w, h):
     subtitle = str(p.get("subtitle") or p.get("body") or p.get("detail") or "")
     require(title or subtitle, "Add the words for this graphic.")
     if overlay:
-        y = int(h*(.54 if mode == "lower_third" else .11))
+        y = int(h*bounded(p.get("top", .54 if mode == "lower_third" else .11), .08, .86))
         size = round(unit*.054)
         label, f = lines_for(d, title, size, .74*w, 2)
         sub, small = lines_for(d, subtitle, round(unit*.035), .74*w, 1, False)
         width = max(d.multiline_textbbox((0, 0), t, font=font)[2]
                     for t, font in ((label, f), (sub, small)))
         height = d.multiline_textbbox((0, 0), label, font=f)[3]
-        d.rounded_rectangle((x-pad/2, y-pad/2, x+width+pad, y+height+pad+(size if sub else 0)),
+        bottom = y+height+pad+(size if sub else 0)
+        require(bottom <= .95*h, "Move the label inside the safe area.", "text_overflow")
+        d.rounded_rectangle((x-pad/2, y-pad/2, x+width+pad, bottom),
                             radius=pen*2, fill=bg)
         d.rectangle((x-pad/2, y, x-pad/2+pen, y+height), fill=accent)
         d.multiline_text((x+pen, y), label, fill=fg, font=f)
@@ -434,7 +442,7 @@ def caption_image(job, cue):
     text, font = lines_for(draw, cue_text(cue), max(10, round(min(w, h)*.053*scale)),
                            .77*w, 3)
     box = draw.multiline_textbbox((0, 0), text, font, align="center")
-    img = Image.new("RGBA", (box[2]-box[0]+margin*2, box[3]-box[1]+margin*2))
+    img = Image.new("RGBA", (math.ceil(box[2]-box[0])+margin*2, math.ceil(box[3]-box[1])+margin*2))
     draw = ImageDraw.Draw(img)
     draw.rounded_rectangle((0, 0, img.width-1, img.height-1), radius=margin,
                            fill=style.get("background", "#091827ed"))
@@ -635,7 +643,10 @@ def mix(job, clips, a, b, path, role=None):
     labels = {}
     for i, (key, pieces) in enumerate(tracks.items()):
         labels[key] = f"[t{i}]"
-        graph.append("".join(pieces) + f"amix=inputs={len(pieces)}:normalize=0[t{i}]")
+        # sidechaincompress pairs input blocks. Match block boundaries even
+        # when adelay inserts a short first packet on only one track.
+        graph.append("".join(pieces) + f"amix=inputs={len(pieces)}:normalize=0,"
+                     f"asetnsamples=n=1024:p=0[t{i}]")
     # Split before applying ducking so a control signal cannot form a cycle.
     sidechains = {}
     for i, key in enumerate(tracks):
@@ -655,10 +666,12 @@ def mix(job, clips, a, b, path, role=None):
             graph.append(f"{label}{sidechains[key]}sidechaincompress=threshold=.003:"
                          f"ratio=20:attack=12:release=280:mix={wet}[duck{i}]")
             label = f"[duck{i}]"
-        if role is None or track["role"] == role:
-            selected.append(label)
-        else:
-            graph.append(label+"anullsink")
+        if role is not None and track["role"] != role:
+            # Keep sidechain and programme on the same pull clock. An
+            # independent null sink can drain the control input prematurely.
+            graph.append(f"{label}volume=0[mute{i}]")
+            label = f"[mute{i}]"
+        selected.append(label)
     if selected:
         graph.append("".join(selected) + f"amix=inputs={len(selected)}:normalize=0[out]")
     else:
@@ -812,6 +825,8 @@ def join(job, temp, parts, meta):
 
 def render(job):
     space(job)
+    if job.receipt:
+        job.receipt.parent.mkdir(parents=True, exist_ok=True)
     require(job.ff, "Repair the media tools.", "no_encoder")
     job.encoder = kit.video_encoder(job.ff)["name"]
     require(job.encoder, "Repair the video encoder and resume.", "no_encoder")
@@ -843,6 +858,8 @@ def render(job):
     for rec in chapters.values():
         rec["cacheKey"] = digest(rec.pop("keys"))
     result.update(chapters=list(chapters.values()), warnings=warnings)
+    if job.receipt:
+        atomic_text(job.receipt, json.dumps(result, ensure_ascii=False))
     job.update("preview_ready" if job.quality == "preview" else "ready_for_review",
                total, total, "Ready to review")
     return result
@@ -906,6 +923,8 @@ def sync_find(job):
 
 def check_subtitles(job, path):
     blocks = re.split(r"\n\s*\n", path.read_text(encoding="utf-8-sig").strip())
+    if blocks == [""] and not job.cues:
+        return 0
     if len(blocks) != len(job.cues):
         return None
     errors = [0]
@@ -945,6 +964,19 @@ def check(job):
     if (measured["width"], measured["height"]) != (job.w, job.h):
         finding("dimensions", "Check the export size.", [measured["width"], measured["height"]],
                 [job.w, job.h])
+    chapters = [ch for ch in job.chapters if interval(ch, job.a, job.b)]
+    actual = info.get("chapters", [])
+    if len(actual) != len(chapters):
+        finding("chapters", "Check the chapter list.", len(actual), len(chapters))
+    elif actual:
+        errors = []
+        for ch, entry in zip(chapters, actual):
+            for edge in ("start", "end"):
+                frame = min(job.b, max(job.a, ch[edge])) - job.a
+                errors.append(abs(float(entry[edge+"_time"])*job.rate-frame))
+        measured["chapterErrorFrames"] = round(max(errors), 4)
+        if max(errors) > 1:
+            finding("chapters", "Check the chapter boundaries.", max(errors), "within one frame")
     frames = []
     if video:
         # Decode every frame; keep only tiny luma thumbnails and boundary
