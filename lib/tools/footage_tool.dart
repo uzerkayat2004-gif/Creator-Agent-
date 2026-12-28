@@ -192,6 +192,8 @@ class FootageTool {
       analyzeOnly: args['analyzeOnly'] != false,
       reuseUnchanged: true,
     );
+    checkScope();
+    _service.saveGuidance(plan, director, rights);
     return {
       'ok': true,
       'projectId': projectId,

@@ -10,13 +10,31 @@ class QualityGate {
     double durationSec = 0,
     String? noveltyHit,
   }) {
+    return evaluateVideo(
+      width: width, height: height, hasAudio: hasAudio, hasCaptions: hasCaptions,
+      durationSec: durationSec, noveltyHit: noveltyHit, short: true,
+    );
+  }
+
+  static Data evaluateVideo({
+    int? width,
+    int? height,
+    required bool hasAudio,
+    required bool hasCaptions,
+    double durationSec = 0,
+    String? noveltyHit,
+    bool short = false,
+  }) {
     final issues = <String>[];
-    if (width != 1080 || height != 1920) {
+    if (short && (width != 1080 || height != 1920)) {
       issues.add('Cut must be 1080×1920.');
+    } else if (!short && (width == null || height == null ||
+        width < 1080 || height < 1080 || width.isOdd || height.isOdd)) {
+      issues.add('Check the output resolution and framing.');
     }
     if (!hasAudio) issues.add('Narration audio is missing.');
     if (!hasCaptions) issues.add('Timed captions are missing.');
-    if (durationSec > 0 && (durationSec < 12 || durationSec > 60)) {
+    if (short && durationSec > 0 && (durationSec < 12 || durationSec > 60)) {
       issues.add('Duration ${durationSec.toStringAsFixed(1)}s is outside the 12–60s Short window.');
     }
     if (noveltyHit != null && noveltyHit.isNotEmpty) {

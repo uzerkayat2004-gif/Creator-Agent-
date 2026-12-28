@@ -936,7 +936,7 @@ Future<Data> _runWorkspaceGoal(
         (actualDuration >= targetDuration * 0.85 &&
             actualDuration <= targetDuration * 1.15);
     final captionsOkay = _validTimedCaptions(captions, actualDuration);
-    final quality = QualityGate.evaluateShort(
+    final quality = QualityGate.evaluateVideo(
       width: (videoStream?['width'] as num?)?.toInt(),
       height: (videoStream?['height'] as num?)?.toInt(),
       hasAudio: streams.any((stream) => stream['codec_type'] == 'audio'),
