@@ -113,7 +113,8 @@ const _asking = {
   'against', 'better', 'worse', 'rank', 'ranking', 'rankings', 'ranked', 'list', 'hottest', 'hits', 'leading', 'overall', 'across', 'outperforming',
   'outperform', 'winner', 'winners', 'won', 'wins', 'win', 'last', 'past', 'previous', 'each', 'both', 'between', 'among', 'roundup', 'breakdown', 'rundown',
   'curious', 'need', 'know', 'wondering', 'see', 'seven', 'far', 'still', 'getting', 'views', 'likes', 'numbers', 'yesterday', 'morning', 'hours',
-  'doing', 'done', 'others', 'other', 'else', 'every', 'everyone', 'side', 'hey', 'hello', 'exploding', 'dominating', 'crushing', 'popping', 'newest',
+  'doing', 'done', 'others', 'other', 'else', 'every', 'everyone', 'side', 'hey', 'hello', 'exploding', 'dominating', 'crushing', 'popping', 'newest', 'stack', 'stacks', 'came', 'come', 'pack', 'highest', 'scoring', 'score', 'traction', 'racking',
+  'gaining', 'strongest', 'side-by-side', 'ahead', 'behind', 'platform-wise', 'three', 'five', 'ten', 'total', 'combined',
 };
 
 /// Asking words worth knowing when mistyped.
@@ -335,7 +336,7 @@ class EvidenceLedger {
   final List<Map> rows = [];
 
   /// Figures an answer about the creator's own results may repeat.
-  final List<num> figures = [];
+  final List<num> figures = [], sums = [];
 
   /// Results seen but not confirmed. They are never part of a ranking.
   final Map<String, ({Map row, String why, String network})> leftOut = {};
@@ -394,10 +395,10 @@ class EvidenceLedger {
   EvidenceStep? next() {
     if (level == Sufficiency.enough || lastReason == 'stop') return null;
     // The same source is not asked again after it failed or refused.
-    final down = {for (final t in trace) if (t['outcome'] == 'outage' || t['outcome'] == 'rate_limited') t['capability']};
+    final down = {for (final t in trace) if (t['outcome'] == 'outage' || t['outcome'] == 'rate_limited') t['outcome'] == 'outage' && '${t['capability']}'.startsWith('ca_social_') ? '${t['capability']} ${t['network']}' : '${t['capability']}'};
     final open = [
       for (final s in [..._added, ...plan.steps])
-        if (!_tried.contains(_key(s.tool, s.args)) && !down.contains(s.tool) && !(plan.perNetwork && levelOf(s.network) == Sufficiency.enough)) s,
+        if (!_tried.contains(_key(s.tool, s.args)) && !down.contains(s.tool) && !down.contains('${s.tool} ${s.args['network']}') && !(plan.perNetwork && levelOf(s.network) == Sufficiency.enough)) s,
     ];
     if (!plan.perNetwork) return open.firstOrNull;
     // Every platform gets a first look before any gets a second one.
@@ -487,6 +488,7 @@ class EvidenceLedger {
       final days = args['days'];
       final read = MetricsRead.parse(result, now: clock(), days: days is num && days > 0 ? days.toInt() : 7);
       figures.addAll(read.figures);
+      sums.addAll(read.sums);
       return Verdict(Sufficiency.enough, read.recorded ? 'enough' : 'empty', gaps: [...read.gaps, 'audience retention and watch time']);
     }
     if (plan.need == EvidenceNeed.link) {
@@ -829,7 +831,9 @@ class EvidenceLedger {
               'not_evidence' => 'I found no original or reputable source',
               _ => 'no source for this is available here',
             };
-      final head = 'I could not check this, because $why.';
+      final names = [for (final n in plan.networks) platformWords[n] ?? n];
+      final what = plan.perNetwork ? '${names.take(names.length - 1).join(', ')} or ${names.last}' : 'this';
+      final head = 'I could not check $what, because $why.';
       return general ? '$head Treat what follows as general advice, not as what is true or working right now.' : head;
     }
     if (gaps.isEmpty) return '';

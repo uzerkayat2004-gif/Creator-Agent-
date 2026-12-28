@@ -19,6 +19,17 @@ class MetricsRead {
   /// Every figure an answer may repeat.
   List<num> get figures => [for (final t in totals.values) t.total, for (final i in items) i.metric];
 
+  static const _units = {'views', 'impressions', 'seconds', 'minutes', 'hours', 'engagements', 'likes', 'comments', 'shares', 'saves', 'plays', 'followers', 'subscribers', 'clicks', 'percent'};
+
+  /// Sums that mean something: one measure at a time.
+  List<num> get sums => [
+    for (final u in units)
+      if ([for (final t in totals.values) if (t.unit == u) t.total, for (final i in items) if (i.unit == u) i.metric] case final all when all.length > 1) ...[
+        all.reduce((a, b) => a + b),
+        all.reduce((a, b) => a + b) / all.length,
+      ],
+  ];
+
   static num? _number(Object? v) => v is num && v.isFinite && v >= 0 ? v : null;
 
   static MetricsRead parse(Map<String, dynamic> result, {required DateTime now, int days = 7}) {
@@ -60,7 +71,7 @@ class MetricsRead {
       for (final row in rows) {
         final unit = row is Map ? row['units'] ?? row['unit'] : null;
         final seen = row is Map ? DateTime.tryParse('${row['observedAt'] ?? row['day']}') : null;
-        if (row is! Map || unit is! String || unit.isEmpty || seen == null) {
+        if (row is! Map || !_units.contains('$unit'.toLowerCase()) || seen == null) {
           unreadable++;
           continue;
         }
@@ -79,7 +90,7 @@ class MetricsRead {
           stale++;
           continue;
         }
-        items.add((item: '${row['item'] ?? 'item'}', format: '${row['format'] ?? ''}', metric: metric, unit: unit, observedAt: seen));
+        items.add((item: '${row['item'] ?? 'item'}', format: '${row['format'] ?? ''}', metric: metric, unit: '$unit'.toLowerCase(), observedAt: seen));
       }
       if (absent > 0) missing.add('$absent item${absent == 1 ? '' : 's'}');
     }

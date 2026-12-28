@@ -10,6 +10,7 @@ class ClaimRules {
     this.partly = const {},
     this.figures = const [],
     this.figuresOn = const {},
+    this.sums = const [],
     this.known = '',
     this.names = const [],
     this.unconfirmedNames = const [],
@@ -29,6 +30,9 @@ class ClaimRules {
   /// Figures from this reply's lookups, together and by platform.
   final List<num> figures;
   final Map<String, List<num>> figuresOn;
+
+  /// Totals and averages of one measure on one platform.
+  final List<num> sums;
 
   /// What the creator said or saved. They may be told it back.
   final String known;
@@ -53,7 +57,7 @@ class CheckedReply {
 const _platform = r'''(?:instagram|insta|reels?|tik ?toks?|you ?tube|shorts|linked ?in|twitter|x|reddit|threads|facebook)''';
 const _content = r'''(?:'s)?(?: (?:reels?|shorts|posts?|videos?|content|clips?|carousels?))?''';
 const _unit =
-    r'(?:views?|plays?|likes?|followers?|subscribers?|subs|impressions?|comments?|shares?|saves?|upvotes?|reactions?|reposts?|retweets?|clicks?|watch(?:es|ers)?|engagements?|engagement rate|reach|streams?|visualizaciones|vistas|reproducciones|me gusta|aufrufe|vues|visualizzazioni|visualiza[cç][oõ]es)';
+    r'(?:views?|plays?|likes?|followers?|subscribers?|subs|impressions?|comments?|shares?|saves?|upvotes?|points?|reactions?|reposts?|retweets?|clicks?|watch(?:es|ers)?|engagements?|engagement rate|reach|streams?|visualizaciones|vistas|reproducciones|me gusta|aufrufe|vues|visualizzazioni|visualiza[cç][oõ]es)';
 final _figure = RegExp(
   r'(?<![\w.$€£₹])(\d[\d,]*(?:\.\d+)?)\s*(k|m|b|bn|mn|thousand|million|millones|millionen|millions|billion|lakhs?|crores?)?(?![\w])(\s?%|\s?x\b)?',
   caseSensitive: false,
@@ -84,6 +88,25 @@ final _open = RegExp(
 final _advice = RegExp(r'\b(?:aim|aiming|target|goal|try|imagine|suppose|say you|let us say|if you|once you|when you|e\.g\.|for example|for instance|would|could|might|hypothetical\w*)\b', caseSensitive: false);
 final _named = RegExp(r'''["\u201c][^"\u201d\n]{4,}["\u201d]|\*\*[^*\n]{4,}\*\*|\]\(https?://|https?://\S+''');
 final _feeling = RegExp(r'\b(?:people|viewers?|users?|fans|commenters|audiences?|they|everyone|many|most|some)\b[^.!?\n]{0,30}\b(?:say|says|saying|complain\w*|hate|love|want|ask\w*|frustrat\w*|annoyed|praise\w*)\b', caseSensitive: false);
+
+final _compared = RegExp(
+  r'\b(?:finish(?:ed|es)? (?:first|second|third|last|top|ahead)|(?:miles|way|far|well|streets|just) (?:ahead|behind)|ahead of|in the lead|on top|out in front|better than|more popular|less popular|bigger than|stronger than|behind|unbeatable|everywhere|the one to watch)\b',
+  caseSensitive: false,
+);
+
+/// Advice that does not say how anything is doing.
+final _general = RegExp(
+  r"^\W*(?:(?:start|open|keep|use|make|post|pick|choose|test|show|film|write|focus|lead|cut|put|add|avoid|stick|ask|think|consider|share|plan|look|check|begin|save|repeat|record|do|don't|never|always)\b|(?:i|i'd|i'll|we|you|your|let's|it's|to|a good|one way|as a|in general|generally|usually)\b)",
+  caseSensitive: false,
+);
+
+/// Quoted, bold or linked titles, and runs of capitalized words.
+final _names = RegExp(r'''["\u201c][^"\u201d\n]{4,}["\u201d]|\*\*[^*\n]{4,}\*\*|\[[^\]\n]{4,}\]\(|(?:(?<=\s|^|\()[\p{Lu}][\p{L}\p{N}'&-]+(?:\s+(?=[\p{Lu}])|\b)){2,}''', unicode: true);
+
+Set<String> _words(String s) => {
+  for (final m in RegExp(r'[\p{L}\p{N}]+', unicode: true).allMatches(s.toLowerCase()))
+    if (m[0]!.length > 2) m[0]!,
+}.difference(const {'the', 'and', 'for', 'with', 'you', 'instagram', 'youtube', 'tiktok', 'linkedin', 'reddit', 'facebook', 'threads', 'twitter', 'reels', 'shorts', 'posts', 'videos'});
 
 double _value(RegExpMatch m) {
   final n = double.parse(m[1]!.replaceAll(',', ''));
@@ -126,18 +149,24 @@ Set<String> _platformsIn(String s) => {
 CheckedReply checkClaims(String reply, ClaimRules rules) {
   final withheld = <String>[];
   var winner = false;
+  final evidence = _words([...rules.names, rules.known].join(' '));
+
+  /// A title or name the lookups never returned.
+  bool stranger(String s) {
+    final names = [for (final m in _names.allMatches(s)) m[0]!];
+    return names.isNotEmpty && names.every((n) => _words(n).intersection(evidence).isEmpty);
+  }
+
   final knownFigures = [for (final m in _figure.allMatches(rules.known)) _value(m)];
 
   bool backed(double n, Set<String> on) {
     if (knownFigures.any((k) => k == n)) return true;
     final pools = [for (final p in on) ?rules.figuresOn[p]];
     final pool = on.isNotEmpty && rules.figuresOn.isNotEmpty ? [for (final p in pools) ...p] : rules.figures;
-    if (pool.any((k) => _near(n, k))) return true;
-    final sum = pool.fold<num>(0, (a, b) => a + b);
-    return pool.length > 1 && (_near(n, sum) || _near(n, sum / pool.length));
+    return pool.any((k) => _near(n, k)) || rules.sums.any((k) => _near(n, k));
   }
 
-  bool unsupported(String s, {bool table = false}) {
+  bool unsupported(String s, {bool table = false, bool item = false}) {
     final said = s.trim();
     if (said.isEmpty) return false;
     final figures = performanceFigures(said, table: table), on = _platformsIn(said);
@@ -157,12 +186,19 @@ CheckedReply checkClaims(String reply, ClaimRules rules) {
     }
     final low = said.toLowerCase();
     if (rules.unconfirmedNames.any((n) => low.contains(n.toLowerCase())) && (_rank.hasMatch(said) || _now.hasMatch(said))) return true;
+    if (rules.platforms.length > 1 && figures.length > 1 && RegExp(r'\b(?:beats?|beating|tops?|exceeds?|outperform\w*|more than|higher than|bigger than|better than|ahead of|versus|vs)\b', caseSensitive: false).hasMatch(said) &&
+        !rules.figuresOn.values.any((pool) => figures.every((n) => pool.any((k) => _near(n, k))))) {
+      winner = true;
+      return true;
+    }
     if (rules.nothingFound) {
       if (_rank.hasMatch(said) || _now.hasMatch(said) && !RegExp(r'^(?:here|let)\b', caseSensitive: false).hasMatch(said)) return true;
       if (_named.hasMatch(said) || rules.platforms.length > 1 && _winner.hasMatch(said)) return true;
-      return rules.comments && _feeling.hasMatch(said);
+      if (rules.comments && _feeling.hasMatch(said)) return true;
+      return !advice && !_general.hasMatch(said) && (item || _compared.hasMatch(said) || stranger(said));
     }
-    final ranked = _rank.hasMatch(said);
+    final ranked = _rank.hasMatch(said) || _compared.hasMatch(said);
+    if (!rules.comments && (ranked || item || _now.hasMatch(said)) && stranger(said)) return true;
     if (on.isNotEmpty && rules.platforms.length > 1) {
       final missing = on.where((p) => rules.platforms.contains(p) && !rules.confirmed.contains(p) && !rules.partly.contains(p));
       if (missing.isNotEmpty && (ranked || _now.hasMatch(said))) return true;
@@ -195,10 +231,10 @@ CheckedReply checkClaims(String reply, ClaimRules rules) {
     }
     metricTable = false;
     final lead = RegExp(r'^\s*(?:[-*•]|\d+[.)]|#{1,6})?\s*').firstMatch(line)![0]!;
-    final kept = <String>[];
+    final kept = <String>[], numbered = RegExp(r'^\s*\d+[.)]').hasMatch(lead);
     var cut = false;
     for (final s in line.substring(lead.length).split(RegExp(r'(?<=[.!?])\s+(?=\S)'))) {
-      if (unsupported(s)) {
+      if (unsupported(s, item: numbered)) {
         withheld.add(s.trim());
         cut = true;
       } else {

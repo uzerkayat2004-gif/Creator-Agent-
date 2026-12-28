@@ -158,6 +158,9 @@ Span? _span(Object? v, DateTime now, DateTime Function(DateTime) local) {
     final y = int.parse(plain[1]!), m = int.parse(plain[2]!), d = int.parse(plain[3]!), day = DateTime(y, m, d);
     return day.month == m && day.day == d ? wholeDay(y, m, d) : null;
   }
+  final date = RegExp(r'^(\d{4})-(\d{2})-(\d{2})[T ]').firstMatch(s);
+  // Dart reads 30 February as a day in March.
+  if (date != null && DateTime(int.parse(date[1]!), int.parse(date[2]!), int.parse(date[3]!)).day != int.parse(date[3]!)) return null;
   final at = DateTime.tryParse(s);
   if (at != null) {
     // Without a zone the time is taken as the creator's own.
@@ -202,7 +205,8 @@ class AskedPeriod {
     if (published == null) return InPeriod.unknown;
     final (from, until) = range(localNow);
     final (a, b) = published;
-    final soon = localNow.add(const Duration(minutes: 5));
+    // Times are kept to the second, so the current second is not the future.
+    final soon = localNow.add(const Duration(milliseconds: 999));
     final open = !until.isBefore(localNow);
     // Not out yet, whatever the source says.
     if (a.isAfter(soon)) return InPeriod.no;

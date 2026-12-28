@@ -369,14 +369,14 @@ String? referencedItem(Workspace ws, String text, String? projectId) {
 
 const _performed = {
   'successful', 'popular', 'viral', 'trending', 'winning', 'winner', 'winners', 'won', 'leading', 'outperform', 'outperforming', 'performing', 'performers',
-  'viewed', 'watched', 'liked', 'hottest', 'hit', 'hits', 'exploding', 'dominating', 'crushing', 'beating', 'topping', 'traction', 'engagement', 'buzzing',
+  'viewed', 'watched', 'liked', 'hottest', 'hit', 'hits', 'exploding', 'dominating', 'crushing', 'beating', 'topping', 'traction', 'engagement', 'buzzing', 'scoring', 'racking',
 };
 const _judged = {'best', 'better', 'top', 'biggest', 'strongest', 'highest', 'hot', 'big', 'growing', 'working', 'doing', 'ahead', 'performance', 'views', 'reach', 'worse', 'worst'};
 const _publicPlural = {
   'videos', 'vids', 'shorts', 'reels', 'posts', 'clips', 'creators', 'channels', 'accounts', 'carousels', 'threads', 'formats', 'hooks', 'trends', 'topics', 'uploads', 'platform',
   'platforms', 'documentaries', 'podcasts', 'tiktoks', 'hashtags', 'sounds', 'songs', 'memes', 'competitors', 'niches',
 };
-const _tellVerbs = {'compare', 'rank', 'list', 'give', 'show', 'tell', 'find', 'name', 'pull', 'check', 'get', 'see', 'look', 'summarize', 'summarise', 'share', 'break', 'explain', 'review', 'analyze', 'analyse', 'report'};
+const _tellVerbs = {'compare', 'rank', 'list', 'give', 'show', 'tell', 'find', 'name', 'pull', 'check', 'get', 'see', 'look', 'summarize', 'summarise', 'share', 'break', 'explain', 'review', 'analyze', 'analyse', 'report', 'stack', 'who', 'which'};
 
 /// Whether a sentence asks how public posts are really doing: which are the
 /// most watched, what wins this week, how platforms compare right now. How-to
@@ -452,6 +452,7 @@ CreatorIntent readIntent(Workspace workspace, String text, {required String thre
           _in(verb, const {'make'});
       if (_in(verb, const {'record'}) && namedFormat(w.sublist(i + 1).join(' ')) == null) continue;
       if (verb == 'put' && !RegExp(r'\bput (?:\w+ )?(?:together|out)\b').hasMatch(w.sublist(i).join(' '))) continue;
+      if (verb == 'do' && i + 1 < w.length && const {'you', 'we', 'they', 'i', 'people', 'creators', 'viewers'}.contains(w[i + 1])) continue;
       if (verb == 'do' && (object < 0 && !RegExp(r'^do (?:the |a |another |it|that|this|one|both)').hasMatch(w.sublist(i).join(' ')) || i > 0 && w[i - 1] == 'you')) continue;
       if (verb == 'start' && !about && !RegExp(r'\bstart (?:making|producing|filming|on|with)\b').hasMatch(w.sublist(i).join(' '))) continue;
       if (_in(verb, const {'turn', 'convert', 'spin', 'develop'}) && !RegExp(r'\b(?:into|in to|as)\b').hasMatch(w.sublist(i).join(' '))) continue;

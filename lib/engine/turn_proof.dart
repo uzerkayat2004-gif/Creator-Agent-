@@ -325,7 +325,9 @@ extension TurnProof on AgentController {
           ..._figuresIn(run.seen),
         ],
         figuresOn: figuresOn,
+        sums: [...?proof?.sums, for (final n in {for (final r in rows) networkOfUrl(rowUrl(r))}) ..._sumsOf([for (final r in rows) if (networkOfUrl(rowUrl(r)) == n) r])],
         known: _toldByCreator(run),
+        names: [for (final r in rows) '${r['title'] ?? ''} ${r['text'] ?? r['snippet'] ?? ''} ${rowMaker(r)}', run.seen],
         unconfirmedNames: [
           for (final r in [...?proof?.leftOut.values.map((x) => x.row), for (final r in rows) if (proof!.isUnconfirmed(r)) r])
             if ('${r['title'] ?? ''}'.trim().length > 5) '${r['title']}'.trim(),
@@ -358,6 +360,18 @@ extension TurnProof on AgentController {
     r'\b(?:retention|watch time|click.?through|ctr)\b[^.!?\n]{0,40}\d|\d[^.!?\n]{0,20}\b(?:retention|watch time|click.?through|ctr)\b',
     caseSensitive: false,
   );
+
+  /// The total and average of one measure over the posts of one platform.
+  static List<num> _sumsOf(List<Map> rows) {
+    final byKind = <String, List<num>>{};
+    for (final r in rows) {
+      if (rowMetric(r) case final m?) (byKind[m.kind] ??= []).add(m.value);
+    }
+    return [
+      for (final all in byKind.values)
+        if (all.length > 1) ...[all.reduce((a, b) => a + b), all.reduce((a, b) => a + b) / all.length],
+    ];
+  }
 
   static List<num> _figuresIn(String text) => performanceFigures(text);
 
