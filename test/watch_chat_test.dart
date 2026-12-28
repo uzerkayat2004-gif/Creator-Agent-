@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/engine/research/research_contracts.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -67,6 +68,25 @@ void main() {
     expect(monitor['enabled'], isTrue);
     await say('Remove the watch');
     expect(app.monitorsFor(), isEmpty);
+  });
+
+  test('a TikTok watch does not replace a YouTube watch from chat', () async {
+    final tiktok = app.createMonitor(
+      projectId: project['id'] as String,
+      topic: '',
+      channels: ['@toldinstone'],
+      cadence: 'daily',
+      minute: 180,
+      platform: ResearchPlatform.tiktok,
+    );
+    expect(app.describeMonitor(tiktok), contains('TikTok'));
+    expect(app.describeMonitor(tiktok), isNot(contains('New videos')));
+    expect(await say('Keep watching @toldinstone'), startsWith('Watching.'));
+    expect(app.monitorsFor(), hasLength(2));
+    expect(
+      await say('Keep watching @toldinstone'),
+      startsWith('Already watching'),
+    );
   });
 
   test('“these creators” means the ones just named, else asks once', () async {

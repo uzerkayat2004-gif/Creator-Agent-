@@ -13,9 +13,14 @@ import 'viewer.dart';
 /// What one agent is looking at in its browser during one reply. Pictures stay
 /// in memory only, because pages can show signed-in accounts.
 class BrowserLive extends ChangeNotifier {
-  BrowserLive({required this.client, required this.project, required this.role, required this.running, this.anonymous = false}) {
-    _timer = Timer.periodic(const Duration(milliseconds: 900), (_) => unawaited(poll()));
-    unawaited(poll());
+  BrowserLive({
+    required this.client,
+    required this.project,
+    required this.role,
+    required this.running,
+    this.anonymous = false,
+  }) {
+    _syncPolling();
   }
 
   final BrowserServiceClient client;
@@ -28,22 +33,36 @@ class BrowserLive extends ChangeNotifier {
   Uint8List? frame;
   double aspect = 1.6;
   String page = '';
+  String title = '';
+  String identity = '';
+  String action = '';
+  String _state = '';
+  String? _tabId;
+  int? _revision;
   bool needsUser = false;
-  bool done = false;
+  bool _finished = false;
+  bool get done => _finished || !running();
 
   /// The creator's own choice to open or shrink the view, if any.
   bool? open;
   bool get showing => open ?? !done;
 
   /// Set while the full browser is on screen, which takes its own pictures.
-  bool paused = false;
+  bool _paused = false;
+  bool get paused => _paused;
+  set paused(bool value) {
+    if (_paused == value) return;
+    _paused = value;
+    _syncPolling();
+  }
 
   Timer? _timer;
-  bool _asking = false;
+  BrowserCancellation? _capture;
   bool _gone = false;
   String? _raw;
 
   String get text {
+    if (_state.isNotEmpty) return _state;
     if (needsUser && !done) return 'Needs you in the browser';
     if (page.isEmpty) return done ? 'Used the browser' : 'Opening the browser';
     return done ? 'Browsed $page' : 'Browsing $page';
@@ -51,34 +70,87 @@ class BrowserLive extends ChangeNotifier {
 
   void toggle() {
     open = !showing;
+    _syncPolling();
     notifyListeners();
+  }
+
+  void _syncPolling() {
+    if (_gone || done || paused || !showing) {
+      _timer?.cancel();
+      _timer = null;
+      _capture?.cancel();
+      _capture = null;
+    } else if (_timer == null) {
+      _timer = Timer.periodic(
+        const Duration(milliseconds: 900),
+        (_) => unawaited(poll()),
+      );
+      unawaited(poll());
+    }
   }
 
   @visibleForTesting
   Future<void> poll() async {
-    if (_asking || done || _gone) return;
+    if (_capture != null || _finished || _gone || paused || open == false) {
+      return;
+    }
     final last = !running();
-    if (paused && !last) return;
-    _asking = true;
+    final capture = _capture = BrowserCancellation();
     try {
-      final res = await client.call({
-        'action': 'screenshot',
-        'onlyIfAwake': true,
-        'includeBase64': true,
-        'fromAgent': false,
-        if (anonymous) 'anonymous': true,
-        'projectId': project,
-        'role': role,
-      }, allowLazyStart: false);
+      final res = await client.callCancellable(
+        {
+          'action': 'screenshot',
+          'onlyIfAwake': true,
+          'includeBase64': true,
+          'fromAgent': false,
+          if (anonymous) 'anonymous': true,
+          'projectId': project,
+          'role': role,
+        },
+        cancellation: capture,
+        allowLazyStart: false,
+      );
+      if (_gone || capture.isCancelled) return;
+      final state = BrowserLiveState.fromPayload(res);
+      final changed =
+          _tabId != state.tabId || _revision != state.pageGeneration;
+      _tabId = state.tabId;
+      _revision = state.pageGeneration;
+      _state = state.authRedacted
+          ? 'Sign-in preview hidden'
+          : state.paused
+          ? 'Browser paused'
+          : res['staleSnapshot'] == true
+          ? 'Page changed'
+          : res['ok'] != true
+          ? 'Browser disconnected'
+          : '';
+      title = state.authRedacted ? '' : res['title']?.toString() ?? '';
+      identity = anonymous || res['anonymous'] == true
+          ? 'Anonymous'
+          : res['identityLabel']?.toString() ?? 'Owner';
+      action = state.authRedacted ? '' : res['lastAction']?.toString() ?? '';
+      if (state.authRedacted) page = '';
+      if (changed || _state.isNotEmpty || res['awake'] == false) {
+        frame = null;
+        _raw = null;
+      }
       final raw = res['imageBase64']?.toString() ?? '';
-      if (res['ok'] == true && raw.isNotEmpty && raw != _raw) {
-        final bytes = raw.length > 64000 ? await compute(base64Decode, raw) : base64Decode(raw);
+      if (_state.isEmpty &&
+          res['ok'] == true &&
+          raw.isNotEmpty &&
+          raw != _raw) {
+        final bytes = raw.length > 64000
+            ? await compute(base64Decode, raw)
+            : base64Decode(raw);
+        final shape = frame == null ? await _shape(bytes) : null;
+        if (_gone || capture.isCancelled) return;
         _raw = raw;
-        if (frame == null) aspect = await _shape(bytes) ?? aspect;
+        aspect = shape ?? aspect;
         frame = bytes;
       }
       if (_gone) return;
-      if (res['ok'] == true) {
+      if (!state.authRedacted && res['ok'] == true) {
         final host = Uri.tryParse(res['url']?.toString() ?? '')?.host ?? '';
         if (host.isNotEmpty) page = host.replaceFirst('www.', '');
         needsUser = res['needsUser'] == true;
@@ -86,12 +158,13 @@ class BrowserLive extends ChangeNotifier {
     } on FormatException {
       // A cut-off picture is replaced by the next one.
     } finally {
-      _asking = false;
-      if (!_gone) {
+      if (identical(_capture, capture)) _capture = null;
+      if (!_gone && !capture.isCancelled) {
         if (last) {
-          done = true;
+          _finished = true;
           _raw = null;
           _timer?.cancel();
+          _timer = null;
         }
         notifyListeners();
       }
@@ -116,7 +189,7 @@ class BrowserLive extends ChangeNotifier {
   @override
   void dispose() {
     _gone = true;
-    _timer?.cancel();
+    _syncPolling();
     super.dispose();
   }
 }
@@ -153,17 +226,49 @@ class BrowserLiveCard extends StatelessWidget {
           alignment: Alignment.topLeft,
           child: !show
               ? pill
-              : _Screen(
-                  live: live,
-                  onTap: () => openBrowserLive(context, live, onControl: onControl),
-                  corner: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      Flexible(child: pill),
-                      const SizedBox(width: 7),
-                      viewerButton(Icons.close_fullscreen_rounded, 'Shrink browser view', live.toggle, dark: true, size: 36),
-                    ],
-                  ),
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        [
+                          if (live.title.isNotEmpty) live.title,
+                          if (live.page.isNotEmpty) live.page,
+                          if (live.identity.isNotEmpty) live.identity,
+                          if (live.action.isNotEmpty) live.action,
+                        ].join(' · '),
+                        style: caption,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    Flexible(
+                      child: _Screen(
+                        live: live,
+                        onTap: () => openBrowserLive(
+                          context,
+                          live,
+                          onControl: onControl,
+                        ),
+                        corner: Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            Flexible(child: pill),
+                            const SizedBox(width: 7),
+                            viewerButton(
+                              Icons.close_fullscreen_rounded,
+                              'Shrink browser view',
+                              live.toggle,
+                              dark: true,
+                              size: 36,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
         ),
       );
@@ -185,18 +290,33 @@ class _Screen extends StatelessWidget {
       decoration: BoxDecoration(
         color: tone(0xFFE9ECF1, 0xFF1D212B),
         borderRadius: BorderRadius.circular(22),
-        boxShadow: const [BoxShadow(color: Color(0x2E101828), blurRadius: 26, offset: Offset(0, 9))],
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x2E101828),
+            blurRadius: 26,
+            offset: Offset(0, 9),
+          ),
+        ],
       ),
       child: Stack(
         children: [
           MouseRegion(
-            cursor: onTap == null || frame == null ? MouseCursor.defer : SystemMouseCursors.click,
+            cursor: onTap == null || frame == null
+                ? MouseCursor.defer
+                : SystemMouseCursors.click,
             child: GestureDetector(
               onTap: frame == null ? null : onTap,
               child: AspectRatio(
                 aspectRatio: live.aspect,
                 child: frame == null
-                    ? Center(child: Text('Waiting for the page…', style: small))
+                    ? Center(
+                        child: Text(
+                          live._state.isEmpty
+                              ? 'Waiting for the page…'
+                              : live._state,
+                          style: small,
+                        ),
+                      )
                     : Image.memory(
                         frame,
                         fit: BoxFit.cover,
@@ -207,7 +327,8 @@ class _Screen extends StatelessWidget {
               ),
             ),
           ),
-          if (corner != null) Positioned(left: 12, right: 12, bottom: 12, child: corner!),
+          if (corner != null)
+            Positioned(left: 12, right: 12, bottom: 12, child: corner!),
         ],
       ),
     );
@@ -215,55 +336,62 @@ class _Screen extends StatelessWidget {
 }
 
 /// The same live picture, large, over a blurred chat.
-Future<void> openBrowserLive(BuildContext context, BrowserLive live, {required VoidCallback onControl}) =>
-    openViewer<void>(
-      context,
-      dark: true,
-      builder: (context) => ViewerFrame(
-        title: '',
-        dark: true,
-        child: ListenableBuilder(
-          listenable: live,
-          builder: (context, _) => Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1080),
-                child: Column(
+Future<void> openBrowserLive(
+  BuildContext context,
+  BrowserLive live, {
+  required VoidCallback onControl,
+}) => openViewer<void>(
+  context,
+  dark: true,
+  builder: (context) => ViewerFrame(
+    title: '',
+    dark: true,
+    child: ListenableBuilder(
+      listenable: live,
+      builder: (context, _) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1080),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Flexible(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(22),
+                    child: live.frame == null
+                        ? _Screen(live: live)
+                        : Image.memory(
+                            live.frame!,
+                            gaplessPlayback: true,
+                            fit: BoxFit.contain,
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
                   mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Flexible(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(22),
-                        child: live.frame == null
-                            ? _Screen(live: live)
-                            : Image.memory(live.frame!, gaplessPlayback: true, fit: BoxFit.contain),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(child: WorkPill(live.text, busy: !live.done)),
-                        const SizedBox(width: 8),
-                        viewerButton(
-                          Icons.ads_click_rounded,
-                          'Use this browser yourself',
-                          () {
-                            Navigator.pop(context);
-                            onControl();
-                          },
-                          dark: true,
-                          size: 38,
-                        ),
-                      ],
+                    Flexible(child: WorkPill(live.text, busy: !live.done)),
+                    const SizedBox(width: 8),
+                    viewerButton(
+                      Icons.ads_click_rounded,
+                      'Use this browser yourself',
+                      () {
+                        Navigator.pop(context);
+                        onControl();
+                      },
+                      dark: true,
+                      size: 38,
                     ),
                   ],
                 ),
-              ),
+              ],
             ),
           ),
         ),
       ),
-    );
+    ),
+  ),
+);

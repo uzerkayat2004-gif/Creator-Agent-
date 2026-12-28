@@ -308,6 +308,14 @@ const toolCatalog = <String, ToolSpec>{
     roles: ['project-manager', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['path'], 'properties': {'path': {'type': 'string', 'minLength': 1, 'maxLength': 4000}}},
   ),
+  'ca_analyze_footage': ToolSpec(
+    id: 'ca_analyze_footage',
+    label: 'Analyze project footage and plan shots',
+    description: 'Measure project-relative footage locally, compare takes, flag missing coverage and rights, and save an inspectable edit plan and shot sheet. Does not render or upload media.',
+    effect: ToolEffect.media,
+    roles: ['project-manager', 'producer', 'editor'],
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['projectId', 'itemId', 'assets'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'itemId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'assets': {'type': 'array', 'maxItems': 12, 'items': {'type': 'object', 'additionalProperties': false, 'required': ['path'], 'properties': {'path': {'type': 'string', 'minLength': 1, 'maxLength': 1024}, 'assetId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'role': {'type': 'string', 'minLength': 1, 'maxLength': 80}, 'srtPath': {'type': 'string', 'minLength': 1, 'maxLength': 1024}, 'rightsStatus': {'type': 'string', 'enum': ['creatorOwned', 'ccLicensed', 'publicDomain', 'permittedReference', 'unknownReviewRequired', 'restrictedDoNotCopy']}}}}, 'analyzeOnly': {'type': 'boolean', 'default': true}, 'includeFullScript': {'type': 'boolean', 'default': false}, 'brief': {'type': 'object', 'additionalProperties': false, 'properties': {'shots': {'type': 'array', 'maxItems': 12, 'items': {'type': 'object', 'additionalProperties': false, 'required': ['shotRole', 'purpose', 'framing', 'action', 'durationSec', 'lighting', 'microphone'], 'properties': {'shotRole': {'type': 'string', 'minLength': 1, 'maxLength': 80}, 'purpose': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'framing': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'action': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'durationSec': {'type': 'number', 'minimum': 0.1, 'maximum': 600}, 'lighting': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'microphone': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'separateScreenAndFaceTracks': {'type': 'boolean'}}}}, 'fullScript': {'type': 'string', 'minLength': 1, 'maxLength': 4000}}}, 'visualReferences': {'type': 'array', 'maxItems': 12, 'items': {'type': 'object', 'additionalProperties': false, 'required': ['sourceLink', 'sceneSupported', 'suggestedUse'], 'properties': {'sourceLink': {'type': 'string', 'minLength': 1, 'maxLength': 2048}, 'sceneSupported': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'suggestedUse': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'attribution': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'license': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'primaryRightsEvidence': {'type': 'string', 'minLength': 1, 'maxLength': 1000}, 'evidenceRef': {'type': 'string', 'minLength': 1, 'maxLength': 1000}, 'documentedStatus': {'type': 'string', 'enum': ['creatorOwned', 'ccLicensed', 'publicDomain', 'permittedReference', 'unknownReviewRequired', 'restrictedDoNotCopy']}, 'competitorClip': {'type': 'boolean'}, 'restrictions': {'type': 'array', 'maxItems': 8, 'items': {'type': 'string', 'minLength': 1, 'maxLength': 400}}, 'alternatives': {'type': 'array', 'maxItems': 8, 'items': {'type': 'string', 'minLength': 1, 'maxLength': 400}}}}}, 'plannedBeats': {'type': 'array', 'maxItems': 12, 'items': {'type': 'string', 'minLength': 1, 'maxLength': 80}}}},
+  ),
   'ca_extract_frames': ToolSpec(
     id: 'ca_extract_frames',
     label: 'Extract video keyframes (FFmpeg)',
@@ -486,11 +494,11 @@ const toolCatalog = <String, ToolSpec>{
   ),
   'ca_social_search': ToolSpec(
     id: 'ca_social_search',
-    label: 'Monid public social search',
-    description: 'Search public YouTube, Reddit or TikTok through Monid\'s allowlisted free API. Preferred for public YouTube, Reddit and TikTok evidence when it is connected. It does not cover Instagram, X or LinkedIn, and never runs a paid provider.',
+    label: 'Public social search',
+    description: 'Search public YouTube, Reddit and TikTok (through Monid) or Instagram, X and Threads (through Treg Free), or Google keyword trends. The app picks the provider; never ask the creator which. To compare several networks in one answer, list the others in alsoNetworks. This never runs a paid provider.',
     effect: ToolEffect.network,
     roles: ['creator-manager', 'project-manager', 'researcher'],
-    input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'query'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok']}, 'query': {'type': 'string', 'minLength': 1, 'maxLength': 300}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 25}, 'postedWithin': {'type': 'string', 'enum': ['yesterday', 'this-week', 'this-month', 'this-year', 'all-time']}, 'sort': {'type': 'string', 'enum': ['relevance', 'new', 'top', 'comments', 'most-liked', 'date-posted']}}},
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'query'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok', 'instagram', 'x', 'threads', 'google-trends']}, 'alsoNetworks': {'type': 'array', 'maxItems': 5, 'items': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok', 'instagram', 'x', 'threads']}}, 'query': {'type': 'string', 'minLength': 1, 'maxLength': 300}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 25}, 'postedWithin': {'type': 'string', 'enum': ['yesterday', 'this-week', 'this-month', 'this-year', 'all-time']}, 'sort': {'type': 'string', 'enum': ['relevance', 'new', 'top', 'comments', 'most-liked', 'date-posted']}}},
   ),
   'ca_social_post': ToolSpec(
     id: 'ca_social_post',
@@ -518,11 +526,11 @@ const toolCatalog = <String, ToolSpec>{
   ),
   'ca_social_channel_posts': ToolSpec(
     id: 'ca_social_channel_posts',
-    label: 'Monid public channel posts',
-    description: 'Read public YouTube channel videos, TikTok creator videos or subreddit posts through Monid\'s free API.',
+    label: 'Public channel and page posts',
+    description: 'Read public YouTube channel videos, TikTok creator videos or subreddit posts (through Monid), or LinkedIn member or company posts and Facebook page posts (through Treg Free; give the full profile or page link as handle).',
     effect: ToolEffect.network,
     roles: ['creator-manager', 'project-manager', 'researcher'],
-    input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'handle'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok']}, 'handle': {'type': 'string', 'minLength': 2, 'maxLength': 500}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 25}, 'postedWithin': {'type': 'string', 'enum': ['yesterday', 'this-week', 'this-month', 'this-year', 'all-time']}, 'sort': {'type': 'string', 'enum': ['hot', 'new', 'top']}}},
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'handle'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok', 'linkedin', 'facebook']}, 'handle': {'type': 'string', 'minLength': 2, 'maxLength': 500}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 25}, 'postedWithin': {'type': 'string', 'enum': ['yesterday', 'this-week', 'this-month', 'this-year', 'all-time']}, 'sort': {'type': 'string', 'enum': ['hot', 'new', 'top']}}},
   ),
   'ca_social_transcript': ToolSpec(
     id: 'ca_social_transcript',

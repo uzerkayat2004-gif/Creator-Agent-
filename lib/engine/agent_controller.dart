@@ -13,6 +13,7 @@ import '../tools/browser_service.dart';
 import '../tools/creator_toolkit.dart';
 import 'accounts.dart';
 import 'account_broker.dart';
+import 'social_account_store.dart';
 import 'assignment_service.dart';
 import 'capability_policy.dart';
 import 'claim_check.dart';
@@ -54,6 +55,11 @@ import '../data/workspace_contracts.dart';
 import 'run_store.dart';
 import 'research_assignment.dart';
 import 'monid_client.dart';
+import 'research/research_contracts.dart';
+import 'research/research_dispatch.dart' show providerFor;
+import 'research/research_service.dart';
+import 'research/research_synthesis.dart';
+import 'research/treg_client.dart';
 import 'watch_results.dart';
 import 'public_links.dart';
 import 'background_scheduler.dart';
@@ -188,6 +194,7 @@ class AgentController extends ChangeNotifier {
     this.elevenLabsBaseUrl,
     this.elevenLabsTransport,
     MonidTransport? monidTransport,
+    TregTransport? tregTransport,
   }) : clock = clock ?? DateTime.now, // Saved keys were always kept in this folder, so it stays their home.
        vault = SecretVault('$dataDir${Platform.pathSeparator}vault')
          ..importFrom(SecretVault('$dataDir${Platform.pathSeparator}openclaw')),
@@ -231,6 +238,14 @@ class AgentController extends ChangeNotifier {
       vault: vault,
       gateway: gateway,
     );
+    final localDevice = contentHash(Directory(dataDir).absolute.path);
+    socialAccounts = SocialAccountStore(
+      dataDir: dataDir,
+      ownerId: 'local:$localDevice',
+      deviceId: localDevice,
+      vault: vault,
+      clock: () => this.clock().toUtc(),
+    );
     assignments = AssignmentService(workspace);
     assignments.recoverInterrupted();
     runs = RunStore(workspace.db);
@@ -261,6 +276,25 @@ class AgentController extends ChangeNotifier {
       allowTools: (thread) => _activeRuns[thread]?.toolsDisabled != true,
       limit: _limitFor,
     );
+    treg = TregClient(
+      vault: vault,
+      workspace: workspace,
+      transport: tregTransport,
+      clock: () => timeNow(),
+    );
+    bridge!.research = ResearchService(
+      workspace: workspace,
+      monid: monid,
+      treg: treg,
+      socialAccounts: socialAccounts,
+      grantedTools: bridge!.toolsFor,
+      helper: (tool, args, projectId) => this.toolkit.invoke(
+        tool,
+        args,
+        projectId: projectId,
+        timeout: const Duration(seconds: 40),
+      ),
+    );
     workspace.readClock = () => timeNow();
     _chatSub = this.engine.chatEvents.listen(_onChatEvent);
     this.engine.addListener(_onEngineChanged);
@@ -278,6 +312,7 @@ class AgentController extends ChangeNotifier {
   final String dataDir;
   final SecretVault vault;
   late final MonidClient monid;
+  late final TregClient treg;
   late final PrivateWork work = PrivateWork(this);
   final String? elevenLabsBaseUrl;
   final ElevenLabsTransport? elevenLabsTransport;
@@ -291,6 +326,7 @@ class AgentController extends ChangeNotifier {
   /// The time source for run-time limits.
   final DateTime Function() clock;
   late final PublishingService publishing;
+  late final SocialAccountStore socialAccounts;
   late final RunStore runs;
   late final AssignmentService assignments;
   late final _tools = ToolServer(

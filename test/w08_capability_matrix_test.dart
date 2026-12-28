@@ -140,11 +140,11 @@ void main() {
   for (final MapEntry(key: profile, value: kind) in profiles.entries) {
     for (final stage in stages) {
       test(
-        '${profile.name}/${stage.name}: both discovery paths and 536 direct dispatches agree',
+        '${profile.name}/${stage.name}: both discovery paths and 544 direct dispatches agree',
         () async {
           policy(kind);
           item = item.copyWith(stage: stage.name);
-          expect(toolCatalog.length, 67);
+          expect(toolCatalog.length, 68);
           var pairs = 0;
           for (final role in ['creator-manager', ...roleAgentIds]) {
             final roleIndex = roleAgentIds.indexOf(role);
@@ -195,7 +195,7 @@ void main() {
               );
             }
           }
-          expect(pairs, 536);
+          expect(pairs, 544);
           expect(toolkit.calls, isEmpty);
         },
       );

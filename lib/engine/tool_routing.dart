@@ -1,5 +1,6 @@
 import 'role_capabilities.dart';
 import 'turn_policy.dart';
+import '../tools/skill.dart' show matchesFootageSkill;
 
 /// Advice for the model, scoped to the active role. It never runs a tool and
 /// grants nothing: [limits] are enforced separately where tools run.
@@ -222,6 +223,12 @@ ToolRoute _route(String input, String agent, bool followUp, bool monidReady) {
         'Monid is not connected; say so in one line and use the free direct tools. Prefer matching source tools, read primary sources, and cite retrieved URLs.',
       );
     }
+    if (has(r'\b(instagram|facebook|threads|linkedin)\b')) {
+      return plan(
+        'ca_social_search ca_social_channel_posts $source ca_web_search ca_web_fetch ca_browser_open $saveSource',
+        'Search the named network with the social tools; the app picks the provider, so never ask which. If it is not connected, say so and use public web results, labelled as a substitute. Cite retrieved URLs.',
+      );
+    }
     final platformResearch = has(
       r'\b(youtube|you\.?tube|shorts?|tiktok|reddit)\b',
     );
@@ -245,6 +252,12 @@ ToolRoute _route(String input, String agent, bool followUp, bool monidReady) {
     return plan(
       '$source ca_web_search ca_web_fetch ca_browser_open $saveSource',
       'Prefer matching source tools. Run independent searches together. Read primary sources, cite retrieved URLs and escalate dynamic pages to the browser.',
+    );
+  }
+  if (allowed('ca_analyze_footage') && matchesFootageSkill(agent, input)) {
+    return plan(
+      'ca_list_project_files ca_analyze_footage',
+      'Use the active item and authorized local copies. Return measured evidence, the private edit plan and only missing coverage. Do not render as part of footage analysis.',
     );
   }
   if (has(

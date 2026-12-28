@@ -106,6 +106,9 @@ class MonidClient {
   final List<Completer<void>> _waiters = [];
   int _active = 0;
 
+  /// Calls admitted against the quota but not yet recorded.
+  final List<Map<String, dynamic>> _reserved = [];
+
   Map<String, dynamic> get _state {
     final existing = workspace.data['monid'];
     if (existing is Map<String, dynamic>) return existing;
@@ -471,6 +474,13 @@ class MonidClient {
     if (quota != null) {
       return MonidResult(MonidOutcome.blockedPolicy, reason: quota);
     }
+    final reservation = <String, dynamic>{
+      'at': clock().toIso8601String(),
+      'social': !endpoint.startsWith('/free/youtube/'),
+      'background': background,
+      'requestId': requestId,
+    };
+    _reserved.add(reservation);
     await _acquire();
     try {
       final now = clock();
@@ -503,6 +513,7 @@ class MonidClient {
         reason: SecretVault.redact('$error'),
       );
     } finally {
+      _reserved.remove(reservation);
       _release();
     }
   }
@@ -891,9 +902,10 @@ class MonidClient {
     final now = clock();
     final records =
         List<Map<String, dynamic>>.from(
-          (_state['calls'] as List? ?? const []).whereType<Map>().map(
-            Map<String, dynamic>.from,
-          ),
+          [
+            ...(_state['calls'] as List? ?? const []).whereType<Map>(),
+            ..._reserved,
+          ].map(Map<String, dynamic>.from),
         )..removeWhere(
           (item) =>
               DateTime.tryParse('${item['at']}') == null ||
@@ -920,7 +932,8 @@ class MonidClient {
     final job = requestId?.trim() ?? '';
     if (job.isNotEmpty) {
       final usage = _state['jobCalls'] as Map? ?? const {};
-      if ((usage[job] as num? ?? 0) >= (deep ? 8 : 6)) {
+      final waiting = _reserved.where((r) => r['requestId'] == requestId);
+      if ((usage[job] as num? ?? 0) + waiting.length >= (deep ? 8 : 6)) {
         return 'This research job has reached its Monid call budget.';
       }
     }
@@ -1039,6 +1052,7 @@ class MonidClient {
   void disconnect() {
     vault.delete(keyName);
     _state['disabled'] = null;
+    _state.remove('cache');
     _state['import'] = {
       ...Map<String, dynamic>.from(_state['import'] as Map? ?? const {}),
       'disconnected': true,

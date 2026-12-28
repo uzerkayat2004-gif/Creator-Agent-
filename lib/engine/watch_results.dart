@@ -1,5 +1,8 @@
 import '../data/secret_vault.dart';
 import 'monid_client.dart';
+import 'research/research_contracts.dart';
+import 'research/research_synthesis.dart';
+import 'research/research_watch_adapter.dart';
 
 /// What a public lookup actually established. An answered lookup with nothing
 /// in it is [empty] and is never confused with one that could not answer.
@@ -60,17 +63,23 @@ class VideoLookup {
     this.status,
     this.provider, {
     this.videos = const [],
+    this.researchRows = const [],
+    this.unidentifiedCount = 0,
     this.reason,
     this.retryAfter,
     this.retrievedAt,
+    this.allowFallback = true,
   });
 
   final LookupStatus status;
   final String provider;
   final List<PublicVideo> videos;
+  final List<Map<String, dynamic>> researchRows;
+  final int unidentifiedCount;
   final String? reason;
   final Duration? retryAfter;
   final DateTime? retrievedAt;
+  final bool allowFallback;
 
   /// The provider answered, so its contents may be counted.
   bool get answered => const {
@@ -197,6 +206,57 @@ class VideoLookup {
     );
   }
 
+  static VideoLookup? research(
+    ResearchResponse result, {
+    required bool allowFallback,
+  }) {
+    final name = watchStatusName(result.status);
+    if (name == null) return null;
+    if (result.platform != ResearchPlatform.youtube) {
+      return VideoLookup(
+        LookupStatus.values.byName(name),
+        result.provider == null
+            ? result.platform.name
+            : watchProviderName(result.provider!),
+        researchRows: result.status.answered
+            ? newWatchlistRows(CombinedResearch([result], const {}), const {})
+            : const [],
+        unidentifiedCount: result.unidentified.length,
+        reason: result.reason,
+        retryAfter: result.retryAfter,
+        retrievedAt: result.retrievedAt,
+        allowFallback: false,
+      );
+    }
+    var status = LookupStatus.values.byName(name);
+    var reason = result.reason;
+    final videos = <PublicVideo>[];
+    if (result.status.answered) {
+      final identified = result.evidence.where(isYouTubeVideo).toList();
+      final rows = newWatchlistRows(
+        CombinedResearch([result.copyWith(evidence: identified)], const {}),
+        const {},
+      );
+      for (final row in rows) {
+        final at = DateTime.parse(row['retrievedAt'] as String);
+        if (_video(row, monidProvider, at) case final video?) videos.add(video);
+      }
+      if (identified.length < result.evidence.length) {
+        status = videos.isEmpty ? LookupStatus.malformed : LookupStatus.partial;
+        reason ??= 'Some results could not be identified as YouTube videos.';
+      }
+    }
+    return VideoLookup(
+      status,
+      monidProvider,
+      videos: videos,
+      reason: reason,
+      retryAfter: result.retryAfter,
+      retrievedAt: result.retrievedAt,
+      allowFallback: allowFallback,
+    );
+  }
+
   factory VideoLookup._rows(
     List rows,
     String provider,
@@ -289,7 +349,9 @@ class VideoLookup {
       retrievedAt: at,
       title: text(row['title']),
       channel: channel is Map ? text(channel['name']) : text(channel),
-      channelHandle: channel is Map ? text(channel['handle']) : null,
+      channelHandle: channel is Map
+          ? text(channel['handle'])
+          : text(row['channelHandle']),
       publishedAt: date == null ? null : DateTime.tryParse(date),
       durationSec: number(row['durationSec'] ?? row['durationSeconds']),
       views: number(row['viewCount'] ?? row['views']),

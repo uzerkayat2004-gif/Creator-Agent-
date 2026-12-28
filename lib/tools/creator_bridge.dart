@@ -6,6 +6,7 @@ import 'browser_service.dart';
 import 'sign_in_sites.dart';
 import 'computer_use.dart';
 import 'creator_toolkit.dart';
+import 'footage_tool.dart';
 import 'change_evidence.dart';
 import 'retry_policy.dart';
 import '../engine/project_brief.dart';
@@ -13,7 +14,10 @@ import '../engine/phase1_contracts.dart';
 import '../engine/run_store.dart';
 import '../engine/account_broker.dart';
 import '../engine/assignment_service.dart';
+import '../engine/footage_analysis.dart' show FootageAnalysisStopped;
 import '../engine/monid_client.dart';
+import '../engine/research/research_contracts.dart';
+import '../engine/research/research_service.dart';
 import '../engine/capability_policy.dart';
 import 'scope_guard.dart';
 import 'tool_caller.dart';
@@ -57,12 +61,14 @@ class CreatorBridgeServer {
     this.accountActor,
     this.assignments,
     this.monid,
+    this.research,
     required String dataDir,
     this.onStatedGoal,
     this.onSave,
     this.onDelegate,
     this.runs,
   }) : computer = computer ?? ComputerUse(),
+       _footage = FootageTool(toolkit?.dataDir ?? dataDir),
        toolkit = toolkit ?? CreatorToolkit(dataDir: dataDir),
        browser =
            browser ??
@@ -79,7 +85,11 @@ class CreatorBridgeServer {
   final AccountActor? Function(String thread)? accountActor;
   final AssignmentService? assignments;
   final MonidClient? monid;
+
+  /// Approved research providers. Without it the free helpers answer as before.
+  ResearchService? research;
   final CreatorToolkit toolkit;
+  final FootageTool _footage;
   final BrowserServiceClient browser;
   final ComputerUse computer;
   final bool Function(String thread)? allowDesktop;
@@ -251,6 +261,14 @@ class CreatorBridgeServer {
         stage: WorkflowStage.archived,
       );
     }
+  }
+
+  /// What a role may do in a project right now, for research re-checks.
+  Set<String> toolsFor(String roleId, String? projectId, String? itemId) {
+    final project = workspace.find(projectId);
+    if (project == null) return CapabilityPolicy.contractTools(roleId);
+    final item = itemId == null ? null : workspace.contentItem(itemId);
+    return _workspaceGrant(roleId, project, item).tools;
   }
 
   CapabilityGrant _grantFor(ToolCaller who, [Map<String, dynamic>? caller]) {
@@ -639,6 +657,7 @@ class CreatorBridgeServer {
     }
     // Local inputs for a project specialist must resolve within its own folder.
     if (!who.isManager &&
+        tool != 'ca_analyze_footage' &&
         !_pathsInside(
           who.projectId!,
           args,
@@ -836,6 +855,52 @@ class CreatorBridgeServer {
       timeout: const Duration(seconds: 30),
     ),
   );
+
+  int _researchCalls = 0;
+
+  Future<Map<String, dynamic>> _researched(
+    String tool,
+    Map<String, dynamic> args,
+    Map<String, dynamic> caller,
+    ToolCaller who,
+    CapabilityGrant grant, {
+    Future<Map<String, dynamic>> Function()? legacy,
+  }) async {
+    final service = research;
+    if (service == null) {
+      return legacy == null
+          ? {'ok': false, 'error': 'This research provider is unavailable.'}
+          : legacy();
+    }
+    final assignment = caller['assignmentId'] is String
+        ? assignments?.byId(caller['assignmentId'] as String)
+        : null;
+    final item = workspace.contentItem(
+      assignment?.record['itemId']?.toString() ??
+          assignmentItem?.call(who.thread)?.id ??
+          '',
+    );
+    final inProject = item != null && item.workspaceId == who.projectId;
+    final request =
+        caller['requestId'] ??
+        '${DateTime.now().microsecondsSinceEpoch}-${_researchCalls++}';
+    final result = await service.call(
+      tool,
+      args,
+      caller: ResearchCaller(
+        roleId: who.agentId,
+        threadKey: who.thread,
+        projectId: who.projectId,
+      ),
+      operationId: '${who.thread}:$request:$tool:${jsonEncode(args)}',
+      itemId: inProject && !item.archived ? item.id : null,
+      automated: caller['automated'] == true,
+      legacy: legacy,
+    );
+    // Asked again after the wait, like every other toolkit read.
+    final refused = _gate(tool, args, caller, grant: grant).refusal;
+    return refused == null ? result : {...refused, 'ok': false};
+  }
 
   Future<Map<String, dynamic>> _run(
     String tool,
@@ -1682,11 +1747,18 @@ class CreatorBridgeServer {
           inferredAgentId,
           scopedProjectId,
           tool,
-          await toolkit.invoke(
-            'youtube_search',
+          await _researched(
+            tool,
             args,
-            projectId: scopedProjectId,
-            timeout: const Duration(seconds: 45),
+            caller,
+            who,
+            grant,
+            legacy: () => toolkit.invoke(
+              'youtube_search',
+              args,
+              projectId: scopedProjectId,
+              timeout: const Duration(seconds: 45),
+            ),
           ),
         );
       case 'ca_youtube_channel':
@@ -1694,11 +1766,18 @@ class CreatorBridgeServer {
           inferredAgentId,
           scopedProjectId,
           tool,
-          await toolkit.invoke(
-            'youtube_channel',
+          await _researched(
+            tool,
             args,
-            projectId: scopedProjectId,
-            timeout: const Duration(seconds: 50),
+            caller,
+            who,
+            grant,
+            legacy: () => toolkit.invoke(
+              'youtube_channel',
+              args,
+              projectId: scopedProjectId,
+              timeout: const Duration(seconds: 50),
+            ),
           ),
         );
       case 'ca_youtube_transcript':
@@ -1706,11 +1785,18 @@ class CreatorBridgeServer {
           inferredAgentId,
           scopedProjectId,
           tool,
-          await toolkit.invoke(
-            'youtube_transcript',
+          await _researched(
+            tool,
             args,
-            projectId: scopedProjectId,
-            timeout: const Duration(seconds: 55),
+            caller,
+            who,
+            grant,
+            legacy: () => toolkit.invoke(
+              'youtube_transcript',
+              args,
+              projectId: scopedProjectId,
+              timeout: const Duration(seconds: 55),
+            ),
           ),
         );
       case 'ca_x_search':
@@ -1718,11 +1804,18 @@ class CreatorBridgeServer {
           inferredAgentId,
           scopedProjectId,
           tool,
-          await toolkit.invoke(
-            'x_search',
+          await _researched(
+            tool,
             args,
-            projectId: scopedProjectId,
-            timeout: const Duration(seconds: 30),
+            caller,
+            who,
+            grant,
+            legacy: () => toolkit.invoke(
+              'x_search',
+              args,
+              projectId: scopedProjectId,
+              timeout: const Duration(seconds: 30),
+            ),
           ),
         );
       case 'ca_reddit_search':
@@ -1730,11 +1823,18 @@ class CreatorBridgeServer {
           inferredAgentId,
           scopedProjectId,
           tool,
-          await toolkit.invoke(
-            'reddit_search',
+          await _researched(
+            tool,
             args,
-            projectId: scopedProjectId,
-            timeout: const Duration(seconds: 30),
+            caller,
+            who,
+            grant,
+            legacy: () => toolkit.invoke(
+              'reddit_search',
+              args,
+              projectId: scopedProjectId,
+              timeout: const Duration(seconds: 30),
+            ),
           ),
         );
       case 'ca_feed_fetch':
@@ -1755,6 +1855,14 @@ class CreatorBridgeServer {
       case 'ca_social_channel':
       case 'ca_social_channel_posts':
       case 'ca_social_transcript':
+        if (research?.handles(tool, args) == true) {
+          return _auditAndReturn(
+            inferredAgentId,
+            scopedProjectId,
+            tool,
+            await _researched(tool, args, caller, who, grant),
+          );
+        }
         final monidClient = monid;
         if (monidClient == null) {
           return {'ok': false, 'error': 'Monid research is unavailable.'};
@@ -1838,6 +1946,12 @@ class CreatorBridgeServer {
           if (result.reason != null) 'reason': result.reason,
           if (result.runId != null) 'runId': result.runId,
           if (result.data != null) 'data': result.data,
+          if (tool == 'ca_social_comments' && result.data != null)
+            'feedbackGroups': ResearchService.feedbackSummary(
+              network,
+              result.data,
+              now: DateTime.now(),
+            ),
         });
 
       // --- Project Sources, Shots & Experiments ---
@@ -2027,6 +2141,41 @@ class CreatorBridgeServer {
           res,
         );
 
+      case 'ca_analyze_footage':
+        final itemId = args['itemId'] as String;
+        bool activeItem() {
+          final item = workspace.contentItem(itemId);
+          return scopedProjectId != null &&
+              requestedId == scopedProjectId &&
+              item != null &&
+              item.workspaceId == scopedProjectId &&
+              !item.archived &&
+              (grant.itemId == null || grant.itemId == itemId);
+        }
+        if (!activeItem()) {
+          return {'ok': false, 'error': 'Use an active item in the current project.'};
+        }
+        try {
+          return await _footage.run(
+            args,
+            projectId: requestedId,
+            itemId: itemId,
+            restrictToItem: goalJob,
+            checkScope: () {
+              if (!activeItem() || _gate(tool, args, caller, grant: grant).refusal != null) {
+                throw const FootageAnalysisStopped();
+              }
+            },
+          );
+        } on FootageAnalysisStopped {
+          return {'ok': false, 'stop': true, 'error': 'Footage analysis stopped; the active scope changed.'};
+        } on ArgumentError catch (error) {
+          return {'ok': false, 'error': error.message};
+        } on StateError catch (error) {
+          return {'ok': false, 'error': error.message};
+        } on FileSystemException {
+          return {'ok': false, 'error': 'Could not read the project files or write the edit plan.'};
+        }
       case 'ca_media_probe':
         final path = args['path']?.toString() ?? '';
         if (!_isAllowedMediaPath(path)) {

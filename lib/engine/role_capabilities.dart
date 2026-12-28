@@ -44,11 +44,12 @@ const Map<String, String> toolSummaries = {
   'ca_x_search': 'Public X/Twitter web index + tweet oEmbed',
   'ca_reddit_search': 'Public Reddit questions & community ideas',
   'ca_feed_fetch': 'RSS/Atom blog & news feed reader',
-  'ca_social_search': 'Search public YouTube, Reddit, and TikTok',
+  'ca_social_search': 'Search public social networks and search trends',
   'ca_social_post': 'Read one public YouTube, Reddit, or TikTok post',
   'ca_social_comments': 'Read public post comments without commenter names',
   'ca_social_channel': 'Read a public channel or creator profile',
-  'ca_social_channel_posts': 'Read public posts from a channel or subreddit',
+  'ca_social_channel_posts':
+      'Read public posts from a channel, page, or subreddit',
   'ca_social_transcript': 'Read public YouTube or TikTok transcripts',
   'ca_add_source': 'Save a source for creator verification',
   'ca_propose_sources': 'Record public source candidates in the current assignment report as unverified',
@@ -58,6 +59,7 @@ const Map<String, String> toolSummaries = {
   'ca_tts_generate': 'Generate narration audio (ElevenLabs when set up, otherwise local voice)',
   'ca_transcribe_audio': 'Local Whisper speech-to-text -> SRT captions',
   'ca_media_probe': 'Probe duration, size & audio via FFmpeg',
+  'ca_analyze_footage': 'Review local footage and save a private edit plan without rendering',
   'ca_extract_frames': 'Extract review keyframes via FFmpeg',
   'ca_generate_cover':
       'Render 1080x1920 cover / 1280x720 thumbnail PNG (Pillow)',

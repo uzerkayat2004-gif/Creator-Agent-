@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Creator Agent per-project, per-agent persistent local browser daemon.
+"""Creator Agent local browser daemon.
 
 Runs strictly on loopback (127.0.0.1:<ephemeral-port>) with a bearer token passed
 ONLY via environment variable CREATOR_BROWSER_TOKEN (never written to disk).
 
 Design invariants:
-- True per-(projectId, role) persistent Chromium profiles stored under
-  <dataDir>/browser-profiles/<projectId>/<role>/ (separate cookies/storage/tabs).
+- Agent requests use temporary profiles. Owners select local persistent storage
+  with tabs grouped by project and role.
 - Never attaches to or modifies the user's personal Chrome/Edge profile.
 - One ordered Playwright thread per active project/role, bounded by available capacity.
 - Lazy launch + LRU cap + idle sleep
@@ -27,6 +27,7 @@ import hashlib
 import concurrent.futures
 import hmac
 import ipaddress
+import itertools
 import json
 import os
 import re
@@ -39,6 +40,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -47,6 +49,7 @@ VIEWPORT_W = 1280
 VIEWPORT_H = 800
 MAX_ELEMENTS = 140
 MAX_CONSOLE_ERRORS = 20
+_PAGE_GENERATIONS = itertools.count(time.monotonic_ns() // 1000)
 
 
 def default_capacity() -> int:
@@ -394,8 +397,46 @@ JS_SIGNATURES = r"""() => Object.fromEntries([...document.querySelectorAll('[dat
   e.getAttribute('data-ca-ref'),
   [e.tagName, e.getAttribute('type') || '', e.getAttribute('aria-label') || '', (e.innerText || '').trim().slice(0, 80),
    e.getAttribute('href') || '', e.getAttribute('formaction') || '', (e.form && e.form.getAttribute('action')) || ''].join('|')]))"""
-OWNER_CONTROL = ("set_paused", "pop_out", "sign_in", "dock", "reset_profile")
-OWNER_INPUT = ("click", "type", "press", "select", "open", "new_tab", "switch_tab", "close_tab", "back", "forward", "reload")
+OWNER_CONTROL = ("set_paused", "takeover", "release_control", "pop_out", "sign_in", "dock", "reset_profile", "stop")
+OWNER_INPUT = ("click", "type", "press", "select", "scroll", "open", "new_tab", "switch_tab", "close_tab", "back", "forward", "reload")
+_STORAGE_FIELDS = ("storageKind", "storageKey", "storagePath", "connectionId", "provider",
+                   "expectedChannelId", "revocationGeneration", "lockId", "tabGroupWorkspaceId",
+                   "tabGroupRole", "persistSession", "allowCredentialEntry")
+_PRODUCTION_PATH = re.compile(
+    r"/(?:google/chrome/user data|microsoft/edge/user data|bravesoftware/brave-browser/user data|"
+    r"chromium/user data|mozilla/firefox/profiles|opera software/opera|application support/google/chrome|"
+    r"application support/microsoft edge|\.config/(?:google-chrome|chromium)|\.mozilla/firefox)(?:/|$)", re.I)
+
+
+def _wire_storage(data_dir, req):
+    kind, key, raw = (req.get(field) for field in ("storageKind", "storageKey", "storagePath"))
+    if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", key) or not isinstance(raw, str):
+        raise ValueError("Invalid browser storage spec.")
+    parts = raw.replace("\\", "/").split("/")
+    workspace, role = req["projectId"], req["role"]
+    if kind == "legacyShared" and parts == ["shared-browser", "site-data"]:
+        identity = ("@shared", "@shared")
+    elif kind == "legacyWorkspaceRole" and list(map(os.path.normcase, parts)) == ["browser-profiles", workspace, role]:
+        identity = (workspace, role)
+    elif (kind == "connectionDedicated" and len(parts) == 3 and parts[0] == "account-profiles"
+          and re.fullmatch(r"[0-9a-f]{16}", parts[1]) and parts[2] == key
+          and isinstance(req.get("connectionId"), str) and req["connectionId"].strip()):
+        identity = ("@account", os.path.normcase("/".join(parts[1:])))
+    else:
+        raise ValueError("Invalid browser storage path.")
+    root = data_dir.resolve()
+    target = root.joinpath(*parts)
+    if target.resolve() != target or _PRODUCTION_PATH.search(target.as_posix()):
+        raise ValueError("Unsafe browser storage path.")
+    return identity
+_AUTH_PATH = re.compile(r"/(?:oauth2?|callback|signin|sign-in|login|log-in|challenge|verify|mfa|2fa|magic-link|reset-password)(?:/|$)", re.I)
+_PRIVATE_QUERY = re.compile(r"token|secret|password|credential|signature|^(code|state|auth|key|session|sig|otp|ticket|samlresponse)$", re.I)
+_TRACKING_QUERY = re.compile(r"^(utm_.*|fbclid|gclid)$", re.I)
+_AUTH_DOM = """() => !!document.querySelector(
+    'input[type="password"], input[autocomplete="one-time-code"], iframe[src*="recaptcha"], ' +
+    'iframe[src*="hcaptcha"], iframe[src*="turnstile"], .g-recaptcha, .h-captcha, .cf-turnstile'
+  ) || /verify you are human|are you a robot|security check|captcha|checking your browser|two-factor|2-step verification|enter (?:your |the )?(?:verification|security) code/i
+    .test(document.title + ' ' + (document.body?.innerText || '').slice(0, 2200))"""
 
 
 # What a control is, read from its structure so the language of its label does not matter.
@@ -434,6 +475,29 @@ def is_public_action(label: str) -> bool:
     return bool(PUBLIC_ACTION.match(re.sub(r"\s+", " ", label or "")[:120]))
 
 
+def clean_url(url: str) -> str:
+    try:
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None:
+            return ""
+        query = "&".join(field for field in parts.query.split("&") if field and not
+                         (_PRIVATE_QUERY.search(key := urllib.parse.unquote_plus(field.partition("=")[0]))
+                          or _TRACKING_QUERY.search(key)))
+        return parts._replace(query=query, fragment="").geturl()
+    except ValueError:
+        return ""
+
+
+def _auth_url(url: str) -> bool:
+    try:
+        parts = urllib.parse.urlsplit(url)
+        return bool(_AUTH_PATH.search(parts.path) or parts.username is not None or
+                    any(_PRIVATE_QUERY.search(k) for field in (parts.query, parts.fragment)
+                        for k, _ in urllib.parse.parse_qsl(field, keep_blank_values=True)))
+    except ValueError:
+        return True
+
+
 def resumable_url(url: str) -> str:
     """Skip credentials, fragments and common single-use login links."""
     try:
@@ -442,8 +506,7 @@ def resumable_url(url: str) -> str:
             return ""
         if re.search(r"/(?:oauth2?|callback|magic-link|reset-password)(?:/|$)", parts.path, re.I):
             return ""
-        if any(re.search(r"token|secret|password|credential|signature|^(code|key|state|otp|sig|session|ticket|auth|samlresponse)$", k, re.I)
-               for k, _ in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)):
+        if any(_PRIVATE_QUERY.search(key) for key, _ in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)):
             return ""
         return parts._replace(fragment="").geturl()
     except ValueError:
@@ -508,31 +571,60 @@ class _ProfileSession:
         self.last_png_at: float | None = None
         # Refs handed out by a snapshot stop working when this moves on.
         self.epoch = 0
+        self._tab_ids = {}
+        self._revisions = {}
         self.refs: tuple | None = None
         self.sigs: dict[str, str] = {}
         # Set while an agent drives these tabs: what the pages may not send.
         self.gate: dict | None = None
 
     def pages(self) -> list[Any]:
+        active = self._owned[self.active_index] if 0 <= self.active_index < len(self._owned) else None
         self._owned = [p for p in self._owned if not p.is_closed()]
+        for pg in tuple(self._tab_ids):
+            if pg not in self._owned:
+                del self._tab_ids[pg]
+                del self._revisions[pg]
+        if active in self._owned:
+            self.active_index = self._owned.index(active)
         return self._owned
 
     def claim(self, pg, *, activate=True):
         if pg not in self._owned:
             self._owned.append(pg)
+            self._tab_ids[pg] = uuid.uuid4().hex
             self._attach_listeners(pg)
-            pg.on("framenavigated", lambda frame, pg=pg: frame == pg.main_frame and self._moved())
+            pg.on("framenavigated", lambda frame, pg=pg: frame == pg.main_frame and self._navigated(pg))
             pg.on("popup", lambda popup: self.claim(popup))
             if not self.visible:
                 # Nothing is ever attached, so a page cannot get a file from an agent.
                 pg.on("filechooser", lambda _chooser: self.gate is not None and self.gate["blocked"].append(UPLOAD))
-            self._moved()
+            self._moved(pg)
         if activate:
-            self.active_index = self._owned.index(pg)
+            self.activate(pg)
         return pg
 
-    def _moved(self):
+    def _moved(self, pg):
         self.epoch += 1
+        self._revisions[pg] = next(_PAGE_GENERATIONS)
+
+    def _navigated(self, pg):
+        self.console_errors.clear()
+        self._moved(pg)
+
+    def activate(self, pg):
+        self.console_errors.clear()
+        self.active_index = self._owned.index(pg)
+        self._moved(pg)
+
+    def invalidate(self):
+        self.refs = None
+        for pg in self.pages():
+            self._moved(pg)
+
+    def revision(self, pg):
+        generation = self._revisions[pg]
+        return {"tab_id": self._tab_ids[pg], "page_generation": generation, "tab_revision": generation}
 
     def new_page(self):
         return self.claim(self.context.new_page(), activate=False)
@@ -550,7 +642,7 @@ class _ProfileSession:
     def _attach_listeners(self, pg: Any) -> None:
         def on_console(msg: Any) -> None:
             try:
-                if msg.type == "error":
+                if msg.type == "error" and self._owned[self.active_index:self.active_index + 1] == [pg]:
                     self.console_errors.append(str(msg.text)[:240])
                     if len(self.console_errors) > MAX_CONSOLE_ERRORS:
                         del self.console_errors[:-MAX_CONSOLE_ERRORS]
@@ -559,6 +651,8 @@ class _ProfileSession:
 
         def on_pageerror(err: Any) -> None:
             try:
+                if self._owned[self.active_index:self.active_index + 1] != [pg]:
+                    return
                 self.console_errors.append(str(err)[:240])
                 if len(self.console_errors) > MAX_CONSOLE_ERRORS:
                     del self.console_errors[:-MAX_CONSOLE_ERRORS]
@@ -626,6 +720,7 @@ class BrowserManager:
         self._changed = threading.Condition()
         self._stop = threading.Event()
         self._draining = False
+        self._cancelled_requests = {}
 
     def start(self) -> None:
         threading.Thread(target=self._sweep, name="browser-idle", daemon=True).start()
@@ -658,6 +753,8 @@ class BrowserManager:
 
     def _completed(self, worker: _ProfileWorker, future) -> None:
         with self._changed:
+            worker.requests.pop(future, None)
+            worker.automation.discard(future)
             worker.pending -= 1
             if not future.cancelled():
                 worker.last_used = time.monotonic()
@@ -672,6 +769,10 @@ class BrowserManager:
     def dispatch(self, req: dict[str, Any], timeout: float = 55.0) -> dict[str, Any]:
         action = str(req.get("action", "")).strip().lower()
         deadline = time.monotonic() + timeout
+        automated = bool(req.get("fromAgent")) or req.get("actor", "owner") != "owner"
+        req = {**req, "fromAgent": automated}
+        if automated and action in (*OWNER_CONTROL, "sleep", "sleep_all"):
+            return {"ok": False, "error": "Only the creator can control browser sessions."}
         if action == "health":
             with self._changed:
                 return {"ok": True, **self._counts(),
@@ -687,18 +788,71 @@ class BrowserManager:
             return {"ok": False, "error": "Invalid browser profile identity."}
         identity = (os.path.normcase(project), os.path.normcase(role))
         req = {**req, "projectId": identity[0], "role": identity[1]}
-        anonymous = (req.get("anonymous") is True or req.get("isolated") is True
+        anonymous = (automated or req.get("anonymous") is True or req.get("isolated") is True
+                     or req.get("storageKind") == "anonymousEphemeral"
                      or role.lower() == "researcher"
                      or str(req.get("actor_role", "")).strip().lower() == "researcher")
         if anonymous:
             req = {**req, "anonymous": True, "isolated": True, "shared": False}
+            for field in (*_STORAGE_FIELDS, "profile", "profile_key", "profileKey", "storage_dir", "project_id"):
+                req.pop(field, None)
             identity = ("@anonymous/" + identity[0], identity[1])
+        elif any(field in req for field in ("storageKind", "storagePath", "storageKey")):
+            for target, source in (("projectId", "tabGroupWorkspaceId"), ("role", "tabGroupRole")):
+                if source in req:
+                    value = req[source]
+                    if not isinstance(value, str) or value != _safe_segment(value):
+                        return {"ok": False, "error": "Invalid browser tab group."}
+                    req[target] = os.path.normcase(value)
+            project, role = req["projectId"], req["role"]
+            try:
+                identity = _wire_storage(self.data_dir, req)
+            except (ValueError, OSError, RuntimeError):
+                return {"ok": False, "error": "Invalid browser storage spec or path."}
+        elif req.get("profile_key") is not None:
+            profile = req["profile_key"]
+            if not isinstance(profile, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", profile):
+                return {"ok": False, "error": "Invalid browser connection profile."}
+            identity = ("@connection", os.path.normcase(profile))
         elif req.get("shared") is True:
             # A single persistent Chromium context owns account storage.
             # Project/role identifies only its tab group, never a cookie export.
             identity = ("@shared", "@shared")
         with self._changed:
+            worker = self._workers.get(identity)
+            request_id = req.get("request_id")
+            cancellation_key = (identity, req["projectId"], req["role"], automated, request_id)
+            tracked = isinstance(request_id, str) and len(request_id) == 64
+            if tracked:
+                now = time.monotonic()
+                self._cancelled_requests = {k: expires for k, expires in self._cancelled_requests.items()
+                                            if expires > now}
+            if action == "cancel_request":
+                if tracked and (worker is None or not worker.cancel_request(req)):
+                    if len(self._cancelled_requests) >= 256:
+                        del self._cancelled_requests[next(iter(self._cancelled_requests))]
+                    self._cancelled_requests[cancellation_key] = now + 60
+                return {"ok": True}
+            took_public_control = False
+            if not automated and not anonymous:
+                public = self._workers.get(("@anonymous/" + req["projectId"], req["role"]))
+                public_reason = None
+                if action in ("takeover", "sign_in", "pop_out") or (action == "set_paused" and req.get("paused")):
+                    public_reason = "sign_in" if action == "sign_in" else "takeover"
+                if public is not None and not public.closing:
+                    if public_reason:
+                        public.interrupt(req, public_reason)
+                    elif action in OWNER_INPUT and public.automation:
+                        public.interrupt(req, "takeover")
+                        took_public_control = True
+                    elif action == "stop":
+                        public.interrupt(req)
+                elif public_reason:
+                    path = _ProfileWorker.public_pause_file(self.data_dir, req["projectId"], req["role"])
+                    _ProfileWorker.write_pause(path, public_reason)
             while True:
+                if tracked and cancellation_key in self._cancelled_requests:
+                    return {"ok": False, "cancelled": True, "error": "Browser request cancelled."}
                 if self._stop.is_set() or self._draining:
                     return {"ok": False, "error": "Browser service is stopping."}
                 remaining = deadline - time.monotonic()
@@ -708,11 +862,13 @@ class BrowserManager:
                 if worker is not None:
                     if not worker.closing:
                         break
-                elif action in ("status", "tabs", "sleep") or req.get("onlyIfAwake"):
+                elif action in ("status", "tabs", "sleep", "stop") or req.get("onlyIfAwake"):
                     # A passive inspection must never wake or evict a profile.
                     reader = _ProfileWorker(self.data_dir, identity)
                     try:
-                        return {**reader._handle({**req, "action": "status"}), **self._counts()}
+                        key = _profile_key(req["projectId"], req["role"])
+                        passive = action if action == "release_control" else "status"
+                        return {**reader._observation(req, key, reader._handle({**req, "action": passive})), **self._counts()}
                     finally:
                         reader._close_all()
                         reader.executor.shutdown(wait=False)
@@ -729,26 +885,49 @@ class BrowserManager:
                         return {"ok": False, "error": "All browsers are in use. Dock a window first."}
                 self._changed.wait(remaining)
 
-            if req.get("fromAgent"):
+            if automated:
                 req["_control"] = worker.control
-            elif action in OWNER_CONTROL or action in OWNER_INPUT:
-                # The creator's control takes effect now, ahead of anything queued or running.
-                worker.control += 1
-                if action == "set_paused" and req.get("paused"):
-                    worker.pause_now(req)
+            if automated or tracked:
+                req["_cancelled"] = threading.Event()
             worker.pending += 1
+            if not automated and (action in OWNER_CONTROL or action in OWNER_INPUT):
+                reason = None
+                if action == "sign_in":
+                    reason = "sign_in"
+                elif action in ("takeover", "pop_out") or (action == "set_paused" and req.get("paused")) or (
+                        action in OWNER_INPUT and (worker.automation or took_public_control)):
+                    reason = "takeover"
+                worker.interrupt(req, reason)
             future = worker.executor.submit(worker.execute, req, deadline)
+            if automated or tracked:
+                worker.requests[future] = req
+            if automated:
+                worker.automation.add(future)
             future.add_done_callback(lambda done: self._completed(worker, done))
         try:
             result = future.result(timeout=max(0, deadline - time.monotonic()))
+        except concurrent.futures.CancelledError:
+            if req.get("_cancelled") and req["_cancelled"].is_set():
+                result = {"ok": False, "error": "Browser request cancelled.", "cancelled": True}
+            else:
+                result = {"ok": False, "error": TAKEOVER, "staleSnapshot": True}
         except concurrent.futures.TimeoutError:
             if future.cancel():
                 return {"ok": False, "error": "Queue timed out. Action did not start."}
+            if req.get("_cancelled"):
+                req["_cancelled"].set()
             return {"ok": False, "error": "Browser timed out. Check the page before retrying.",
                     "outcomeUnknown": True}
+        if (result.get("ok") and not result.get("pausedByUser") and not automated and not anonymous
+                and (action == "release_control" or (action == "set_paused" and not req.get("paused")))):
+            public = self.dispatch({"projectId": req["projectId"], "role": req["role"], "anonymous": True,
+                                    "action": "release_control", "onlyIfAwake": True, "screenshot": False},
+                                   timeout=max(0, deadline - time.monotonic()))
+            if not public.get("ok"):
+                return public
         with self._changed:
             if result.get("error") == TAKEOVER:
-                result["pausedByUser"] = worker._pause_file(worker._profile_dir(project, role)).is_file()
+                result.update(worker._pause_state(project, role))
             return {**result, **self._counts()}
 
     def _drain(self, deadline: float) -> dict[str, Any]:
@@ -771,11 +950,16 @@ class _ProfileWorker:
     def __init__(self, data_dir: Path, identity: tuple[str, str]) -> None:
         self.identity = identity
         self.shared = identity == ("@shared", "@shared")
+        self.connection = identity[1] if identity[0] == "@connection" else None
+        self.account = identity[1] if identity[0] == "@account" else None
+        self.grouped = self.shared or self.connection is not None or self.account is not None
         self.anonymous = identity[0].startswith("@anonymous/")
         self._temporary = None
-        self.shared_root = data_dir / "shared-browser"
+        self.shared_root = (data_dir / "account-profiles" / self.account if self.account else
+                            data_dir / "browser-connections" / self.connection
+                            if self.connection else data_dir / "shared-browser")
         self.data_dir = data_dir
-        self.profiles_root = ((self.shared_root / "tabs") if self.shared else
+        self.profiles_root = ((self.shared_root / "tabs") if self.grouped else
                               (data_dir / "browser-profiles")).resolve()
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="browser")
         self.pending = 0
@@ -786,31 +970,45 @@ class _ProfileWorker:
         self._last_actions: dict[str, tuple[str, float]] = {}
         # Raised from the request thread the moment the creator takes or returns control.
         self.control = 0
+        self.applied_control = 0
+        self.requests = {}
+        self.automation = set()
 
-    def pause_now(self, req) -> None:
-        try:
+    def interrupt(self, req, reason=None) -> None:
+        if reason:
             pause = self._pause_file(self._profile_dir(req["projectId"], req["role"]))
-            pause.parent.mkdir(parents=True, exist_ok=True)
-            pause.touch()
-        except (OSError, ValueError):
-            pass
+            self.write_pause(pause, reason)
+        self.control += 1
+        for future in tuple(self.automation):
+            future.cancel()
+
+    def cancel_request(self, req):
+        for future, original in tuple(self.requests.items()):
+            if (original.get("request_id") == req.get("request_id") and req.get("request_id")
+                    and original["fromAgent"] == req["fromAgent"]
+                    and (original["projectId"], original["role"]) == (req["projectId"], req["role"])):
+                original["_cancelled"].set()
+                future.cancel()
+                return True
+        return False
 
     def _storage(self, project_id: str, role: str) -> Path:
-        return self.shared_root / "site-data" if self.shared else self._profile_dir(project_id, role)
+        storage = (self.shared_root if self.account else self.shared_root / "site-data"
+                   if self.grouped else self._profile_dir(project_id, role))
+        if self.connection and not storage.resolve().is_relative_to(self.data_dir.resolve() / "browser-connections"):
+            raise ValueError("Invalid browser connection storage.")
+        return storage
 
     def _sign_in_open(self, project_id: str, role: str) -> bool:
-        """Whether the creator's sign-in window is open. Agents resume once it closes."""
+        """Whether the creator's sign-in window is open."""
         name = str(self._storage(project_id, role))
         with _SIGN_IN_LOCK:
-            proc, resume = _SIGN_IN_WINDOWS.get(name) or (None, None)
+            proc = _SIGN_IN_WINDOWS.get(name)
             if proc is None:
                 return False
             if proc.poll() is None:
                 return True
             del _SIGN_IN_WINDOWS[name]
-        # A pause the creator set before signing in stays until they resume.
-        if resume is not None:
-            resume.unlink(missing_ok=True)
         return False
 
     def _user_agent(self, exe: str) -> str | None:
@@ -849,20 +1047,22 @@ class _ProfileWorker:
                 if session.closed:
                     del self._sessions[key]
             key = _profile_key(req["projectId"], req["role"])
-            if req.get("onlyIfAwake") and key not in self._sessions:
+            if req.get("onlyIfAwake") and key not in self._sessions and req["action"] not in OWNER_CONTROL:
                 req = {**req, "action": "status"}
             try:
+                self._check_cancelled(req)
                 result = self._handle(req)
+                self._check_cancelled(req)
             except _Stop as stop:
                 sess = self._sessions.get(key)
                 if sess is not None and stop.payload.get("staleSnapshot"):
                     sess.refs = None
-                return dict(stop.payload)
-            if result.get("ok") and key in self._sessions:
+                result = dict(stop.payload)
+            if key in self._sessions:
                 sess = self._sessions[key]
                 result.update(awake=True, hasSavedProfile=not self.anonymous, lastAction=sess.last_action,
-                              pausedByUser=self._pause_file(sess.profile_dir).is_file())
-            return result
+                              **sess.revision(sess.active_page()))
+            return self._observation(req, key, result)
         except Exception as exc:
             # Never repeat a click, upload or submission after a disconnected browser.
             for key, session in list(self._sessions.items()):
@@ -870,10 +1070,75 @@ class _ProfileWorker:
                 if session.closed or (browser is not None and not browser.is_connected()):
                     self._sessions.pop(key)
                     session.close()
-            return {"ok": False, "error": f"Browser error: {str(exc)[:300]}"}
+            try:
+                self._check_cancelled(req)
+            except _Stop as stop:
+                return self._observation(req, key, dict(stop.payload))
+            transient = type(exc).__name__ in ("TargetClosedError", "TimeoutError")
+            return {"ok": False, "error": "The browser did not finish the request.", "transient": transient}
 
     def _pause_file(self, directory):
-        return (self.shared_root if self.shared else directory) / "ca_paused"
+        if self.anonymous:
+            return self.public_pause_file(self.data_dir, self.identity[0].removeprefix("@anonymous/"), self.identity[1])
+        return (self.shared_root if self.grouped else directory) / "ca_paused"
+
+    @staticmethod
+    def public_pause_file(data_dir, project, role):
+        return data_dir / "browser-controls" / project / role / "ca_paused"
+
+    @staticmethod
+    def write_pause(path, reason):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists() or reason == "sign_in":
+            path.write_text(reason, encoding="utf-8")
+
+    def _pause_state(self, project, role):
+        pause = self._pause_file(self._profile_dir(project, role))
+        try:
+            reason = pause.read_text(encoding="utf-8") or "takeover"
+        except FileNotFoundError:
+            reason = ""
+        return {"pausedByUser": bool(reason), "paused": bool(reason), "pause_reason": reason}
+
+    def _auth_redacted(self, sess):
+        try:
+            if self._pause_file(sess.profile_dir).read_text(encoding="utf-8") == "sign_in":
+                return True
+        except FileNotFoundError:
+            pass
+        return self._auth_page(sess.active_page())
+
+    @staticmethod
+    def _auth_page(pg):
+        if _auth_url(pg.url):
+            return True
+        try:
+            return pg.evaluate(_AUTH_DOM)
+        except Exception:
+            return True
+
+    def _observation(self, req, key, result):
+        pause = self._pause_state(req["projectId"], req["role"])
+        result.update(pause)
+        sess = self._sessions.get(key)
+        redacted = pause["pause_reason"] == "sign_in" or result.get("auth_redacted") is True
+        if sess and not redacted:
+            redacted = self._auth_redacted(sess)
+        result["auth_redacted"] = bool(redacted)
+        result["clean_url"] = "" if redacted else clean_url(result.get("url") or "")
+        result["anonymous"] = self.anonymous
+        if redacted:
+            if sess:
+                sess.refs = None
+                sess.console_errors.clear()
+            for field in ("imageBase64", "path", "lastPngPath", "lastPngAt", "bytes", "frameId"):
+                result.pop(field, None)
+            result.update(title="", url="", text="", elements=[], elementsText="", consoleErrors=[], tabs=[],
+                          needsUser=True, blockerReason="Finish sign-in or verification in the browser.",
+                          lastAction="Waiting for secure sign-in or verification")
+            if result.get("ok") is False and not result.get("staleSnapshot") and not result.get("cancelled"):
+                result["error"] = "Finish sign-in or verification in the browser."
+        return result
 
     def _sleep(self, key):
         sess = self._sessions.pop(key, None)
@@ -964,7 +1229,7 @@ class _ProfileWorker:
         ok, _ = is_safe_public_url(target)
         if not ok or (self.anonymous and not resumable_url(target)):
             route.abort("blockedbyclient")
-        elif _on(gate["hosts"], target) and effectful_url(target):
+        elif (self.anonymous or _on(gate["hosts"], target)) and effectful_url(target):
             gate["blocked"].append(EFFECT_ADDRESS)
             route.abort("blockedbyclient")
         else:
@@ -995,14 +1260,19 @@ class _ProfileWorker:
                 req = route.request
                 gate = self._gate_for(req)
                 if gate is not None:
+                    cancel = gate.get("cancel")
+                    if (cancel is not None and cancel.is_set()) or gate.get("control", self.control) != self.control:
+                        route.abort("blockedbyclient")
+                        return
                     method, url = req.method.upper(), req.url or ""
                     reason = None
                     if req.is_navigation_request():
                         if method not in ("GET", "HEAD"):
                             reason = SUBMITS
-                        elif _on(gate["hosts"], url) and effectful_url(url):
+                        elif (self.anonymous or _on(gate["hosts"], url)) and effectful_url(url):
                             reason = EFFECT_ADDRESS
-                    elif time.monotonic() < gate["until"] and (_on(gate["hosts"], url) or _on(gate["hosts"], req.frame.url)):
+                    elif self.anonymous or (time.monotonic() < gate["until"] and
+                                            (_on(gate["hosts"], url) or _on(gate["hosts"], req.frame.url))):
                         if method not in ("GET", "HEAD", "OPTIONS"):
                             reason = AMBIGUOUS
                         elif effectful_url(url):
@@ -1022,7 +1292,7 @@ class _ProfileWorker:
 
     def _account_hosts(self, sess: _ProfileSession) -> set[str]:
         """Sites this profile may be signed in to. Names only; values never leave the browser."""
-        if not self.shared and (sess.profile_dir / "ca_public").is_file():
+        if not self.grouped and (sess.profile_dir / "ca_public").is_file():
             return set()
         hosts = set()
         for cookie in sess.context.cookies():
@@ -1056,13 +1326,22 @@ class _ProfileWorker:
         hosts = self._account_hosts(sess)
         # Something stopped between two actions is still reported, on this one.
         earlier = sess.gate["blocked"] if sess.gate else []
-        sess.gate = {"hosts": hosts, "until": float("inf") if typing else 0.0, "blocked": earlier}
+        sess.gate = {"hosts": hosts, "until": float("inf") if typing else 0.0, "blocked": earlier,
+                     "control": req.get("_control", self.control), "cancel": req.get("_cancelled")}
         return hosts
 
     def _still_agent(self, req: dict[str, Any], pause_file: Path) -> None:
         """Called just before each input: the creator may have taken over since it was asked."""
+        self._check_cancelled(req)
         if req.get("fromAgent") and (req.get("_control", self.control) != self.control or pause_file.is_file()):
             raise _Stop(TAKEOVER, pausedByUser=pause_file.is_file(), staleSnapshot=True)
+
+    def _check_cancelled(self, req):
+        cancel = req.get("_cancelled")
+        if cancel is not None and cancel.is_set():
+            raise _Stop("Browser request cancelled.", cancelled=True)
+        if req.get("fromAgent") and req.get("_control", self.control) != self.control:
+            raise _Stop(TAKEOVER, staleSnapshot=True)
 
     def _issue(self, sess: _ProfileSession, from_agent: bool) -> None:
         """Refs belong to the snapshot the agent just received, and to nothing later."""
@@ -1089,7 +1368,7 @@ class _ProfileWorker:
                         needsUser=True, staleSnapshot=True)
 
     def _url_held(self, sess: _ProfileSession, hosts: set[str], url: str) -> None:
-        if _on(hosts, url) and effectful_url(url):
+        if (self.anonymous or _on(hosts, url)) and effectful_url(url):
             raise _Stop(EFFECT_ADDRESS, needsUser=True)
 
     def _ensure_session(self, project_id: str, role: str, *, visible: bool | None = None,
@@ -1117,12 +1396,12 @@ class _ProfileWorker:
                 "No local Chromium/Chrome/Edge executable found. Install Playwright Chromium or Microsoft Edge."
             )
         profile_dir = self._profile_dir(project_id, role)
-        fresh = not self.shared and not (profile_dir.exists() and any(profile_dir.iterdir()))
+        fresh = not self.grouped and not (profile_dir.exists() and any(profile_dir.iterdir()))
         profile_dir.mkdir(parents=True, exist_ok=True)
         if fresh:
             # Nobody has signed in here. Stays until the creator uses this profile personally.
             (profile_dir / "ca_public").touch()
-        if self.shared and other:
+        if self.grouped and other:
             if other.visible:
                 raise RuntimeError("Finish the shared sign-in window before opening another browser.")
             if len(self._sessions) >= 6:
@@ -1182,8 +1461,8 @@ class _ProfileWorker:
                 except Exception:
                     pass
         if urls:
-            sess.active_index = active
-            pg = sess.active_page()
+            pg = sess.pages()[active]
+            sess.activate(pg)
             pg.bring_to_front()
             if not replacing_active:
                 wait_for_content(pg)
@@ -1206,15 +1485,21 @@ class _ProfileWorker:
                 url = (pg.url or "").strip()
             except Exception:
                 url = ""
+            if self._auth_page(pg):
+                title, url = "Secure page", ""
             out.append({
                 "index": idx,
                 "active": idx == sess.active_index,
                 "title": (title or url or "New tab")[:100],
                 "url": url,
+                "clean_url": clean_url(url),
+                **sess.revision(pg),
             })
         return out
 
     def _capture_png(self, sess: _ProfileSession, output_dir: str | None = None, *, include_base64: bool = True) -> dict[str, Any]:
+        if self._auth_redacted(sess):
+            return {"auth_redacted": True}
         pg = sess.active_page()
         out_root = Path(output_dir).resolve() if output_dir else (self.data_dir / "Outputs" / _safe_segment(sess.project_id, "general"))
         browser_out = out_root / "browser"
@@ -1223,6 +1508,8 @@ class _ProfileWorker:
         png_path = browser_out / fname
         raw = pg.screenshot(type="png", full_page=False, timeout=8000,
                             mask=[pg.locator('input[type="password"],input[autocomplete="one-time-code"]')])
+        if self._auth_redacted(sess):
+            return {"auth_redacted": True}
         if not output_dir and include_base64:
             return {"imageBase64": base64.b64encode(raw).decode("ascii"), "bytes": len(raw)}
         png_path.write_bytes(raw)
@@ -1238,7 +1525,7 @@ class _ProfileWorker:
 
     def _pane_frame(self, sess, req):
         # Render only the owner's preview. Never resize a manual sign-in window.
-        if sess.visible or self._pause_file(sess.profile_dir).exists():
+        if sess.visible or self._auth_redacted(sess):
             return {}
         pg = sess.active_page()
         width, height = req.get("paneWidth"), req.get("paneHeight")
@@ -1249,6 +1536,8 @@ class _ProfileWorker:
         size = pg.viewport_size or {"width": VIEWPORT_W, "height": VIEWPORT_H}
         raw = pg.screenshot(type="jpeg", quality=80, timeout=3500,
                             mask=[pg.locator('input[type="password"],input[autocomplete="one-time-code"]')])
+        if self._auth_redacted(sess):
+            return {"auth_redacted": True}
         frame = hashlib.blake2s(raw, digest_size=12).hexdigest()
         result = {"frameId": frame, "frameWidth": size["width"], "frameHeight": size["height"]}
         if req.get("lastFrame") != frame:
@@ -1260,7 +1549,7 @@ class _ProfileWorker:
         # for the human viewport or an explicitly requested snapshot.
         if req.get("fromAgent") and req.get("action") != "snapshot":
             return {}
-        if not req.get("screenshot", True) or self._pause_file(sess.profile_dir).exists():
+        if not req.get("screenshot", True):
             return {}
         try:
             if req.get("pane") and not req.get("fromAgent"):
@@ -1271,6 +1560,13 @@ class _ProfileWorker:
             return {}
 
     def _snapshot_data(self, sess: _ProfileSession) -> dict[str, Any]:
+        if self._auth_redacted(sess):
+            sess.refs = None
+            sess.console_errors.clear()
+            sess.needs_user = True
+            sess.blocker_reason = "Finish sign-in or verification in the browser."
+            return {"title": "", "url": "", "elements": [], "elementsText": "", "text": "",
+                    "needsUser": True, "blockerReason": sess.blocker_reason, "auth_redacted": True}
         pg = sess.active_page()
         snap = pg.evaluate(JS_SNAPSHOT_SCRIPT, MAX_ELEMENTS)
         sess.needs_user = bool(snap.get("needsUser"))
@@ -1424,11 +1720,9 @@ class _ProfileWorker:
                 return {"ok": True, "signedIn": False}
             if action not in ("status", "tabs", "open", "snapshot", "screenshot", "click", "type",
                               "press", "select", "hover", "scroll", "back", "forward",
-                              "reload", "wait", "new_tab", "switch_tab", "close_tab"):
+                              "reload", "wait", "new_tab", "switch_tab", "close_tab",
+                              "stop", "takeover", "release_control", "set_paused"):
                 return {"ok": False, "error": "Action is unavailable in a public browser."}
-            if not from_agent and action != "screenshot":
-                req = {**req, "fromAgent": True}
-                from_agent = True
             if req.get("url") and not resumable_url(str(req["url"])):
                 return {"ok": False, "error": "Private or invalid browser address."}
         pane = req.get("pane") is True and not from_agent
@@ -1436,7 +1730,7 @@ class _ProfileWorker:
         key = _profile_key(project_id, role)
 
         pause_file = self._pause_file(self._profile_dir(project_id, role))
-        if from_agent and action in ("set_paused", "reset_profile", "sleep", "sleep_all", "pop_out", "dock", "sign_in"):
+        if from_agent and action in (*OWNER_CONTROL, "sleep", "sleep_all"):
             return {
                 "ok": False,
                 "error": f"Action '{action}' requires direct user control in the Browser tab.",
@@ -1445,14 +1739,29 @@ class _ProfileWorker:
                 and req.get("_control", self.control) != self.control:
             # Asked before the creator stepped in. It is dropped, never replayed.
             return {"ok": False, "error": TAKEOVER, "staleSnapshot": True, "pausedByUser": pause_file.is_file()}
+        current = self._sessions.get(key)
+        if from_agent and self.applied_control != self.control:
+            for session in self._sessions.values():
+                session.invalidate()
+            self.applied_control = self.control
+        if "expected_tab_id" in req or "expected_generation" in req:
+            revision = current.revision(current.active_page()) if current else {}
+            if (current is None or
+                    req.get("expected_tab_id", revision["tab_id"]) != revision["tab_id"] or
+                    req.get("expected_generation", revision["page_generation"]) != revision["page_generation"]):
+                raise _Stop(STALE, staleSnapshot=True)
         if not from_agent and (action in OWNER_CONTROL or action in OWNER_INPUT):
             touched = self._sessions.get(key)
             if touched is not None:
                 touched.gate = None
-                touched.refs = None
-                touched.epoch += 1
+            for session in self._sessions.values():
+                session.invalidate()
+            self.applied_control = self.control
             if action in ("click", "type", "press", "select", "pop_out", "sign_in"):
                 (self._profile_dir(project_id, role) / "ca_public").unlink(missing_ok=True)
+        if action == "stop":
+            self._set_action(key, self._sessions.get(key), "Automated work stopped")
+            return self._status_payload(key, project_id, role)
         if self._sign_in_open(project_id, role):
             if action in ("status", "tabs", "screenshot", "signed_in"):
                 return {**self._status_payload(key, project_id, role), "signInOpen": True, "visible": True,
@@ -1471,17 +1780,14 @@ class _ProfileWorker:
             storage = self._storage(project_id, role)
             storage.mkdir(parents=True, exist_ok=True)
             pause_file.parent.mkdir(parents=True, exist_ok=True)
-            resume = None if pause_file.exists() else pause_file
-            pause_file.touch()
+            pause_file.write_text("sign_in", encoding="utf-8")
             try:
                 proc = subprocess.Popen([exe, f"--user-data-dir={storage}", "--no-first-run",
                                          "--no-default-browser-check", "--password-store=basic", "--new-window", url])
-            except OSError as exc:
-                if resume is not None:
-                    resume.unlink(missing_ok=True)
-                return {"ok": False, "error": f"The sign-in window could not open: {str(exc)[:200]}"}
+            except OSError:
+                return {"ok": False, "error": "The sign-in window could not open."}
             with _SIGN_IN_LOCK:
-                _SIGN_IN_WINDOWS[str(storage)] = (proc, resume)
+                _SIGN_IN_WINDOWS[str(storage)] = proc
             self._set_action(key, None, "Sign-in window open")
             return {**self._status_payload(key, project_id, role), "signInOpen": True, "visible": True,
                     "pausedByUser": True}
@@ -1495,30 +1801,40 @@ class _ProfileWorker:
             names = {c.get("name") for c in sess.context.cookies([site[1]]) if c.get("value")}
             return {"ok": True, "signedIn": bool(names & site[2])}
         visible_owner = next((s for s in self._sessions.values() if s.visible), None)
-        if (self.shared and visible_owner and visible_owner.key != key and not from_agent
+        if (self.grouped and visible_owner and visible_owner.key != key and not from_agent
                 and action not in ("status", "tabs", "screenshot", "reset_profile")):
             return {"ok": False, "pausedByUser": True,
                     "error": f"Finish signing in via {visible_owner.role} or close the Chromium window first."}
-        if action == "set_paused":
-            paused = bool(req.get("paused", False))
+        if action in ("set_paused", "takeover", "release_control"):
+            paused = action == "takeover" or (action == "set_paused" and bool(req.get("paused")))
+            sess = self._sessions.get(key)
+            if not paused and sess:
+                page = sess.active_page()
+                if self._auth_page(page):
+                    return {"ok": False, "auth_redacted": True, "error": "Finish sign-in or verification first."}
+                if not is_safe_public_url(page.url, allow_blank=True)[0] or (
+                        self.anonymous and page.url != "about:blank" and not resumable_url(page.url)):
+                    return {"ok": False, "error": "Open a public page before releasing browser control."}
             if not paused and visible_owner:
-                self._ensure_session(project_id, role, visible=False)
+                sess = self._ensure_session(project_id, role, visible=False)
             if paused:
                 pause_file.parent.mkdir(parents=True, exist_ok=True)
                 pause_file.touch()
             else:
                 pause_file.unlink(missing_ok=True)
-            sess = self._sessions.get(key)
             self._set_action(key, sess, "Paused — creator in control" if paused else "Agent control resumed")
             payload = self._status_payload(key, project_id, role)
             if not paused and sess and not sess.visible:
-                payload.update(self._preview(sess, req, output_dir))
+                payload["untrusted"] = True
+                payload.update(self._snapshot_data(sess))
+                if not payload.get("auth_redacted"):
+                    payload.update(self._preview(sess, req, output_dir))
             return payload
         if action == "reset_profile":
-            if self.shared and req.get("confirmSharedReset") is not True:
+            if self.grouped and req.get("confirmSharedReset") is not True:
                 return {"ok": False, "error": "Confirm clearing sign-ins for all projects first."}
             self._close_context()
-            pdir = self.shared_root if self.shared else self._profile_dir(project_id, role)
+            pdir = self.shared_root if self.grouped else self._profile_dir(project_id, role)
             if pdir.exists():
                 # Windows can keep Chromium databases locked briefly after close.
                 for attempt in range(7):
@@ -1538,14 +1854,14 @@ class _ProfileWorker:
             return self._status_payload(key, project_id, role)
 
         # Enforce pause / take-control gate for agent calls!
-        if from_agent and pause_file.is_file():
+        if from_agent and action not in ("status", "tabs") and pause_file.is_file():
             return {
                 "ok": False,
                 "pausedByUser": True,
                 "error": "Paused — the creator currently has control of this browser. Ask them to resume agent control.",
             }
 
-        if action == "status" or (action == "screenshot" and pause_file.exists()):
+        if action == "status":
             return self._status_payload(key, project_id, role)
 
         if action == "pop_out":
@@ -1585,6 +1901,10 @@ class _ProfileWorker:
         if action == "tabs":
             return self._status_payload(key, project_id, role)
 
+        if (from_agent and current and action in ("click", "type", "press", "select", "hover", "scroll", "wait")
+                and self._auth_redacted(current)):
+            raise _Stop("Finish sign-in or verification in the browser.", needsUser=True, auth_redacted=True)
+
         if action == "open":
             raw_url = str(req.get("url") or "").strip()
             ok, safe_url = is_safe_public_url(raw_url)
@@ -1593,7 +1913,7 @@ class _ProfileWorker:
             sess = self._ensure_session(project_id, role, replacing_active=not req.get("newTab"))
             if req.get("newTab") and (len(sess.pages()) > 1 or sess.active_page().url != "about:blank"):
                 pg = sess.new_page()
-                sess.active_index = len(sess.pages()) - 1
+                sess.activate(pg)
             else:
                 pg = sess.active_page()
             self._url_held(sess, self._drive(sess, req), safe_url)
@@ -1606,11 +1926,13 @@ class _ProfileWorker:
                 raise
             wait_for_content(pg)
             self._settle(sess)
+            self._check_cancelled(req)
             snap = self._snapshot_data(sess)
+            self._check_cancelled(req)
             shot = self._preview(sess, req, output_dir)
             self._issue(sess, from_agent)
             sess.save_tabs_meta()
-            self._set_action(key, sess, f"Opened {snap['title'][:45] or safe_url[:45]}")
+            self._set_action(key, sess, f"Opened {snap['title'][:45] or 'page'}")
             return {
                 "ok": True,
                 "untrusted": True,
@@ -1675,7 +1997,7 @@ class _ProfileWorker:
                 self._url_held(sess, hosts, safe_url)
             self._still_agent(req, pause_file)
             pg = sess.new_page()
-            sess.active_index = len(sess.pages()) - 1
+            sess.activate(pg)
             if safe_url:
                 try:
                     pg.goto(safe_url, wait_until="domcontentloaded", timeout=25000)
@@ -1696,7 +2018,7 @@ class _ProfileWorker:
             idx = int(req.get("tabIndex", 0))
             if idx < 0 or idx >= len(pgs):
                 return {"ok": False, "error": f"Tab index {idx} out of range (0..{len(pgs)-1})."}
-            sess.active_index = idx
+            sess.activate(pgs[idx])
             try:
                 pgs[idx].bring_to_front()
             except Exception:
@@ -1718,10 +2040,10 @@ class _ProfileWorker:
                 return {"ok": False, "error": f"Tab index {idx} out of range."}
             if len(pgs) <= 1:
                 pgs[0].goto("about:blank", timeout=10000)
-                sess.active_index = 0
+                sess.activate(pgs[0])
             else:
                 pgs[idx].close()
-                sess.active_index = min(sess.active_index - int(idx < sess.active_index), max(0, len(sess.pages()) - 1))
+                sess.activate(sess.active_page())
             sess.save_tabs_meta()
             self._set_action(key, sess, "Closed tab")
             payload = self._status_payload(key, project_id, role)
@@ -1788,16 +2110,25 @@ class _ProfileWorker:
             self._set_action(key, sess, f"Typed into [{ref.lstrip('[]')}]")
         elif action == "press":
             k = str(req.get("key") or "Enter").strip()
-            if k not in ("Enter", "Tab", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "PageDown", "PageUp", "Backspace", "Space"):
+            text = req.get("key_text") if not from_agent else None
+            keys = ("Enter", "Tab", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight",
+                    "PageDown", "PageUp", "Backspace", "Space")
+            owner_keys = ("Delete", "Home", "End", "Shift+Tab")
+            if text is not None and (not isinstance(text, str) or not 1 <= len(text) <= 8 or not text.isprintable()):
+                return {"ok": False, "error": "Unsupported keyboard input."}
+            if text is None and k not in keys and (from_agent or k not in owner_keys):
                 return {"ok": False, "error": f"Unsupported key '{k}'."}
             if from_agent and k in ("Enter", "Space"):
                 focused = pg.locator(":focus").first
                 if focused.count():
                     self._judge(req, focused, hosts, pg.url, "enter" if k == "Enter" else "click")
             self._still_agent(req, pause_file)
-            pg.keyboard.press(k)
-            pg.wait_for_timeout(350)
-            self._set_action(key, sess, f"Pressed {k}")
+            if text is not None:
+                pg.keyboard.insert_text(text)
+            else:
+                pg.keyboard.press(k)
+            pg.wait_for_timeout(45 if pane else 350)
+            self._set_action(key, sess, "Keyboard input")
         elif action == "select":
             ref = str(req.get("ref") or "").strip()
             val = str(req.get("value") or "")
@@ -1843,6 +2174,7 @@ class _ProfileWorker:
             self._set_action(key, sess, "Went forward")
         elif action == "reload":
             pg.reload(wait_until="domcontentloaded", timeout=20000)
+            sess._moved(pg)
             self._set_action(key, sess, "Reloaded page")
         elif action == "wait":
             wait_ms = max(100, min(10000, int(req.get("waitMs") or 1000)))
@@ -1865,6 +2197,7 @@ class _ProfileWorker:
             return {"ok": False, "error": f"Unknown browser action: {action}"}
 
         self._settle(sess)
+        self._check_cancelled(req)
         sess.save_tabs_meta()
         snap = self._snapshot_data(sess)
         shot = self._preview(sess, req, output_dir)
@@ -1978,8 +2311,6 @@ def main() -> None:
             except Exception:
                 self._send(400, {"ok": False, "error": "Malformed JSON"})
                 return
-            if payload.get("fromAgent") and payload.get("action") != "signed_in":
-                payload = {**payload, "anonymous": True}
             res = manager.dispatch(payload)
             self._send(200 if res.get("ok") else 400, res)
 

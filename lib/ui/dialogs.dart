@@ -1583,6 +1583,7 @@ extension _AppDialogs on _DeskState {
             },
           ),
         ],
+        TregSettingsCard(client: ctrl.treg),
       ];
     });
   }
@@ -2193,9 +2194,37 @@ extension _AppDialogs on _DeskState {
             browserRow(provider),
       ];
 
+      final projectNames = <String, String>{
+        for (final p in ws.active)
+          if (p['id'] != null)
+            p['id'].toString(): p['title']?.toString() ?? p['id'].toString(),
+      };
       return [
         const Text(
           'Agents use these accounts only to post and reply as you, after your approval, and to read your own channel results. Research never uses your personal accounts.',
+        ),
+        gapLg,
+        if (project != null) ...[
+          ProjectDestinationSelector(
+            store: ctrl.socialAccounts,
+            workspaceId: projectId,
+            onChanged: () {
+              if (c.mounted) u(() {});
+            },
+          ),
+          gapLg,
+        ],
+        SocialAccountsArea(
+          store: ctrl.socialAccounts,
+          projectNames: projectNames,
+          currentWorkspaceId: project?['id']?.toString(),
+          onOpenDedicatedSignIn: (connection) {
+            Navigator.pop(c);
+            _showBrowser(url: browserUrls[connection.provider]);
+          },
+          onChanged: () {
+            if (c.mounted) u(() {});
+          },
         ),
         gapLg,
         if (!ctrl.gateway.configured && !ctrl.publishing.simulate) ...[

@@ -14,12 +14,51 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolkit"))
 import creator_toolkit as kit
+from footage_analyzer import resolve_media_tools
 
 
 def captions(shots):
     page, total = kit._build_hyperframes_html("Bridge", shots)
     found = re.search(r"\[\{\"index\".*?\}\]", page, re.S)
     return json.loads(found[0]), total
+
+
+class FootageMediaTools(unittest.TestCase):
+    def test_probe_resolves_beside_ffmpeg_without_path(self):
+        for suffix in ((".exe",) if os.name == "nt" else ("", ".exe")):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as tmp:
+                ffmpeg = Path(tmp) / f"ffmpeg{suffix}"
+                ffprobe = Path(tmp) / f"ffprobe{suffix}"
+                ffmpeg.touch()
+                with patch.dict(os.environ, {
+                    "CREATOR_AGENT_FFMPEG": str(ffmpeg),
+                    "PATH": str(Path(tmp) / "missing"),
+                }, clear=True):
+                    self.assertEqual(resolve_media_tools(), (str(ffmpeg), "ffprobe"))
+                    ffprobe.touch()
+                    self.assertEqual(resolve_media_tools(), (str(ffmpeg), str(ffprobe)))
+                    self.assertEqual(
+                        resolve_media_tools(str(ffmpeg), "custom-probe"),
+                        (str(ffmpeg), "custom-probe"),
+                    )
+
+
+    def test_probe_resolves_from_chocolatey_package_for_path_shim(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            chocolatey = Path(tmp) / "Chocolatey"
+            shim = chocolatey / "bin" / "ffmpeg.exe"
+            probe = chocolatey / "lib" / "ffmpeg" / "tools" / "ffmpeg" / "bin" / "ffprobe.exe"
+            shim.parent.mkdir(parents=True)
+            probe.parent.mkdir(parents=True)
+            shim.touch()
+            with patch.dict(os.environ, {"PATH": str(shim.parent)}, clear=True):
+                with patch("footage_analyzer.shutil.which", side_effect={"ffmpeg": str(shim), "ffprobe": None}.get):
+                    self.assertEqual(resolve_media_tools(), (str(shim), "ffprobe"))
+                    probe.touch()
+                    self.assertEqual(resolve_media_tools(), (str(shim), str(probe)))
+                    nearby = shim.with_name("ffprobe.exe")
+                    nearby.touch()
+                    self.assertEqual(resolve_media_tools(), (str(shim), str(nearby)))
 
 
 class Revision(unittest.TestCase):

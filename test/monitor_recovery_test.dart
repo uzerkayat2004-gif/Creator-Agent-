@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/agent_controller.dart';
 import 'package:creator_agent/engine/monid_client.dart';
+import 'package:creator_agent/engine/research/research_contracts.dart';
+import 'package:creator_agent/engine/research/treg_client.dart';
 import 'package:creator_agent/engine/watch_results.dart';
 import 'package:creator_agent/tools/creator_toolkit.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -57,7 +59,7 @@ void main() {
   late Data project;
   final link = FakeLink();
 
-  AgentController open({MonidTransport? transport}) => AgentController(
+  AgentController open({MonidTransport? transport, TregTransport? treg}) => AgentController(
     workspace: ws,
     dataDir: root.path,
     engine: buildFakeEngine(link),
@@ -65,6 +67,7 @@ void main() {
     clock: () => clock,
     autoStart: false,
     monidTransport: transport,
+    tregTransport: treg,
   )..timeNow = () => clock;
 
   setUp(() {
@@ -83,12 +86,12 @@ void main() {
     root.deleteSync(recursive: true);
   });
 
-  void restart({MonidTransport? transport}) {
+  void restart({MonidTransport? transport, TregTransport? treg}) {
     ws.save();
     app.dispose();
     ws.dispose();
     ws = Workspace(sqlite3.open('${root.path}/w.sqlite'));
-    app = open(transport: transport);
+    app = open(transport: transport, treg: treg);
     project = ws.find(project['id'] as String)!;
   }
 
@@ -101,6 +104,7 @@ void main() {
     int budget = 4,
     bool monidOnly = false,
     String? accountId,
+    ResearchPlatform platform = ResearchPlatform.youtube,
   }) => app.createMonitor(
     projectId: project['id'] as String,
     topic: topic,
@@ -111,6 +115,7 @@ void main() {
     callBudget: budget,
     monidOnly: monidOnly,
     accountId: accountId,
+    platform: platform,
   );
 
   Future<void> at(DateTime time) {
@@ -560,6 +565,106 @@ void main() {
     expect(pending(), isEmpty);
   });
 
+  group('non-YouTube research', () {
+    final queries = <Object?>[];
+    late List<Object> rows;
+    late int status;
+
+    Future<TregReply> transport(
+      String method,
+      Uri uri,
+      Map<String, String> headers,
+      Object? body, {
+      required bool followRedirects,
+    }) async {
+      expect(uri.path, '/call/treg.x.search.posts:free');
+      expect(followRedirects, isFalse);
+      queries.add(body);
+      if (status == 429) return const TregReply(429, '{}', {'retry-after': '900'});
+      return TregReply(200, jsonEncode({
+        'output': {'posts': rows, 'next_cursor': 'not-within-watch-budget'},
+      }), {'x-treg-cost-micro': '0'});
+    }
+
+    setUp(() {
+      queries.clear();
+      status = 200;
+      rows = [];
+      restart(treg: transport);
+      app.treg.connect('treg_fixture_watch');
+    });
+
+    test('an X watch respects consent and delivers typed results only once', () async {
+      final monitor = watch(platform: ResearchPlatform.x, budget: 1);
+      await at(DateTime(2026, 12, 1, 3));
+      expect(queries, isEmpty);
+      expect(monitor['lastOutcome'], 'denied');
+      expect(monitor['platform'], 'x');
+      expect(pending(), isEmpty);
+
+      app.treg.setScheduledEnabled(true);
+      const post = {
+        'id': '12345',
+        'url': 'https://x.com/creator/status/12345',
+        'title': 'Roman bridges',
+        'text': 'New public post',
+      };
+      rows = [post, post, {'unexpected': 'not a finding'}];
+      final observed = DateTime(2026, 12, 2, 3);
+      await at(observed);
+      expect(queries, [{'q': 'Roman bridges'}]);
+      expect(monitor['lastOutcome'], 'partial');
+      expect(monitor['coverage'], 'Treg Free · X');
+      expect(monitor['lastUnidentifiedResultCount'], 1);
+      expect((monitor['history'] as List).first['unidentified'], 1);
+      expect(monitor['lastSeenIds'], ['x:12345']);
+      final brief = pending().single;
+      expect(brief['summary'], contains('on X. 1 returned row was unidentified.'));
+      expect((brief['items'] as List).single, {
+        'provider': 'Treg Free',
+        'platform': 'x',
+        'kind': 'post',
+        'id': 'x:12345',
+        'canonicalId': '12345',
+        'url': 'https://x.com/creator/status/12345',
+        'retrievedAt': observed.toIso8601String(),
+        'observedAt': observed.toIso8601String(),
+        'title': 'Roman bridges',
+        'excerpt': 'New public post',
+      });
+
+      await at(DateTime(2026, 12, 3, 3));
+      expect(queries, hasLength(2));
+      expect(monitor['newResultCount'], 0);
+      expect(pending(), hasLength(1));
+      expect(tools.calls, isEmpty);
+    });
+
+    test('an empty or unidentified X answer is not a YouTube fallback', () async {
+      app.treg.setScheduledEnabled(true);
+      final monitor = watch(platform: ResearchPlatform.x);
+      await at(DateTime(2026, 12, 1, 3));
+      expect(monitor['lastOutcome'], 'empty');
+      rows = [{'unexpected': 'not a finding'}];
+      await at(DateTime(2026, 12, 2, 3));
+      expect(monitor['status'], contains('trying again'));
+      expect((monitor['history'] as List).first['unidentified'], 1);
+      expect(tools.calls, isEmpty);
+      expect(pending(), isEmpty);
+    });
+
+    test('a typed rate limit keeps the watch retry delay and never switches', () async {
+      app.treg.setScheduledEnabled(true);
+      status = 429;
+      final monitor = watch(platform: ResearchPlatform.x);
+      await at(DateTime(2026, 12, 1, 3));
+      expect((monitor['run'] as Map)['retryAt'], DateTime(2026, 12, 1, 3, 15).toIso8601String());
+      await at(DateTime(2026, 12, 1, 3, 14));
+      expect(queries, hasLength(1));
+      expect(tools.calls, isEmpty);
+    });
+  });
+
   group('Monid first', () {
     final contracts =
         jsonDecode(
@@ -587,6 +692,7 @@ void main() {
 
     final requests = <String>[];
     var status = 200;
+    String? runBody;
     Future<(int, String)> transport(
       String method,
       Uri uri,
@@ -602,7 +708,7 @@ void main() {
       return (
         status,
         status == 200
-            ? File(
+            ? runBody ?? File(
                 'test/fixtures/monid/real_run_youtube_search.json',
               ).readAsStringSync()
             : jsonEncode({'retryAfter': 900}),
@@ -612,6 +718,7 @@ void main() {
     setUp(() {
       requests.clear();
       status = 200;
+      runBody = null;
       restart(transport: transport);
       app.vault.write(MonidClient.keyName, 'test-key');
       app.monid.setScheduledEnabled(true);
@@ -624,6 +731,70 @@ void main() {
       expect(tools.calls, isEmpty);
       expect(monitor['newResultCount'], greaterThan(0));
       expect(monitor['coverage'], 'Monid free YouTube search');
+    });
+
+    test('typed watch evidence reaches the brief with its original fields', () async {
+      const id = 'typedVideo1';
+      runBody = jsonEncode({
+        'status': 'COMPLETED',
+        'providerResponse': {'httpStatus': 200},
+        'output': {
+          'results': [
+            {
+              'video_id': id,
+              'title': 'Typed public video',
+              'channel': {'name': 'Artist History', 'handle': '@RomanStudio'},
+              'duration_seconds': 42,
+            },
+            {'video_id': id, 'title': 'Duplicate'},
+            {'video_id': 'otherVideo1', 'channel': 'Other channel'},
+          ],
+        },
+      });
+      final monitor = watch(topic: '', channels: ['RomanStudio'], monidOnly: true);
+      final firstCheck = DateTime(2026, 12, 1, 3);
+      await at(firstCheck);
+      expect(requests.single, startsWith('/free/youtube/search '));
+      expect(monitor['lastOutcome'], 'ok');
+      expect(monitor['lastSeenIds'], [id]);
+      expect((pending().single['items'] as List).single, {
+        'provider': 'Monid',
+        'platform': 'youtube',
+        'id': id,
+        'url': 'https://www.youtube.com/watch?v=$id',
+        'retrievedAt': firstCheck.toIso8601String(),
+        'title': 'Typed public video',
+        'channel': 'Artist History',
+        'durationSec': 42,
+      });
+      expect(tools.calls, isEmpty);
+
+      clock = firstCheck.add(const Duration(minutes: 1));
+      await app.runMonitorNow(monitor);
+      expect(requests, hasLength(1), reason: 'The provider result was cached.');
+      expect(monitor['newResultCount'], 0);
+      expect(pending(), hasLength(1));
+    });
+
+    test('a channel watch uses typed uploads but never without consent', () async {
+      runBody = jsonEncode({
+        'status': 'COMPLETED',
+        'providerResponse': {'httpStatus': 200},
+        'output': {'videos': []},
+      });
+      final monitor = watch(topic: '', channels: ['@RomanStudio'], monidOnly: true);
+      app.monid.setScheduledEnabled(false);
+      await at(DateTime(2026, 12, 1, 3));
+      expect(requests, isEmpty);
+      expect(monitor['lastOutcome'], 'denied');
+
+      app.monid.setScheduledEnabled(true);
+      await at(DateTime(2026, 12, 2, 3));
+      expect(requests.single, startsWith('/free/youtube/channel-videos '));
+      expect(requests.single, contains('"channel":"@RomanStudio"'));
+      expect(monitor['lastOutcome'], 'empty');
+      expect(tools.calls, isEmpty);
+      expect(pending(), isEmpty);
     });
 
     test('a rate limit falls back to the direct lookup within the budget', () async {

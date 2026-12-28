@@ -628,6 +628,7 @@ extension _WorkspaceViews on _DeskState {
   Future<void> _monitorTopic(Data project) async {
     var topic = '';
     var channels = '';
+    var platform = ResearchPlatform.youtube;
     var itemId = '';
     var cadence = 'daily';
     var time = '09:00';
@@ -639,6 +640,24 @@ extension _WorkspaceViews on _DeskState {
       'Monitor this topic',
       (c, update) => [
         const Text('Optional public checks run only while this device is on.'),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<ResearchPlatform>(
+          initialValue: platform,
+          decoration: const InputDecoration(labelText: 'Network'),
+          items: [
+            for (final entry in TopicWatches.platforms.entries)
+              DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+          ],
+          onChanged: (next) =>
+              update(() => platform = next ?? ResearchPlatform.youtube),
+        ),
+        Text(switch (platform) {
+          ResearchPlatform.linkedin => 'Enter a public member or company link, and leave the topic blank.',
+          ResearchPlatform.reddit => 'Search for a topic or enter public subreddit links.',
+          ResearchPlatform.tiktok => 'Search for a topic or enter public profile links.',
+          ResearchPlatform.x || ResearchPlatform.instagram => 'Enter a public topic; profile watches are not available on this network.',
+          _ => 'Search for a topic or enter public YouTube channels.',
+        }),
         field('Public topic', (text) => update(() => topic = text), lines: 1),
         field(
           'Public channels (comma-separated, optional)',
@@ -746,6 +765,7 @@ extension _WorkspaceViews on _DeskState {
         quietStart: quietFrom,
         quietEnd: quietTo,
         delivery: '${value['delivery']}',
+        platform: platform,
       );
       tell('Topic monitor created.');
     } on FormatException catch (error) {
@@ -868,6 +888,9 @@ extension _WorkspaceViews on _DeskState {
                   [
                     monitor['cadence'] == 'check_in' ? 'When a check-in has no answer' : '${monitor['cadence']} · ${_minuteLabel(monitor['minute'])} local',
                     'Status: ${monitor['status']}',
+                    if (ctrl.monitorNetwork(monitor) case final network?
+                        when monitor['platform'] != null)
+                      'Network: $network',
                     if (monitor['lastSuccessfulCheck'] != null)
                       'Last successful check: ${monitor['lastSuccessfulCheck']}',
                     if (monitor['coverage'] != null)

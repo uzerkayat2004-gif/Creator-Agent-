@@ -3,8 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'browser_profile_contract.dart';
 import 'creator_toolkit.dart';
-import '../engine/account_broker.dart';
+import '../engine/account_profile_storage.dart';
 import '../platform/runtime_paths.dart';
 import '../platform/windows_job.dart';
 
@@ -26,7 +27,8 @@ class BrowserServiceClient {
   // shared browser in a version where that was the default.
   late bool _shared =
       !_privateMode.existsSync() &&
-      (_sharedMode.existsSync() || Directory('$dataDir\\shared-browser').existsSync());
+      (_sharedMode.existsSync() ||
+          Directory('$dataDir\\shared-browser').existsSync());
   bool get shared => _shared;
   final _events = StreamController<BrowserActivity>.broadcast();
   Stream<BrowserActivity> get activity => _events.stream;
@@ -45,11 +47,13 @@ class BrowserServiceClient {
     required this.dataDir,
     CreatorToolkit? toolkit,
     this.scriptOverride,
+    this.profileResolver = const DefaultBrowserProfileResolver(),
   }) : toolkit = toolkit ?? CreatorToolkit(dataDir: dataDir);
 
   final String dataDir;
   final CreatorToolkit toolkit;
   final String? scriptOverride;
+  final BrowserProfileResolver profileResolver;
 
   Process? _process;
   final WindowsJob _job = WindowsJob();
@@ -172,49 +176,271 @@ class BrowserServiceClient {
     Map<String, dynamic> payload, {
     bool allowLazyStart = true,
     Duration timeout = const Duration(seconds: 60),
+  }) => _call(
+    payload,
+    allowLazyStart: allowLazyStart,
+    timeout: timeout,
+    cancellation: Zone.current[_cancellationKey] as BrowserCancellation?,
+  );
+
+  Future<Map<String, dynamic>> callCancellable(
+    Map<String, dynamic> payload, {
+    required BrowserCancellation cancellation,
+    bool allowLazyStart = true,
+    Duration timeout = const Duration(seconds: 60),
+  }) => cancellation.isCancelled
+      ? Future.value(_cancelled)
+      : runZoned(
+          () => call(payload, allowLazyStart: allowLazyStart, timeout: timeout),
+          zoneValues: {_cancellationKey: cancellation},
+        );
+
+  Future<Map<String, dynamic>> _call(
+    Map<String, dynamic> payload, {
+    required bool allowLazyStart,
+    required Duration timeout,
+    BrowserCancellation? cancellation,
   }) async {
-    final request = browserRequest(payload);
-    final agent = payload['fromAgent'] == true;
+    if (_disposed || cancellation?.isCancelled == true) return _cancelled;
+    final scoped = browserRequest(payload);
+    final agent = scoped['actor'] == BrowserActor.agent.name;
+    final actor = agent ? BrowserActor.agent : BrowserActor.owner;
+    final project = scoped['projectId']?.toString() ?? 'home';
+    final role = scoped['role']?.toString() ?? 'creator-manager';
+    final action = scoped['action']?.toString() ?? 'status';
     void signal(bool busy) {
       if (agent && !_events.isClosed) {
         _events.add(
-          BrowserActivity(
-            payload['projectId']?.toString() ?? 'home',
-            payload['role']?.toString() ?? 'creator-manager',
-            payload['action']?.toString() ?? 'status',
-            busy,
-            anonymous: request['anonymous'] == true,
-          ),
+          BrowserActivity(project, role, action, busy, anonymous: true),
         );
       }
     }
 
     signal(true);
     try {
-      return await _send(
-        request,
-        allowLazyStart: allowLazyStart,
-        timeout: timeout,
+      final resolution = profileResolver.resolve(
+        actor: actor,
+        projectId: project,
+        role: role,
       );
+      final context = cancellation == null
+          ? await resolution
+          : await Future.any<BrowserIdentityContext?>([
+              resolution,
+              cancellation.whenCancelled.then((_) => null),
+            ]);
+      if (_disposed || context == null || cancellation?.isCancelled == true) {
+        return _cancelled;
+      }
+      if (context.actor != actor) {
+        return {
+          'ok': false,
+          'error': 'Browser identity did not match the caller.',
+        };
+      }
+      final identity = agent || scoped['anonymous'] == true
+          ? BrowserIdentityContext.anonymous(actor: actor)
+          : context;
+      final request = {
+        ...scoped,
+        ...identity.toServicePayload(),
+        'shared':
+            !identity.isAnonymous &&
+            (scoped['storageKind'] != null
+                ? scoped['storageKind'] == 'legacyShared'
+                : _shared && identity.profileKey == null),
+      };
+      final safeRead =
+          const {'status', 'tabs', 'health'}.contains(action) ||
+          (action == 'snapshot' &&
+              (request['url']?.toString().trim() ?? '').isEmpty &&
+              request['screenshot'] == false &&
+              request['onlyIfAwake'] == true);
+      var response = await _attempt(
+        request,
+        allowLazyStart,
+        timeout,
+        cancellation,
+      );
+      if (safeRead &&
+          response['transient'] == true &&
+          !_disposed &&
+          cancellation?.isCancelled != true) {
+        response = await _attempt(
+          request,
+          allowLazyStart,
+          timeout,
+          cancellation,
+        );
+      }
+      if (_disposed || cancellation?.isCancelled == true) return _cancelled;
+      return {
+        ...response,
+        ...BrowserLiveState.fromPayload(response).toPayload(),
+        'identityLabel': identity.displayLabel,
+      };
+    } catch (_) {
+      return {'ok': false, 'error': 'Could not resolve the browser identity.'};
     } finally {
       signal(false);
     }
   }
 
-  Map<String, dynamic> browserRequest(Map<String, dynamic> payload) {
-    final anonymous = AccountBroker.anonymousBrowser(
-      fromAgent: payload['fromAgent'] == true && payload['action'] != 'signed_in',
-      role: '${payload['actor_role'] ?? payload['role'] ?? ''}',
-      requested: payload['anonymous'] == true || payload['isolated'] == true ||
-          '${payload['role']}'.toLowerCase() == 'researcher',
+  Map<String, dynamic> browserRequest(
+    Map<String, dynamic> payload, {
+    BrowserProfileStorageSpec? profileStorage,
+  }) {
+    final agent =
+        payload['fromAgent'] == true ||
+        (payload.containsKey('actor') && payload['actor'] != 'owner');
+    final anonymous =
+        agent ||
+        payload['anonymous'] == true ||
+        payload['isolated'] == true ||
+        payload['storageKind'] == 'anonymousEphemeral' ||
+        profileStorage?.isAnonymous == true ||
+        '${payload['actor_role']}'.toLowerCase() == 'researcher' ||
+        '${payload['role']}'.toLowerCase() == 'researcher';
+    final request = {
+        ...payload,
+        'actor': agent ? 'agent' : 'owner',
+        'fromAgent': agent,
+        'shared': !anonymous && _shared,
+        'anonymous': anonymous,
+      }
+      ..removeWhere(
+        (key, _) => const {
+          'profile',
+          'profile_key',
+          'profileKey',
+          'storage_dir',
+          'project_id',
+          'request_id',
+        }.contains(key),
+      )
+      ..removeWhere(
+        (key, _) =>
+            anonymous &&
+            const {
+              'storageKind',
+              'storageKey',
+              'storagePath',
+              'connectionId',
+              'provider',
+              'expectedChannelId',
+              'revocationGeneration',
+              'lockId',
+              'tabGroupWorkspaceId',
+              'tabGroupRole',
+              'persistSession',
+              'allowCredentialEntry',
+            }.contains(key),
+      );
+    if (!anonymous && profileStorage != null) {
+      request.addAll(profileStorage.toBrowserPayloadFields());
+    }
+    return request;
+  }
+
+  Future<Map<String, dynamic>> _attempt(
+    Map<String, dynamic> payload,
+    bool allowLazyStart,
+    Duration timeout,
+    BrowserCancellation? cancellation,
+  ) {
+    if (cancellation == null) {
+      return _send(payload, allowLazyStart: allowLazyStart, timeout: timeout);
+    }
+    if (cancellation.isCancelled) return Future.value(_cancelled);
+    final request = {...payload, 'request_id': _newToken()};
+    var sent = false;
+    var completed = false;
+    final response = _send(
+      request,
+      allowLazyStart: allowLazyStart,
+      timeout: timeout,
+      cancellation: cancellation,
+      onSend: () => sent = true,
+    ).whenComplete(() => completed = true);
+    return Future.any([
+      response,
+      cancellation.whenCancelled.then((_) {
+        if (sent && !completed && isRunning) {
+          unawaited(
+            _send(
+              {...request, 'action': 'cancel_request'},
+              allowLazyStart: false,
+              timeout: const Duration(seconds: 2),
+            ),
+          );
+        }
+        return _cancelled;
+      }),
+    ]);
+  }
+
+  Future<Map<String, dynamic>> takeover(Map<String, dynamic> target) =>
+      call({...target, 'action': 'takeover'});
+
+  Future<Map<String, dynamic>> releaseControl(Map<String, dynamic> target) =>
+      call({...target, 'action': 'release_control'});
+
+  Future<Map<String, dynamic>> stopAction(Map<String, dynamic> target) =>
+      call({...target, 'action': 'stop'}, allowLazyStart: false);
+
+  Future<Map<String, dynamic>> sendKeyInput(
+    Map<String, dynamic> target,
+    String key, {
+    int? expectedGeneration,
+    String? expectedTabId,
+    String? text,
+  }) => call({
+    ...target,
+    'action': 'press',
+    'key': key,
+    'key_text': ?text,
+    'expected_generation': ?expectedGeneration,
+    'expected_tab_id': ?expectedTabId,
+  });
+
+  static String cleanUrl(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        !const {'http', 'https'}.contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return '';
+    }
+    final private = RegExp(
+      r'token|secret|password|credential|signature|^(code|state|auth|key|session|sig|otp|ticket|samlresponse|utm_.*|fbclid|gclid)$',
+      caseSensitive: false,
     );
-    return {...payload, 'shared': !anonymous && _shared, 'anonymous': anonymous};
+    try {
+      final query = uri.query
+          .split('&')
+          .where(
+            (field) =>
+                field.isNotEmpty &&
+                !private.hasMatch(
+                  Uri.decodeQueryComponent(field.split('=').first),
+                ),
+          );
+      final clean = query.join('&');
+      final base = uri.toString().split(RegExp(r'[?#]')).first;
+      return clean.isEmpty ? base : '$base?$clean';
+    } on FormatException {
+      return '';
+    } on ArgumentError {
+      return '';
+    }
   }
 
   Future<Map<String, dynamic>> _send(
     Map<String, dynamic> payload, {
     required bool allowLazyStart,
     required Duration timeout,
+    BrowserCancellation? cancellation,
+    void Function()? onSend,
   }) async {
     if (!Platform.isWindows) {
       return {
@@ -227,11 +453,39 @@ class BrowserServiceClient {
       final role = payload['role']?.toString() ?? 'creator-manager';
       final valid = RegExp(r'^[a-zA-Z0-9_-]{1,64}$');
       final sharedRoot = '$dataDir\\shared-browser';
-      final profile = payload['shared'] == true
+      final connection = payload['profile_key'];
+      final hasConnection =
+          connection is String &&
+          RegExp(r'^[a-zA-Z0-9_-]{1,128}$').hasMatch(connection);
+      final connectionRoot = '$dataDir\\browser-connections\\$connection';
+      final profile = hasConnection
+          ? '$connectionRoot\\tabs\\$projectId\\$role'
+          : payload['shared'] == true
           ? '$sharedRoot\\tabs\\$projectId\\$role'
           : '$dataDir\\browser-profiles\\$projectId\\$role';
-      final pauseRoot = payload['shared'] == true ? sharedRoot : profile;
-      final saved = payload['anonymous'] != true &&
+      final pauseRoot = hasConnection
+          ? connectionRoot
+          : payload['anonymous'] == true
+          ? '$dataDir\\browser-controls\\$projectId\\$role'
+          : payload['shared'] == true
+          ? sharedRoot
+          : profile;
+      final pauseFile = File('$pauseRoot\\ca_paused');
+      final paused =
+          valid.hasMatch(projectId) &&
+          valid.hasMatch(role) &&
+          pauseFile.existsSync();
+      var pauseReason = paused ? 'takeover' : '';
+      if (paused) {
+        try {
+          final stored = await pauseFile.readAsString();
+          if (stored.isNotEmpty) pauseReason = stored;
+        } on FileSystemException {
+          // A concurrent release can remove the marker.
+        }
+      }
+      final saved =
+          payload['anonymous'] != true &&
           valid.hasMatch(projectId) &&
           valid.hasMatch(role) &&
           Directory(profile).existsSync();
@@ -242,10 +496,9 @@ class BrowserServiceClient {
         'awake': false,
         'visible': false,
         'hasSavedProfile': saved,
-        'pausedByUser': payload['anonymous'] != true &&
-            valid.hasMatch(projectId) &&
-            valid.hasMatch(role) &&
-            File('$pauseRoot\\ca_paused').existsSync(),
+        'pausedByUser': paused,
+        'pause_reason': pauseReason,
+        'auth_redacted': pauseReason == 'sign_in',
         'awakeCount': 0,
         'maxActive': 0,
         'url': '',
@@ -258,9 +511,11 @@ class BrowserServiceClient {
       };
     }
     final started = await ensureStarted();
+    if (_disposed || cancellation?.isCancelled == true) return _cancelled;
     if (!started || _port == null || _token == null) {
       return {
         'ok': false,
+        'transient': true,
         'error': 'Could not start the local browser service. Open Built-in tools and retry.',
       };
     }
@@ -269,11 +524,13 @@ class BrowserServiceClient {
       final req = await client
           .post('127.0.0.1', _port!, '/v1/browser')
           .timeout(const Duration(seconds: 8));
+      if (_disposed || cancellation?.isCancelled == true) return _cancelled;
       req.headers.contentType = ContentType.json;
       req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_token');
       final body = utf8.encode(jsonEncode(payload));
       req.contentLength = body.length;
       req.add(body);
+      onSend?.call();
       final res = await req.close().timeout(timeout);
       final text = await res.transform(utf8.decoder).join().timeout(timeout);
       final decoded = jsonDecode(text);
@@ -282,9 +539,19 @@ class BrowserServiceClient {
       }
       return {'ok': false, 'error': 'Unexpected browser service response.'};
     } on TimeoutException {
-      return {'ok': false, 'error': 'Browser action timed out.'};
-    } catch (e) {
-      return {'ok': false, 'error': 'Browser service error: $e'};
+      return {
+        'ok': false,
+        'transient': true,
+        'error': 'Browser action timed out.',
+      };
+    } on IOException {
+      return {
+        'ok': false,
+        'transient': true,
+        'error': 'The browser service disconnected.',
+      };
+    } catch (_) {
+      return {'ok': false, 'error': 'Unexpected browser service response.'};
     } finally {
       client.close(force: true);
     }
@@ -342,8 +609,70 @@ class BrowserServiceClient {
   }
 }
 
+final _cancellationKey = Object();
+
+const _cancelled = {
+  'ok': false,
+  'cancelled': true,
+  'error': 'Browser request cancelled.',
+};
+
+final class BrowserCancellation {
+  final _cancelled = Completer<void>();
+
+  bool get isCancelled => _cancelled.isCompleted;
+  Future<void> get whenCancelled => _cancelled.future;
+
+  void cancel() {
+    if (!isCancelled) _cancelled.complete();
+  }
+}
+
+final class BrowserLiveState {
+  const BrowserLiveState({
+    this.tabId,
+    this.pageGeneration,
+    this.paused = false,
+    this.pauseReason = '',
+    this.authRedacted = false,
+    this.cleanUrl = '',
+  });
+
+  factory BrowserLiveState.fromPayload(Map<String, dynamic> payload) =>
+      BrowserLiveState(
+        tabId: payload['tab_id'] as String?,
+        pageGeneration: payload['page_generation'] as int?,
+        paused: payload['paused'] == true || payload['pausedByUser'] == true,
+        pauseReason: payload['pause_reason'] as String? ?? '',
+        authRedacted: payload['auth_redacted'] == true,
+        cleanUrl: payload['clean_url'] as String? ?? '',
+      );
+
+  final String? tabId;
+  final int? pageGeneration;
+  final bool paused;
+  final String pauseReason;
+  final bool authRedacted;
+  final String cleanUrl;
+
+  Map<String, dynamic> toPayload() => {
+    if (tabId != null) 'tabId': tabId,
+    if (pageGeneration != null) 'pageGeneration': pageGeneration,
+    'paused': paused,
+    'pauseReason': pauseReason,
+    'authRedacted': authRedacted,
+    'cleanUrl': cleanUrl,
+  };
+}
+
 class BrowserActivity {
-  const BrowserActivity(this.project, this.role, this.action, this.busy, {this.anonymous = false});
+  const BrowserActivity(
+    this.project,
+    this.role,
+    this.action,
+    this.busy, {
+    this.anonymous = false,
+  });
   final bool anonymous;
   final String project, role, action;
   final bool busy;

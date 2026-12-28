@@ -74,6 +74,7 @@ const retryPolicies = <String, RetryPolicy>{
   'ca_tts_generate': RetryPolicy.reuseResult,
   'ca_transcribe_audio': RetryPolicy.reuseResult,
   'ca_extract_frames': RetryPolicy.reuseResult,
+  'ca_analyze_footage': RetryPolicy.free,
   'ca_generate_cover': RetryPolicy.reuseResult,
   'ca_render_hyperframes': RetryPolicy.reuseResult,
   'ca_scaffold_remotion': RetryPolicy.reuseResult,
@@ -118,7 +119,7 @@ const openStepsKey = 'openSteps';
 
 /// The files or folders a tool result says it produced.
 List<String> artifactPaths(Map result) => [
-  for (final key in const ['path', 'srtPath', 'projectDir', 'outputPath'])
+  for (final key in const ['path', 'srtPath', 'projectDir', 'outputPath', 'inventoryPath', 'shotSheetPath'])
     if (result[key] case final String v when v.trim().isNotEmpty) v,
 ];
 
