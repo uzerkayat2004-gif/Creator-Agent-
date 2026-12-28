@@ -531,7 +531,7 @@ def probe_capabilities(_args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
         {"id": "render_hyperframes", "name": "HyperFrames HTML->MP4 9:16 Renderer", "roles": ["Editor", "Producer"], "ready": pw_ok and ffmpeg is not None, "detail": f"Chromium ({Path(chromium_exe).name}) + FFmpeg" if chromium_exe else "Missing Chromium/Chrome"},
         {"id": "render_diagram", "name": "Diagram & Chart Renderer (HTML/SVG -> PNG)", "roles": ["Analyst", "Designer", "Producer"], "ready": pw_ok, "detail": "Crisp 1080x1920 / 1280x720 charts & explainer visuals"},
         {"id": "scaffold_remotion", "name": "Remotion React Video Scaffold", "roles": ["Editor"], "ready": node is not None, "detail": "Creates editable React/Remotion project from shots"},
-        {"id": "assemble_timeline", "name": "FFmpeg 1080x1920 timeline", "roles": ["Editor", "Producer"], "ready": ffmpeg is not None, "detail": "Scene assets, narration, burned captions"},
+        {"id": "assemble_timeline", "name": "FFmpeg timeline", "roles": ["Editor", "Producer"], "ready": ffmpeg is not None, "detail": "Scene assets, narration, burned captions"},
         {"id": "generate_cover", "name": "Cover & Thumbnail Designer (Pillow)", "roles": ["Designer"], "ready": has_py_mod("PIL"), "detail": "1080x1920 Shorts covers & 1280x720 thumbnails"},
     ]
     return {"ok": True, "python": sys.executable, "tools": tools, "readyCount": sum(1 for t in tools if t["ready"]), "totalCount": len(tools)}
@@ -1496,7 +1496,7 @@ def clip_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         return {"ok": False, "error": "There are no recordings to read."}
     cmd = [ffmpeg, "-nostdin", "-y", "-v", "error"]
     chain, total = [], 0.0
-    for i, scene in enumerate(scenes[:12]):
+    for i, scene in enumerate(scenes):
         src = Path(str(scene.get("path") or ""))
         if not src.is_file():
             return {"ok": False, "error": f"The recording for scene {i + 1} is missing."}
@@ -1504,14 +1504,18 @@ def clip_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             t.get("codec_type") == "audio" for t in _ffmpeg_probe(src).get("streams") or []
         ):
             return {"ok": False, "silent": True, "error": f"The recording for scene {i + 1} has no sound."}
-        dur = max(1.0, min(float(scene.get("durationSec") or 4.0), 20.0))
+        dur = float(scene.get("durationSec", 4.0))
+        if not math.isfinite(dur) or dur < 1/30:
+            return {"ok": False, "error": "Each recording must last at least one frame."}
         total += dur
         cmd += ["-i", str(src)]
         chain.append(f"[{i}:a:0]aresample=44100,aformat=channel_layouts=stereo,apad,atrim=0:{dur:.3f},asetpts=PTS-STARTPTS[a{i}]")
     labels = "".join(f"[a{i}]" for i in range(len(chain)))
     out_path = out_dir / f"recorded-{time.time_ns()}.wav"
     cmd += ["-filter_complex", ";".join(chain) + f";{labels}concat=n={len(chain)}:v=0:a=1[out]", "-map", "[out]", "-c:a", "pcm_s16le", str(out_path)]
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120)
+    if len(subprocess.list2cmdline(cmd)) > 30000:
+        return {"ok": False, "error": "Split the recordings into shorter chapters."}
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120 + total * 2)
     if r.returncode != 0 or not out_path.is_file():
         out_path.unlink(missing_ok=True)
         return {"ok": False, "error": "The sound of the recordings could not be read."}
@@ -1922,8 +1926,8 @@ def render_hyperframes(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     audio_path = str(args.get("audioPath") or "").strip()
     fps = max(8, min(int(args.get("fps") or 12), 30))
 
-    if len(shots)>12:
-        return {"ok": False, "error": "Split the plan into cuts of 12 scenes or fewer."}
+    if len(shots) > 200:
+        return {"ok": False, "error": "Split the plan into cuts of 200 scenes or fewer."}
     def audio_info(path):
         probe = _ffmpeg_probe(path)
         present = probe.get("hasAudio") or any(t.get("codec_type")=="audio" for t in probe.get("streams", []))
@@ -2418,86 +2422,17 @@ def render_diagram(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             return {"ok": False, "error": f"Diagram render failed: {exc}"}
 
 
+def timeline_module():
+    # Embeddable Windows Python uses a ._pth file excluding the script folder.
+    folder = str(Path(__file__).resolve().parent)
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    import timeline_render
+    return timeline_render
+
+
 def assemble_timeline(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
-    """Build a 1080x1920 cut from scene assets, narration, and timed captions."""
-    ffmpeg = find_bin("ffmpeg")
-    if not ffmpeg:
-        return {"ok": False, "error": "Bundled FFmpeg is missing. Repair the install."}
-    scenes = args.get("scenes") if isinstance(args.get("scenes"), list) else []
-    if not scenes:
-        return {"ok": False, "error": "At least one scene with an asset path is required."}
-    audio = Path(str(args.get("audioPath") or ""))
-    srt = Path(str(args.get("srtPath") or ""))
-    stamp = time.time_ns()
-    work = out_dir / f"timeline-{stamp}"
-    work.mkdir(parents=True)
-    parts: list[Path] = []
-    for idx, scene in enumerate(scenes[:12], start=1):
-        src = Path(str(scene.get("path") or scene.get("assetPath") or ""))
-        if not src.is_file():
-            return {"ok": False, "error": f"Scene {idx} is missing its asset."}
-        dur = max(1.0, min(float(scene.get("durationSec") or 4.0), 20.0))
-        part = work / f"scene-{idx:02d}.mp4"
-        suffix = src.suffix.lower()
-        if suffix in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
-            vf = (
-                "scale=1080:1920:force_original_aspect_ratio=increase,"
-                "crop=1080:1920,zoompan=z='min(zoom+0.0008,1.08)':d="
-                f"{int(dur * 30)}:s=1080x1920:fps=30,setsar=1,format=yuv420p"
-            )
-            before = ["-loop", "1", "-i", str(src), "-t", f"{dur:.2f}", "-vf", vf]
-        else:
-            vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,format=yuv420p"
-            before = ["-i", str(src), "-t", f"{dur:.2f}", "-vf", vf]
-        try:
-            _encode(ffmpeg, f"scene {idx}", before, ["-an"], part, timeout=120)
-        except MediaStageError as exc:
-            return exc.result()
-        parts.append(part)
-    total = sum(max(1.0, min(float(scene.get("durationSec") or 4.0), 20.0)) for scene in scenes[:12])
-    concat_list = work / "concat.txt"
-    concat_list.write_text("".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8")
-    silent = work / "silent.mp4"
-    proc = subprocess.run(
-        [ffmpeg, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(silent)],
-        capture_output=True, text=True, timeout=120,
-    )
-    if proc.returncode != 0 or not silent.is_file():
-        return MediaStageError("scene joining", "The scene joining step failed. Your inputs are kept.", "encode_failed", _safe_stderr(proc.stderr)).result()
-    mixed = out_dir / f"short-{stamp}.mp4"
-    before = ["-i", str(silent)]
-    if audio.is_file():
-        # Keep the scene timeline. Pad short narration instead of cutting the picture.
-        before += ["-i", str(audio), "-c:a", "aac", "-af", "apad", "-t", f"{total:.2f}"]
-    else:
-        before += ["-an"]
-    vf = "format=yuv420p"
-    if srt.is_file():
-        vf = f"subtitles={_filter_path(srt)}:force_style='FontName=Inter,FontSize=12,Bold=1,Outline=1,Alignment=2,MarginV=25',{vf}"
-    before += ["-vf", vf]
-    try:
-        encoder = _encode(ffmpeg, "final mix", before, ["-movflags", "+faststart"], mixed)
-    except MediaStageError as exc:
-        return exc.result()
-    probe = _ffmpeg_probe(mixed)
-    video = (probe.get("streams") or [{}])[0]
-    width = video.get("width")
-    height = video.get("height")
-    has_audio = any(s.get("codec_type") == "audio" for s in probe.get("streams") or [])
-    duration = float((probe.get("format") or {}).get("duration") or 0)
-    ready = width == 1080 and height == 1920 and has_audio and srt.is_file()
-    return {
-        "ok": True,
-        "path": str(mixed),
-        "width": width,
-        "height": height,
-        "hasAudio": has_audio,
-        "hasCaptions": srt.is_file(),
-        "videoEncoder": encoder,
-        "durationSec": round(duration, 2),
-        "ready": ready,
-        "bytes": mixed.stat().st_size,
-    }
+    return timeline_module().assemble_legacy(args, out_dir)
 
 
 def github_activity(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
@@ -2608,6 +2543,10 @@ def analyze_footage(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
 
 DISPATCH["analyze_footage"] = analyze_footage
 
+TIMELINE_COMMANDS = {"timeline_render", "timeline_stems", "timeline_check", "captions_export", "sync_find"}
+for command in TIMELINE_COMMANDS:
+    DISPATCH[command] = lambda args, root, name=command: timeline_module().execute(name, args, root)
+
 
 def main() -> None:
     try:
@@ -2615,7 +2554,7 @@ def main() -> None:
         req = json.loads(raw) if raw.strip() else {}
         tool = str(req.get("tool") or "").strip()
         args = req.get("args") if isinstance(req.get("args"), dict) else {}
-        if tool == "analyze_footage" and not req.get("outputDir"):
+        if (tool == "analyze_footage" or tool in TIMELINE_COMMANDS) and not req.get("outputDir"):
             print(json.dumps({"ok": False, "error": "An explicit project output directory is required."}))
             return
         out_dir = ensure_out_dir(req.get("outputDir"))
