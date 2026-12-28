@@ -94,9 +94,15 @@ class _World {
       onDelegate: ({
         required fromThread,
         required projectId,
+        String? itemId,
         required roleIndex,
         required instruction,
         required waitForReply,
+        String? revision,
+        String? purpose,
+        List<String>? constraints,
+        String? requestId,
+        int? deadlineSeconds,
       }) async {
         delegated.add(projectId);
         return {'ok': true};
@@ -133,7 +139,9 @@ class _World {
     final pid = project?['id'] as String?;
     final place = _Place(pid, mark);
     if (project != null) {
+      project.remove('policy');
       project['team'] = [0, 1, 2, 3, 4, 5, 6];
+      ws.data['migrationState'] = {'status': 'legacy'};
       for (var i = 0; i < 7; i++) {
         ws.sessionKeyFor('$pid/$i');
       }
@@ -221,6 +229,19 @@ Map<String, dynamic> _args(String tool, _Place t, {bool withProject = true}) {
     'ca_memory_save' => {...pid, 'category': 'preference', 'kind': 'platform_voice', 'channel': 'YouTube', 'account': 'Lantern Shorts', 'text': 'Keep titles under sixty characters'},
     'ca_request_approval' => {...pid, 'action': 'publish', 'destination': 'X', 'contentVersion': 'v1', 'preview': 'Short'},
     'ca_delegate_to_role' => {...pid, 'role': 'Researcher', 'instruction': 'Check the numbers'},
+    'ca_propose_sources' => {
+      'sources': [
+        {
+          'title': 'Report',
+          'url': 'https://example.test/report',
+          'summary': 'Public report summary',
+          'supportedClaim': 'Public claim',
+          'provider': 'web',
+          'confidence': 'medium',
+          'limits': 'Not independently verified.',
+        },
+      ],
+    },
     'ca_web_search' || 'ca_youtube_search' || 'ca_reddit_search' || 'ca_media_search' || 'ca_x_search' => {'query': 'tides'},
     'ca_web_fetch' || 'ca_feed_fetch' => {'url': 'https://example.test/page'},
     'ca_youtube_channel' => {'handle': '@example'},
@@ -300,8 +321,8 @@ void main() {
   setUp(() => root = (Directory('build')..createSync(recursive: true)).createTempSync('matrix-'));
   tearDown(() => root.deleteSync(recursive: true));
 
-  test('The contract has 59 tools and 8 roles, and each has sample arguments', () {
-    expect(contract.length, 59);
+  test('The contract has 60 tools and 8 roles, and each has sample arguments', () {
+    expect(contract.length, 60);
     final w = _World(root);
     for (final tool in contract.keys) {
       expect(() => _args(tool, w.own), returnsNormally, reason: tool);
@@ -312,7 +333,7 @@ void main() {
 
   for (final agent in _agents) {
     final manager = agent == 'creator-manager';
-    test('$agent: 59 tools x own, foreign, global, missing, archived and revoked targets', () async {
+    test('$agent: 60 tools x own, foreign, global, missing, archived and revoked targets', () async {
       var ran = 0, allowed = 0, refused = 0;
       final sameAnswer = <String, Map<String, String>>{};
       for (final tool in contract.keys) {
@@ -342,7 +363,9 @@ void main() {
           final pointsAtRecord = _byRecord.contains(tool) || _byPath.contains(tool);
           final names = args.containsKey('projectId');
           final bool expectOk;
-          if (!listed(agent, tool) || kind == 'revoked') {
+          if (!listed(agent, tool) ||
+              tool == 'ca_propose_sources' ||
+              kind == 'revoked') {
             expectOk = false;
           } else if (required(tool, 'projectId') && !names) {
             expectOk = false;
@@ -369,6 +392,15 @@ void main() {
           final why = '$agent $tool $kind -> $res';
           ran++;
           expect(res['ok'] == true, expectOk, reason: why);
+          if (agent == 'researcher' &&
+              tool == 'ca_propose_sources' &&
+              kind == 'own') {
+            expect(
+              res['error'],
+              contains('active Researcher assignment'),
+              reason: why,
+            );
+          }
 
           final said = jsonEncode(res);
           if (expectOk) {
@@ -409,7 +441,7 @@ void main() {
           w.ws.dispose();
         }
       }
-      expect(ran, 59 * 6);
+      expect(ran, 60 * 6);
       expect(allowed, greaterThan(0));
       expect(refused, greaterThan(0));
       if (!manager) {

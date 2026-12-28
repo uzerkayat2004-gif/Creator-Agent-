@@ -7,6 +7,7 @@ import 'package:creator_agent/engine/role_capabilities.dart';
 import 'package:creator_agent/tools/tool_signatures.dart';
 import 'package:creator_agent/tools/tool_catalog.g.dart';
 import 'package:creator_agent/data/workspace.dart';
+import 'package:creator_agent/data/workspace_contracts.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -75,14 +76,17 @@ void main() {
     }
   });
 
-  test('All 432 role and tool pairs match the reviewed listing, and unlisted ones are refused', () async {
+  test('All 480 role and tool pairs match the reviewed listing, and unlisted ones are refused', () async {
     final legacy = (jsonDecode(File('test/fixtures/legacy_tool_roles.json').readAsStringSync()) as Map)
         .cast<String, List>();
     const letters = {
       'creator-manager': 'M', 'project-manager': 'P', 'researcher': 'R', 'analyst': 'A',
       'social-manager': 'S', 'producer': 'U', 'editor': 'E', 'designer': 'D',
     };
-    ws.find(a)!['team'] = [for (var i = 0; i < roleAgentIds.length; i++) i];
+    final project = ws.find(a)!;
+    project.remove('policy');
+    project['team'] = [for (var i = 0; i < roleAgentIds.length; i++) i];
+    ws.data['migrationState'] = {'status': 'legacy'};
     var pairs = 0;
     for (final MapEntry(key: agent, value: letter) in letters.entries) {
       final caller = agent == 'creator-manager' ? as('home') : as('$a/${roleAgentIds.indexOf(agent)}');
@@ -95,7 +99,7 @@ void main() {
         expect(res['error'], contains('does not have permission'));
       }
     }
-    expect(pairs, 432);
+    expect(pairs, 480);
     expect(toolkit.calls, isEmpty);
   });
 
@@ -126,6 +130,10 @@ void main() {
   });
 
   test('Delegation cannot add a role to a manager-only workspace', () async {
+    final project = ws.find(a)!;
+    project['policy'] = WorkspacePolicy.fromLegacyProject(project)
+        .copyWith(optionalResearchEnabled: false)
+        .toJson();
     var delegated = false;
     host = CreatorBridgeServer(
       workspace: ws,
@@ -137,6 +145,12 @@ void main() {
         required roleIndex,
         required instruction,
         required waitForReply,
+        String? itemId,
+        String? revision,
+        String? purpose,
+        List<String>? constraints,
+        String? requestId,
+        int? deadlineSeconds,
       }) async {
         delegated = true;
         return {'ok': true};

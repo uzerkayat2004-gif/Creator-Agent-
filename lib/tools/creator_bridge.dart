@@ -10,6 +10,7 @@ import 'change_evidence.dart';
 import 'retry_policy.dart';
 import '../engine/run_store.dart';
 import '../engine/account_broker.dart';
+import '../engine/assignment_service.dart';
 import '../engine/capability_policy.dart';
 import 'scope_guard.dart';
 import 'tool_caller.dart';
@@ -27,6 +28,12 @@ typedef DelegateHandler = Future<Map<String, dynamic>> Function({
   required int roleIndex,
   required String instruction,
   required bool waitForReply,
+  String? itemId,
+  String? revision,
+  String? purpose,
+  List<String>? constraints,
+  String? requestId,
+  int? deadlineSeconds,
 });
 
 /// The app's permission-checked tool host. Every AI provider uses the same
@@ -43,6 +50,7 @@ class CreatorBridgeServer {
     this.assignmentItem,
     this.accountBroker,
     this.accountActor,
+    this.assignments,
     required String dataDir,
     this.onSave,
     this.onDelegate,
@@ -65,6 +73,7 @@ class CreatorBridgeServer {
   final ContentItem? Function(String thread)? assignmentItem;
   final AccountBroker? accountBroker;
   final AccountActor? Function(String thread)? accountActor;
+  final AssignmentService? assignments;
   final CreatorToolkit toolkit;
   final BrowserServiceClient browser;
   final ComputerUse computer;
@@ -208,8 +217,36 @@ class CreatorBridgeServer {
     final item = assignmentItem?.call(who.thread);
     final pid = who.projectId ?? item?.workspaceId;
     final project = workspace.find(pid);
-    if (project == null || !_usesAssignmentPolicy(project)) {
-      if (item != null || pid != null && project == null) {
+    if (project == null && pid == null) {
+      return CapabilityGrant(roleId: who.agentId);
+    }
+    if (project == null) {
+      return CapabilityGrant(
+        roleId: who.agentId,
+        workspaceId: pid,
+        profile: WorkspaceProfile.general,
+        stage: WorkflowStage.archived,
+      );
+    }
+    if (project['closed'] == true) {
+      final legacyProject =
+          project['policy'] == null &&
+          project['workspacePolicy'] == null &&
+          (workspace.data['migrationState'] as Map?)?['status'] !=
+              'completed';
+      if (legacyProject) {
+        return CapabilityGrant(roleId: who.agentId, workspaceId: pid);
+      }
+      return CapabilityGrant(
+        roleId: who.agentId,
+        workspaceId: pid,
+        profile: WorkspaceProfile.general,
+        stage: WorkflowStage.archived,
+      );
+    }
+    if (!_usesAssignmentPolicy(project)) {
+      if ((workspace.data['migrationState'] as Map?)?['status'] ==
+          'completed') {
         return CapabilityGrant(
           roleId: who.agentId, workspaceId: pid,
           profile: WorkspaceProfile.general, stage: WorkflowStage.archived,
@@ -234,8 +271,7 @@ class CreatorBridgeServer {
       // An optional research chat has its own read-only stage, even when
       // the manager is at intake or reviewing a cut. Never inherit account tools.
       if (roleId == 'researcher' && assignmentItem != null &&
-          !(project['team'] as List).contains(1) &&
-          researcherEnabledForProject(project) &&
+          effectiveProjectRoles(workspace, project).activeRoles.contains(1) &&
           (item == null || !item.archived && item.workspaceId == policy.workspaceId)) {
         return CapabilityGrant(roleId: roleId, workspaceId: policy.workspaceId,
           profile: CapabilityPolicy.profileFor(policy), stage: WorkflowStage.researchOnly,
@@ -272,10 +308,53 @@ class CreatorBridgeServer {
   }) {
     final resolved = ToolCaller.resolve(workspace, caller, scoped: assignmentItem != null);
     if (resolved == null) {
+      final thread = workspace.threadKeyForSession(
+        caller['sessionKey']?.toString() ?? '',
+      );
+      final parts = thread?.split('/') ?? const [];
+      final role = parts.length == 2 ? int.tryParse(parts.last) : null;
+      final project = parts.length == 2 ? workspace.find(parts.first) : null;
+      final expectedAgent = role != null &&
+              role >= 0 &&
+              role < roleAgentIds.length
+          ? roleAgentIds[role]
+          : null;
+      if (project != null &&
+          expectedAgent != null &&
+          (caller['agentId'] == null || caller['agentId'] == expectedAgent) &&
+          !effectiveProjectRoles(workspace, project).activeRoles.contains(role)) {
+        workspace.recordAudit(
+          actor: expectedAgent,
+          projectId: project['id']?.toString(),
+          action: 'tool_denied',
+          outcome: 'denied',
+          detail: 'Inactive role attempted $tool',
+        );
+        return (
+          who: null,
+          refusal: {
+            'ok': false,
+            'error': 'Role "$expectedAgent" does not have permission for "$tool".',
+          },
+        );
+      }
       workspace.recordAudit(actor: 'unknown', action: 'tool_denied', outcome: 'denied', detail: 'Unverified caller for $tool');
       return (who: null, refusal: {'ok': false, 'error': 'This chat could not be verified, so no tool was run.'});
     }
     final current = _grantFor(resolved, caller);
+    final assignmentId = caller['assignmentId'];
+    if (assignmentId is String && assignments != null) {
+      final request = assignments!.byId(assignmentId);
+      final error = request == null
+          ? 'The assignment record is missing.'
+          : assignments!.validate(
+              request,
+              sessionKey: caller['sessionKey'].toString(),
+            );
+      if (error != null) {
+        return (who: resolved, refusal: {'ok': false, 'stop': true, 'error': error});
+      }
+    }
     final who = resolved.isManager && current.workspaceId != null
         ? resolved.inWorkspace(current.workspaceId!)
         : resolved;
@@ -295,6 +374,22 @@ class CreatorBridgeServer {
     }
     final spec = toolCatalog[tool];
     if (spec == null) return refuse('Unknown tool: $tool', 'Unknown tool $tool');
+    final requestedProject = args['projectId']?.toString().trim() ?? '';
+    if (!who.isManager &&
+        requestedProject.isNotEmpty &&
+        requestedProject != who.projectId) {
+      return refuse(
+        'Access denied outside project scope.',
+        'Project scope mismatch for $tool',
+      );
+    }
+    final archiveTarget = ScopeGuard(workspace).target(who, tool, args);
+    if (spec.writes && archiveTarget.project?['closed'] == true) {
+      return refuse(
+        'This project is archived. Reopen it before changing it.',
+        'Archived project for $tool',
+      );
+    }
     if (grant != null && grant.stamp != current.stamp) {
       return refuse('The capability grant changed. Start a new assignment.', 'Stale grant for $tool');
     }
@@ -332,7 +427,8 @@ class CreatorBridgeServer {
     }
     if (who.isManager && aim.project != null &&
         _usesAssignmentPolicy(aim.project!) &&
-        spec.writes) {
+        spec.writes &&
+        tool != 'ca_delegate_to_role') {
       return refuse('Use a workspace assignment for changes.', 'Missing workspace assignment for $tool');
     }
     if (spec.writes && aim.project?['closed'] == true) {
@@ -572,7 +668,9 @@ class CreatorBridgeServer {
             'sources': workspace.projectSources(p),
             'shots': workspace.projectShots(p),
             'covers': workspace.projectCovers(p),
-            'team': (p['team'] as List).map((i) => roles[i as int]).toList(),
+            'team': effectiveProjectRoles(workspace, p).activeRoles
+                .map((i) => roles[i])
+                .toList(),
             'artifacts': workspace.artifacts
                 .where((a) => a['projectId'] == p['id'])
                 .take(12)
@@ -933,9 +1031,7 @@ class CreatorBridgeServer {
         if (onDelegate == null) {
           return {'ok': false, 'error': 'Delegation runner is unavailable.'};
         }
-        if (roleIdx == 1 && assignmentItem != null && _usesAssignmentPolicy(p)
-            ? !researcherEnabledForProject(p)
-            : !(p['team'] as List).contains(roleIdx)) {
+        if (!effectiveProjectRoles(workspace, p).activeRoles.contains(roleIdx)) {
           return {'ok': false, 'error': 'That role is not assigned to this workspace.'};
         }
         return onDelegate!(
@@ -944,7 +1040,46 @@ class CreatorBridgeServer {
           roleIndex: roleIdx,
           instruction: instruction,
           waitForReply: args['waitForReply'] != false,
+          itemId: args['itemId']?.toString(),
+          revision: args['revision']?.toString(),
+          purpose: args['purpose']?.toString(),
+          constraints: args['constraints'] is List
+              ? (args['constraints'] as List).map((e) => '$e').toList()
+              : null,
+          requestId: args['requestId']?.toString(),
+          deadlineSeconds: args['deadlineSeconds'] is int
+              ? args['deadlineSeconds'] as int
+              : null,
         );
+
+      case 'ca_propose_sources':
+        final assignmentId = caller['assignmentId']?.toString();
+        final request = assignmentId == null
+            ? null
+            : assignments?.byId(assignmentId);
+        if (request == null || caller['sessionKey'] is! String) {
+          return {
+            'ok': false,
+            'error': 'Source proposals require an active Researcher assignment.',
+          };
+        }
+        final sources = args['sources'];
+        if (sources is! List) {
+          return {'ok': false, 'error': 'Source proposals must be a list.'};
+        }
+        final error = assignments!.proposeSources(
+          request,
+          sessionKey: caller['sessionKey'] as String,
+          sources: sources,
+        );
+        return error == null
+            ? {
+                'ok': true,
+                'sources': List<Data>.from(
+                  (request.record['sources'] as List).cast<Data>(),
+                ),
+              }
+            : {'ok': false, 'error': error};
 
       // --- Real Research, Scraping & Social Intelligence Tools ---
       case 'ca_web_search':
@@ -1604,6 +1739,9 @@ class CreatorBridgeServer {
         'closed': p['closed'] == true,
         'progress': Workspace.progress(p),
         'status': Workspace.status(p),
+        'itemId': workspace.itemForThread('${p['id']}/0')?.id,
+        'itemRevisionId': workspace.itemForThread('${p['id']}/0')
+            ?.currentRevisionId,
       };
 
 }

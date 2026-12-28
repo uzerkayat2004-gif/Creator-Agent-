@@ -541,7 +541,7 @@ class Workspace {
       if (e.value == sessionKey) return e.key.toString();
     }
     for (final p in projects) {
-      for (final int roleIdx in (p['team'] as List)) {
+      for (final int roleIdx in effectiveProjectRoles(this, p).activeRoles) {
         final key = '${p['id']}/$roleIdx';
         if (routeForThread(key).sessionKey == sessionKey) return key;
       }
@@ -613,9 +613,43 @@ class Workspace {
     project['policy'] ??= _mutableWorkspaceRecord(
       WorkspacePolicy.fromLegacyProject(project).toJson(),
     );
-    project['team'] ??= [
-      (project['policy'] as Map)['managerRoleId'] as int? ?? 0,
-    ];
+    final policy = WorkspacePolicy.fromLegacyProject(project);
+    project['team'] ??= [0, if (policy.optionalResearchEnabled) 1];
+  }
+
+  bool setResearcherEnabled(Data project, bool enabled) {
+    final policy = WorkspacePolicy.fromLegacyProject(project);
+    if (policy.optionalResearchEnabled == enabled) return false;
+    project['policy'] = policy
+        .copyWith(
+          optionalResearchEnabled: enabled,
+          visibleRoles: [0, if (enabled) 1],
+          retiredRoles: {
+            ...policy.retiredRoles.where((role) => role != 1),
+            2,
+            3,
+            4,
+            5,
+            6,
+          }.toList(),
+          policyVersion: policy.policyVersion + 1,
+        )
+        .toJson();
+    project['team'] = [0, if (enabled) 1];
+    if (!enabled) {
+      for (final assignment in delegations.where(
+        (record) =>
+            record['projectId'] == project['id'] &&
+            record['role'] == 1 &&
+            const ['queued', 'running', 'waiting'].contains(record['status']),
+      )) {
+        assignment['status'] = 'cancelled';
+        assignment['reason'] = 'Researcher disabled by the creator.';
+        assignment['updatedAt'] = now();
+      }
+    }
+    save();
+    return true;
   }
 
   static int infer(String s) {
@@ -811,6 +845,20 @@ class Workspace {
   }) {
     final cleaned = clean(text);
     if (cleaned.isEmpty) throw ArgumentError('Memory text cannot be empty');
+    final normalizedReason =
+        reason?.trim().isNotEmpty == true ? clean(reason!) : null;
+    final existing = supersedesId == null || supersedesId.isEmpty
+        ? memoryItems.where((m) =>
+            m['category'] == category &&
+            m['text'] == cleaned &&
+            m['source'] == source &&
+            m['projectId'] == projectId &&
+            m['private'] == isPrivate &&
+            m['status'] == 'active' &&
+            m['expiresAt'] == (expiresAt?.isNotEmpty == true ? expiresAt : null) &&
+            m['reason'] == normalizedReason).firstOrNull
+        : null;
+    if (existing != null) return existing;
     if (supersedesId != null && supersedesId.isNotEmpty) {
       final old = memoryItems.where((m) => m['id'] == supersedesId).firstOrNull;
       if (old != null) {
@@ -833,7 +881,7 @@ class Workspace {
       'status': 'active',
       'supersedesId': ?supersedesId,
       if (expiresAt != null && expiresAt.isNotEmpty) 'expiresAt': expiresAt,
-      if (reason != null && reason.trim().isNotEmpty) 'reason': clean(reason),
+      'reason': ?normalizedReason,
       'createdAt': now(),
     };
     memoryItems.insert(0, record);

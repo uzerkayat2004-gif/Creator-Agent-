@@ -179,7 +179,14 @@ extension _AppDialogs on _DeskState {
           ],
         ),
         gap,
-        Text(teams[kind].map((i) => roles[i]).join(' · '), style: small),
+        Text(
+          [
+            roles[0],
+            if (WorkspacePolicy.defaultOptionalResearchForKind(kinds[kind]))
+              roles[1],
+          ].join(' · '),
+          style: small,
+        ),
         gap,
         FilledButton(
           onPressed: name.trim().isEmpty ? null : () => Navigator.pop(c, true),
@@ -211,6 +218,19 @@ extension _AppDialogs on _DeskState {
         Text(p['name'], style: label),
         gap,
         field('Brief', (s) => goal = s, initial: goal, lines: 3),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Researcher'),
+          subtitle: Text(
+            'Optional public-evidence specialist. Disabling keeps this chat as read-only history.',
+            style: small,
+          ),
+          value: effectiveProjectRoles(ws, p).activeRoles.contains(1),
+          onChanged: (enabled) {
+            unawaited(ctrl.setResearcherEnabled(p['id'].toString(), enabled));
+            u(() {});
+          },
+        ),
         FilledButton(
           onPressed: () {
             p['goal'] = goal.trim();

@@ -36,17 +36,7 @@ class ToolCaller {
       if (role == null || role < 0 || role >= roleAgentIds.length) return null;
       final project = workspace.find(parts.first);
       if (project == null) return null;
-      if (scoped &&
-          role == 1 &&
-          (project['policy'] ?? project['workspacePolicy']) != null) {
-        try {
-          if (!researcherEnabledForProject(project)) return null;
-        } on FormatException {
-          return null;
-        } on TypeError {
-          return null;
-        }
-      } else if (!(project['team'] as List).contains(role)) {
+      if (!effectiveProjectRoles(workspace, project).activeRoles.contains(role)) {
         return null;
       }
       found = ToolCaller._(thread, roleAgentIds[role], role, parts.first);

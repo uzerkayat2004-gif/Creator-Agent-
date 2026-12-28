@@ -147,9 +147,7 @@
   "R"
  ],
  "ca_add_source": [
-  "P",
-  "R",
-  "U"
+  "P"
  ],
  "ca_get_shots": [
   "P",
@@ -323,5 +321,41 @@
   "M",
   "R",
   "S"
+ ],
+ "ca_reschedule_task": [
+  "M",
+  "P"
+ ],
+ "ca_revise_draft": [
+  "M",
+  "P",
+  "S"
+ ],
+ "ca_propose_sources": [
+  "R"
+ ],
+ "ca_sign_in_request": [
+  "M",
+  "P"
+ ],
+ "ca_list_shared_folder": [
+  "M",
+  "P",
+  "R",
+  "A",
+  "S",
+  "U",
+  "E",
+  "D"
+ ],
+ "ca_copy_shared_file": [
+  "M",
+  "P",
+  "R",
+  "A",
+  "S",
+  "U",
+  "E",
+  "D"
  ]
 }

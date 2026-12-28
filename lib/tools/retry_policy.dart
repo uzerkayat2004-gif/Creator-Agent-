@@ -45,6 +45,7 @@ const retryPolicies = <String, RetryPolicy>{
   'ca_memory_save': RetryPolicy.once,
   'ca_request_approval': RetryPolicy.once,
   'ca_add_source': RetryPolicy.once,
+  'ca_propose_sources': RetryPolicy.once,
   'ca_set_shots': RetryPolicy.once,
   'ca_add_experiment': RetryPolicy.once,
   'ca_copy_shared_file': RetryPolicy.once,
@@ -99,6 +100,7 @@ const savedWithWorkspace = <String>{
   'ca_memory_save',
   'ca_request_approval',
   'ca_add_source',
+  'ca_propose_sources',
   'ca_set_shots',
   'ca_add_experiment',
 };

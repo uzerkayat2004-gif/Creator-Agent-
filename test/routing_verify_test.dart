@@ -40,7 +40,10 @@ void main() {
     setUp(() {
       dir = Directory.systemTemp.createTempSync('ca_verify_');
       ws = Workspace(sqlite3.openInMemory());
-      p = ws.create('Alpha launch', 'Video', 0)..['team'] = [0, 1, 2, 3, 4, 5, 6];
+      p = ws.create('Alpha launch', 'Video', 0)
+        ..remove('policy')
+        ..['team'] = [0, 1, 2, 3, 4, 5, 6];
+      ws.data['migrationState'] = {'status': 'legacy'};
       kit = _Lying(dir.path);
       runs = RunStore(ws.db);
       host = CreatorBridgeServer(workspace: ws, toolkit: kit, dataDir: dir.path, runs: runs);
@@ -89,17 +92,17 @@ void main() {
     });
 
     test('a saved source is confirmed with its link, and one without a link says so', () async {
-      final a = await call('ca_add_source', {'title': 'Report', 'url': 'https://example.com/report', 'claim': 'c'}, role: 1);
+      final a = await call('ca_add_source', {'title': 'Report', 'url': 'https://example.com/report', 'claim': 'c'}, role: 0);
       expect(a['ok'], isTrue, reason: '$a');
       expect(a['verified'], 'source saved with its link');
       expect(ws.projectSources(p).single['url'], 'https://example.com/report');
-      final b = await call('ca_add_source', {'title': 'Hearsay', 'claim': 'c'}, role: 1);
+      final b = await call('ca_add_source', {'title': 'Hearsay', 'claim': 'c'}, role: 0);
       expect(b['hasLink'], isFalse);
       expect(b['verified'], 'source saved without a usable link');
     });
 
     test('a source reported with a link the saved record does not hold is not counted as done', () async {
-      final a = await call('ca_add_source', {'title': 'Report', 'url': 'https://example.com/report'}, role: 1);
+      final a = await call('ca_add_source', {'title': 'Report', 'url': 'https://example.com/report'}, role: 0);
       final saved = Map<String, dynamic>.from(a['source'] as Map);
       final args = {'title': 'Report', 'url': 'https://example.com/other', 'projectId': p['id']};
       expect((await check('ca_add_source', args, {'ok': true, 'source': saved}))['unverified'], isTrue);

@@ -159,6 +159,7 @@ void main() {
           instruction: 'Find two credible sources for the Roman bridge.',
         ),
       ],
+      itemId: item.id,
     );
     expect(ws.delegations.single['toThread'], '$projectId/1');
     expect(ws.delegations.single['status'], 'failed');

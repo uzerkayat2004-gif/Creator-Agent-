@@ -14,10 +14,10 @@ import 'package:sqlite3/sqlite3.dart';
 import 'fake_engine.dart';
 
 void main() {
-  test('Updated contract assigns all 59 ca_* tools with strict role isolation', () {
+  test('Updated contract assigns all 60 ca_* tools with strict role isolation', () {
     expect(creatorContractVersion, '0.15.0-tools.3');
     final allAssigned = roleToolAllowlist.values.expand((e) => e).toSet();
-    expect(allAssigned.length, 59);
+    expect(allAssigned.length, 60);
     for (final t in const [
       'ca_browser_open',
       'ca_browser_snapshot',
@@ -106,7 +106,7 @@ void main() {
         designerCaller,
       );
       expect(deniedEdit['ok'], isFalse);
-      expect(deniedEdit['error'].toString(), contains('could not be verified'));
+      expect(deniedEdit['error'].toString(), contains('does not have permission'));
 
       // Invalid PDF / media paths fail cleanly before invoking worker.
       final badPdf = await bridge.dispatch(

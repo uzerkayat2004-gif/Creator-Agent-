@@ -116,9 +116,8 @@ void main() {
       final step = ws.step(foreign, 'Foreign milestone')!;
       ws.createApproval(action: 'publish', destination: 'X', contentVersion: 'v1', preview: 'ForeignPreview',
           projectId: foreign['id'], actor: 'social-manager');
-      (own['team'] as List).add(3);
       final before = snapshot();
-      final social = as(own, 3), pm = as(own);
+      final pm = as(own), social = pm;
       final calls = <(String, Map<String, dynamic>, Map<String, dynamic>)>[
         ('ca_revise_draft', {'postId': post['id'], 'channel': 'X', 'text': 'changed', 'baseVersion': 1}, social),
         ('ca_list_recent_drafts', {'postId': post['id']}, social),

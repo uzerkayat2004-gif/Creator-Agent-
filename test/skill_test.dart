@@ -60,11 +60,15 @@ void main() {
     );
   });
 
-  test('Research cannot render, unless rendering was asked for too', () {
-    final only = skillsFor('producer', 'Research trending Shorts about elevators');
-    expect(blockedBy(only), contains('ca_render_hyperframes'));
-    final both = skillsFor('producer', 'Research trending Shorts about elevators, then render the Short');
-    expect(blockedBy(both), isNot(contains('ca_render_hyperframes')));
+  test('The Researcher cannot render, even when asked', () {
+    expect(canRoleUseTool('researcher', 'ca_render_hyperframes'), isFalse);
+    expect(
+      skillsFor(
+        'researcher',
+        'Research trending Shorts about elevators, then render the Short',
+      ),
+      isNotEmpty,
+    );
     final unsure = skillsFor('creator-manager', 'Did the post go out?');
     expect(blockedBy(unsure), containsAll(['ca_browser_act', 'ca_request_approval']));
   });

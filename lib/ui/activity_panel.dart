@@ -23,6 +23,7 @@ class ActivityPanel extends StatefulWidget {
     required this.onOpenModels,
     required this.onOpenApprovals,
     required this.onChanged,
+    this.onRetryDelegation,
   });
 
   final Workspace workspace;
@@ -34,6 +35,7 @@ class ActivityPanel extends StatefulWidget {
   final VoidCallback onOpenModels;
   final VoidCallback onOpenApprovals;
   final VoidCallback onChanged;
+  final Future<void> Function(String delegationId)? onRetryDelegation;
 
   @override
   State<ActivityPanel> createState() => _ActivityPanelState();
@@ -450,16 +452,58 @@ class _ActivityPanelState extends State<ActivityPanel> {
                 Text('No work has been handed to a specialist yet.', style: small)
               else
                 for (final d in delegations.take(8))
-                  tile(
-                    '${roles[(d["role"] as int).clamp(0, roles.length - 1)]} · ${d["status"]}',
-                    clip(d['summary']?.toString().isNotEmpty == true ? d['summary'].toString() : d['instruction'].toString(), 96),
-                    Icons.swap_horiz_rounded,
-                    () => widget.onOpenThread('${d["projectId"]}/${d["role"]}'),
-                    iconColor: d['status'] == 'completed'
-                        ? mint
-                        : d['status'] == 'running'
-                        ? amber
-                        : coral,
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      tile(
+                        '${roles[(d["role"] as int).clamp(0, roles.length - 1)]} · ${d["status"]}',
+                        clip(d['summary']?.toString().isNotEmpty == true ? d['summary'].toString() : d['instruction'].toString(), 96),
+                        Icons.swap_horiz_rounded,
+                        () => widget.onOpenThread(
+                          d['toThread']?.toString() ??
+                              '${d["projectId"]}/${d["role"]}',
+                        ),
+                        iconColor: const ['complete', 'completed']
+                                .contains(d['status'])
+                            ? mint
+                            : const ['queued', 'running', 'waiting']
+                                    .contains(d['status'])
+                                ? amber
+                                : coral,
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(left: 10, bottom: 5),
+                        child: Wrap(
+                          spacing: 4,
+                          children: [
+                            TextButton(
+                              onPressed: () => widget.onOpenThread(
+                                d['toThread']?.toString() ??
+                                    '${d["projectId"]}/${d["role"]}',
+                              ),
+                              child: const Text('Review'),
+                            ),
+                            if (const [
+                              'failed',
+                              'cancelled',
+                              'interrupted',
+                              'stale',
+                              'timeout',
+                            ].contains(d['status']))
+                              TextButton(
+                                onPressed: widget.onRetryDelegation == null
+                                    ? null
+                                    : () => unawaited(
+                                          widget.onRetryDelegation!(
+                                            d['id'].toString(),
+                                          ),
+                                        ),
+                                child: const Text('Retry'),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
             ],
           ),

@@ -115,10 +115,7 @@
       "id": "youtube-shorts-research",
       "version": 1,
       "roles": [
-        "creator-manager",
-        "project-manager",
-        "researcher",
-        "producer"
+        "researcher"
       ],
       "tools": [
         "ca_youtube_search",
@@ -126,7 +123,7 @@
         "ca_youtube_transcript",
         "ca_web_search",
         "ca_reddit_search",
-        "ca_add_source"
+        "ca_propose_sources"
       ],
       "blocks": [
         "ca_render_hyperframes",
@@ -294,9 +291,7 @@
       "version": 1,
       "roles": [
         "creator-manager",
-        "project-manager",
-        "researcher",
-        "producer"
+        "project-manager"
       ],
       "tools": [
         "ca_web_search",

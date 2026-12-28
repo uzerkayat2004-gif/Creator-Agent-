@@ -140,18 +140,23 @@ void main() {
   for (final MapEntry(key: profile, value: kind) in profiles.entries) {
     for (final stage in stages) {
       test(
-        '${profile.name}/${stage.name}: both discovery paths and 472 direct dispatches agree',
+        '${profile.name}/${stage.name}: both discovery paths and 480 direct dispatches agree',
         () async {
           policy(kind);
           item = item.copyWith(stage: stage.name);
-          expect(toolCatalog.length, 59);
+          expect(toolCatalog.length, 60);
           var pairs = 0;
           for (final role in ['creator-manager', ...roleAgentIds]) {
-            final expected = CapabilityPolicy.allowedTools(
-              roleId: role,
-              profile: profile,
-              stage: stage,
-            );
+            final roleIndex = roleAgentIds.indexOf(role);
+            final expected = roleIndex >= 2
+                ? <String>{}
+                : CapabilityPolicy.allowedTools(
+                    roleId: role,
+                    profile: profile,
+                    stage: role == 'researcher'
+                        ? WorkflowStage.researchOnly
+                        : stage,
+                  );
             final (status, listed) = await request(
               server.open(session(role), role),
               'tools/list',
@@ -163,11 +168,19 @@ void main() {
               reason: role,
             );
             final ready = await direct(role, 'ca_list_tools', {});
-            expect(
-              (ready['allowedTools'] as List).toSet(),
-              expected,
-              reason: role,
-            );
+            if (roleIndex >= 2) {
+              expect(
+                ready['error'],
+                contains('does not have permission'),
+                reason: role,
+              );
+            } else {
+              expect(
+                (ready['allowedTools'] as List).toSet(),
+                expected,
+                reason: role,
+              );
+            }
             for (final tool in toolCatalog.values) {
               pairs++;
               const invalid = {'notAnArgument': true};
@@ -182,7 +195,7 @@ void main() {
               );
             }
           }
-          expect(pairs, 472);
+          expect(pairs, 480);
           expect(toolkit.calls, isEmpty);
         },
       );

@@ -40,7 +40,7 @@ void main() {
   });
 
   Future<Map> call(Data project, String tool, [Map<String, dynamic> args = const {}]) =>
-      host.dispatch(tool, args, {'sessionKey': ws.sessionKeyFor('${project['id']}/1')});
+      host.dispatch(tool, args, {'sessionKey': ws.sessionKeyFor('${project['id']}/0')});
 
   test('BOX-04 one folder is shared, a copy is edited, and stopping blocks the next read', () async {
     expect((await call(a, 'ca_list_shared_folder'))['needsUser'], isTrue);

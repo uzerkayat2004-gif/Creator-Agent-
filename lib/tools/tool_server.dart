@@ -53,7 +53,12 @@ class ToolServer {
     final random = Random.secure();
     final token = base64Url.encode(List.generate(32, (_) => random.nextInt(256))).replaceAll('=', '');
     final current = currentGrant(sessionKey, agentId);
-    if (current != null && (grant == null || grant.stamp == current.stamp)) {
+    if (current == null) {
+      _chats[token] = (
+        sessionKey: sessionKey,
+        grant: CapabilityGrant(roleId: agentId, tools: const {}),
+      );
+    } else if (grant == null || grant.stamp == current.stamp) {
       _chats[token] = (sessionKey: sessionKey, grant: current);
     }
     return token;
@@ -68,7 +73,11 @@ class ToolServer {
   bool _current(String token) {
     final chat = _chats[token];
     if (chat == null) return false;
-    if (currentGrant(chat.sessionKey, chat.grant.roleId)?.stamp == chat.grant.stamp) return true;
+    final current = currentGrant(chat.sessionKey, chat.grant.roleId);
+    if (current?.stamp == chat.grant.stamp ||
+        current == null && chat.grant.tools.isEmpty) {
+      return true;
+    }
     _chats.remove(token);
     return false;
   }

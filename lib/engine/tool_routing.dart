@@ -195,6 +195,12 @@ ToolRoute _route(String input, String agent, bool followUp) {
   if (has(
     r'\b(research|trends?|trending|competitors?|verify|latest|search|look up|fact.?check|today|news|find out|sources?)\b',
   )) {
+    if (agent == 'creator-manager' && has(r'\bproject\b')) {
+      return plan(
+        'ca_list_projects ca_find_project ca_delegate_to_role',
+        'Resolve the exact project and active item first. Send project work only to its Project manager with projectId and itemId; never send directly to Researcher or fall back to the first project.',
+      );
+    }
     final source = has(r'youtube|shorts')
         ? 'ca_youtube_search ca_youtube_channel'
         : has(r'reddit')
@@ -207,7 +213,7 @@ ToolRoute _route(String input, String agent, bool followUp) {
         ? 'ca_feed_fetch'
         : 'ca_web_search';
     return plan(
-      '$source ca_web_search ca_web_fetch ca_browser_open ca_add_source',
+      '$source ca_web_search ca_web_fetch ca_browser_open ${agent == 'researcher' ? 'ca_propose_sources' : 'ca_add_source'}',
       'Prefer matching source tools. Run independent searches together. Read primary sources, cite retrieved URLs and escalate dynamic pages to the browser.',
     );
   }

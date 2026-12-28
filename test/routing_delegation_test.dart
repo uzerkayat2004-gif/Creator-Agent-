@@ -15,7 +15,12 @@ void main() {
   const researcher = 1;
   String thread(int role) => '${p['id']}/$role';
   String session(int role) => b.ws.sessionKeyFor(thread(role));
-  Map<String, dynamic> job(String instruction, {String role = 'Researcher'}) => {'projectId': p['id'], 'role': role, 'instruction': instruction};
+  Map<String, dynamic> job(String instruction, {String role = 'Researcher'}) => {
+    'projectId': p['id'],
+    'itemId': b.ws.itemForThread('${p['id']}/0')?.id,
+    'role': role,
+    'instruction': instruction,
+  };
   Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 60));
   Future<void> ask(String text) async {
     expect((await b.ctrl.sendMessage(rawText: text, threadKey: 'home', forceAi: true)).outcome, SendOutcome.sentToAi);
@@ -33,13 +38,28 @@ void main() {
     },
   });
   List<Map<String, dynamic>> sentTo(int role) => b.toModel.where((f) => f['params']['sessionKey'] == session(role)).toList();
-  const source = {'title': 'Report', 'url': 'https://example.com/report', 'claim': 'c'};
+  const source = {
+    'title': 'Report',
+    'url': 'https://example.com/report',
+    'summary': 'A public report about the project topic.',
+    'supportedClaim': 'The report supports claim c.',
+    'provider': 'web',
+    'confidence': 'medium',
+    'limits': 'This proposal has not been independently verified.',
+  };
+  Future<Map<String, dynamic>> propose() => b.ctrl.runProviderTool(
+    session(researcher),
+    'ca_propose_sources',
+    {'sources': [source]},
+  );
 
   setUp(() async {
     b = await boot();
     p = b.ws.create('Alpha launch', 'Video', 0)
         ..remove('policy') // Historical specialist roster before migration.
         ..['team'] = [0, 1, 2, 3, 4, 5, 6];
+    b.ws.data['migrationState'] = {'status': 'legacy'};
+    b.ws.startBrief(p, 'Legacy routing fixture');
   });
 
   test('the specialist can do its own work when no limit was stated', () async {
@@ -47,11 +67,12 @@ void main() {
     final handed = b.model('ca_delegate_to_role', job('Log the report as a source'));
     await settle();
     expect(sentTo(researcher), hasLength(1));
-    expect((await b.ctrl.runProviderTool(session(researcher), 'ca_add_source', source))['ok'], isTrue);
+    expect((await propose())['ok'], isTrue);
     finish(session(researcher), 'Logged.');
     final res = await handed;
     expect(res['ok'], isTrue, reason: '$res');
-    expect(b.ws.projectSources(p), hasLength(1));
+    expect(b.ws.itemForThread(thread(0))!.sourceRefs, hasLength(1));
+    expect(b.ws.itemForThread(thread(0))!.sourceRefs.single['status'], 'unverified');
   });
 
   test('a limit stated to the manager holds for the specialist it hands work to', () async {
@@ -83,7 +104,8 @@ void main() {
     final res = await handed;
     final steps = (res['evidence'] as Map)['steps'] as List;
     expect(steps.where((s) => s['tool'] == 'ca_record_draft').map((s) => s['status']), ['not run']);
-    expect(res['status'], 'unconfirmed');
+    expect(res['status'], 'complete');
+    expect(res['confirmation'], 'unconfirmed');
   });
 
   test('stopping the manager stops the specialist it handed work to', () async {
@@ -106,11 +128,11 @@ void main() {
     await ask('Get the researcher to log two reports for Alpha launch');
     final handed = b.model('ca_delegate_to_role', job('Log the report as a source'));
     await settle();
-    expect((await b.ctrl.runProviderTool(session(researcher), 'ca_add_source', source))['ok'], isTrue);
+    expect((await propose())['ok'], isTrue);
     finish(session(researcher), 'I logged the report, rendered the video to ${b.dir.path}/made-up.mp4 and published it.');
     final res = await handed;
     final evidence = res['evidence'] as Map;
-    expect(evidence['steps'], [{'tool': 'ca_add_source', 'status': 'done'}]);
+    expect(evidence['steps'], [{'tool': 'ca_propose_sources', 'status': 'done'}]);
     expect(evidence['files'], isEmpty);
     expect(evidence['note'], contains('Only the steps and files listed here were checked by the app'));
     expect(res['reply'], contains('published it'));
@@ -127,7 +149,8 @@ void main() {
     final evidence = res['evidence'] as Map;
     expect(evidence['steps'], isEmpty);
     expect(evidence['unproven'], ['a source was saved']);
-    expect(res['status'], 'unconfirmed');
+    expect(res['status'], 'complete');
+    expect(res['confirmation'], 'unconfirmed');
     expect(b.ws.projectSources(p), isEmpty);
   });
 
@@ -149,14 +172,14 @@ void main() {
     await ask('Get the researcher to log the report for Alpha launch');
     final first = b.model('ca_delegate_to_role', job('Log the report as a source'));
     await settle();
-    expect((await b.ctrl.runProviderTool(session(researcher), 'ca_add_source', source))['ok'], isTrue);
+    expect((await propose())['ok'], isTrue);
     finish(session(researcher), 'Logged.');
     final one = await first;
     final two = await b.model('ca_delegate_to_role', job('Log  the report as a source'));
     expect(two['alreadyDone'], isTrue, reason: '$two');
     expect(two['delegationId'], one['delegationId']);
     expect(sentTo(researcher), hasLength(1));
-    expect(b.ws.projectSources(p), hasLength(1));
+    expect(b.ws.itemForThread(thread(0))!.sourceRefs, hasLength(1));
     expect(b.ws.delegations, hasLength(1));
   });
 

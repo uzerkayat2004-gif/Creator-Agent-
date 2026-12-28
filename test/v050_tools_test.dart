@@ -51,7 +51,7 @@ void main() {
         {'title': 'YouTube Study', 'url': 'https://example.com', 'status': 'verified'},
         manager,
       );
-      expect(resAddSource['ok'], true);
+      expect(resAddSource['ok'], true, reason: '$resAddSource');
       expect(ws.projectSources(p).length, 1);
 
       // Main Chat (creator-manager) CAN read specialist threads across projects.
@@ -101,6 +101,7 @@ void main() {
     ws.chatMode = chatModeDirect;
     ws.data['activeOpenClawModel'] = 'antigravity-cli/gemini-helium-high';
     final p = ws.create('Shorts Lab', 'Research hooks', 0);
+    ws.startBrief(p, 'Research hooks');
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,

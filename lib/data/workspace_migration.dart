@@ -259,18 +259,20 @@ class WorkspaceMigrator {
 
   void _restrictRoster(Data project) {
     final policy = WorkspacePolicy.fromLegacyProject(project);
-    final team = (project['team'] as List?) ?? const [];
-    final research =
-        team.length <= 2 &&
-        team.contains(1) &&
-        policy.visibleRoles.contains(1) &&
-        !policy.retiredRoles.contains(1);
+    final research = policy.optionalResearchEnabled;
     final roles = [0, if (research) 1];
     project['team'] = roles;
     project['policy'] = policy
         .copyWith(
           visibleRoles: roles,
-          retiredRoles: {...policy.retiredRoles, 2, 3, 4, 5, 6}.toList(),
+          retiredRoles: {
+            ...policy.retiredRoles.where((role) => role != 1),
+            2,
+            3,
+            4,
+            5,
+            6,
+          }.toList(),
         )
         .toJson();
   }
@@ -562,8 +564,41 @@ bool recoverForward(Workspace ws) => WorkspaceMigrator(ws).resumeForward();
 bool researcherEnabledForProject(Data project) {
   final policy = WorkspacePolicy.fromLegacyProject(project);
   return project['closed'] != true &&
-      policy.optionalResearchEnabled &&
-      !policy.retiredRoles.contains(1);
+      policy.optionalResearchEnabled;
+}
+
+final class EffectiveProjectRoles {
+  const EffectiveProjectRoles({
+    required this.activeRoles,
+    required this.historicalRoles,
+  });
+
+  final List<int> activeRoles;
+  final List<int> historicalRoles;
+}
+
+EffectiveProjectRoles effectiveProjectRoles(Workspace ws, Data project) {
+  final migrationStatus =
+      (ws.data['migrationState'] as Map?)?['status']?.toString();
+  final legacyRoster = project['policy'] == null &&
+      project['workspacePolicy'] == null &&
+      migrationStatus != 'completed';
+  final active = legacyRoster
+      ? ((project['team'] as List? ?? const [])
+            .whereType<num>()
+            .map((role) => role.toInt())
+            .where((role) => role >= 0 && role <= 6)
+            .toSet()
+            .toList()
+          ..sort())
+      : <int>[0, if (researcherEnabledForProject(project)) 1];
+  return EffectiveProjectRoles(
+    activeRoles: List.unmodifiable(active),
+    historicalRoles: List.unmodifiable([
+      for (var role = 1; role <= 6; role++)
+        if (!active.contains(role)) role,
+    ]),
+  );
 }
 
 bool isHistoricalSpecialistThread(Workspace ws, String threadKey) {
@@ -572,12 +607,7 @@ bool isHistoricalSpecialistThread(Workspace ws, String threadKey) {
   final role = int.tryParse(parts.last);
   final project = ws.find(parts.first);
   if (project == null || role == null || role < 1 || role > 6) return false;
-  final policy = WorkspacePolicy.fromLegacyProject(project);
-  if (role == 1) return !researcherEnabledForProject(project);
-  return policy.retiredRoles.contains(role) ||
-      project['closed'] == true ||
-      !(project['team'] as List? ?? []).contains(role) ||
-      !policy.visibleRoles.contains(role);
+  return effectiveProjectRoles(ws, project).historicalRoles.contains(role);
 }
 
 List<String> historicalSpecialistThreads(Workspace ws, String workspaceId) => [
@@ -635,7 +665,6 @@ resolveLegacyCommandOrMention(String input) {
     'editor': 'hyperframes-shorts',
     'designer': 'cover-design',
     'producer': 'shot-requests',
-    'researcher': 'youtube-shorts-research',
     'social': 'founder-voice',
     'research': 'youtube-shorts-research',
     'script': 'shot-requests',

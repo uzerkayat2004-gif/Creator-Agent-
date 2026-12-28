@@ -81,7 +81,7 @@ void main() {
     final kinds = {
       'YouTube Short': true,
       'Founder story': false,
-      'Channel review': false,
+      'Channel review': true,
       'General': false,
       'Live stream': true,
       'Daily content': true,
@@ -97,7 +97,10 @@ void main() {
       expect(policy.managerRoleId, 0);
       expect(policy.visibleRoles, [0]);
       expect(policy.retiredRoles, [2, 3, 4, 5, 6]);
-      expect(policy.optionalResearchEnabled, kinds[kind]);
+      expect(
+        policy.optionalResearchEnabled,
+        kinds[kind],
+      );
       final saved = policy.copyWith(
         optionalResearchEnabled: !kinds[kind]!,
         language: 'en',

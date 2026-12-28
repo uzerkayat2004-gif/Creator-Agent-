@@ -740,7 +740,7 @@ class _DeskState extends State<Desk> {
   Widget _buildProjectStepsTrace(String pid, Data p) {
     final active = ctrl.activeRunFor(thread);
     final entries = <Data>[];
-    for (final ri in (p['team'] as List).cast<int>()) {
+    for (final ri in effectiveProjectRoles(ws, p).activeRoles) {
       final tk = '$pid/$ri';
       for (final m in ws.messages(tk).reversed.take(10)) {
         final rawSteps = m['steps'];
@@ -1190,8 +1190,7 @@ class _DeskState extends State<Desk> {
     final currentProject = project;
     final currentRole = agent;
 
-    if (isHistoricalSpecialistThread(ws, k) &&
-        (ws.data['migrationState'] as Map?)?['status'] == 'completed') {
+    if (isHistoricalSpecialistThread(ws, k)) {
       tell('This thread is read-only. Continue with manager to work here.');
       return;
     }
@@ -1240,15 +1239,17 @@ class _DeskState extends State<Desk> {
     }
 
     // Hermes-style @Role mentions: summon one or multiple specialists in parallel!
-    if (!forceAi && legacySkill == null && s.startsWith('@')) {
+    if (!forceAi &&
+        legacySkill == null &&
+        s.startsWith('@') &&
+        !(currentProject != null &&
+            (currentRole == 1 ||
+                currentRole == 0 &&
+                    RegExp(r'(^|\s)@manager(?=\s|$)', caseSensitive: false)
+                        .hasMatch(s)))) {
       final mentionMap = <String, int>{
         '@manager': 0,
         '@researcher': 1,
-        '@analyst': 2,
-        '@social': 3,
-        '@producer': 4,
-        '@editor': 5,
-        '@designer': 6,
       };
       final mentioned = <int>[];
       var rest = s;
@@ -1259,16 +1260,35 @@ class _DeskState extends State<Desk> {
           rest = rest.replaceAll(rx, ' ').trim();
         }
       }
-      final target = currentProject ?? ws.active.firstOrNull;
-      if (mentioned.isNotEmpty && target != null && rest.isNotEmpty) {
-        final pid = target['id'].toString();
+      if (mentioned.length > 1) {
+        tell('Choose one role at a time.');
+        return;
+      }
+      Data? target = currentProject;
+      if (mentioned.isNotEmpty) {
+        final matches = ws.openProjectMatches(rest);
+        if (matches.length == 1) target = matches.single;
+        if (matches.length > 1) {
+          tell('Which project should I use?');
+          return;
+        }
+      }
+      if (mentioned.isNotEmpty && target == null) {
+        tell('Which project should I use?');
+        return;
+      }
+      final resolvedProject = target;
+      if (mentioned.isNotEmpty && resolvedProject != null && rest.isNotEmpty) {
+        final pid = resolvedProject['id'].toString();
+        final projectItem = ws.itemForThread('$pid/0');
         if (mentioned.any((role) =>
-            (role == 1
-                ? !researcherEnabledForProject(target)
-                : !(target['team'] as List).contains(role)) ||
-            ((ws.data['migrationState'] as Map?)?['status'] == 'completed' &&
-                isHistoricalSpecialistThread(ws, '$pid/$role')))) {
-          tell('That role is not assigned to this workspace. Ask the workspace manager instead.');
+            !effectiveProjectRoles(ws, resolvedProject).activeRoles.contains(role) ||
+            isHistoricalSpecialistThread(ws, '$pid/$role'))) {
+          tell('That role is not enabled for this project.');
+          return;
+        }
+        if (projectItem == null) {
+          tell('Which item should I use?');
           return;
         }
         if (!ctrl.isConnected) {
@@ -1279,12 +1299,21 @@ class _DeskState extends State<Desk> {
         ws.add(k, s, me: true, origin: 'local');
         ws.save();
         refresh();
-        tell('Summoning ${mentioned.map((i) => roles[i]).join(" & ")}…');
+        final targetRole = mentioned.contains(1) && currentProject == null
+            ? 0
+            : mentioned.single;
+        final instruction = mentioned.contains(1) && currentProject == null
+            ? 'The creator asked the Researcher to do this work: $rest. '
+                  'Use ca_delegate_to_role for public research. Do not render or publish.'
+            : rest;
+        tell('Sending to ${roles[targetRole]}…');
         unawaited(
           ctrl.delegateParallel(
             fromThread: k,
             projectId: pid,
-            tasks: [for (final ri in mentioned) (roleIndex: ri, instruction: rest)],
+            itemId: projectItem.id,
+            waitForReply: false,
+            tasks: [(roleIndex: targetRole, instruction: instruction)],
           ),
         );
         return;
@@ -2066,7 +2095,7 @@ class _DeskState extends State<Desk> {
                     spacing: 6,
                     runSpacing: 6,
                     children: [
-                      for (final int ri in p['team'])
+                      for (final int ri in effectiveProjectRoles(ws, p).activeRoles)
                         Row(mainAxisSize: MainAxisSize.min, children: [symbol(ri, size: 19),const SizedBox(width: 5),Text(roles[ri],style: small.copyWith(color: ink)),const SizedBox(width: 6)]),
                     ],
                   ),
@@ -2221,15 +2250,14 @@ class _DeskState extends State<Desk> {
   Future<void> _triggerQuickRoleAction(Data p, int roleIdx) async {
     final pid = p['id'].toString();
     final tk = '$pid/$roleIdx';
-    if ((ws.data['migrationState'] as Map?)?['status'] == 'completed' &&
-        isHistoricalSpecialistThread(ws, tk)) {
+    if (!effectiveProjectRoles(ws, p).activeRoles.contains(roleIdx)) {
       await showHistoricalThread(p, tk);
       return;
     }
     if (roleIdx == 0) {
       enter(p, role: 0);
       await send(
-        'Review "${p["name"]}" status, saved sources, scenes, and tasks. Propose clear milestones and delegate concrete next actions to the right specialists using ca_delegate.',
+        'Review "${p["name"]}" status, saved sources, scenes, and tasks. Plan the steps with clear milestones. Delegate public research only when justified, using ca_delegate_to_role.',
         true,
       );
       return;
@@ -2237,7 +2265,7 @@ class _DeskState extends State<Desk> {
     if (roleIdx == 1) {
       enter(p, role: 1);
       await send(
-        'Research what formats, topics, and hooks are working right now for "${p["name"]}". Use ca_youtube_search and ca_web_search, save candidate sources for my verification with ca_add_source, and return exact URLs, channels, and view counts.',
+        'Research what formats, topics, and hooks are working right now for "${p["name"]}". Use ca_youtube_search and ca_web_search, propose candidate sources with ca_propose_sources for manager review, and return exact URLs, channels, and view counts.',
         true,
       );
     } else if (roleIdx == 4) {
@@ -2625,7 +2653,7 @@ class _DeskState extends State<Desk> {
                         ],
                       ),
                     ),
-                    if (agent >= 0 && agent <= 6) ...[
+                    if (effectiveProjectRoles(ws, p).activeRoles.contains(agent)) ...[
                       const SizedBox(height: 10),
                       FilledButton.icon(
                         onPressed: () => unawaited(_triggerQuickRoleAction(p, agent)),
@@ -2690,7 +2718,7 @@ class _DeskState extends State<Desk> {
                       ),
                     ),
                   ],
-                  if (agent >= 0 && agent <= 6) ...[
+                  if (effectiveProjectRoles(ws, p).activeRoles.contains(agent)) ...[
                     const SizedBox(height: 8),
                     FilledButton.icon(
                       onPressed: () => unawaited(_triggerQuickRoleAction(p, agent)),
@@ -2752,16 +2780,64 @@ class _DeskState extends State<Desk> {
               Text('Delegations (${projDelegations.length})', style: label),
               const SizedBox(height: 4),
               for (final d in projDelegations.take(4))
-                tile(
-                  '${roles[(d["role"] as int).clamp(0, roles.length - 1)]} · ${d["status"]}',
-                  clip(d['instruction'].toString(), 68),
-                  Icons.swap_horiz_rounded,
-                  () => enter(p, role: d['role'] as int),
-                  iconColor: d['status'] == 'completed'
-                      ? mint
-                      : d['status'] == 'running'
-                      ? amber
-                      : coral,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    tile(
+                      '${roles[(d["role"] as int).clamp(0, roles.length - 1)]} · ${d["status"]}',
+                      clip(d['summary']?.toString().isNotEmpty == true
+                          ? d['summary'].toString()
+                          : d['instruction'].toString(), 68),
+                      Icons.swap_horiz_rounded,
+                      () => enter(p, role: d['role'] as int),
+                      iconColor: const ['complete', 'completed']
+                              .contains(d['status'])
+                          ? mint
+                          : const ['queued', 'running', 'waiting']
+                                  .contains(d['status'])
+                              ? amber
+                              : coral,
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 10, bottom: 5),
+                      child: Wrap(
+                        spacing: 4,
+                        children: [
+                          TextButton(
+                            onPressed: () => enter(
+                              p,
+                              role: d['role'] as int,
+                            ),
+                            child: const Text('Review'),
+                          ),
+                          if (const [
+                            'failed',
+                            'cancelled',
+                            'interrupted',
+                            'stale',
+                            'timeout',
+                          ].contains(d['status']))
+                            TextButton(
+                              onPressed: () async {
+                                final result = await ctrl.retryDelegation(
+                                  d['id'].toString(),
+                                );
+                                if (result['ok'] != true) {
+                                  tell(
+                                    result['error']?.toString() ??
+                                        'Could not retry this assignment.',
+                                  );
+                                } else {
+                                  tell('Retry started.');
+                                }
+                                refresh();
+                              },
+                              child: const Text('Retry'),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
             ],
             gap,
@@ -3113,11 +3189,7 @@ class _DeskState extends State<Desk> {
               } else if (cur.startsWith('@') && !cur.contains(' ')) {
                 const mentions = [
                   ('@Researcher ', 'YouTube & web sources'),
-                  ('@Producer ', 'Shots & voiceover'),
-                  ('@Editor ', 'HyperFrames MP4 & frames'),
-                  ('@Designer ', '1080×1920 cover PNG'),
-                  ('@Social ', 'X & LinkedIn drafts'),
-                  ('@Analyst ', 'Metrics & experiments'),
+                  ('@Manager ', 'Project planning and next steps'),
                 ];
                 suggestions.addAll(mentions.where((m) => m.$1.toLowerCase().startsWith(cur.toLowerCase())));
               }
@@ -3383,6 +3455,9 @@ class _DeskState extends State<Desk> {
     final post = ws.rows('posts').where((x) => x['id'] == m['post']).firstOrNull;
     final appr = m['approvalId'] != null
         ? ws.approvals.where((a) => a['id'] == m['approvalId']).firstOrNull
+        : null;
+    final researchReport = m['assignmentReport'] is Map
+        ? Map<String, dynamic>.from(m['assignmentReport'] as Map)
         : null;
     final specThread = m['specialistThread']?.toString();
     final specProject = specThread != null ? ws.find(specThread.split('/').first) : null;
@@ -3697,6 +3772,84 @@ class _DeskState extends State<Desk> {
                       ],
                     ),
                   ],
+                  if (!me &&
+                      researchReport != null &&
+                      (researchReport['sources'] as List? ?? const []).isNotEmpty)
+                    Builder(builder: (_) {
+                      final sources = (researchReport['sources'] as List)
+                          .whereType<Map>()
+                          .toList();
+                      final assignmentId =
+                          researchReport['assignmentId']?.toString();
+                      if (sources.isEmpty) return const SizedBox.shrink();
+                      return Container(
+                        margin: const EdgeInsets.only(top: 12),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: tone(0xFFEFF7F7, 0xFF1D2B2D),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: mint.withValues(alpha: .25)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Candidate sources · unverified', style: label),
+                            const SizedBox(height: 6),
+                            for (final source in sources)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 7),
+                                child: Text(
+                                  '${source['title']}\n${source['url']}\n${source['supportedClaim']}',
+                                  style: small,
+                                ),
+                              ),
+                            Wrap(
+                              spacing: 6,
+                              children: [
+                                TextButton.icon(
+                                  onPressed: assignmentId == null
+                                      ? null
+                                      : () async {
+                                          final result =
+                                              await ctrl.sendResearchToManager(
+                                            assignmentId,
+                                          );
+                                          if (result['ok'] != true) {
+                                            tell(
+                                              result['error']?.toString() ??
+                                                  'Could not send the report.',
+                                            );
+                                          } else {
+                                            tell('Sent to the project manager.');
+                                          }
+                                          refresh();
+                                        },
+                                  icon: const Icon(Icons.forward_rounded, size: 16),
+                                  label: const Text('Send to manager'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: assignmentId == null
+                                      ? null
+                                      : () {
+                                          final error =
+                                              ctrl.saveResearcherSources(
+                                            assignmentId,
+                                          );
+                                          tell(
+                                            error ??
+                                                'Saved to the item as unverified sources.',
+                                          );
+                                          refresh();
+                                        },
+                                  icon: const Icon(Icons.bookmark_add_outlined, size: 16),
+                                  label: const Text('Save to item'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
                 ],
               ),
             ),

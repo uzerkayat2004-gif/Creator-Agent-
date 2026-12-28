@@ -33,6 +33,7 @@ void main() {
     final p = ws.create(name, 'Synthetic legacy workspace', kind);
     p.remove('policy');
     p['team'] = [0, 1, 4, 5, 6];
+    ws.data['migrationState'] = {'status': 'legacy'};
     return p;
   }
 
@@ -175,8 +176,8 @@ void main() {
       ws.projects.map((p) => p['id']),
       unorderedEquals([firstId, secondId]),
     );
-    expect(ws.find(firstId)!['team'], [0]);
-    expect(ws.find(secondId)!['team'], [0]);
+    expect(ws.find(firstId)!['team'], [0, 1]);
+    expect(ws.find(secondId)!['team'], [0, 1]);
     final item = ws.itemsForWorkspace(firstId).single;
     final variant = ws.contentVariant(item.activeVariantIds.values.single)!;
     final revision = ws.revisionsForVariant(variant.id).single;
@@ -312,7 +313,7 @@ void main() {
       );
       expect(direct['ok'], isFalse);
       expect(direct['error'], contains('Historical specialist'));
-      expect(ws.find(pid)!['team'], [0]);
+      expect(ws.find(pid)!['team'], [0, 1]);
       expect(
         ws.messages('$pid/5').any((m) => m['body'] == 'Start new work'),
         isFalse,
@@ -329,7 +330,6 @@ void main() {
         'editor': 'hyperframes-shorts',
         'designer': 'cover-design',
         'producer': 'shot-requests',
-        'researcher': 'youtube-shorts-research',
         'social': 'founder-voice',
       };
       for (final entry in aliases.entries) {
@@ -342,6 +342,10 @@ void main() {
           );
         }
       }
+      expect(
+        resolveLegacyCommandOrMention('@researcher help with this item'),
+        isNull,
+      );
       expect(
         resolveLegacyCommandOrMention('/help')!.clarification,
         contains('Which task'),
@@ -490,7 +494,7 @@ void main() {
       jsonEncode(ws.data),
       isNot(contains('Synthetic obsolete memory words')),
     );
-    expect(ws.find(pid)!['team'], [0]);
+    expect(ws.find(pid)!['team'], [0, 1]);
     expect(isHistoricalSpecialistThread(ws, '$pid/4'), isTrue);
     expect(
       ws.data['migrationState'],

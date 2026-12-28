@@ -12,6 +12,7 @@ import '../tools/sign_in_sites.dart';
 import '../tools/creator_toolkit.dart';
 import 'accounts.dart';
 import 'account_broker.dart';
+import 'assignment_service.dart';
 import 'capability_policy.dart';
 import 'desktop_request.dart';
 import '../platform/gateway_client.dart';
@@ -64,6 +65,8 @@ class ActiveThreadRun {
     required this.assistantMessageId,
     required this.idempotencyKey,
     this.runId,
+    this.assignedItemId,
+    this.assignedRevisionId,
   });
 
   final String threadKey;
@@ -72,6 +75,8 @@ class ActiveThreadRun {
   final String userMessageId;
   final String assistantMessageId;
   final String idempotencyKey;
+  final String? assignedItemId;
+  final String? assignedRevisionId;
 
   /// The saved run this reply belongs to.
   String? record;
@@ -157,6 +162,8 @@ class AgentController extends ChangeNotifier {
       vault: vault,
       gateway: gateway,
     );
+    assignments = AssignmentService(workspace);
+    assignments.recoverInterrupted();
     runs = RunStore(workspace.db);
     _recoverRuns();
     _interruptResearch(ResearchState.interrupted);
@@ -166,6 +173,7 @@ class AgentController extends ChangeNotifier {
       workspace: workspace,
       dataDir: dataDir,
       toolkit: this.toolkit,
+      assignments: assignments,
       onSave: () => notifyListeners(),
       onDelegate: _handleDelegation,
       computer: computer,
@@ -197,6 +205,7 @@ class AgentController extends ChangeNotifier {
   final DateTime Function() clock;
   late final PublishingService publishing;
   late final RunStore runs;
+  late final AssignmentService assignments;
   late final _tools = ToolServer(
     runProviderTool,
     resolveGrant: (session, role) => bridge?.capabilityGrant(session, role),
@@ -324,6 +333,124 @@ class AgentController extends ChangeNotifier {
     if (_disposed) return;
     await engine.stop();
     await start();
+  }
+
+  Future<void> setResearcherEnabled(String projectId, bool enabled) async {
+    final project = workspace.find(projectId);
+    if (project == null || !workspace.setResearcherEnabled(project, enabled)) {
+      return;
+    }
+    if (!enabled) {
+      await cancelRun('$projectId/1');
+    }
+    notifyListeners();
+  }
+
+  Data _delegationEvidence(Data? message) {
+    final unproven = message?['unproven'] as List? ?? const [];
+    final path = message?['artifactPath'];
+    return {
+      'steps': [
+        for (final step in (message?['steps'] as List? ?? const [])
+            .whereType<Map>())
+          {
+            'tool': step['tool'],
+            'status': step['refused'] == true ? 'not run' : step['status'],
+          },
+      ],
+      'files': [
+        if (path is String &&
+            FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound)
+          path,
+      ],
+      if (unproven.isNotEmpty) 'unproven': List<dynamic>.from(unproven),
+      'note':
+          'The reply is the specialist\'s own account. Only the steps and files listed here were checked by the app. '
+          'Do not report anything else as done.',
+    };
+  }
+
+  String? saveResearcherSources(String assignmentId) {
+    final error = assignments.saveDirectSources(assignmentId);
+    if (error == null) notifyListeners();
+    return error;
+  }
+
+  Future<Map<String, dynamic>> retryDelegation(String assignmentId) async {
+    final request = assignments.byId(assignmentId);
+    if (request == null) {
+      return {'ok': false, 'error': 'This assignment is no longer available.'};
+    }
+    if (!const ['failed', 'cancelled', 'interrupted', 'stale', 'timeout']
+        .contains(request.status)) {
+      return {'ok': false, 'error': 'This assignment is not ready to retry.'};
+    }
+    final error = assignments.validateScope(request, requireActive: false);
+    if (error != null) return {'ok': false, 'error': error};
+    if (request.record['direct'] == true) {
+      final project = workspace.find(request.projectId);
+      if (project == null) {
+        return {'ok': false, 'error': 'The project is no longer available.'};
+      }
+      final result = await sendMessage(
+        rawText: request.record['instruction'].toString(),
+        threadKey: request.targetThread,
+        project: project,
+        roleIdx: request.targetRole,
+        forceAi: true,
+        messageId: id(),
+      );
+      return {
+        'ok': result.outcome == SendOutcome.sentToAi,
+        if (result.message != null) 'error': result.message,
+      };
+    }
+    return _handleDelegation(
+      fromThread: request.originThread,
+      projectId: request.projectId,
+      roleIndex: request.targetRole,
+      instruction: request.record['instruction'].toString(),
+      itemId: request.itemId,
+      waitForReply: false,
+    );
+  }
+
+  Future<Map<String, dynamic>> sendResearchToManager(
+    String assignmentId,
+  ) async {
+    final request = assignments.byId(assignmentId);
+    if (request == null || request.record['direct'] != true) {
+      return {'ok': false, 'error': 'This Researcher report is unavailable.'};
+    }
+    final error = assignments.validateScope(request, requireActive: false);
+    if (error != null || request.status != 'complete') {
+      return {
+        'ok': false,
+        'error': error ?? 'Wait for the Researcher reply before sending it.',
+      };
+    }
+    final summary = clip(request.record['summary']?.toString() ?? '', 1600);
+    final sources = (request.record['sources'] as List)
+        .cast<Data>()
+        .take(6)
+        .map(
+          (source) =>
+              '• ${source["title"]}: ${source["url"]} — ${source["supportedClaim"]}',
+        )
+        .join('\n');
+    return _handleDelegation(
+      fromThread: 'home',
+      projectId: request.projectId,
+      roleIndex: 0,
+      itemId: request.itemId,
+      instruction: [
+        'Review this user-approved Researcher report for the assigned item.',
+        summary,
+        if (sources.isNotEmpty) 'Unverified candidate sources:\n$sources',
+        'Keep sources unverified. Do not render or publish.',
+      ].join('\n\n'),
+      waitForReply: false,
+    );
   }
 
   String engineLogs() => engine.readLogs();
@@ -620,7 +747,10 @@ class AgentController extends ChangeNotifier {
       if (slimFollowUp) {
         ctx.add('Active project: ${project["name"]} (${Workspace.status(project)}, role: ${roles[roleIdx]})');
       } else {
-        final teamNames = (project['team'] as List).map((i) => roles[i as int]).join(', ');
+        final teamNames = effectiveProjectRoles(workspace, project)
+            .activeRoles
+            .map((i) => roles[i])
+            .join(', ');
         ctx.add(
           'Active project: ${project["name"]} (id: $pid, ${kinds[project["kind"] as int]})\n'
           'Objective: ${project["goal"]}\n'
@@ -655,7 +785,7 @@ class AgentController extends ChangeNotifier {
       // Global Creator Manager: full visibility across projects (with IDs for read/delegate).
       if (workspace.active.isNotEmpty) {
         ctx.add(
-          'Active projects (${workspace.active.length}):\n${workspace.active.take(10).map((p) => "- ${p["name"]} (id: ${p["id"]}, ${kinds[p["kind"] as int]}, team: ${(p["team"] as List).map((i) => roles[i as int]).join(", ")}): ${Workspace.status(p)}").join("\n")}',
+          'Active projects (${workspace.active.length}):\n${workspace.active.take(10).map((p) => "- ${p["name"]} (id: ${p["id"]}, ${kinds[p["kind"] as int]}, roles: ${effectiveProjectRoles(workspace, p).activeRoles.map((i) => roles[i]).join(", ")}): ${Workspace.status(p)}").join("\n")}',
         );
       }
       // Archived and deleted projects are left out before the list is cut.
@@ -906,8 +1036,7 @@ class AgentController extends ChangeNotifier {
   /// Runs one tool under its own saved run, so it has a step id and a retry
   /// cannot repeat a finished change. Used when no model is involved.
   Future<Map<String, dynamic>> _runSaved(String threadKey, String tool, Map<String, dynamic> args, String source) async {
-    if ((workspace.data['migrationState'] as Map?)?['status'] == 'completed' &&
-        isHistoricalSpecialistThread(workspace, threadKey)) {
+    if (isHistoricalSpecialistThread(workspace, threadKey)) {
       return {'ok': false, 'error': 'Historical specialist threads cannot run tools.'};
     }
     final route = routeForThread(threadKey);
@@ -1011,6 +1140,8 @@ class AgentController extends ChangeNotifier {
     String? parentRun,
     String? messageId,
     String? model,
+    String? assignedItemId,
+    String? assignedRevisionId,
   }) async {
     // Pause All holds automated turns; the creator's own message still goes.
     if ((workspace.data['migrationState'] as Map?)?['status'] == 'completed' &&
@@ -1205,6 +1336,23 @@ class AgentController extends ChangeNotifier {
     }
 
     final clientMsgId = retryUserMessageId ?? messageId ?? id();
+    if (roleIdx == 1 &&
+        project != null &&
+        assignments.byRequestId(clientMsgId, targetThread: threadKey) == null) {
+      final direct = assignments.directResearch(
+        sessionKey: sessionKey,
+        projectId: project['id'].toString(),
+        requestId: clientMsgId,
+        instruction: text,
+        itemId:
+            assignedItemId ?? workspace.itemForThread(threadKey)?.id,
+        revision: assignedRevisionId,
+        ownerConstraints: TurnLimits.parse(text).guidance,
+      );
+      if (direct.error != null) {
+        return SendResult(SendOutcome.failed, message: direct.error);
+      }
+    }
     final idemKey =
         'ca-${contentHash('$threadKey|$clientMsgId|$text')}-${DateTime.now().millisecondsSinceEpoch}';
     final assistantMsgId = id();
@@ -1275,6 +1423,12 @@ class AgentController extends ChangeNotifier {
       userMessageId: clientMsgId,
       assistantMessageId: assistantMsgId,
       idempotencyKey: idemKey,
+      assignedItemId: assignedItemId ??
+          (project == null ? null : workspace.itemForThread(threadKey)?.id),
+      assignedRevisionId: assignedRevisionId ??
+          (project == null
+              ? null
+              : workspace.itemForThread(threadKey)?.currentRevisionId),
     )..budget = TurnBudget(clock: clock)
      ..automated = automated;
     if (isPairDraft && modelRef.startsWith(googlePrefix)) {
@@ -1316,6 +1470,12 @@ class AgentController extends ChangeNotifier {
         model: routedModel,
         effort: effort,
       );
+      if (_disposed) {
+        return const SendResult(
+          SendOutcome.failed,
+          message: 'The app closed before the reply started.',
+        );
+      }
       if (_activeRuns[threadKey] != run) {
         return const SendResult(SendOutcome.sentToAi);
       }
@@ -1328,6 +1488,7 @@ class AgentController extends ChangeNotifier {
         placeholder['usedEffort'] = ack.effort;
       }
       placeholder['state'] = ack.status == 'ok' ? 'complete' : 'streaming';
+      placeholder['requestId'] = clientMsgId;
       final userMsg = workspace.findMessageById(threadKey, clientMsgId);
       if (userMsg != null) {
         userMsg['state'] = 'sent';
@@ -1337,6 +1498,12 @@ class AgentController extends ChangeNotifier {
       notifyListeners();
       return const SendResult(SendOutcome.sentToAi);
     } catch (e) {
+      if (_disposed) {
+        return const SendResult(
+          SendOutcome.failed,
+          message: 'The app closed before the reply started.',
+        );
+      }
       _removeActiveRun(threadKey);
       final errText = e is EngineException
           ? e.message
@@ -1586,6 +1753,16 @@ class AgentController extends ChangeNotifier {
   Future<void> cancelRun(String threadKey) async {
     final run = _activeRuns[threadKey];
     if (run == null) return;
+    final assignment = assignments.forChildRun(
+      threadKey,
+      run.userMessageId,
+    );
+    if (assignment != null &&
+        const ['queued', 'running', 'waiting'].contains(assignment.status)) {
+      assignment.record['status'] = 'cancelled';
+      assignment.record['reason'] = 'The assigned run was cancelled.';
+      assignment.record['updatedAt'] = DateTime.now().toUtc().toIso8601String();
+    }
     run.cancelled = true;
     bridge?.computer.end(threadKey);
     final msg = workspace.findMessageById(threadKey, run.assistantMessageId);
@@ -1662,6 +1839,26 @@ class AgentController extends ChangeNotifier {
     final active = _activeRuns.values.where((r) => r.sessionKey == event.sessionKey).firstOrNull;
     try {
       _applyChatEvent(event);
+      if (active != null &&
+          event.state == 'final' &&
+          (active.runId == null || active.runId == event.runId)) {
+        final request = assignments.forChildRun(
+          active.threadKey,
+          active.userMessageId,
+        );
+        if (request != null) {
+          final reply = workspace.findMessageById(
+            active.threadKey,
+            active.assistantMessageId,
+          );
+          assignments.complete(
+            request,
+            success: reply?['state'] == 'complete',
+            childRunId: active.runId ?? event.runId,
+            reply: reply,
+          );
+        }
+      }
     } finally {
       if (active != null) _settle(active);
     }
@@ -1803,6 +2000,12 @@ class AgentController extends ChangeNotifier {
     required int roleIndex,
     required String instruction,
     required bool waitForReply,
+    String? itemId,
+    String? revision,
+    String? purpose,
+    List<String>? constraints,
+    String? requestId,
+    int? deadlineSeconds,
   }) async {
     final toThread = '$projectId/$roleIndex';
     if ((workspace.data['migrationState'] as Map?)?['status'] == 'completed' &&
@@ -1810,8 +2013,6 @@ class AgentController extends ChangeNotifier {
             isHistoricalSpecialistThread(workspace, toThread))) {
       return {'ok': false, 'error': 'Historical specialist threads cannot run work.'};
     }
-    // A chat cannot hand work to itself or to one that is already working:
-    // that is how a loop or a second copy of the same job would start.
     if (toThread == fromThread || _activeDelegationTargets.contains(toThread) || isBusy(toThread)) {
       return {
         'ok': false,
@@ -1821,34 +2022,105 @@ class AgentController extends ChangeNotifier {
     }
     final p = workspace.find(projectId);
     if (p == null) return {'ok': false, 'error': 'Project not found.'};
-    final assigned = roleIndex == 1
-        ? researcherEnabledForProject(p)
-        : (p['team'] as List).contains(roleIndex);
-    if (p['closed'] == true || !assigned) {
-      return {'ok': false, 'error': 'That role is not assigned to an active workspace.'};
+    final asker = _activeRuns[fromThread];
+    final parent = asker?.record;
+    if (asker != null &&
+        ((asker.assignedItemId != null &&
+                itemId != null &&
+                itemId != asker.assignedItemId) ||
+            (asker.assignedRevisionId != null &&
+                revision != null &&
+                revision != asker.assignedRevisionId))) {
+      return {
+        'ok': false,
+        'error': 'The assignment cannot switch items or revisions.',
+      };
     }
-    if (isBlockedContent(instruction) || workspace.carriesForgotten(instruction)) {
-      return {'ok': false, 'error': 'The instruction holds something private or removed, so it was not handed on.'};
+    final scopedItemId =
+        itemId ?? asker?.assignedItemId ?? workspace.itemForThread(fromThread)?.id;
+    final scopedRevision =
+        revision ?? asker?.assignedRevisionId;
+    final suppliedRequestId = requestId?.trim();
+    if (suppliedRequestId != null &&
+        (suppliedRequestId.length > 128 ||
+            !RegExp(r'^[A-Za-z0-9._:-]+$').hasMatch(suppliedRequestId))) {
+      return {'ok': false, 'error': 'The assignment request ID is invalid.'};
     }
-    final parent = _activeRuns[fromThread]?.record;
-    if (parent != null && runs.depth(parent) >= maxDelegationDepth) {
+    var childRequest = suppliedRequestId?.isNotEmpty == true
+        ? '${asker?.userMessageId ?? fromThread}:$suppliedRequestId'
+        : parent == null
+        ? id()
+        : _childRequest(parent, toThread, instruction);
+    final priorRequest = suppliedRequestId == null
+        ? assignments.byRequestId(childRequest)
+        : null;
+    if (priorRequest?.status == 'cancelled' && asker != null) {
+      childRequest = '$childRequest:${asker.runId}';
+    }
+    final parentAssignment = asker == null
+        ? null
+        : assignments.forChildRun(fromThread, asker.userMessageId);
+    final depth = parent == null ? 1 : runs.depth(parent) + 1;
+    if (depth > maxDelegationDepth) {
       return {
         'ok': false,
         'error': 'This work was already handed on twice. Finish it here or report what is missing.',
       };
     }
-
-    final childRequest = parent == null ? null : _childRequest(parent, toThread, instruction);
-    if (childRequest != null) {
-      if (_earlierHandOff(childRequest, toThread, roleIndex) case final settled?) return settled;
-    }
-
-    final del = workspace.createDelegation(
-      fromThread: fromThread,
+    final queued = assignments.queue(
+      sessionKey: workspace.sessionKeyFor(fromThread),
       projectId: projectId,
-      role: roleIndex,
+      targetRole: roleIndex,
       instruction: instruction,
+      requestId: childRequest,
+      itemId: scopedItemId,
+      revision: scopedRevision,
+      purpose: purpose,
+      constraints: constraints ?? const [],
+      deadlineSeconds: deadlineSeconds,
+      originRunId: asker?.runId,
+      parentJobId: parentAssignment?.id,
+      depth: depth,
+      ownerConstraints: asker?.limits.guidance ?? '',
     );
+    if (queued.error != null) return {'ok': false, 'error': queued.error};
+    final request = queued.request!;
+    final del = request.record;
+    if (del['dispatchStarted'] == true) {
+      if (del['status'] == 'interrupted') {
+        return {
+          'ok': false,
+          'delegationId': del['id'],
+          'status': 'interrupted',
+          'outcomeUnknown': true,
+          'error': 'The previous assignment was interrupted during a change. Review it before retrying.',
+        };
+      }
+      if (del['status'] == 'complete') {
+        final reply = workspace.findMessageById(
+          toThread,
+          del['assistantMessageId']?.toString() ?? '',
+        );
+        return {
+          'ok': true,
+          'alreadyDone': true,
+          'delegationId': del['id'],
+          'status': 'complete',
+          'confirmation': del['confirmation'],
+          'threadKey': toThread,
+          'reply': reply?['body']?.toString() ?? '',
+          'evidence': _delegationEvidence(reply),
+        };
+      }
+      return {
+        'ok': del['status'] == 'complete' || del['status'] == 'running',
+        'delegationId': del['id'],
+        'status': del['status'],
+        'threadKey': toThread,
+        if (del['summary'] != null) 'reply': del['summary'],
+      };
+    }
+    del['dispatchStarted'] = true;
     workspace.recordHandoff(
       projectId: projectId,
       fromThread: fromThread,
@@ -1871,28 +2143,78 @@ class AgentController extends ChangeNotifier {
 
     _activeDelegationTargets.add(toThread);
     try {
+      final taskText = [
+        if ((request.record['purpose']?.toString() ?? '').trim().isNotEmpty &&
+            request.record['purpose'] != request.record['instruction'])
+          'Purpose: ${request.record['purpose']}',
+        'Task: ${request.record['instruction']}',
+        if ((request.record['constraints'] as List? ?? const []).isNotEmpty)
+          'Constraints:\n${(request.record['constraints'] as List).map((value) => '• $value').join('\n')}',
+      ].join('\n');
       final result = await sendMessage(
-        rawText: instruction,
-        automated:true,
+        rawText: taskText,
+        automated: true,
         parentRun: parent,
-        messageId: childRequest,
-        retryUserMessageId:
-            childRequest != null && workspace.findMessageById(toThread, childRequest) != null ? childRequest : null,
+        messageId: request.requestId,
+        retryUserMessageId: workspace.findMessageById(toThread, request.requestId) != null
+            ? request.requestId
+            : null,
         threadKey: toThread,
         project: p,
         roleIdx: roleIndex,
         forceAi: true,
       );
       if (result.outcome != SendOutcome.sentToAi) {
-        del['status'] = 'failed';
-        del['summary'] = result.message ?? 'Could not dispatch delegation.';
-        del['updatedAt'] = now();
+        assignments.complete(
+          request,
+          success: false,
+          childRunId: null,
+          reply: {
+            'state': 'error',
+            'body': result.message ?? 'Could not dispatch delegation.',
+          },
+        );
         workspace.save();
         notifyListeners();
         return {
           'ok': false,
           'delegationId': del['id'],
           'error': del['summary'],
+        };
+      }
+      final child = _activeRuns[toThread];
+      final childMessage = workspace.messages(toThread)
+          .where((message) =>
+              message['me'] != true &&
+              message['requestId'] == request.requestId)
+          .firstOrNull;
+      if (!const [
+        'complete',
+        'failed',
+        'cancelled',
+        'interrupted',
+        'stale',
+      ].contains(del['status'])) {
+        del['childRunId'] ??= child?.runId;
+        del['assistantMessageId'] ??= child?.assistantMessageId ?? childMessage?['id'];
+        del['runRecordId'] ??= child?.record;
+        del['status'] = waitForReply ? 'waiting' : 'running';
+        del['updatedAt'] = now();
+      }
+      workspace.save();
+      if (del['status'] == 'complete') {
+        final reply = workspace.findMessageById(
+          toThread,
+          del['assistantMessageId']?.toString() ?? '',
+        );
+        return {
+          'ok': true,
+          'delegationId': del['id'],
+          'status': 'complete',
+          'confirmation': del['confirmation'],
+          'threadKey': toThread,
+          'reply': reply?['body']?.toString() ?? '',
+          'evidence': _delegationEvidence(reply),
         };
       }
       if (!waitForReply) {
@@ -1903,71 +2225,82 @@ class AgentController extends ChangeNotifier {
           'threadKey': toThread,
         };
       }
-      // Wait cleanly for the specialist run (including multi-round tool calls) to finish.
       final deadline = clock().add(maxDelegationWait);
-      final asker = _activeRuns[fromThread];
-      while (isBusy(toThread) && clock().isBefore(deadline)) {
+      while (!_disposed &&
+          child != null &&
+          identical(_activeRuns[toThread], child) &&
+          clock().isBefore(deadline)) {
         await Future<void>.delayed(const Duration(milliseconds: 200));
-        // Stopping the reply that handed this on stops the handed-on work too.
-        if (asker != null && (asker.cancelled || _activeRuns[fromThread] != asker)) await cancelRun(toThread);
+        if (asker != null &&
+            (asker.cancelled || !identical(_activeRuns[fromThread], asker))) {
+          await cancelRun(toThread);
+        }
       }
-      final latest = workspace
-          .messages(toThread)
-          .reversed
-          .where((m) => m['me'] != true)
-          .firstOrNull;
-      // The wait can outlast a change: the project archived or deleted, the
-      // role removed, the asking chat stopped, or the reply hidden or removed.
-      final now_ = workspace.find(projectId);
-      final roleStillAssigned = now_ != null &&
-          (roleIndex == 1
-              ? researcherEnabledForProject(now_)
-              : (now_['team'] as List).contains(roleIndex));
-      final gone = now_ == null ||
-          now_['closed'] == true ||
-          !roleStillAssigned ||
-          fromThread != 'home' && workspace.find(fromThread.split('/').first) == null ||
-          asker != null && (asker.cancelled || _activeRuns[fromThread] != asker);
-      final unusable = latest != null &&
-          (latest['noRecall'] == true || isBlockedContent('${latest['body']}') || workspace.carriesForgotten(latest['body']));
-      if (gone || unusable) {
+      if (_disposed) {
+        return {
+          'ok': false,
+          'delegationId': del['id'],
+          'status': del['status'],
+          'stop': true,
+          'error': 'The app closed before the assignment reply was saved.',
+        };
+      }
+      final latest = workspace.findMessageById(
+        toThread,
+        del['assistantMessageId']?.toString() ??
+            child?.assistantMessageId ??
+            '',
+      );
+      final replyText = latest?['body']?.toString() ?? '';
+      if (del['status'] == 'complete') {
+        return {
+          'ok': true,
+          'delegationId': del['id'],
+          'threadKey': toThread,
+          'role': roles[roleIndex],
+          'status': 'complete',
+          'confirmation': del['confirmation'],
+          'reply': replyText,
+          'evidence': _delegationEvidence(latest),
+        };
+      }
+      if (asker != null &&
+          (asker.cancelled || !identical(_activeRuns[fromThread], asker))) {
         del['status'] = 'cancelled';
-        del['summary'] = gone ? 'The project or the request changed while this ran.' : 'The reply was hidden or removed.';
+        del['reason'] = 'The requesting run was cancelled.';
         del['updatedAt'] = now();
         workspace.save();
-        notifyListeners();
-        return {'ok': false, 'stop': gone, 'delegationId': del['id'], 'status': 'cancelled', 'error': '${del['summary']} Nothing was copied back.'};
+        return {
+          'ok': false,
+          'delegationId': del['id'],
+          'status': 'cancelled',
+          'error': 'The requesting run was cancelled. Nothing was copied back.',
+        };
       }
-      final replyText = latest?['body']?.toString() ?? '';
-      final ok = latest?['state'] == 'complete' && replyText.isNotEmpty;
-      // A reply that says work was done with no recorded step behind it is
-      // passed on as unconfirmed, never as completed.
-      final unproven = [...?(latest?['unproven'] as List?)];
-      del['status'] = ok
-          ? (unproven.isEmpty ? 'completed' : 'unconfirmed')
-          : (isBusy(toThread) ? 'timeout' : 'failed');
-      del['summary'] = clip(replyText, 800);
-      del['updatedAt'] = now();
-
-      // Always post the verified specialist outcome BACK to the caller thread
-      // so the creator & manager see the real result without opening another tab.
-      workspace.add(
-        fromThread,
-        ok
-            ? '${roles[roleIndex]} report:\n\n${clip(replyText, 2400)}'
-            : '${roles[roleIndex]} could not complete the task (${del["status"]}).\n${clip(replyText, 300)}',
-        source: '${roles[roleIndex]} report',
-        project: projectId,
-        delegationId: del['id'].toString(),
-        specialistThread: toThread,
-        actionSummary: latest?['actionSummary']?.toString(),
-        origin: ok ? 'openclaw' : 'system',
-        state: ok ? 'complete' : 'error',
+      final validationError = assignments.validate(
+        request,
+        sessionKey: workspace.sessionKeyFor(toThread),
       );
-      if (latest?['artifactPath'] != null) {
-        workspace.messages(fromThread).last['artifactPath'] =
-            latest!['artifactPath'];
+      if (validationError != null) {
+        assignments.complete(
+          request,
+          success: false,
+          childRunId: child?.runId,
+          reply: latest,
+        );
+        return {
+          'ok': false,
+          'delegationId': del['id'],
+          'status': del['status'],
+          'error': '$validationError Nothing was copied back.',
+        };
       }
+      final ok = assignments.complete(
+        request,
+        success: latest?['state'] == 'complete',
+        childRunId: child?.runId,
+        reply: latest,
+      );
       final handoff = workspace.handoffs
           .where((h) => h['projectId'] == projectId && h['role'] == roleIndex)
           .firstOrNull;
@@ -1984,21 +2317,9 @@ class AgentController extends ChangeNotifier {
         'threadKey': toThread,
         'role': roles[roleIndex],
         'status': del['status'],
+        'confirmation': del['confirmation'],
         'reply': replyText,
-        // What the app itself saw, as opposed to what the specialist says.
-        'evidence': {
-          'steps': [
-            for (final st in (latest?['steps'] as List? ?? const []).whereType<Map>())
-              {'tool': st['tool'], 'status': st['refused'] == true ? 'not run' : st['status']},
-          ],
-          'files': [
-            if (latest?['artifactPath'] is String && FileSystemEntity.typeSync(latest!['artifactPath'] as String) != FileSystemEntityType.notFound)
-              latest['artifactPath'],
-          ],
-          if (unproven.isNotEmpty) 'unproven': unproven,
-          'note': 'The reply is the specialist\'s own account. Only the steps and files listed here were checked by the app. '
-              'Do not report anything else as done.',
-        },
+        'evidence': _delegationEvidence(latest),
       };
     } finally {
       _activeDelegationTargets.remove(toThread);
@@ -2096,6 +2417,15 @@ class AgentController extends ChangeNotifier {
     if (_disposed || run == null || msg == null || run.cancelled || _activeRuns[run.threadKey] != run) {
       return stop('No reply is in progress in this chat, so nothing was run.');
     }
+    final assignment = assignments.forChildRun(run.threadKey, run.userMessageId);
+    if (assignment != null) {
+      final error = assignments.authorizeTool(
+        assignment,
+        sessionKey: sessionKey,
+        tool: tool,
+      );
+      if (error != null) return stop(error);
+    }
     final grant = run.capabilityGrant;
     if (grant != null && bridge?.capabilityGrant(sessionKey, run.agentId)?.stamp != grant.stamp) {
       return stop('The capability grant changed. Start a new assignment.');
@@ -2155,6 +2485,7 @@ class AgentController extends ChangeNotifier {
         'sessionKey': sessionKey,
         'agentId': run.agentId,
         'run': ?run.record,
+        'assignmentId': ?assignment?.id,
       }, grant: grant), isCurrent: () =>
           !_disposed && !run.cancelled && _activeRuns[run.threadKey] == run),
       onLate: () => {
@@ -2282,13 +2613,16 @@ class AgentController extends ChangeNotifier {
     required String fromThread,
     required String projectId,
     required List<({int roleIndex, String instruction})> tasks,
+    String? itemId,
+    bool waitForReply = true,
   }) async {
     await Future.wait(tasks.map((t) => _handleDelegation(
       fromThread: fromThread,
       projectId: projectId,
       roleIndex: t.roleIndex,
       instruction: t.instruction,
-      waitForReply: true,
+      itemId: itemId,
+      waitForReply: waitForReply,
     )));
   }
 

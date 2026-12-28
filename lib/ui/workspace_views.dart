@@ -25,7 +25,8 @@ extension _WorkspaceViews on _DeskState {
     final pid = project['id'] as String;
     final items = ws.itemsForWorkspace(pid);
     final selected = _activeWorkspaceItem(project);
-    final showResearcher = researcherEnabledForProject(project);
+    final showResearcher =
+        effectiveProjectRoles(ws, project).activeRoles.contains(1);
     return Builder(
       builder: (sidebarContext) {
         void closeDrawer() {

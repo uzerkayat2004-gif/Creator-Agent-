@@ -173,7 +173,12 @@ final class WorkspacePolicy {
   );
 
   static bool defaultOptionalResearchForKind(String kind) =>
-      const {'YouTube Short', 'Daily content', 'Live stream'}.contains(kind);
+      const {
+        'YouTube Short',
+        'Channel review',
+        'Daily content',
+        'Live stream',
+      }.contains(kind);
 
   factory WorkspacePolicy.fromLegacyProject(Map<String, dynamic> project) {
     final id = _nonBlank(project['id']);

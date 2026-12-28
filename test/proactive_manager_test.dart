@@ -128,14 +128,18 @@ void main() {
     int minute = 540,
     DateTime? asOf,
     String cadence = 'Every day',
-  }) => bot.scheduleTurn(
-    title: title,
-    prompt: 'Plan $title',
-    minute: minute,
-    key: '${ws.create(title, 'Plan $title', 0)['id']}/0',
-    cadence: cadence,
-    asOf: asOf ?? DateTime(2026, 6, 7, 12),
-  );
+  }) {
+    final project = ws.create(title, 'Plan $title', 0);
+    ws.startBrief(project, title);
+    return bot.scheduleTurn(
+      title: title,
+      prompt: 'Plan $title',
+      minute: minute,
+      key: '${project['id']}/0',
+      cadence: cadence,
+      asOf: asOf ?? DateTime(2026, 6, 7, 12),
+    );
+  }
   // The app closed after the request was saved, before any answer.
   void cutOff(Data job) {
     job['status'] = 'Dispatching';
@@ -947,9 +951,9 @@ void main() {
     test('reported by several roles it is one request, told once, and closes when the clip is ready', () async {
       ws.data['localAlerts'] = true;
       final p = ws.create('Roads', 'Explain Roman roads', 0);
-      (p['team'] as List)
-        ..add(4)
-        ..add(5);
+      p.remove('policy');
+      p['team'] = [0, 1, 2, 3, 4, 5, 6];
+      ws.data['migrationState'] = {'status': 'legacy'};
       Map<String, dynamic> shot(String visual, String status) => {
         'durationSec': 6,
         'visual': visual,

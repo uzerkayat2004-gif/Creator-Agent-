@@ -34,7 +34,7 @@ const toolCatalog = <String, ToolSpec>{
     description: 'Read recent messages from a project specialist thread so Main Chat or Project Manager can inspect real specialist work.',
     effect: ToolEffect.read,
     roles: ['creator-manager', 'project-manager'],
-    input: {'type': 'object', 'additionalProperties': false, 'required': ['projectId', 'role'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'role': {'type': 'string', 'enum': ['Project manager', 'Researcher', 'Analyst', 'Social manager', 'Producer', 'Editor', 'Designer']}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}}},
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['projectId', 'role'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'itemId': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'role': {'type': 'string', 'enum': ['Project manager', 'Researcher', 'Analyst', 'Social manager', 'Producer', 'Editor', 'Designer']}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}}},
   ),
   'ca_create_project': ToolSpec(
     id: 'ca_create_project',
@@ -170,7 +170,7 @@ const toolCatalog = <String, ToolSpec>{
     description: 'Hand a scoped task to a specialist chat inside a project. Returns the specialist\'s reply plus an evidence block listing only the steps and files the app itself recorded.',
     effect: ToolEffect.delegate,
     roles: ['creator-manager', 'project-manager'],
-    input: {'type': 'object', 'additionalProperties': false, 'required': ['projectId', 'role', 'instruction'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'role': {'type': 'string', 'enum': ['Project manager', 'Researcher', 'Analyst', 'Social manager', 'Producer', 'Editor', 'Designer']}, 'instruction': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'waitForReply': {'type': 'boolean'}}},
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['projectId', 'role', 'instruction'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'role': {'type': 'string', 'enum': ['Project manager', 'Researcher', 'Analyst', 'Social manager', 'Producer', 'Editor', 'Designer']}, 'instruction': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'itemId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'revision': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'purpose': {'type': 'string', 'maxLength': 1000}, 'constraints': {'type': 'array', 'maxItems': 12, 'items': {'type': 'string', 'minLength': 1, 'maxLength': 1000}}, 'requestId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'deadlineSeconds': {'type': 'integer', 'minimum': 10, 'maximum': 210}, 'waitForReply': {'type': 'boolean'}}},
   ),
   'ca_web_search': ToolSpec(
     id: 'ca_web_search',
@@ -241,8 +241,16 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Save project source',
     description: 'Record a verified, disputed, or unverified source URL and claim inside a project.',
     effect: ToolEffect.write,
-    roles: ['project-manager', 'researcher', 'producer'],
+    roles: ['project-manager'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['title'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'title': {'type': 'string', 'minLength': 1, 'maxLength': 200}, 'url': {'type': 'string', 'maxLength': 4000}, 'claim': {'type': 'string', 'maxLength': 4000}, 'status': {'type': 'string', 'enum': ['verified', 'disputed', 'unverified']}, 'note': {'type': 'string', 'maxLength': 4000}}},
+  ),
+  'ca_propose_sources': ToolSpec(
+    id: 'ca_propose_sources',
+    label: 'Propose public sources',
+    description: 'Save public evidence candidates in the current Researcher assignment report. Candidates remain unverified and are not written to the item.',
+    effect: ToolEffect.write,
+    roles: ['researcher'],
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['sources'], 'properties': {'sources': {'type': 'array', 'minItems': 1, 'maxItems': 8, 'items': {'type': 'object', 'additionalProperties': false, 'required': ['title', 'url', 'summary', 'supportedClaim', 'provider', 'confidence', 'limits'], 'properties': {'title': {'type': 'string', 'minLength': 1, 'maxLength': 200}, 'url': {'type': 'string', 'minLength': 8, 'maxLength': 4000}, 'summary': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'supportedClaim': {'type': 'string', 'minLength': 1, 'maxLength': 1000}, 'provider': {'type': 'string', 'minLength': 1, 'maxLength': 80}, 'publishedAt': {'type': ['string', 'null'], 'maxLength': 80}, 'observedAt': {'type': ['string', 'null'], 'maxLength': 80}, 'confidence': {'type': 'string', 'enum': ['low', 'medium', 'high']}, 'limits': {'type': 'string', 'maxLength': 1000}}}}}},
   ),
   'ca_get_shots': ToolSpec(
     id: 'ca_get_shots',

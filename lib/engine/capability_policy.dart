@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../data/workspace_contracts.dart';
 import '../tools/tool_catalog.g.dart';
+import '../tools/tool_spec.dart';
 
 enum WorkspaceProfile {
   historyShorts,
@@ -34,16 +35,18 @@ class CapabilityGrant {
     this.generation = 0,
     this.itemId,
     this.revisionId,
+    Set<String>? tools,
     Set<String> retiredRoles = const {},
   }) : tools = Set.unmodifiable(
-         profile == null || stage == null
-             ? CapabilityPolicy.contractTools(roleId)
-             : CapabilityPolicy.allowedTools(
-                 roleId: roleId,
-                 profile: profile,
-                 stage: stage,
-                 retiredRoles: retiredRoles,
-               ),
+         tools ??
+             (profile == null || stage == null
+                 ? CapabilityPolicy.contractTools(roleId)
+                 : CapabilityPolicy.allowedTools(
+                     roleId: roleId,
+                     profile: profile,
+                     stage: stage,
+                     retiredRoles: retiredRoles,
+                   )),
        );
 
   final String roleId;
@@ -133,8 +136,15 @@ abstract final class CapabilityPolicy {
     final allowed = contractTools(roleId)
         .intersection(_profileTools(profile))
         .intersection(_stageTools(stage));
+    if (roleId == 'project-manager' && stage != WorkflowStage.archived) {
+      allowed.add('ca_delegate_to_role');
+    }
     return roleId == 'researcher'
-        ? allowed.intersection({..._publicResearch, 'ca_list_tools'})
+        ? allowed.intersection({
+            ..._publicResearch,
+            'ca_list_tools',
+            'ca_propose_sources',
+          })
         : allowed;
   }
 
@@ -162,7 +172,11 @@ abstract final class CapabilityPolicy {
     'ca_media_search',
     'ca_github_activity',
   };
-  static const _research = {..._publicResearch, 'ca_add_source'};
+  static const _research = {
+    ..._publicResearch,
+    'ca_add_source',
+    'ca_propose_sources',
+  };
   static const _browser = {
     'ca_browser_open',
     'ca_browser_snapshot',
@@ -281,6 +295,14 @@ abstract final class CapabilityPolicy {
       ..._account,
       ..._insights,
     },
-    WorkflowStage.archived => {},
+    WorkflowStage.archived => {
+      for (final tool in toolCatalog.values)
+        if (tool.effect == ToolEffect.read ||
+            tool.effect == ToolEffect.network)
+          tool.id,
+      'ca_browser_open',
+      'ca_browser_snapshot',
+      'ca_browser_tabs',
+    },
   };
 }

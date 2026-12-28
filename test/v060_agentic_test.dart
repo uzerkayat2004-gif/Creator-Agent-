@@ -64,7 +64,11 @@ void main() {
     final dir = Directory.systemTemp.createTempSync('ca-v060-par-');
     final ws = Workspace(sqlite3.openInMemory());
     ws.chatMode = chatModeDirect;
-    final p = ws.create('Bridge Short', 'Roman arches', 0);
+      final p = ws.create('Bridge Short', 'Roman arches', 0)
+        ..remove('policy')
+        ..['team'] = [0, 1];
+      ws.data['migrationState'] = {'status': 'legacy'};
+      ws.startBrief(p, 'Legacy parallel delegation fixture');
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
@@ -110,10 +114,10 @@ void main() {
       expect(seq, 1);
       expect(ws.delegations.length, 1);
       expect(ws.delegations.single['toThread'], '${p["id"]}/1');
-      expect(ws.delegations.single['status'], 'completed');
-      expect(p['team'], [0]);
+      expect(ws.delegations.single['status'], 'complete');
+      expect(p['team'], [0, 1]);
 
-      p['team'] = [0, 6];
+      p['team'] = [0, 1, 6];
       await ctrl.delegateParallel(
         fromThread: '${p["id"]}/0',
         projectId: p['id'].toString(),
@@ -123,7 +127,7 @@ void main() {
         ],
       );
       expect(ws.delegations.length, 3);
-      expect(ws.delegations.every((d) => d['status'] == 'completed'), true);
+      expect(ws.delegations.every((d) => d['status'] == 'complete'), true);
       final pmMsgs = ws.messages('${p["id"]}/0').map((m) => m['source']).toList();
       expect(pmMsgs, contains('Researcher report'));
       expect(pmMsgs, contains('Designer report'));

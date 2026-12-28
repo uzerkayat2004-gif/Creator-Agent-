@@ -184,6 +184,7 @@ void main() {
     final ws = Workspace(sqlite3.openInMemory());
     ws.chatMode = chatModeDirect;
     final p1 = ws.create('Bridge Short', 'Roman bridges', 0);
+    final p2 = ws.create('Roads Short', 'Roman roads', 0);
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,
@@ -206,10 +207,10 @@ void main() {
         }
       };
 
-      final tA = '${p1["id"]}/1';
-      final tB = '${p1["id"]}/4';
-      await ctrl.sendMessage(rawText: 'Research sources', threadKey: tA, project: p1, roleIdx: 1);
-      await ctrl.sendMessage(rawText: 'Plan five shots', threadKey: tB, project: p1, roleIdx: 4);
+      final tA = '${p1["id"]}/0';
+      final tB = '${p2["id"]}/0';
+      await ctrl.sendMessage(rawText: 'Research sources', threadKey: tA, project: p1);
+      await ctrl.sendMessage(rawText: 'Plan five shots', threadKey: tB, project: p2);
       expect(ctrl.isBusy(tA), true);
       expect(ctrl.isBusy(tB), true);
       expect(ctrl.activeRunCount, 2);

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/turn_policy.dart';
 import 'package:creator_agent/tools/creator_toolkit.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -71,13 +72,25 @@ void main() {
     final p = b.ws.create('Alpha launch', 'Video', 0)
         ..remove('policy') // Historical specialist roster before migration.
         ..['team'] = [0, 1];
-    final handed = b.model('ca_delegate_to_role', {'projectId': p['id'], 'role': 'Researcher', 'instruction': 'Find one report', 'waitForReply': true});
+    b.ws.data['migrationState'] = {'status': 'legacy'};
+    final item = b.ws.createContentItem(
+      workspaceId: p['id'].toString(),
+      title: 'Legacy routing fixture',
+    );
+    b.ws.focusContent(p['id'].toString(), item.id);
+    final handed = b.model('ca_delegate_to_role', {
+      'projectId': p['id'],
+      'itemId': item.id,
+      'role': 'Researcher',
+      'instruction': 'Find one report',
+      'waitForReply': true,
+    });
     await tick();
     // The specialist never answers. Its own wait ends first.
     kit.now = kit.now.add(AgentController.maxDelegationWait);
     final res = await handed;
     expect(res['ok'], isFalse);
-    expect(res['status'], 'timeout');
+    expect(res['status'], 'failed');
   });
 
   test('the total for a reply is twenty minutes, however many steps are asked for', () async {

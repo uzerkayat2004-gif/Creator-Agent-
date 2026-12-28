@@ -58,11 +58,22 @@ void main() {
 
   // Replay receipts from the pre-policy host. Current workspaces reject
   // legacy direct writes and specialist threads (see repair_workflow_test).
-  Data legacyProject(Workspace ws) => ws.create('Rome','Short',0)..remove('policy');
+  Data legacyProject(Workspace ws) {
+    ws.data['migrationState'] = {'status': 'legacy'};
+    final project = ws.create('Rome', 'Short', 0)
+      ..remove('policy')
+      ..remove('workspacePolicy');
+    ws.startBrief(project, 'Recovery item');
+    return project;
+  }
 
   Future<(Workspace, AgentController, FakeLink)> open() async {
     final ws = Workspace(sqlite3.open('${dir.path}/creator.sqlite'));
-    for(final p in ws.projects){p.remove('policy');}
+    for(final p in ws.projects) {
+      p
+        ..remove('policy')
+        ..remove('workspacePolicy');
+    }
     ws.data['activeOpenClawModel'] = 'openai/default';
     final link = FakeLink();
     final bot = AgentController(workspace: ws, dataDir: dir.path, engine: buildFakeEngine(link), autoStart: false);
@@ -91,6 +102,17 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
     expect(condition(), isTrue);
+  }
+
+  Future<void> waitForDelegation(
+    AgentController bot,
+    String thread,
+    Future<Map<String, dynamic>> pending,
+  ) async {
+    Map<String, dynamic>? result;
+    pending.then((value) => result = value);
+    await waitFor(() => bot.isBusy(thread) || result != null);
+    expect(bot.isBusy(thread), isTrue, reason: 'Delegation result: $result');
   }
 
   /// Runs [tool] for the open reply and closes the app at the chosen point.
@@ -403,11 +425,15 @@ void main() {
     final thread = '${project['id']}/$social';
     final first = await ask(bot);
     final session = ws.sessionKeyFor('home');
-    final handOff = {'projectId': project['id'], 'role': 'Social manager', 'instruction': 'Draft the caption for the Rome short', 'waitForReply': true};
+    final handOff = {
+      'projectId': project['id'],
+      'itemId': ws.itemForThread('${project['id']}/0')!.id,
+      'role': 'Social manager',
+      'instruction': 'Draft the caption for the Rome short',
+      'waitForReply': true,
+    };
     final pending = bot.runProviderTool(session, 'ca_delegate_to_role', handOff);
-    while (!bot.isBusy(thread)) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await waitForDelegation(bot, thread, pending);
     final child = bot.activeRunFor(thread)!.record!;
     expect(bot.runs.openChildren(first).single.id, child);
     final before = ws.memoryItems.length;
@@ -419,17 +445,19 @@ void main() {
     expect(bot.isBusy(thread), isFalse, reason: 'stopping the parent stops the specialist');
     expect(bot.runs.find(child)!.state, RunState.cancelled);
     expect(link.sent.where((f) => f['method'] == 'chat.abort'), hasLength(2));
-    expect((await pending)['stop'], isTrue);
+    expect(ws.delegations.single['status'], 'cancelled');
+    await pending;
     expect(reply(ws, first)['state'], 'aborted');
 
-    // Retrying the parent hands on again, and the specialist's finished task is reused.
+    // Retrying creates a fresh assignment without duplicating the saved fact.
     await ask(bot, retry: askedId(ws));
     final again = bot.runProviderTool(session, 'ca_delegate_to_role', handOff);
-    while (!bot.isBusy(thread)) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    expect(bot.runs.find(bot.activeRunFor(thread)!.record!)!.requestId, bot.runs.find(child)!.requestId);
-    expect((await bot.runProviderTool(ws.sessionKeyFor(thread), 'ca_memory_save', note))['alreadyDone'], isTrue);
+    await waitForDelegation(bot, thread, again);
+    expect(
+      bot.runs.find(bot.activeRunFor(thread)!.record!)!.requestId,
+      isNot(bot.runs.find(child)!.requestId),
+    );
+    expect((await bot.runProviderTool(ws.sessionKeyFor(thread), 'ca_memory_save', note))['ok'], isTrue);
     expect(ws.memoryItems, hasLength(before + 1));
     await bot.cancelRun('home');
     await again;
@@ -475,13 +503,15 @@ void main() {
     final childSession = ws.sessionKeyFor(thread);
     final handOff = {
       'projectId': project['id'],
+      'itemId': ws.itemForThread('${project['id']}/0')!.id,
       'role': 'Social manager',
       'instruction': 'Draft the caption for the Rome short',
       'waitForReply': true,
     };
-    bot.runProviderTool(session, 'ca_delegate_to_role', handOff).ignore();
-    await waitFor(() => bot.isBusy(thread));
+    final pending = bot.runProviderTool(session, 'ca_delegate_to_role', handOff);
+    await waitForDelegation(bot, thread, pending);
     final child = bot.activeRunFor(thread)!.record!;
+    await waitFor(() => bot.activeRunFor(thread)?.runId != null);
     bot.runs.beginStep(
       run: child,
       tool: 'ca_browser_act',
@@ -490,11 +520,12 @@ void main() {
     );
 
     bot.dispose();
+    await pending;
     ws.db.dispose();
     final (reopened, retryBot, link) = await open();
     expect(retryBot.runs.find(child)!.state, RunState.needsConfirmation);
-    expect(retryBot.runs.find(parent)!.state, RunState.needsConfirmation);
-    expect(reply(reopened, parent)['changeState'], 'unknown');
+    expect(retryBot.runs.find(parent)!.state, RunState.failed);
+    expect(retryBot.runs.find(child)!.uncertain, isTrue);
 
     final auto = await retryBot.sendMessage(
       rawText: 'Add the intro to my tasks please',
@@ -503,8 +534,16 @@ void main() {
       retryUserMessageId: parentMessage,
       automated: true,
     );
-    expect(auto.outcome, SendOutcome.failed);
-    expect(retryBot.runs.latest(parentMessage)!.state, RunState.needsConfirmation);
+    expect(auto.outcome, SendOutcome.sentToAi);
+    expect(
+      link.sent.where(
+        (frame) =>
+            frame['method'] == 'chat.send' &&
+            (frame['params'] as Map)['sessionKey'] == childSession,
+      ),
+      isEmpty,
+    );
+    await retryBot.cancelRun('home');
 
     await ask(retryBot, retry: parentMessage);
     final result = await retryBot.runProviderTool(
@@ -535,16 +574,17 @@ void main() {
     final parentMessage = askedId(ws);
     final handOff = {
       'projectId': project['id'],
+      'itemId': ws.itemForThread('${project['id']}/0')!.id,
       'role': 'Social manager',
       'instruction': 'Draft the caption for the Rome short',
       'waitForReply': true,
     };
-    bot.runProviderTool(
+    final pending = bot.runProviderTool(
       ws.sessionKeyFor('home'),
       'ca_delegate_to_role',
       handOff,
-    ).ignore();
-    await waitFor(() => bot.isBusy(thread));
+    );
+    await waitForDelegation(bot, thread, pending);
     final child = bot.activeRunFor(thread)!.record!;
     final childSession = ws.sessionKeyFor(thread);
     final childFrame = link.sent.lastWhere(
@@ -567,11 +607,12 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(bot.runs.find(child)!.state, RunState.completed);
 
+    await pending;
     bot.dispose();
     ws.db.dispose();
     final (reopened, retryBot, retryLink) = await open();
-    expect(retryBot.runs.find(parent)!.state, RunState.needsConfirmation);
-    expect(reply(reopened, parent)['changeState'], 'unknown');
+    expect(retryBot.runs.find(parent)!.state, RunState.failed);
+    expect(reopened.delegations.single['status'], 'complete');
 
     await ask(retryBot, retry: parentMessage);
     final before = retryLink.sent.where(
@@ -585,7 +626,7 @@ void main() {
       handOff,
     );
     expect(result['alreadyDone'], isTrue);
-    expect(result['status'], 'completed');
+    expect(result['status'], 'complete');
     expect(result['reply'], specialistReply);
     expect(
       retryLink.sent.where(

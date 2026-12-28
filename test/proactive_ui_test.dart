@@ -65,6 +65,7 @@ void main() {
 
   Data addMissedReport() {
     final project = ws.create('Report project', 'Plan the report', 0);
+    ws.startBrief(project, 'Report');
     return bot.scheduleTurn(
       title: 'Report',
       prompt: 'Plan Report',

@@ -257,7 +257,7 @@ Future<Data> _runWorkspaceGoal(
         saved.archived ||
         live == null ||
         live['closed'] == true ||
-        !(live['team'] as List).contains(0) ||
+        !effectiveProjectRoles(ws, live).activeRoles.contains(0) ||
         saved.currentRevisionId != baseVersion ||
         saved.stage != job['stage'] ||
         ws.goalInputVersion(saved) != job['inputVersion']) {
@@ -352,7 +352,8 @@ Future<Data> _runWorkspaceGoal(
 
   try {
     stage('research_only');
-    if (!(project['team'] as List).contains(0) || grant.tools.isEmpty) {
+    if (!effectiveProjectRoles(ws, project).activeRoles.contains(0) ||
+        grant.tools.isEmpty) {
       return stop('The workspace manager is unavailable.');
     }
     checkCurrent();

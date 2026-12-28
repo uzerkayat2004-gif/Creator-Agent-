@@ -81,31 +81,4 @@ extension ChangeOutcome on AgentController {
     return 'del-${contentHash('$key|$n')}';
   }
 
-  /// What an earlier attempt of the same hand-off already settled, or null
-  /// when it should be sent (again).
-  Map<String, dynamic>? _earlierHandOff(String childRequest, String toThread, int roleIndex) {
-    final before = runs.latest(childRequest);
-    if (before == null) return null;
-    if (before.state == RunState.completed) {
-      final reply = _replyOf(toThread, before.id);
-      return {
-        'ok': true,
-        'alreadyDone': true,
-        'threadKey': toThread,
-        'role': roles[roleIndex],
-        'status': 'completed',
-        'reply': '${reply?['body'] ?? ''}',
-      };
-    }
-    if (!before.state.ended || before.uncertain || runs.openChanges(before.id).isNotEmpty) {
-      return {
-        'ok': false,
-        'outcomeUnknown': true,
-        'threadKey': toThread,
-        'error': '${roles[roleIndex]} was interrupted during a change in an earlier attempt. '
-            'Tell the creator to check that chat. It is not handed on again automatically.',
-      };
-    }
-    return null;
-  }
 }

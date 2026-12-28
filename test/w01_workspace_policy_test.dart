@@ -62,7 +62,10 @@ void main() {
           expect(policy.kind, kinds[index]);
           expect(policy.managerRoleId, 0);
           expect(policy.visibleRoles, [0]);
-          expect(policy.optionalResearchEnabled, [0, 1, 4, 5].contains(index));
+          expect(
+            policy.optionalResearchEnabled,
+            index == 1 || [0, 2, 4, 5].contains(index),
+          );
           if (index == 1) {
             expect(policy.language, 'en');
             expect(policy.enabledRoutines, ['r1']);
@@ -73,7 +76,7 @@ void main() {
         expect(ws.threadKeyForSession(historicalKey), '$legacyId/4');
         expect(WorkspacePolicy.fromLegacyProject(legacyPc).visibleRoles, [0]);
         final phone = ws.find('old-phone')!;
-        expect(phone['team'], [0]);
+        expect(phone['team'], [0, 1]);
         expect((phone['policy'] as Map)['visibleRoles'], [0]);
         expect((phone['policy'] as Map)['workspaceId'], 'old-phone');
         if (cycle == 2) break;

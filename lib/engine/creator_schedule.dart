@@ -13,6 +13,21 @@ extension CreatorSchedule on AgentController {
     DateTime? asOf,
   }) {
     final t = asOf ?? DateTime.now();
+    if (key != 'home') {
+      final parts = key.split('/');
+      final project = parts.length == 2 ? workspace.find(parts.first) : null;
+      final role = parts.length == 2 ? int.tryParse(parts.last) : null;
+      if (project == null ||
+          project['closed'] == true ||
+          role == null ||
+          !effectiveProjectRoles(workspace, project).activeRoles.contains(role)) {
+        throw const FormatException('Choose an active project chat to schedule.');
+      }
+      if (workspace.itemForThread(key) == null) {
+        throw const FormatException('Choose an active item to schedule.');
+      }
+    }
+    final pinnedItem = key == 'home' ? null : workspace.itemForThread(key);
     if (title.trim().isEmpty ||
         prompt.trim().isEmpty ||
         minute < 0 ||
@@ -32,13 +47,17 @@ extension CreatorSchedule on AgentController {
     final duplicate = schedules.where((job) => job['enabled'] == true &&
         job['prompt'] == prompt.trim() && job['minute'] == minute &&
         job['thread'] == key && job['cadence'] == cadence &&
-        job['model'] == activeModel).firstOrNull;
+        job['model'] == activeModel &&
+        job['itemId'] == pinnedItem?.id &&
+        job['revisionId'] == pinnedItem?.currentRevisionId).firstOrNull;
     if (duplicate != null) return duplicate;
-    final item = <String, dynamic>{
+    final scheduled = <String, dynamic>{
       'id': id(),
       'name': clean(title),
       'prompt': prompt.trim(),
       'thread': key,
+      'itemId': pinnedItem?.id,
+      'revisionId': pinnedItem?.currentRevisionId,
       'model': activeModel,
       'minute': minute,
       'cadence': cadence,
@@ -52,10 +71,10 @@ extension CreatorSchedule on AgentController {
       ),
       'status': 'Scheduled',
     };
-    schedules.insert(0, item);
+    schedules.insert(0, scheduled);
     workspace.save();
     _scheduleChanged();
-    return item;
+    return scheduled;
   }
 
   bool dueTurn(Data job, DateTime time) {
@@ -124,6 +143,15 @@ extension CreatorSchedule on AgentController {
           setScheduledStatus(job, 'Paused · project closed');
           continue;
         }
+        if (p != null) {
+          final role = int.tryParse(key.split('/').last);
+          if (role == null ||
+              !effectiveProjectRoles(workspace, p).activeRoles.contains(role)) {
+            job['enabled'] = false;
+            setScheduledStatus(job, 'Paused · role disabled');
+            continue;
+          }
+        }
         if (job['replyId'] != null) {
           final reply = workspace.findMessageById(key, job['replyId']);
           final state = reply?['state'];
@@ -188,6 +216,23 @@ extension CreatorSchedule on AgentController {
     job['status'] = 'Dispatching';
     workspace.save();
     final roleIdx = int.tryParse(key.split('/').last) ?? 0;
+    if (p != null &&
+        !effectiveProjectRoles(workspace, p).activeRoles.contains(roleIdx)) {
+      job['enabled'] = false;
+      setScheduledStatus(job, 'Paused · role disabled');
+      return;
+    }
+    if (p != null) {
+      final item = workspace.contentItem(job['itemId']?.toString() ?? '');
+      if (item == null ||
+          item.archived ||
+          item.workspaceId != p['id'] ||
+          item.currentRevisionId != job['revisionId']) {
+        job['enabled'] = false;
+        setScheduledStatus(job, 'Paused · item changed');
+        return;
+      }
+    }
     final start = workspace.messages(key).length;
     try {
       final result = await sendMessage(
@@ -198,6 +243,8 @@ extension CreatorSchedule on AgentController {
         forceAi: true,
         automated: true,
         messageId: occurrence,
+        assignedItemId: job['itemId']?.toString(),
+        assignedRevisionId: job['revisionId']?.toString(),
       );
       if (_disposed) return;
       final slice = workspace.messages(key).skip(start);
