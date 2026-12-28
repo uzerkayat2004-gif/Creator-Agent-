@@ -297,6 +297,11 @@ extension ProductContract on Workspace {
     post['updatedAt'] = now();
     // An approval covers the exact text the owner saw.
     for (final a in approvals) {
+      if (a['variantId'] != null &&
+          (a['itemId'] != post['itemId'] ||
+              a['destination']?.toString().toLowerCase() != channel.toLowerCase())) {
+        continue;
+      }
       if (a['preview'] == previous && (a['status'] == 'pending' || a['status'] == 'approved')) {
         a['status'] = 'superseded';
         a['note'] = 'The $channel draft changed';

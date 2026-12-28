@@ -119,11 +119,12 @@ extension ActiveContent on Workspace {
       if (versions is! List || versions.isEmpty) continue;
       final variant = ensureVariant(item.id, channel.toLowerCase());
       final previous = revisionsForVariant(variant.id);
+      final production = ((post['versions'] as Map?)?[channel] as Map?)?['production'];
       for (final text in versions.skip(previous.length)) {
         commitRevision(
           itemId: item.id,
           variantId: variant.id,
-          content: {'text': text, 'postId': post['id']},
+          content: {'text': text, 'postId': post['id'], 'production': ?production},
           changeNotes: '$channel draft',
         );
       }

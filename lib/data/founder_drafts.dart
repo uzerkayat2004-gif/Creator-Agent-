@@ -68,6 +68,7 @@ extension FounderDrafts on Workspace {
     String? projectId,
     String? angle,
     Map<String, List<Data>> parts = const {},
+    Map<String, Data> production = const {},
     String? format,
     String? itemId,
     bool emitBubble = true,
@@ -94,6 +95,11 @@ extension FounderDrafts on Workspace {
       for (final e in written.entries) e.key: [e.value],
     };
     rows('posts').insert(0, p);
+    for (final e in production.entries) {
+      final row = _draftRow(p, draftLabel(e.key));
+      row['production'] = _mutableWorkspaceRecord(e.value);
+      row['account'] = e.value['accountRef'];
+    }
     for (final e in parts.entries) {
       if (e.value.isNotEmpty) _draftRow(p, draftLabel(e.key))['parts'] = e.value;
     }
@@ -259,6 +265,7 @@ extension FounderDrafts on Workspace {
     ((post['versions'] as Map?)?[channel] as Map?)?['parts'],
     [for (final f in draftFiles(post, channel)) f['sha256']],
     ?((post['versions'] as Map?)?[channel] as Map?)?['account'],
+    ?((post['versions'] as Map?)?[channel] as Map?)?['production'],
   ]))).toString();
 
   /// `review`, `approved`, `rejected` or `changed` since it was reviewed.
