@@ -1,7 +1,7 @@
 // Generated from contracts/tools/tools.json by tool/generate_tools.dart. Do not edit.
 import 'tool_spec.dart';
 
-const toolContractVersion = '0.16.9-tools.7';
+const toolContractVersion = '0.16.9-tools.8';
 
 const toolCatalog = <String, ToolSpec>{
   'ca_list_tools': ToolSpec(

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contract": "0.16.9-tools.7",
+  "contract": "0.16.9-tools.8",
   "tools": [
     {
       "id": "ca_list_tools",
