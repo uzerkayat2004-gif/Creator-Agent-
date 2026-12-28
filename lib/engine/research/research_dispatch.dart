@@ -68,6 +68,10 @@ ResearchProvider? providerFor(
   ResearchOperation operation,
 ) {
   if (operation.private) return ResearchProvider.ownerRecords;
+  if (platform == ResearchPlatform.web &&
+      operation == ResearchOperation.trends) {
+    return ResearchProvider.tregFree;
+  }
   final route = researchRoutes[platform];
   return route != null && route.$2.contains(operation) ? route.$1 : null;
 }
@@ -273,7 +277,8 @@ final class ResearchGate {
       return deny('That link belongs to another network.');
     }
     final fits = switch (need.operation) {
-      ResearchOperation.search => query != null && resource == null,
+      ResearchOperation.search ||
+      ResearchOperation.trends => query != null && resource == null,
       ResearchOperation.item ||
       ResearchOperation.transcript ||
       ResearchOperation.comments => resource?.kind == ResourceKind.content,
@@ -371,15 +376,24 @@ final class ResearchDispatcher {
     required this.gate,
     required Iterable<ResearchSource> sources,
     DateTime Function()? clock,
+    this.fallbacks = const {},
   }) : _sources = {for (final s in sources) s.provider: s},
        _clock = clock ?? DateTime.now;
 
   final ResearchGate gate;
   final Map<ResearchProvider, ResearchSource> _sources;
   final DateTime Function() _clock;
+
+  /// A second approved source for a network, tried only when the first one
+  /// could not be reached. A refusal is never retried elsewhere.
+  final Map<ResearchPlatform, ResearchSource> fallbacks;
   final _running = <String, (String, Future<ResearchResponse>)>{};
   final _done = <String, (String, ResearchResponse)>{};
   static const _keep = 200;
+
+  /// Drops finished answers from a source whose connection changed.
+  void forget(ResearchProvider provider) =>
+      _done.removeWhere((_, done) => done.$2.provider == provider);
 
   Future<ResearchResponse> dispatch(ResearchRequest request) async {
     final refusal = gate.check(request);
@@ -412,7 +426,7 @@ final class ResearchDispatcher {
     if (done != null && !_old(done.$2, request)) return done.$2;
     var pending = running?.$2;
     if (pending == null) {
-      pending = _fetch(source, request);
+      pending = _substituting(source, request);
       _running[id] = (print, pending);
       unawaited(pending.whenComplete(() => _running.remove(id)));
     }
@@ -443,6 +457,26 @@ final class ResearchDispatcher {
   bool _old(ResearchResponse response, ResearchRequest request) {
     final at = response.retrievedAt;
     return at != null && _clock().difference(at) > request.maxAge;
+  }
+
+  Future<ResearchResponse> _substituting(
+    ResearchSource source,
+    ResearchRequest request,
+  ) async {
+    final first = await _fetch(source, request);
+    final other = fallbacks[request.platform];
+    if (first.status != ResearchStatus.unavailable ||
+        other == null ||
+        request.origin == ResearchOrigin.scheduled &&
+            !gate.scheduledAllowed(other.provider)) {
+      return first;
+    }
+    final second = await _fetch(other, request);
+    if (!second.status.answered) return first;
+    return second.copyWith(
+      reason:
+          '${first.provider?.name} was unavailable, so this came from ${other.provider.name}.',
+    );
   }
 
   Future<ResearchResponse> _fetch(

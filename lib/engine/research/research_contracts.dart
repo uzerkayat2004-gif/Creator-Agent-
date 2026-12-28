@@ -68,6 +68,9 @@ enum ResearchOperation {
   companyPosts,
   webFetch,
 
+  /// Keyword interest over time.
+  trends,
+
   /// Owner-only account data. Never satisfied by public discovery.
   accountMetrics;
 
@@ -682,6 +685,8 @@ final class ResearchResponse {
     List<Map<String, dynamic>>? unidentified,
     String? reason,
     String? nextAction,
+    DateTime? retrievedAt,
+    ProviderCost? cost,
   }) => ResearchResponse(
     operationId: operationId ?? this.operationId,
     status: status ?? this.status,
@@ -693,8 +698,8 @@ final class ResearchResponse {
     reason: reason ?? this.reason,
     nextAction: nextAction ?? this.nextAction,
     retryAfter: retryAfter,
-    retrievedAt: retrievedAt,
-    cost: cost,
+    retrievedAt: retrievedAt ?? this.retrievedAt,
+    cost: cost ?? this.cost,
   );
 
   Map<String, dynamic> toJson() => {
