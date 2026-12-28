@@ -177,6 +177,43 @@ void main() {
     });
   });
 
+  group('claim and source are kept together', () {
+    void serve(Bench b) {
+      b.kit.answers['web_search'] = (_) => {'ok': true, 'results': [{'title': 'Carthage and salt', 'url': 'https://www.britannica.com/carthage', 'snippet': 'Carthage salt Romans'}]};
+      b.kit.answers['web_fetch'] = (_) => {'ok': true, 'status': 200, 'title': 'Carthage', 'text': 'Rome destroyed Carthage in 146 BC. The tale that salt was sown at Carthage is a legend with no evidence in ancient texts. ${'The city was later rebuilt. ' * 8}'};
+    }
+
+    test('in a project, with the item and revision', () async {
+      final b = await bench();
+      serve(b);
+      final p = b.ws.create('Rome', '', 0), pid = '${p['id']}';
+      final item = b.ws.startBrief(p, 'Carthage');
+      final cut = b.ws.commitRevision(itemId: item.id, variantId: b.ws.ensureVariant(item.id, 'Private review').id, content: {'text': 'draft'});
+      await b.say('Did the Romans really salt Carthage?', thread: '$pid/0');
+      final saved = b.ws.evidenceRecords(workspaceId: pid, itemId: item.id, revisionId: cut.id).where((r) => r.canonicalUrl != null).single;
+      expect(saved.canonicalUrl, contains('britannica'));
+      expect(saved.supportedClaim, contains('salt Carthage'));
+      expect(saved.conflicts.single, contains('legend'));
+      expect(saved.isOwnerChecked, isFalse);
+      await b.restart();
+      expect(b.ws.evidenceRecords(workspaceId: pid, itemId: item.id, revisionId: cut.id).where((r) => r.canonicalUrl != null), hasLength(1));
+    });
+
+    test('in Main Chat it stays there, and an unread page is not saved', () async {
+      final b = await bench();
+      serve(b);
+      final p = b.ws.create('Rome', '', 0);
+      await b.say('Did the Romans really salt Carthage?');
+      expect(b.ws.rows('researchRecords').single['workspaceId'], 'home');
+      expect(b.ws.evidenceRecords(workspaceId: '${p['id']}', includeAllItems: true), isEmpty);
+      final none = await bench();
+      serve(none);
+      none.kit.answers['web_fetch'] = (_) => {'ok': false, 'error': 'down'};
+      await none.say('Did the Romans really salt Carthage?');
+      expect(none.ws.rows('researchRecords'), isEmpty);
+    });
+  });
+
   group('links', () {
     test('summarise reads the page once', () async {
       final b = await bench(monid: true);

@@ -58,6 +58,7 @@ class CreatorBridgeServer {
     this.assignments,
     this.monid,
     required String dataDir,
+    this.onStatedGoal,
     this.onSave,
     this.onDelegate,
     this.runs,
@@ -87,6 +88,7 @@ class CreatorBridgeServer {
   /// Why the reply in progress in this chat may not use a tool, or null.
   final String? Function(String thread, String tool, Map<String, dynamic> args)?
   limit;
+  final Future<Map<String, dynamic>> Function(String thread, Map<String, dynamic> args)? onStatedGoal;
   final void Function()? onSave;
   final DelegateHandler? onDelegate;
 
@@ -1067,6 +1069,12 @@ class CreatorBridgeServer {
           'created': made.created,
           'project': _projectSummary(made.project),
         };
+
+      case 'ca_state_goal':
+        final act = onStatedGoal;
+        return act == null
+            ? {'ok': false, 'error': 'This cannot be started here.'}
+            : await act(callerThread, args);
 
       case 'ca_add_milestone':
         final p = resolveProjectArg();

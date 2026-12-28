@@ -337,6 +337,9 @@ class EvidenceLedger {
   final DateTime Function() clock;
   final List<Map<String, dynamic>> trace = [];
   final List<Map> rows = [];
+
+  /// Pages whose text was read for a fact-check. A search snippet is not one.
+  final List<({String url, String title, String excerpt, List<String> disputes})> pagesRead = [];
   final Set<String> gaps = {};
   final _urls = <String>{};
   final _tried = <String>{};
@@ -428,6 +431,22 @@ class EvidenceLedger {
       if (tool == 'ca_web_fetch' || tool == 'ca_browser_open') {
         final text = '${result['text'] ?? result['markdown'] ?? ''}';
         if (text.trim().length < 200) return const Verdict(Sufficiency.none, 'empty');
+        final terms = plan.topic.toLowerCase().split(RegExp(r'[^\p{L}\p{N}]+', unicode: true)).where((w) => w.length > 3).toSet();
+        final near = [
+          for (final s in text.split(RegExp(r'(?<=[.!?])\s+|\n+')))
+            if (terms.any(s.toLowerCase().contains)) s.trim(),
+        ];
+        // A page that never mentions the subject says nothing about it.
+        if (terms.isNotEmpty && near.isEmpty) return const Verdict(Sufficiency.none, 'unrelated');
+        pagesRead.add((
+          url: '${args['url']}',
+          title: clip('${result['title'] ?? args['url']}', 160),
+          excerpt: clip(near.toSet().take(3).join(' '), 400),
+          disputes: [
+            for (final s in near.toSet())
+              if (RegExp(r'\b(?:myth|legend\w*|disput\w*|no evidence|doubt\w*|debunk\w*|exaggerat\w*|apocryphal|unlikely|false|invented)\b', caseSensitive: false).hasMatch(s)) clip(s, 240),
+          ].take(3).toList(),
+        ));
         return Verdict(Sufficiency.enough, 'enough', rows: [{'url': args['url'], 'title': result['title'] ?? args['url'], 'text': clip(text, 1200)}]);
       }
     }

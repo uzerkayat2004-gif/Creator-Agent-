@@ -35,6 +35,7 @@ const retryPolicies = <String, RetryPolicy>{
   'ca_read_project_file': RetryPolicy.free,
   'ca_read_pdf': RetryPolicy.free,
   'ca_create_project': RetryPolicy.once,
+  'ca_state_goal': RetryPolicy.once,
   'ca_add_milestone': RetryPolicy.once,
   'ca_toggle_milestone': RetryPolicy.once,
   'ca_add_task': RetryPolicy.once,

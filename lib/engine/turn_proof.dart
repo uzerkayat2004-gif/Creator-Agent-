@@ -272,6 +272,7 @@ extension TurnProof on AgentController {
     final proof = run.evidence;
     if (proof == null || assignments.forChildRun(run.threadKey, run.userMessageId) != null) return body;
     if (proof.activity.isNotEmpty) msg['actionSummary'] = proof.activity;
+    _keepClaimSources(run, msg, proof);
     final note = unchecked && proof.level != Sufficiency.none
         ? 'I found current sources but could not finish checking this answer against them. Treat it as general advice.'
         : proof.limitation();
@@ -301,6 +302,48 @@ extension TurnProof on AgentController {
       }
     }
     return out;
+  }
+
+  /// Keeps which source bears on the claim that was checked, with the item and
+  /// revision open at the time, or with Main Chat when no project is open.
+  void _keepClaimSources(ActiveThreadRun run, Data msg, EvidenceLedger proof) {
+    if (proof.plan.need != EvidenceNeed.facts || proof.pagesRead.isEmpty || run.record == null) return;
+    final records = workspace.rows('researchRecords');
+    final key = 'claim-${run.record}';
+    if (records.any((r) => r['id'] == key)) return;
+    final claim = clip(clean(unquoted(run.asked)), 300);
+    final pid = run.threadKey.contains('/') ? run.threadKey.split('/').first : 'home';
+    final item = pid == 'home' ? null : workspace.itemForThread(run.threadKey);
+    final at = timeNow().toUtc().toIso8601String();
+    final disputes = [for (final p in proof.pagesRead) ...p.disputes];
+    final row = ResearchRecord(
+      id: key,
+      workspaceId: pid,
+      itemId: item?.id,
+      revisionId: item?.currentRevisionId,
+      question: claim,
+      collectedAt: at,
+      evidence: [
+        for (final p in proof.pagesRead)
+          {
+            'id': '$key-${contentHash(p.url)}',
+            'title': p.title,
+            'url': p.url,
+            'supportedClaim': claim,
+            'excerpt': p.excerpt,
+            'collectionMethod': 'page_read',
+            'queryDate': at,
+            'conflicts': p.disputes,
+            'status': 'unverified',
+          },
+      ],
+      conflicts: disputes,
+      uncertainty: disputes.isEmpty ? 'Read by the app, not yet checked by you.' : 'A source disputes this.',
+      stopReason: proof.lastReason,
+    ).toJson();
+    if (isBlockedContent(jsonEncode(row)) || workspace.carriesForgotten(row)) return;
+    records.insert(0, row);
+    msg['claimRecord'] = key;
   }
 
   static double? _lengthAsked(String text) {
