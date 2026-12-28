@@ -29,6 +29,7 @@ final class _WorkStop implements Exception {
 /// combined question, and carrying on with the same job afterwards.
 class PrivateWork {
   PrivateWork(this.ctrl);
+  DirectionExecutor? executeDirection;
   final AgentController ctrl;
   Workspace get ws => ctrl.workspace;
 
@@ -87,6 +88,7 @@ class PrivateWork {
     if (ctrl.isBlockedContent(text) || ws.carriesForgotten(text)) {
       return refused('This contains private or removed details, so nothing was started.');
     }
+    if (conversationOnly(text) || intent.private) return refused('Nothing was started.');
     final revising = intent.goal == CreatorGoal.revise;
     if (!revising &&
         !const {
@@ -124,7 +126,8 @@ class PrivateWork {
         )) {
       return refused('“${item.title}” is still being worked on. Say “stop” first, or wait for it.');
     }
-    final story = revising ? '' : storyFor(text, intent, threadKey);
+    final request = creatorRequest(text);
+    final story = revising ? '' : storyFor(request, intent, threadKey);
     final storyId = story.isEmpty
         ? null
         : ws.noteStory(story, key: threadKey, at: ctrl.timeNow())?['id'];
@@ -132,22 +135,22 @@ class PrivateWork {
       final same = _jobForStory(storyId as String);
       if (same != null) return same;
     }
-    final plan = _shape(text, intent, brief, project, story);
+    final plan = _shape(request, intent, brief, project, story);
     if (plan.kind == 'text' && plan.destinations.isEmpty && !revising) {
-      plan.destinations.addAll(_destinationsIn(text));
+      plan.destinations.addAll(_destinationsIn(request));
     }
-    var change = revising ? text : null;
+    var change = revising ? request : null;
     var kind = plan.kind;
     var planned = false;
     if (revising) {
       final before = jobs.where((g) => g['itemId'] == item!.id).firstOrNull;
       // "Shorten just X" is about that copy. Nothing else is touched.
-      final copyOnly = intent.destinations.isNotEmpty && !_aboutVideo.hasMatch(text);
+      final copyOnly = intent.destinations.isNotEmpty && !_aboutVideo.hasMatch(request);
       kind = before?['kind'] == 'text' || copyOnly ? 'text' : 'video';
       if (plan.destinations.isEmpty) {
         plan.destinations.addAll((before?['destinations'] as List? ?? const []).cast<String>());
       }
-      final delta = kind == 'video' ? _delta(text) : null;
+      final delta = kind == 'video' && executeDirection == null ? _delta(request) : null;
       if (delta != null) {
         final (:shots, :refusal) = _retimed(item!, delta);
         if (refusal != null) return refused(refusal);
@@ -158,13 +161,13 @@ class PrivateWork {
         // Only the cut has to be made again.
         planned = true;
         change = null;
-      } else if (kind == 'video' && _requestedDuration(text) != null) {
+      } else if (kind == 'video' && executeDirection == null && _requestedDuration(request) != null) {
         item = ws.updateContentItem(
-          item!.copyWith(targetDurationSec: _requestedDuration(text)),
+          item!.copyWith(targetDurationSec: _requestedDuration(request)),
         );
       }
     }
-    final topic = _topic(story.isNotEmpty ? story : _subject(text));
+    final topic = _topic(story.isNotEmpty ? story : _subject(request));
     if (item == null) {
       item = ws.startBrief(
         project,
@@ -195,8 +198,19 @@ class PrivateWork {
       old['replaced'] = true;
       old['reason'] = 'Replaced by your newer request.';
     }
+    final prior = jobs.where((j) => j['itemId'] == item!.id && j['direction'] != null &&
+        j['accountRef'] == project['accountRef'] && j['status'] != 'cancelled' &&
+        (j['asked'] as Map?)?['oneOff'] != true && !j.containsKey('revisionOf') &&
+        briefStillStands(ws, _briefOf(j), now: ctrl.timeNow())).firstOrNull;
+    final direction = resolveDirection(
+      text: request, intent: intent, brief: brief, project: project, item: item,
+      previous: prior == null ? null : Direction.fromJson(prior['direction']),
+      destinations: plan.destinations, format: plan.format ?? kind, seconds: item.targetDurationSec,
+    );
     final job = ws.createGoal(projectId: pid, title: topic, steps: []);
     job.addAll({
+      'direction': direction.toJson(),
+      'phase': 'planned',
       'work': true,
       'status': 'queued',
       'requestId': requestId,
@@ -206,7 +220,8 @@ class PrivateWork {
       'itemId': item.id,
       'threadKey': threadKey,
       'accountRef': ?project['accountRef'],
-      'request': text,
+      'request': request,
+      if (usesFootage(direction, request) && text.contains('Attached file')) 'replacement': text,
       'story': ?(story.isEmpty ? null : story),
       'storyId': ?storyId,
       'ruleId': ?brief.startedByRuleId,
@@ -219,10 +234,12 @@ class PrivateWork {
         'oneOff': intent.oneOff,
       },
       'stopPoint': plan.stop,
+      'currentClaim': intent.needsFreshEvidence && intent.goal != CreatorGoal.currentResearch ||
+          RegExp(r'\b(?:latest|currently|trending|competitors?|audience research|this week)\b', caseSensitive: false).hasMatch(request),
       'needsFreshEvidence':
           intent.needsFreshEvidence || intent.contentClass == 'history_story',
       'publishRequested': intent.publishRequested,
-      'wordForWord': _wordForWord.hasMatch(text),
+      'wordForWord': _wordForWord.hasMatch(request),
       'attempts': 0,
       'answers': <String>[],
       'approvals': <Data>[],
@@ -230,6 +247,7 @@ class PrivateWork {
       'change': ?change,
     });
     _apply(job, plan, brief);
+    job['destinations'] = direction.destinations;
     job['kind'] = kind;
     if (planned) {
       job['planned'] = true;
@@ -283,6 +301,7 @@ class PrivateWork {
       return own && RegExp(r'\w{4,}').allMatches(parts).length >= 3 ? body : '';
     }
 
+    if (personalMaterial(text)) return text;
     if (intent.contentClass == 'history_story') return '';
     final here = told(text);
     if (here.isNotEmpty || !_pointsBack.hasMatch(text)) return here;
@@ -354,7 +373,8 @@ class PrivateWork {
     final onCamera = _onCamera.hasMatch(text) ||
         formats.contains('face_camera') ||
         presence == 'on_camera' && !_faceless.hasMatch(text);
-    final video = formats.contains('short_video') || formats.contains('reel') || onCamera && formats.isEmpty || intent.stopAt == 'shot_list';
+    final video = formats.contains('short_video') || formats.contains('reel') || onCamera && formats.isEmpty ||
+        const {'shot_list', 'script', 'analyzeOnly', 'roughCut', 'preview'}.contains(intent.stopAt);
     if (destinations.isEmpty && platform.isNotEmpty) {
       destinations = {for (final p in platform.split(',')) if (p.trim().isNotEmpty) destinationId(p)};
     }
@@ -491,6 +511,12 @@ class PrivateWork {
     if (asked['goal'] == 'revise') job['kind'] = kind;
     job.remove('copy');
     final item = ws.contentItem('${job['itemId']}');
+    if (item != null && job['direction'] != null) {
+      final direction = resolveDirection(text: text, intent: intent, brief: brief, project: project, item: item,
+          destinations: plan.destinations, format: plan.format, seconds: plan.seconds);
+      job['direction'] = direction.toJson();
+      job['destinations'] = direction.destinations;
+    }
     if (item != null && job['kind'] == 'video') {
       ws.updateContentItem(
         item.copyWith(
@@ -839,11 +865,28 @@ class PrivateWork {
     FutureOr<bool> Function(String prompt)? review,
   }) async {
     if (review != null) _review[threadKey] = review;
+    if (marksPrivate(text)) return null;
     final job = _jobFor(threadKey);
     if (job != null) {
       if (_status.hasMatch(text)) return describe(job);
       if (_resumes(text)) return resume(job);
       switch (job['gate']) {
+        case 'direction_footage':
+          final attached = text.contains('Attached file:');
+          if (attached && creatorRequest(text).isEmpty) {
+            job['pendingRecording'] = text;
+            ws.save();
+            return 'Recording received. Tell me its role and whether I may use it.';
+          }
+          final pending = job['pendingRecording'] as String?;
+          if (!conversationOnly(text) && (attached || pending != null) &&
+              RegExp(r'\b(?:use|replace|check|analy[sz]e|recorded|filmed|shot|own|resume)\b', caseSensitive: false).hasMatch(creatorRequest(text))) {
+            job['replacement'] = attached ? text : '$text\n\n$pending';
+            job.remove('pendingRecording');
+            job['attempts'] = 0;
+            _launch(job);
+            return 'Checking the replacement against the saved shot list.';
+          }
         case 'question':
           final named = _destinationsIn(text);
           if (named.isNotEmpty) {
@@ -1119,6 +1162,7 @@ class PrivateWork {
         .where(
           (a) =>
               text.contains('${a['path']}') &&
+              (a['projectId'] == item.workspaceId || a['projectId'] == null && HomeWork.isHome(item.workspaceId)) &&
               !taken.contains(a['id']) &&
               _clips.any('${a['path']}'.toLowerCase().endsWith) &&
               File('${a['path']}').existsSync(),
@@ -1298,13 +1342,20 @@ class _WorkRun {
   /// Finds and reads public pages. Two readable ones from different sites are
   /// enough; it never makes more than two searches and six reads.
   Future<ContentItem> research(ContentItem item, _Tool tool) async {
-    bool usable(Data s) =>
-        s['status'] != 'disputed' && '${s['excerpt'] ?? s['claim'] ?? ''}'.trim().isNotEmpty;
-    if (item.sourceRefs.where(usable).length >= 2 ||
-        item.sourceRefs.any((s) => s['reviewedByOwner'] == true && s['status'] == 'verified')) {
+    final extra = reusableSources(ws, item, current: job['currentClaim'] == true);
+    if (extra.isNotEmpty) {
+      item = ws.updateContentItem(item.copyWith(sourceRefs: [...item.sourceRefs, ...extra]));
+    }
+    final usable = _usable(item);
+    if (usable.length >= 2 ||
+        usable.any((s) => s['reviewedByOwner'] == true && s['status'] == 'verified')) {
       return item;
     }
-    final topic = item.objective.isEmpty ? item.title : item.objective;
+    final subject = item.objective.isEmpty ? item.title : item.objective;
+    final topic = publicTopic(subject);
+    if (topic.isEmpty || personalMaterial(subject) || personalMaterial(creatorRequest('${job['request']}'))) {
+      throw const _WorkStop('I kept this personal material local. Add a checked public source if needed.');
+    }
     final wanted = _terms(topic);
     final links = <String, String>{};
     final hosts = <String>{};
@@ -1316,6 +1367,9 @@ class _WorkRun {
         'maxResults': 8,
       });
       if (found['ok'] != true) {
+        if (found['status'] == 'denied') {
+          throw const _WorkStop('I could not check that topic with the permitted sources. Give me a public topic or add a source.');
+        }
         outage++;
         continue;
       }
@@ -1326,7 +1380,7 @@ class _WorkRun {
         final about = _terms('${row['title']} ${row['snippet'] ?? row['description'] ?? row['text'] ?? ''}');
         if (wanted.isNotEmpty && about.intersection(wanted).isEmpty) continue;
         final host = Uri.parse(url).host.replaceFirst('www.', '');
-        if (item.sourceRefs.any((s) => s['url'] == url) || !hosts.add(host)) continue;
+        if (usable.any((s) => s['url'] == url) || !hosts.add(host)) continue;
         links[url] = clean('${row['title'] ?? host}');
       }
       if (links.length >= 2) break;
@@ -1346,6 +1400,7 @@ class _WorkRun {
       'status': 'unverified',
       'reviewedByOwner': false,
       'collectionMethod': by,
+      'queryDate': now(),
       'at': now(),
     };
     // The Researcher, when this project has one, reads first within a fixed
@@ -1409,8 +1464,7 @@ class _WorkRun {
 
   List<Data> _usable(ContentItem item) => [
     for (final s in item.sourceRefs)
-      if (s['status'] != 'disputed' &&
-          '${s['excerpt'] ?? s['claim'] ?? ''}'.trim().isNotEmpty)
+      if (usableDirectionSource(ws, item, s, current: job['currentClaim'] == true))
         s,
   ].take(5).toList();
 
@@ -1426,8 +1480,11 @@ class _WorkRun {
   }
 
   String _preferences() => [
+    if (job['direction'] case final Map d)
+      'audience: ${d['audience']}, language: ${d['language']}, tone: ${d['tone']}, format: ${d['format']}.',
     for (final c in (job['choices'] as List? ?? const []).whereType<Map>())
-      if (c['dimension'] != 'asset')
+      if (!const {'asset', 'tone', 'language', 'audience', 'format'}.contains(c['dimension']) &&
+          !((job['direction'] as Map?)?['kind'] == 'history' && const {'voice', 'style'}.contains(c['dimension'])))
         '- ${c['dimension']}: ${c['value']}${c['destination'] == null ? '' : ' (only for ${destinationLabel('${c['destination']}')})'}',
     for (final a in (job['answers'] as List? ?? const [])) '- The creator answered: $a',
   ].join('\n');
@@ -1503,6 +1560,8 @@ class _WorkRun {
     final most = (target * 2.6).floor(), least = (target * 1.2).floor();
     final prompt = [
       'Plan one vertical video of exactly $target seconds. Answer with JSON only and use no tools.',
+      if (job['direction'] case final Map d)
+        'Adapt this story arc to the facts. Preserve pauses and omit repeated setup. ${jsonEncode(d['beats'])}',
       'Topic: ${item.objective.isEmpty ? item.title : item.objective}',
       'Request: ${job['request']}',
       if (_preferences() case final p when p.isNotEmpty) 'How this creator works:\n$p',
@@ -1684,6 +1743,7 @@ class _WorkRun {
               if (s['purpose'] != null) '   Purpose: ${s['purpose']}',
               '   Framing: ${s['framing'] ?? 'vertical, eyes in the upper third'}',
               '   Sound: ${s['audio'] ?? 'your voice, quiet room'}',
+              '   Camera at eye level, soft side light, close mic. Leave two seconds at both ends. Replay and retake if blurred or clipped.',
               '   ${job['wordForWord'] == true ? 'Say' : 'Talk about'}: ${s['narration']}',
             ].join('\n'),
           'Attach the clips here, naming the scene. Send only recordings you may use; anything you show from someone else needs their permission.',

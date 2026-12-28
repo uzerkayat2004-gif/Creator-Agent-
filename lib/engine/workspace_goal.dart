@@ -344,6 +344,9 @@ Future<Data> _runWorkspaceGoal(
     }
     steps[index]['status'] = error ? 'error' : 'blocked';
     job['status'] = error ? 'failed' : 'needs_input';
+    if (work != null) {
+      job['phase'] = error ? 'failed' : const {'footage', 'direction_footage'}.contains(job['gate']) ? 'needs_footage' : 'blocked';
+    }
     job['reason'] = reason;
     if (!ctrl._disposed) post(reason);
     persist();
@@ -351,6 +354,9 @@ Future<Data> _runWorkspaceGoal(
   }
 
   Data finish(String reason) {
+    if (work != null) {
+      job['phase'] = (job['direction'] as Map?)?['outcome'] == 'preview' ? 'preview_ready' : 'ready_for_review';
+    }
     steps[index]['status'] = 'done';
     job['status'] = 'awaiting_review';
     job['reason'] = reason;
@@ -407,6 +413,10 @@ Future<Data> _runWorkspaceGoal(
   late final Directory output;
   Future<Data> tool(String name, Data args) async {
     checkCurrent();
+    if (work != null && (skillBlocks(actor, '${job['request']}').contains(name) ||
+        TurnLimits.parse('${job['request']}').refuses(name, args) != null)) {
+      throw const _GoalBlocked('This request limits which tools I can use. I saved the work so far.');
+    }
     if (!grant.tools.contains(name)) {
       throw _GoalBlocked(
         'This workspace does not authorize ${toolCatalog[name]?.label ?? name} during ${job['stage']}.',
@@ -442,7 +452,9 @@ Future<Data> _runWorkspaceGoal(
         },
         () => server.toolkit.withWorkPriority(
           true,
-          () => server.dispatch(name, args, {
+          () => work != null && job['currentClaim'] == true && name == 'ca_web_search' && server.research != null
+              ? currentDirectionSearch(server.research!, job, args)
+              : server.dispatch(name, args, {
             'agentId': actor,
             'sessionKey': ws.sessionKeyFor(thread),
             'goalJob': jobId,
@@ -566,6 +578,24 @@ Future<Data> _runWorkspaceGoal(
       includeProjectLevel: false,
     );
     if (work != null) {
+      if (job['direction'] case final Map<String, dynamic> saved) {
+        final direction = Direction.fromJson(saved);
+        if (usesFootage(direction, job['request']) || direction.outcome == DesiredOutcome.export ||
+            direction.kind == StoryKind.reaction && direction.outcome == DesiredOutcome.scriptOnly ||
+            direction.kind == StoryKind.rehearsal || direction.outcome == DesiredOutcome.revise && work.owner.executeDirection != null && !work.text) {
+          stage('planning');
+          try {
+            final result = await directProduction(
+              ws: ws, job: job, root: root, tool: tool, checkCurrent: checkCurrent,
+              tools: directionTools(job['request'], server.toolsFor(actor, pid, current.id), grant.tools),
+              execute: work.owner.executeDirection,
+            );
+            if (result != null) return result.complete ? finish(result.message) : stop(result.message);
+          } on FormatException catch (e) {
+            return stop(e.message);
+          }
+        }
+      }
       current = work.ownStory(current);
       if (work.researches) {
         current = await work.research(current, tool);
@@ -625,9 +655,10 @@ Future<Data> _runWorkspaceGoal(
       if (work.text) {
         await work.writeCopy(current);
         checkCurrent();
-        return finish(await work.write(current));
+        return finish([await work.write(current), if (job['rehearsal'] != null) job['rehearsal']].join('\n'));
       }
       current = await work.plan(current);
+      recordPlannedBeats(job, current);
       job['inputVersion'] = ws.goalInputVersion(current);
       persist();
       checkCurrent();
