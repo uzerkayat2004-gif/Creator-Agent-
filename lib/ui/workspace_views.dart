@@ -49,26 +49,24 @@ extension _WorkspaceViews on _DeskState {
         Widget navigationTile(
           String title,
           IconData icon,
-          VoidCallback action,
-        ) => SizedBox(
-          width: 98,
-          child: innerTile(
-            onTap: () => runFromSidebar(action),
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
-            child: Row(
-              children: [
-                Icon(icon, size: 17, color: iris),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: small.copyWith(color: ink),
-                  ),
+          VoidCallback action, {
+          bool fullRow = false,
+        }) => innerTile(
+          onTap: () => runFromSidebar(action),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+          child: Row(
+            children: [
+              Icon(icon, size: 17, color: iris),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: fullRow ? 2 : 1,
+                  overflow: fullRow ? TextOverflow.clip : TextOverflow.ellipsis,
+                  style: small.copyWith(color: ink),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         );
 
@@ -268,36 +266,34 @@ extension _WorkspaceViews on _DeskState {
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 2, 14, 12),
                 child: railCard([
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      navigationTile(
-                        'Sources & Insights',
-                        Icons.travel_explore_outlined,
-                        () => unawaited(_workspaceResearch(project)),
-                      ),
-                      navigationTile(
-                        'Schedule',
-                        Icons.calendar_month_outlined,
-                        () => unawaited(_workspaceCalendar(project)),
-                      ),
-                    ],
+                  SizedBox(
+                    width: double.infinity,
+                    child: navigationTile(
+                      'Sources & Insights',
+                      Icons.travel_explore_outlined,
+                      () => unawaited(_workspaceResearch(project)),
+                      fullRow: true,
+                    ),
                   ),
                   const SizedBox(height: 6),
-                  innerTile(
-                    onTap: () => runFromSidebar(() => go(Scene.chat)),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.home_outlined, size: 18),
-                        const SizedBox(width: 8),
-                        Text('Main chat', style: small.copyWith(color: ink)),
-                      ],
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: navigationTile(
+                          'Schedule',
+                          Icons.calendar_month_outlined,
+                          () => unawaited(_workspaceCalendar(project)),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: navigationTile(
+                          'Main chat',
+                          Icons.home_outlined,
+                          () => runFromSidebar(() => go(Scene.chat)),
+                        ),
+                      ),
+                    ],
                   ),
                 ]),
               ),

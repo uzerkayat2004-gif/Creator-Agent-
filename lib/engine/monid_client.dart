@@ -313,6 +313,13 @@ class MonidClient {
         reason: 'Select the Monid-only lookup explicitly.',
       );
     }
+    final key = vault.read(keyName);
+    if (key == null || key.trim().isEmpty) {
+      return const MonidResult(
+        MonidOutcome.invalidKey,
+        reason: 'Add a Monid key in Settings.',
+      );
+    }
     if (disabled) {
       return const MonidResult(
         MonidOutcome.paymentRequired,
@@ -323,13 +330,6 @@ class MonidClient {
       return const MonidResult(
         MonidOutcome.blockedPolicy,
         reason: 'Scheduled Monid research is not enabled.',
-      );
-    }
-    final key = vault.read(keyName);
-    if (key == null || key.isEmpty) {
-      return const MonidResult(
-        MonidOutcome.invalidKey,
-        reason: 'Add a Monid key in Settings.',
       );
     }
     final contracts = await _loadContracts();

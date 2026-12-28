@@ -97,6 +97,14 @@ void main() {
       expect(find.text('ChatGPT and Google'), findsOneWidget);
       expect(find.text('YouTube, X, LinkedIn, Instagram'), findsOneWidget);
       expect(find.text('Voice'), findsOneWidget);
+      expect(find.text('Research sources'), findsOneWidget);
+      expect(find.text('Monid · Not connected'), findsOneWidget);
+      expect(find.text('Monid public research'), findsNothing);
+      expect(find.text('Inspects the free YouTube search only'), findsNothing);
+      expect(
+        find.text('Validated before saving to the app vault'),
+        findsNothing,
+      );
       expect(find.text('Connect a phone'), findsOneWidget);
       expect(find.text('Approvals'), findsOneWidget);
       expect(find.text('Updates'), findsOneWidget);

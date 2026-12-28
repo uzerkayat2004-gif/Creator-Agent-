@@ -7,6 +7,7 @@ import 'package:creator_agent/main.dart';
 import 'package:creator_agent/tools/browser_service.dart';
 import 'package:creator_agent/tools/creator_bridge.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -234,6 +235,7 @@ void main() {
             matchesGoldenFile('$shotsDir/$name.png'),
           );
         }
+
         await settle();
         expect(find.widgetWithText(TextButton, 'Chat'), findsOneWidget);
         await tap(find.widgetWithText(TextButton, 'Projects'));
@@ -344,6 +346,19 @@ void main() {
           );
         }
         final sidebar = find.byKey(const ValueKey('workspace-sidebar'));
+        final sourcesLabel = find.descendant(
+          of: sidebar,
+          matching: find.text('Sources & Insights'),
+        );
+        expect(sourcesLabel, findsOneWidget);
+        final sourceParagraph = t.renderObject<RenderParagraph>(sourcesLabel);
+        expect(
+          sourceParagraph.didExceedMaxLines,
+          isFalse,
+          reason:
+              'Sources & Insights was truncated at ${size.width}px '
+              '(paragraph width ${sourceParagraph.size.width}px).',
+        );
         await tap(
           find.descendant(
             of: sidebar,

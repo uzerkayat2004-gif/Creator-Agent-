@@ -1423,6 +1423,126 @@ extension _AppDialogs on _DeskState {
     );
   }
 
+  Future<void> researchSourcesSettings() async {
+    var connected =
+        ctrl.vault.read(MonidClient.keyName)?.trim().isNotEmpty == true;
+    await panel<void>('Research sources', (_, u) {
+      Future<void> editKey({required bool replace}) async {
+        var input = '';
+        final candidate = await panel<String>(
+          replace ? 'Replace Monid key' : 'Add Monid key',
+          (dialog, update) => [
+            const Text('The key is checked before it is saved.'),
+            TextField(
+              key: const ValueKey('monid-api-key-input'),
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: const InputDecoration(labelText: 'Monid API key'),
+              onChanged: (value) {
+                input = value;
+                update(() {});
+              },
+            ),
+            FilledButton(
+              onPressed: input.trim().isEmpty
+                  ? null
+                  : () => Navigator.pop(dialog, input.trim()),
+              child: const Text('Check and save'),
+            ),
+          ],
+        );
+        if (candidate == null || candidate.isEmpty) return;
+        final checked = await ctrl.monid.inspect(
+          '/free/youtube/search',
+          keyOverride: candidate,
+          useCache: false,
+        );
+        if (checked.outcome == MonidOutcome.ok) {
+          ctrl.vault.write(MonidClient.keyName, candidate);
+          ctrl.monid.setEnabled(true);
+          connected = true;
+          u(() {});
+          tell('Monid key validated and saved.');
+        } else {
+          tell(checked.reason ?? 'Monid rejected this key.');
+        }
+      }
+
+      Future<void> checkConnection() async {
+        final result = await ctrl.monid.inspect(
+          '/free/youtube/search',
+          useCache: false,
+        );
+        u(() {});
+        tell(
+          result.outcome == MonidOutcome.ok
+              ? 'Monid connection checked.'
+              : result.reason ?? 'Monid connection could not be checked.',
+        );
+      }
+
+      return [
+        const Text(
+          'Monid adds public YouTube, TikTok and Reddit lookups. It uses public research and free lookups only.',
+        ),
+        const SizedBox(height: 14),
+        Text(connected ? 'Connected' : 'Not connected', style: label),
+        const SizedBox(height: 14),
+        if (!connected)
+          FilledButton.icon(
+            onPressed: () => unawaited(editKey(replace: false)),
+            icon: const Icon(Icons.key_outlined),
+            label: const Text('Add key'),
+          )
+        else ...[
+          FilledButton.icon(
+            onPressed: () => unawaited(checkConnection()),
+            icon: const Icon(Icons.sync),
+            label: const Text('Check connection'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => unawaited(editKey(replace: true)),
+            icon: const Icon(Icons.key_outlined),
+            label: const Text('Replace key'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () {
+              ctrl.monid.disconnect();
+              connected = false;
+              u(() {});
+              tell('Monid disconnected.');
+            },
+            icon: const Icon(Icons.link_off_outlined),
+            label: const Text('Disconnect'),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Use Monid when I ask for research'),
+            value: !ctrl.monid.disabled,
+            onChanged: (value) {
+              ctrl.monid.setEnabled(value);
+              u(() {});
+            },
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Allow scheduled checks to use Monid'),
+            subtitle: Text(
+              'Manual research always stays available',
+              style: caption,
+            ),
+            value: ctrl.monid.scheduledEnabled,
+            onChanged: (value) {
+              ctrl.monid.setScheduledEnabled(value);
+              u(() {});
+            },
+          ),
+        ],
+      ];
+    });
+  }
+
   void settings() {
     Widget groupLabel(String text) => Padding(
       padding: const EdgeInsets.only(left: 4, top: 14, bottom: 6),
@@ -1458,116 +1578,6 @@ extension _AppDialogs on _DeskState {
     panel<void>(
       'Settings',
       (c, u) => [
-        groupLabel('Research sources'),
-        groupCard([
-          ListTile(
-            leading: const Icon(Icons.public_outlined),
-            title: const Text('Monid public research'),
-            subtitle: Text(
-              ctrl.monid.disabled
-                  ? 'Disabled · ${ctrl.monid.disabledReason}'
-                  : ctrl.vault.read(MonidClient.keyName) == null
-                  ? 'Not connected'
-                  : 'Connected · ${ctrl.monid.todayUsage['calls']} calls today',
-              style: caption,
-            ),
-          ),
-          choose(
-            c,
-            'Check connection',
-            'Inspects the free YouTube search only',
-            Icons.sync,
-            () async {
-              final result = await ctrl.monid.inspect('/free/youtube/search');
-              u(() {});
-              tell(
-                result.outcome == MonidOutcome.ok
-                    ? 'Monid connection checked.'
-                    : result.reason ?? 'Monid connection could not be checked.',
-              );
-            },
-          ),
-          choose(
-            c,
-            'Replace key',
-            'Validated before saving to the app vault',
-            Icons.key_outlined,
-            () async {
-              var input = '';
-              final candidate = await panel<String>(
-                'Replace Monid key',
-                (dialog, update) => [
-                  const Text('The key stays in the encrypted app vault.'),
-                  TextField(
-                    obscureText: true,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Monid API key',
-                    ),
-                    onChanged: (value) {
-                      input = value;
-                      update(() {});
-                    },
-                  ),
-                  FilledButton(
-                    onPressed: input.trim().isEmpty
-                        ? null
-                        : () => Navigator.pop(dialog, input.trim()),
-                    child: const Text('Check and save'),
-                  ),
-                ],
-              );
-              if (candidate == null || candidate.isEmpty) return;
-              final checked = await ctrl.monid.inspect(
-                '/free/youtube/search',
-                keyOverride: candidate,
-                useCache: false,
-              );
-              if (checked.outcome == MonidOutcome.ok) {
-                ctrl.vault.write(MonidClient.keyName, candidate);
-                ctrl.monid.setEnabled(true);
-                u(() {});
-                tell('Monid key validated and saved.');
-              } else {
-                tell(checked.reason ?? 'Monid rejected this key.');
-              }
-            },
-          ),
-          choose(
-            c,
-            'Disconnect Monid',
-            'Remove the saved research key',
-            Icons.link_off_outlined,
-            () {
-              ctrl.monid.disconnect();
-              u(() {});
-              tell('Monid disconnected.');
-            },
-          ),
-          SwitchListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-            title: const Text('Enable Monid for manual research'),
-            value: !ctrl.monid.disabled,
-            onChanged: (value) {
-              ctrl.monid.setEnabled(value);
-              u(() {});
-            },
-          ),
-          SwitchListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-            title: const Text('Allow scheduled research to use Monid'),
-            subtitle: Text(
-              'Off by default; manual research remains available.',
-              style: caption,
-            ),
-            value: ctrl.monid.scheduledEnabled,
-            onChanged: (value) {
-              ctrl.monid.setScheduledEnabled(value);
-              u(() {});
-            },
-          ),
-        ]),
         groupLabel('Accounts'),
         groupCard([
           choose(
@@ -1600,6 +1610,13 @@ extension _AppDialogs on _DeskState {
                   })(),
             Icons.graphic_eq_outlined,
             () => unawaited(voiceSettings()),
+          ),
+          choose(
+            c,
+            'Research sources',
+            'Monid · ${ctrl.vault.read(MonidClient.keyName)?.trim().isNotEmpty == true ? "Connected" : "Not connected"}',
+            Icons.travel_explore,
+            () => unawaited(researchSourcesSettings()),
           ),
         ]),
         groupLabel('Phone'),

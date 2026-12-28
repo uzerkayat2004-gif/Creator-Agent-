@@ -130,6 +130,18 @@ void main() {
     expect(requests, isEmpty);
   });
 
+  test('missing key blocks manual research regardless of its toggle', () async {
+    vault.delete(MonidClient.keyName);
+    for (final enabled in [true, false]) {
+      client.setEnabled(enabled);
+      final result = await client.lookup('/free/youtube/search', {
+        'query': 'Roman bridges',
+      });
+      expect(result.outcome, MonidOutcome.invalidKey);
+      expect(requests, isEmpty);
+    }
+  });
+
   test('non-free inspection returns the plain price block', () async {
     listedPaid = true;
     final result = await client.inspect('/free/youtube/search');
