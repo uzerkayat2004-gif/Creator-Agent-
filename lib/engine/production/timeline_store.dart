@@ -118,6 +118,7 @@ class TimelineStore {
     }
   }
 
+  bool applied(String id, String key) => _state(id)['commandKey'] == key;
   int? pinned(String id) => _state(id)['pinned'];
   Timeline? load(String id, [int? version]) {
     version ??= _state(id)['current'];
@@ -198,7 +199,8 @@ class TimelineStore {
   });
   Timeline? redo(String id, {String? commandKey}) => _write(id, (state) {
     final redo = state['redo'] as List;
-    if (redo.isEmpty || commandKey != null && state['commandKey'] == commandKey) {
+    if (redo.isEmpty ||
+        commandKey != null && state['commandKey'] == commandKey) {
       return load(id);
     }
     final next = load(id, redo.removeLast())!;

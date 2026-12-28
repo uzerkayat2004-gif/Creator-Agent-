@@ -673,7 +673,8 @@ TimelineDiff diff(Timeline a, Timeline b) {
       timelineDigest(b.data['captionStyle']);
   for (final id in {...previous.keys, ...current.keys}) {
     if (!restyled &&
-        timelineDigest(previous[id]?.data) == timelineDigest(current[id]?.data)) {
+        timelineDigest(previous[id]?.data) ==
+            timelineDigest(current[id]?.data)) {
       continue;
     }
     cues.add(id);
@@ -681,7 +682,8 @@ TimelineDiff diff(Timeline a, Timeline b) {
       ranges.add((start: c.start, end: c.end));
     }
   }
-  if (a.rate != b.rate || timelineDigest(a.canvas) != timelineDigest(b.canvas)) {
+  if (a.rate != b.rate ||
+      timelineDigest(a.canvas) != timelineDigest(b.canvas)) {
     ranges.add((start: 0, end: math.max(a.frames, b.frames)));
   }
   ranges.sort((a, b) => a.start.compareTo(b.start));

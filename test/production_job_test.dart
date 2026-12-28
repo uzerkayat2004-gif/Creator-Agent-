@@ -14,7 +14,7 @@ import 'production_ops_test.dart' show reaction;
 
 /// Simulates only the renderer and decoder on the other side of the contract.
 class RenderDouble extends WorkToolkit {
-  RenderDouble(String root) : super(root, media: false);
+  RenderDouble(super.root) : super(media: false);
   String? fail;
   bool decoded = true;
   bool hasAudio = true;
@@ -34,8 +34,9 @@ class RenderDouble extends WorkToolkit {
     switch (tool) {
       case 'timeline_render':
         if (fail != null) return {'ok': false, 'code': fail};
-        if (File(args['cancelPath']).existsSync())
+        if (File(args['cancelPath']).existsSync()) {
           return {'ok': false, 'code': 'cancelled'};
+        }
         final t = Timeline.fromJson(
           jsonDecode(File(args['timelinePath']).readAsStringSync()),
         );
@@ -50,7 +51,8 @@ class RenderDouble extends WorkToolkit {
         final result = {
           'ok': true,
           'frames': t.frames,
-          'path': file.path,
+          'path':
+              'production/${t.itemId}/renders/${file.uri.pathSegments.last}',
           ...canvas as Data,
           'chapters': [],
         };
@@ -104,6 +106,7 @@ void main() {
         'variants': {
           ...t.variants,
           'LinkedIn': {'canvas': t.canvas, 'layouts': {}},
+          'X': {'canvas': t.variants['square']['canvas'], 'layouts': {}},
         },
       }),
     );
@@ -194,14 +197,27 @@ void main() {
     expect(p.job['revisionId'], revision);
     expect(p.app.work.jobs, hasLength(1));
     expect(toolkit.count('timeline_render'), 1);
-    expect(p.ws.approvals, hasLength(1));
-    expect(p.ws.resolveApproval(p.job['approvalId'], approve: true), true);
+    expect(p.ws.approvals, isEmpty);
+    expect(p.ws.revisionsForVariant(p.job['variantId']), hasLength(1));
   });
   test(
     'a preserved destination can still be approved after a narrow edit',
     () async {
+      final post = p.ws.saveDrafts(
+        source: 'The current take',
+        drafts: {'LinkedIn': 'First video', 'X': 'Second video'},
+        origin: 'private',
+        key: '$pid/0',
+        projectId: pid,
+        itemId: item,
+        emitBubble: false,
+      );
       final a = await run('finish', variant: 'LinkedIn');
-      final b = await run('finish', variant: 'square');
+      final b = await run('finish', variant: 'X');
+      p.ws.reviewDraft(post, 'LinkedIn', keep: true);
+      p.ws.reviewDraft(post, 'X', keep: true);
+      expect(p.ws.draftFiles(post, 'LinkedIn'), hasLength(1));
+      expect(p.ws.draftFiles(post, 'X'), hasLength(1));
       expect(a['phase'], 'ready_for_review', reason: '$a');
       expect(b['phase'], 'ready_for_review', reason: '$b');
       final edit = await command(
@@ -211,8 +227,13 @@ void main() {
       expect(edit['ok'], true, reason: '$edit');
       expect(b['status'], 'superseded');
       expect(a['status'], 'awaiting_review');
-      expect(p.ws.resolveApproval(a['approvalId'], approve: true), true);
-      expect(p.ws.resolveApproval(b['approvalId'], approve: true), false);
+      expect(p.ws.draftReview(post, 'LinkedIn'), 'approved');
+      expect(p.ws.draftReview(post, 'X'), 'changed');
+      expect(p.ws.approvals, isEmpty);
+      expect(
+        p.ws.revisionsForVariant(b['variantId']).last.approvalState.name,
+        'stale',
+      );
       await run('finish', variant: 'LinkedIn');
       expect(toolkit.count('timeline_render'), 2);
     },
@@ -301,6 +322,56 @@ void main() {
       expect(p.ws.approvals, isEmpty);
     },
   );
+  Data existing() {
+    final j = p.ws.createGoal(projectId: pid, title: 'Existing cut', steps: []);
+    j.addAll({
+      'work': true,
+      'workspaceId': pid,
+      'itemId': item,
+      'attempts': 1,
+      'threadKey': '$pid/0',
+      'status': 'running',
+    });
+    return j;
+  }
+
+  test(
+    'direction callback consumes an existing goal and renders only once',
+    () async {
+      final job = existing();
+      final direction = {'itemId': item, 'outcome': 'preview'};
+      job['direction'] = direction;
+      final result = await p.app.work.production.runDirection(job, direction);
+      expect(result, same(job));
+      expect(job['phase'], 'preview_ready', reason: '$job');
+      expect(p.app.work.jobs, hasLength(1));
+      await p.app.work.production.runDirection(job, direction);
+      expect(toolkit.count('timeline_render'), 1);
+    },
+  );
+  test('direction refuses analysis and account or item mismatches', () async {
+    for (final direction in [
+      {'itemId': item, 'outcome': 'analyzeOnly'},
+      {'itemId': item, 'outcome': 'finish', 'accountRef': 'other'},
+      {'itemId': 'wrong', 'outcome': 'preview'},
+    ]) {
+      final result = await p.app.work.production.runDirection(
+        existing(),
+        direction,
+      );
+      expect(result['phase'], 'blocked');
+    }
+    expect(toolkit.calls, isEmpty);
+  });
+  test('direction revises exactly once and stops before preview', () async {
+    final job = existing()
+      ..['request'] = 'Replace 00:08-00:12 with take B, leave the rest alone';
+    final direction = {'itemId': item, 'outcome': 'revise'};
+    await p.app.work.production.runDirection(job, direction);
+    expect(job['phase'], 'editing');
+    expect(store.versions(item), [1, 2]);
+    expect(toolkit.calls, isEmpty);
+  });
   test('different items run independently', () async {
     final other = p.ws.startBrief(project, 'Second cut').id;
     seed(other);
@@ -316,7 +387,8 @@ void main() {
       p.app.work.jobs.map((j) => j['phase']),
       unorderedEquals(['ready_for_review', 'preview_ready']),
     );
-    expect(p.ws.approvals.single['itemId'], item);
+    expect(p.ws.approvals, isEmpty);
+    expect(p.ws.rows('contentRevisions').single['itemId'], item);
   });
   test('analysis, advice and media instructions give no authority', () {
     for (final text in [

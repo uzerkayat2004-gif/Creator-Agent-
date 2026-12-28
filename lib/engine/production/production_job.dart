@@ -29,7 +29,7 @@ class ProductionJob {
   final void Function() notify;
   final bool Function() disposed;
   Workspace get ws => owner.ws;
-  CreatorToolkit get toolkit => owner.ctrl.bridge!.toolkit;
+  CreatorToolkit get toolkit => owner.ctrl.toolkit;
 
   static const _manager = 'project-manager';
   static const _running = {'queued', 'running', 'interrupted', 'paused'};
@@ -87,7 +87,8 @@ class ProductionJob {
         (project != null && item.workspaceId != project['id'])) {
       return null;
     }
-    if (_controls.contains(action) && latest(item.workspaceId, item.id) == null) {
+    if (_controls.contains(action) &&
+        latest(item.workspaceId, item.id) == null) {
       return null;
     }
     if (action != 'import') {
@@ -237,6 +238,14 @@ class ProductionJob {
         };
       }
       final before = store.load(item);
+      if (before != null && store.applied(item, key)) {
+        _invalidate(before);
+        return {
+          'ok': true,
+          'version': before.version,
+          'message': 'Version ${before.version} is saved.',
+        };
+      }
       if (action == 'pin') {
         store.pin(item, args['version']);
         return {'ok': true, 'message': 'Saved your version choice.'};
@@ -288,14 +297,7 @@ class ProductionJob {
                       proposal?.question ?? 'Which shot should I change?',
                     ));
           final excluded = proposal?.excluded ?? const <String>{};
-          final updated = next.withChanges({
-            'preservedVariants': {
-              ...?t.data['preservedVariants'] as Map?,
-              for (final variant in t.variants.keys)
-                if (excluded.contains(variant.toLowerCase()))
-                  variant: t.data['preservedVariants']?[variant] ?? t.version,
-            },
-          });
+          final updated = _preserve(t, next, excluded);
           await importer.verify(updated);
           check();
           saved = store.save(updated, commandKey: key);
@@ -355,19 +357,10 @@ class ProductionJob {
       final job = ws.createGoal(
         projectId: pid,
         title: ws.contentItem(item)!.title,
-        steps: [
-          for (final label in [
-            'Check recordings',
-            'Render cut',
-            'Check playback',
-            'Private review',
-          ])
-            {'title': label, 'status': 'pending'},
-        ],
+        steps: [],
       );
       job.addAll({
         'work': true,
-        'timelineJob': true,
         'workspaceId': pid,
         'itemId': item,
         'jobId': job['id'],
@@ -376,17 +369,10 @@ class ProductionJob {
         'requestId': requestId,
         'threadKey': thread,
         'accountRef': account,
-        'timelineVersion': selected.version,
-        'variant': variant,
-        'payloadKey': payload,
-        'quality': action,
-        'phase': 'planned',
         'status': 'queued',
         'attempts': 0,
-        'inputVersion': ws.goalInputVersion(ws.contentItem(item)!),
-        'policyVersion': WorkspacePolicy.fromLegacyProject(project)
-            .policyVersion,
       });
+      _prepare(job, selected, action, variant);
       launch(job);
       notify();
       return {
@@ -421,11 +407,28 @@ class ProductionJob {
         continue;
       }
       job['status'] = 'superseded';
-      for (final a in ws.approvals.where(
-        (a) => a['id'] == job['approvalId'] && a['itemId'] == t.itemId,
-      )) {
-        a['status'] = 'superseded';
-        a['resolvedAt'] = now();
+      final post = _post(job);
+      final channel = job['channel'];
+      if (post != null &&
+          channel != null &&
+          ws
+              .draftFiles(post, channel)
+              .any(
+                (f) => f['role'] == 'cut' && f['path'] == job['files']?.first,
+              )) {
+        final row = post['versions'][channel] as Map;
+        if (row['review'] != null) row.remove('reviewed');
+      }
+      final revision = ws
+          .rows('contentRevisions')
+          .where(
+            (r) =>
+                r['id'] == job['revisionId'] &&
+                r['variantId'] == job['variantId'],
+          )
+          .firstOrNull;
+      if (revision != null) {
+        revision['approvalState'] = PublicationState.stale.toWire();
       }
     }
     ws.save();
@@ -446,7 +449,155 @@ class ProductionJob {
     }
   }
 
-  Future<Data> perform(Data job) async {
+  void _prepare(Data job, Timeline selected, String quality, String? variant) {
+    final project = ws.find(selected.projectId)!;
+    job.addAll({
+      'timelineJob': true,
+      'steps': <Data>[
+        for (final label in [
+          'Check recordings',
+          'Render cut',
+          'Check playback',
+          'Private review',
+        ])
+          {'title': label, 'status': 'pending'},
+      ],
+      'timelineVersion': selected.version,
+      'variant': variant,
+      'payloadKey': selected.payloadKey(variant),
+      'quality': quality,
+      'phase': 'planned',
+      'inputVersion': ws.goalInputVersion(ws.contentItem(selected.itemId)!),
+      'policyVersion': WorkspacePolicy.fromLegacyProject(project).policyVersion,
+    });
+  }
+
+  /// Adapter for the direction builder's PrivateWork callback. [job] must be
+  /// the running, already authorized workspace goal. Never schedules a new job.
+  Future<Data> runDirection(Data job, Data direction) async {
+    if (job['status'] != 'running' || !owner.jobs.contains(job)) return job;
+    final pid = job['workspaceId'] as String, item = job['itemId'] as String;
+    try {
+      void check() {
+        _checkScope(pid, item);
+        requireEdit(
+          job['status'] == 'running' &&
+              !owner.ctrl.allPaused &&
+              direction['itemId'] == item &&
+              job['accountRef'] == ws.find(pid)!['accountRef'] &&
+              direction['accountRef'] == job['accountRef'] &&
+              (job['threadKey'] == 'home' || job['threadKey'] == '$pid/0'),
+          'Review the active project, cut and account.',
+          'scope',
+        );
+      }
+
+      check();
+      final outcome = direction['outcome'];
+      requireEdit(
+        const {'roughCut', 'preview', 'finish', 'revise'}.contains(outcome),
+        'Select an editing or rendering request first.',
+        'scope',
+      );
+      if (job['timelineVersion'] != null) return await _render(job);
+      final store = TimelineStore(toolkit.workspaceOutputDir(pid));
+      final importer = PlanImport(store.projectDir);
+      var t = store.load(item);
+      if (t == null) {
+        final plan = importer.service.loadPlan(projectId: pid, itemId: item);
+        requireEdit(
+          plan != null,
+          'Prepare an edit plan for this item first.',
+          'missing_input',
+        );
+        final cut = await importer.load(
+          item,
+          direction['planVersion'] ?? plan!.planVersion,
+        );
+        check();
+        t = store.save(cut, commandKey: timelineDigest([job['id'], 'import']));
+      }
+      requireEdit(
+        direction['planVersion'] == null ||
+            direction['planVersion'] == t.planVersion,
+        'Check the current plan version.',
+        'stale_plan',
+      );
+      if (outcome == 'revise') {
+        final text = job['request'] as String;
+        final editKey = timelineDigest([job['id'], 'revision']);
+        if (!store.applied(item, editKey)) {
+          requireEdit(
+            actionFor(text) == 'edit',
+            'Which shot should I change?',
+            'question',
+          );
+          final proposal = RevisionRequest.parse(t, text);
+          if (proposal.timeline == null) {
+            throw TimelineRefusal('question', proposal.question!);
+          }
+          final updated = _preserve(t, proposal.timeline!, proposal.excluded);
+          await importer.verify(updated);
+          check();
+          t = store.save(updated, commandKey: editKey);
+        }
+        _invalidate(t);
+        job.addAll({
+          'phase': 'editing',
+          'status': 'awaiting_review',
+          'timelineVersion': t.version,
+          'reason': 'Version ${t.version} saved. Ready to preview.',
+        });
+        ws.save();
+        notify();
+        return job;
+      }
+      final variant = (direction['variant'] ?? job['variant']) as String?;
+      requireEdit(
+        variant == null || t.variants.containsKey(variant),
+        'Which layout should I render?',
+        'question',
+      );
+      final selected = store.load(
+        item,
+        t.data['preservedVariants']?[variant] ?? t.version,
+      )!;
+      _prepare(
+        job,
+        selected,
+        outcome == 'finish' ? 'finish' : 'preview',
+        variant,
+      );
+      ws.save();
+      return await _render(job);
+    } catch (e) {
+      if (disposed() || job['status'] != 'running') return job;
+      final code = e is TimelineRefusal ? e.code : 'bad_timeline';
+      job.addAll({
+        'phase': code == 'missing_input' ? 'needs_footage' : 'blocked',
+        'status': 'failed',
+        'reason': e is TimelineRefusal
+            ? e.message
+            : 'Review this item’s edit plan.',
+      });
+      ws.save();
+      notify();
+      return job;
+    }
+  }
+
+  Timeline _preserve(Timeline before, Timeline edited, Set<String> excluded) =>
+      edited.withChanges({
+        'preservedVariants': {
+          ...?before.data['preservedVariants'] as Map?,
+          for (final variant in before.variants.keys)
+            if (excluded.contains(variant.toLowerCase().split(' · ').first))
+              variant:
+                  before.data['preservedVariants']?[variant] ?? before.version,
+        },
+      });
+
+  Future<Data> _render(Data job) async {
     final pid = job['workspaceId'] as String, item = job['itemId'] as String;
     final steps = (job['steps'] as List).cast<Map>();
     final variant = job['variant'] as String?;
@@ -714,15 +865,40 @@ class ProductionJob {
     return job;
   }
 
+  Data? _post(Data job) {
+    final matches = ws
+        .rows('posts')
+        .where(
+          (p) =>
+              p['itemId'] == job['itemId'] &&
+              (p['projectId'] == job['workspaceId'] ||
+                  job['threadKey'] == 'home' && p['projectId'] == null) &&
+              (job['postId'] == null || job['postId'] == p['id']),
+        );
+    return matches.singleOrNull;
+  }
+
   void _review(Data job, Timeline t, File video) {
-    final variant = ws.ensureVariant(
-      t.itemId,
-      job['variant'] ?? 'Private review',
-    );
-    final previous = ws
-        .revisionsForVariant(variant.id)
+    final post = _post(job);
+    final label = job['variant'] as String? ?? 'Private review';
+    final channel = post == null
+        ? null
+        : FounderDrafts.draftChannels(post)
+              .where((c) => c.toLowerCase() == label.toLowerCase())
+              .singleOrNull;
+    final variant = ws.ensureVariant(t.itemId, channel?.toLowerCase() ?? label);
+    final revisions = ws.revisionsForVariant(variant.id);
+    final current = revisions
+        .where((r) => r.id == variant.currentRevisionId)
+        .firstOrNull;
+    final previous = revisions
         .where((r) => r.content['jobId'] == job['id'])
         .firstOrNull;
+    requireEdit(
+      previous == null || previous.id == current?.id,
+      'Review the latest destination revision.',
+      'scope',
+    );
     final revision =
         previous ??
         ws.commitRevision(
@@ -730,38 +906,42 @@ class ProductionJob {
           variantId: variant.id,
           baseRevisionId: variant.currentRevisionId,
           content: {
+            ...?current?.content,
             'jobId': job['id'],
             'timelineVersion': t.version,
             'preview': video.path,
             'durationSec': t.frames / t.timebase.rate,
           },
           outputManifest: [
+            for (final row in current?.outputManifest ?? const <Data>[])
+              if (row['kind'] != 'video') row,
             {'kind': 'video', 'path': video.path, 'timelineVersion': t.version},
           ],
-          assetChecksums: {for (final a in t.assets) a.id: a.sha256},
+          assetChecksums: {
+            ...?current?.assetChecksums,
+            for (final a in t.assets) a.id: a.sha256,
+          },
           approvalState: PublicationState.privateReview,
         );
-    final approval = ws.createApproval(
-      action: 'review_cut',
-      destination: variant.destination,
-      contentVersion: '${revision.id}-${job['fileVersion']}',
-      preview: 'Private cut · version ${t.version} · ${t.frames} frames',
-      projectId: t.projectId,
-      role: 0,
-      actor: 'goal-runner',
-    );
-    approval.addAll({
-      'itemId': t.itemId,
-      'revisionId': revision.id,
-      'timelineVersion': t.version,
-      'payloadKey': job['payloadKey'],
-    });
     job.addAll({
-      'approvalId': approval['id'],
       'revisionId': revision.id,
       'version': revision.version,
       'variantId': variant.id,
     });
+    if (post != null && channel != null) {
+      job.addAll({'postId': post['id'], 'channel': channel});
+      if (!ws
+          .draftFiles(post, channel)
+          .any((f) => f['role'] == 'cut' && f['path'] == video.path)) {
+        ws.attachDraftFile(
+          post,
+          channel,
+          video.path,
+          role: 'cut',
+          rights: 'Checked against the timeline sources',
+        );
+      }
+    }
   }
 
   String _failure(Object? code) => switch (code) {
