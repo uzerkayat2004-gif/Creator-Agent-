@@ -156,7 +156,11 @@ extension Continuity on Workspace {
     msg['learnChecked'] = true;
     msg['choicesRead'] = true;
     final before = memoryItems.length;
-    _learnStatement(key, read);
+    // Someone else's words, or a message kept to the chat, set no preference.
+    final body = '${read['body']}';
+    if (!keepPrivateCue.hasMatch(body) && !segmentsOf(body).any((s) => s.kind == SegmentKind.otherVoice && !s.text.trim().endsWith('?'))) {
+      _learnStatement(key, read);
+    }
     if (memoryItems.length > before) structureRule(memoryItems.first, at: now);
     learnChoices(key, read, text: '${read['body']}', now: now);
   }
