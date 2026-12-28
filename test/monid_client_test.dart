@@ -14,6 +14,7 @@ void main() {
   late Workspace workspace;
   late SecretVault vault;
   late MonidClient client;
+  late MonidTransport fakeTransport;
   final requests = <Uri>[];
   final requestMethods = <String>[];
   final runRequests = <Map<String, dynamic>>[];
@@ -24,7 +25,19 @@ void main() {
   var asyncRun = false;
   var failPost = false;
   var missingProviderStatus = false;
+  var runDelay = Duration.zero;
+  String? runResponseBody;
   Object outputValue = const [];
+
+  MonidClient createClient({
+    Duration runTimeout = const Duration(seconds: 90),
+  }) => MonidClient(
+    workspace: workspace,
+    vault: vault,
+    delay: (_) async {},
+    transport: fakeTransport,
+    runTimeout: runTimeout,
+  );
 
   setUp(() {
     directory = Directory.systemTemp.createTempSync('monid-fake-');
@@ -41,84 +54,56 @@ void main() {
     asyncRun = false;
     failPost = false;
     missingProviderStatus = false;
+    runDelay = Duration.zero;
+    runResponseBody = null;
     outputValue = const [];
-    client = MonidClient(
-      workspace: workspace,
-      vault: vault,
-      delay: (_) async {},
-      transport:
-          (method, url, headers, body, {required followRedirects}) async {
-            expect(followRedirects, isFalse);
-            expect(url.scheme, 'https');
-            expect(url.host, MonidClient.host);
-            requests.add(url);
-            requestMethods.add(method);
-            expect(headers['authorization'], 'Bearer monid_test_SYNTHETIC123');
-            if (url.path == '/v1/inspect') {
-              final endpoint = (body as Map)['endpoint'] as String;
-              if (realFreeInspectFixture) {
-                return (
-                  HttpStatus.ok,
-                  jsonEncode({
-                    'provider': 'sft',
-                    'endpoint': endpoint,
-                    'price': {
-                      'type': 'PER_CALL',
-                      'amount': {'value': 0, 'currency': 'USD'},
-                    },
-                    'tags': ['free'],
-                    'offer': {'label': 'Free tier'},
-                  }),
-                );
-              }
-              final response = <String, dynamic>{
-                'provider': 'sft',
-                'endpoint': endpoint,
-                if (!missingPrice)
-                  'price': {
-                    'type': 'PER_CALL',
-                    'amount': {
-                      'value': listedPaid ? 0.01 : 0,
-                      'currency': 'USD',
-                    },
-                  },
-                'tags': listedPaid ? [] : ['free'],
-              };
-              return (HttpStatus.ok, jsonEncode(response));
-            }
-            if (url.path == '/v1/run') {
-              runRequests.add(Map<String, dynamic>.from(body as Map));
-            }
-            if (url.path.startsWith('/v1/runs/')) {
+    fakeTransport =
+        (method, url, headers, body, {required followRedirects}) async {
+          expect(followRedirects, isFalse);
+          expect(url.scheme, 'https');
+          expect(url.host, MonidClient.host);
+          requests.add(url);
+          requestMethods.add(method);
+          expect(headers['authorization'], 'Bearer monid_test_SYNTHETIC123');
+          if (url.path == '/v1/inspect') {
+            final endpoint = (body as Map)['endpoint'] as String;
+            if (realFreeInspectFixture) {
               return (
                 HttpStatus.ok,
                 jsonEncode({
-                  'status': 'COMPLETED',
-                  'providerResponse': {'httpStatus': 200},
-                  'output': outputValue,
+                  'provider': 'sft',
+                  'endpoint': endpoint,
+                  'price': {
+                    'type': 'PER_CALL',
+                    'amount': {'value': 0, 'currency': 'USD'},
+                  },
+                  'tags': ['free'],
+                  'offer': {'label': 'Free tier'},
                 }),
               );
             }
-            expect(method, 'POST');
-            if (url.path == '/v1/run') {
-              if (failPost) {
-                throw const SocketException('synthetic transport timeout');
-              }
-              if (asyncRun) {
-                return (HttpStatus.accepted, jsonEncode({'runId': 'run_123'}));
-              }
-              final response = <String, dynamic>{
-                'status': 'COMPLETED',
-                if (!missingProviderStatus)
-                  'providerResponse': {'httpStatus': 200},
-                'output': outputValue,
-                if (chargedCost > 0)
-                  'billing': {
-                    'actualCost': {'value': chargedCost},
-                  },
-              };
-              return (HttpStatus.ok, jsonEncode(response));
+            final response = <String, dynamic>{
+              'provider': 'sft',
+              'endpoint': endpoint,
+              if (!missingPrice)
+                'price': {
+                  'type': 'PER_CALL',
+                  'amount': {'value': listedPaid ? 0.01 : 0, 'currency': 'USD'},
+                },
+              'tags': listedPaid ? [] : ['free'],
+            };
+            return (HttpStatus.ok, jsonEncode(response));
+          }
+          if (url.path == '/v1/run') {
+            runRequests.add(Map<String, dynamic>.from(body as Map));
+            if (runDelay > Duration.zero) {
+              await Future<void>.delayed(runDelay);
             }
+            if (runResponseBody != null) {
+              return (HttpStatus.ok, runResponseBody!);
+            }
+          }
+          if (url.path.startsWith('/v1/runs/')) {
             return (
               HttpStatus.ok,
               jsonEncode({
@@ -127,8 +112,37 @@ void main() {
                 'output': outputValue,
               }),
             );
-          },
-    );
+          }
+          expect(method, 'POST');
+          if (url.path == '/v1/run') {
+            if (failPost) {
+              throw const SocketException('synthetic transport timeout');
+            }
+            if (asyncRun) {
+              return (HttpStatus.accepted, jsonEncode({'runId': 'run_123'}));
+            }
+            final response = <String, dynamic>{
+              'status': 'COMPLETED',
+              if (!missingProviderStatus)
+                'providerResponse': {'httpStatus': 200},
+              'output': outputValue,
+              if (chargedCost > 0)
+                'billing': {
+                  'actualCost': {'value': chargedCost},
+                },
+            };
+            return (HttpStatus.ok, jsonEncode(response));
+          }
+          return (
+            HttpStatus.ok,
+            jsonEncode({
+              'status': 'COMPLETED',
+              'providerResponse': {'httpStatus': 200},
+              'output': outputValue,
+            }),
+          );
+        };
+    client = createClient();
   });
 
   test('real Free tier inspect fixture clears the zero-price gate', () async {
@@ -138,6 +152,137 @@ void main() {
       useCache: false,
     );
     expect(result.outcome, MonidOutcome.ok);
+  });
+
+  test('synchronous run timeout defaults to 90 seconds', () {
+    expect(client.runTimeout, const Duration(seconds: 90));
+  });
+
+  test('real synchronous run response preserves all three videos', () async {
+    final fixtureBody = File('test/fixtures/monid/real_run_youtube_search.json')
+        .readAsStringSync();
+    final fixture = jsonDecode(fixtureBody) as Map<String, dynamic>;
+    runResponseBody = fixtureBody;
+
+    final result = await client.lookup('/free/youtube/search', {
+      'query': 'roman bridges',
+      'limit': 3,
+    }, requestId: 'real-run-youtube-search');
+
+    expect(result.outcome, MonidOutcome.ok);
+    expect(result.runId, fixture['runId']);
+    expect(result.charged, isFalse);
+    expect(client.disabled, isFalse);
+    expect(fixture['providerResponse']['httpStatus'], HttpStatus.ok);
+    expect(fixture['status'], 'COMPLETED');
+    expect(fixture['outcome'], 'SUCCEEDED');
+    expect(fixture['price'], {
+      'type': 'PER_CALL',
+      'amount': {'value': 0, 'currency': 'USD'},
+    });
+    expect(fixture['cost'], {'value': 0, 'currency': 'USD'});
+    expect(fixture['billedUnits'], 1);
+    expect(requests.map((uri) => uri.path), ['/v1/inspect', '/v1/run']);
+    final output = (result.data as Map)['untrustedData'] as Map;
+    final videos = (output['videos'] as List).cast<Map>();
+    expect(
+      videos
+          .map((video) => [video['id'], video['url'], video['title']])
+          .toList(),
+      [
+        [
+          'o-ncxDpuAE8',
+          'https://www.youtube.com/watch?v=o-ncxDpuAE8',
+          'Where are the Greatest Bridges of Ancient Rome?',
+        ],
+        [
+          'IC1LDQZJtcI',
+          'https://www.youtube.com/watch?v=IC1LDQZJtcI',
+          'Roman Bridges with Architect Manuel Bravo',
+        ],
+        [
+          '7ynOEJVjxqI',
+          'https://www.youtube.com/watch?v=7ynOEJVjxqI',
+          'How the Roman Army built Bridges and Forts',
+        ],
+      ],
+    );
+  });
+
+  test(
+    'reported zero cost is accepted and positive reported cost is charged',
+    () async {
+      final fixture = jsonDecode(
+        File('test/fixtures/monid/real_run_youtube_search.json')
+            .readAsStringSync(),
+      ) as Map<String, dynamic>;
+      runResponseBody = jsonEncode({
+        ...fixture,
+        'billing': {
+          'reportedCost': {'value': 0, 'unit': 'USD'},
+        },
+      });
+      final zero = await client.lookup('/free/youtube/search', {
+        'query': 'reported zero cost',
+      }, requestId: 'reported-zero-cost');
+      expect(zero.outcome, MonidOutcome.ok);
+      expect(zero.charged, isFalse);
+      expect(client.disabled, isFalse);
+
+      runResponseBody = jsonEncode({
+        ...fixture,
+        'billing': {
+          'reportedCost': {'value': 0.01, 'unit': 'USD'},
+        },
+      });
+      final positive = await client.lookup('/free/youtube/search', {
+        'query': 'reported positive cost',
+      }, requestId: 'reported-positive-cost');
+      expect(positive.outcome, MonidOutcome.ok);
+      expect(positive.charged, isTrue);
+      expect(client.disabled, isTrue);
+    },
+  );
+
+  test(
+    'a 40-second-scaled synchronous run completes inside its 90-second timeout',
+    () async {
+      runDelay = const Duration(milliseconds: 40);
+      client = createClient(runTimeout: const Duration(milliseconds: 90));
+      outputValue = {
+        'videos': [
+          {'id': 'slow-run', 'url': 'https://example.com/slow-run'},
+        ],
+      };
+      final result = await client.lookup('/free/youtube/search', {
+        'query': 'slow synchronous run',
+      }, requestId: 'slow-sync-run');
+      expect(result.outcome, MonidOutcome.ok);
+      expect(result.charged, isFalse);
+    },
+  );
+
+  test('a timed-out run stays uncertain and is not repeated', () async {
+    runDelay = const Duration(milliseconds: 40);
+    client = createClient(runTimeout: const Duration(milliseconds: 30));
+    const input = {'query': 'timed out synchronous run'};
+    const requestId = 'timed-out-sync-run';
+    final result = await client.lookup(
+      '/free/youtube/search',
+      input,
+      requestId: requestId,
+    );
+    expect(result.outcome, MonidOutcome.uncertain);
+    final calls = requests.length;
+
+    runDelay = Duration.zero;
+    final retry = await client.lookup(
+      '/free/youtube/search',
+      input,
+      requestId: requestId,
+    );
+    expect(retry.outcome, MonidOutcome.uncertain);
+    expect(requests, hasLength(calls));
   });
 
   test('ready requires a non-empty key and an enabled client', () {

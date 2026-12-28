@@ -72,6 +72,7 @@ class MonidClient {
     required this.vault,
     required this.workspace,
     this.transport,
+    this.runTimeout = const Duration(seconds: 90),
     DateTime Function()? clock,
     Future<void> Function(Duration)? delay,
     this.dataDir,
@@ -92,6 +93,7 @@ class MonidClient {
   final SecretVault vault;
   final Workspace workspace;
   final MonidTransport? transport;
+  final Duration runTimeout;
   final DateTime Function() clock;
   final Future<void> Function(Duration) delay;
   final String? dataDir;
@@ -186,8 +188,17 @@ class MonidClient {
       HttpHeaders.authorizationHeader: 'Bearer $key',
       if (body != null) HttpHeaders.contentTypeHeader: 'application/json',
     };
+    final responseTimeout = method == 'POST' && path == '/v1/run'
+        ? runTimeout
+        : const Duration(seconds: 30);
     if (transport != null) {
-      return transport!(method, uri, headers, body, followRedirects: false);
+      return transport!(
+        method,
+        uri,
+        headers,
+        body,
+        followRedirects: false,
+      ).timeout(responseTimeout);
     }
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15);
@@ -198,15 +209,10 @@ class MonidClient {
       request.followRedirects = false;
       headers.forEach(request.headers.set);
       if (body != null) request.write(jsonEncode(body));
-      final response = await request.close().timeout(
-        const Duration(seconds: 30),
-      );
+      final response = await request.close().timeout(responseTimeout);
       return (
         response.statusCode,
-        await response
-            .transform(utf8.decoder)
-            .join()
-            .timeout(const Duration(seconds: 30)),
+        await response.transform(utf8.decoder).join().timeout(responseTimeout),
       );
     } finally {
       client.close(force: true);
@@ -1137,6 +1143,7 @@ class MonidClient {
   bool _hasCharge(Map<String, dynamic> value) {
     final billing = value['billing'];
     final actual = billing is Map ? billing['actualCost'] : null;
+    final reported = billing is Map ? billing['reportedCost'] : null;
     final cost = value['cost'];
     num? amount(Object? raw) {
       if (raw is num) return raw;
@@ -1144,7 +1151,9 @@ class MonidClient {
       return null;
     }
 
-    return (amount(actual) ?? 0) > 0 || (amount(cost) ?? 0) > 0;
+    return (amount(actual) ?? 0) > 0 ||
+        (amount(reported) ?? 0) > 0 ||
+        (amount(cost) ?? 0) > 0;
   }
 
   Map<String, dynamic>? _withEvidence(
