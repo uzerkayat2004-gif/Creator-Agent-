@@ -50,7 +50,11 @@ class _Media extends CreatorBridgeServer {
     final name = args['palette'] ?? 'test';
     final file = File('${toolkit.outputDirFor(null).path}/$name.$ext');
     if (tool == 'ca_render_hyperframes' || tool == 'ca_assemble_timeline') {
-      final rendered = Process.runSync('ffmpeg', [
+      final media = await toolkit.invoke('media_check', const {});
+      if (media['ok'] != true) {
+        throw StateError('No working video encoder for the test cut.');
+      }
+      final rendered = Process.runSync(media['ffmpeg'] as String, [
         '-v',
         'error',
         '-f',
@@ -64,9 +68,7 @@ class _Media extends CreatorBridgeServer {
         '-t',
         '45',
         '-c:v',
-        'libx264',
-        '-preset',
-        'ultrafast',
+        media['videoEncoder'] as String,
         '-pix_fmt',
         'yuv420p',
         '-r',
@@ -166,7 +168,7 @@ void main() {
     expect(ws.nextCheck(post, today.add(const Duration(days: 9))).due, isFalse);
   });
   test('Goal blocks unchecked references, missing narration and failed render, then requires current files', () async {
-    final dir = Directory.systemTemp.createTempSync('creator-cut-test');
+    final dir = (Directory('build')..createSync()).createTempSync('creator-cut-test');
     final agent = AgentController(
       workspace: ws,
       dataDir: dir.path,
@@ -258,7 +260,7 @@ void main() {
       final a = ws.create('Creator', 'First', 0);
       a['team'] = [0, 1];
       final b = ws.create('Studio', 'Other', 0);
-      final dir = Directory.systemTemp.createTempSync('creator-scope-test');
+      final dir = (Directory('build')..createSync()).createTempSync('creator-scope-test');
       try {
         final server = CreatorBridgeServer(
           workspace: ws,
