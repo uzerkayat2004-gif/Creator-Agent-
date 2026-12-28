@@ -234,6 +234,7 @@ abstract final class CapabilityPolicy {
   static const _footage = 'ca_analyze_footage';
   static const _verify = {'ca_media_probe', 'ca_extract_frames', _footage};
   static const _media = {
+    'ca_timeline',
     ..._verify,
     'ca_visuals',
     'ca_tts_generate',
@@ -312,6 +313,7 @@ abstract final class CapabilityPolicy {
     WorkflowStage.researchOnly => {..._lookup, ..._research, ..._browser},
     WorkflowStage.planning => {
       'ca_visuals',
+      'ca_timeline',
       ..._lookup,
       ..._questions,
       ..._research,
@@ -331,6 +333,7 @@ abstract final class CapabilityPolicy {
     },
     WorkflowStage.review => {
       'ca_visuals',
+      'ca_timeline',
       ..._lookup,
       ..._questions,
       ..._verify,

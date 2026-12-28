@@ -183,6 +183,13 @@ class WorkToolkit extends CreatorToolkit {
   bool get rendered =>
       calls.any((c) => c.startsWith('render_') || c == 'assemble_timeline');
 
+  Future<Data> invokeReal(
+    String tool,
+    Data args, {
+    String? projectId,
+    Duration timeout = const Duration(seconds: 120),
+  }) => super.invoke(tool, args, projectId: projectId, timeout: timeout);
+
   @override
   String? locatePython() =>
       Platform.environment['TRIAL_PYTHON'] ??

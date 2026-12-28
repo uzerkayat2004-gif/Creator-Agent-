@@ -20,6 +20,7 @@ Copy-Item 'toolkit\browser_service.py' $toolkitDest -Force
 Copy-Item 'toolkit\visual_assets.py' $toolkitDest -Force
 Copy-Item 'toolkit\packages.py' $toolkitDest -Force
 Copy-Item 'toolkit\footage_analyzer.py' $toolkitDest -Force
+Copy-Item 'toolkit\timeline_render.py' $toolkitDest -Force
 $bundled = Join-Path $PWD 'build\bundled-runtime'
 if (Test-Path -LiteralPath $bundled) {
     foreach ($name in 'python', 'engines', 'ms-playwright', 'piper') {

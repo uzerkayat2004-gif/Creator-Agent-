@@ -59,6 +59,7 @@ const Map<String, String> toolSummaries = {
   'ca_tts_generate': 'Generate narration audio (ElevenLabs when set up, otherwise local voice)',
   'ca_transcribe_audio': 'Local Whisper speech-to-text -> SRT captions',
   'ca_media_probe': 'Probe duration, size & audio via FFmpeg',
+  'ca_timeline': 'Edit, preview and check a private multitrack cut',
   'ca_analyze_footage': 'Review local footage and save a private edit plan without rendering',
   'ca_extract_frames': 'Extract review keyframes via FFmpeg',
   'ca_generate_cover':
@@ -68,7 +69,7 @@ const Map<String, String> toolSummaries = {
       'Render animated HTML->9:16 1080x1920 MP4 (HyperFrames)',
   'ca_scaffold_remotion': 'Scaffold editable Remotion React video project',
   'ca_assemble_timeline':
-      'Assemble 1080x1920 Short from scenes, narration, and captions',
+      'Assemble scenes with original audio, narration and captions at the requested dimensions',
   'ca_browser_open': 'Open a public URL in this agent\'s isolated browser',
   'ca_browser_snapshot':
       'Inspect page text, [eN] interactive refs, errors & PNG screenshot',

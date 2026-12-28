@@ -366,6 +366,7 @@ Map<String, dynamic> _args(String tool, _Place t, {bool withProject = true}) {
     'ca_tts_generate' => {...pid, 'text': 'Hello'},
     'ca_transcribe_audio' || 'ca_extract_frames' => {...pid, 'path': t.media},
     'ca_media_probe' => {'path': t.media},
+    'ca_timeline' => {...pid, 'itemId': t.itemId ?? 'missing-item', 'action': 'read'},
     'ca_analyze_footage' => {
       ...pid,
       'itemId': t.itemId ?? 'missing-item',
@@ -489,9 +490,9 @@ void main() {
   tearDown(() => root.deleteSync(recursive: true));
 
   test(
-    'The contract has 69 tools and 8 roles, and each has sample arguments',
+    'The contract has 70 tools and 8 roles, and each has sample arguments',
     () {
-      expect(contract.length, 69);
+      expect(contract.length, 70);
       final w = _World(root);
       for (final tool in contract.keys) {
         expect(() => _args(tool, w.own), returnsNormally, reason: tool);
@@ -506,7 +507,7 @@ void main() {
   for (final agent in _agents) {
     final manager = agent == 'creator-manager';
     test(
-      '$agent: 69 tools x own, foreign, global, missing, archived and revoked targets',
+      '$agent: 70 tools x own, foreign, global, missing, archived and revoked targets',
       () async {
         var ran = 0, allowed = 0, refused = 0;
         final sameAnswer = <String, Map<String, String>>{};
