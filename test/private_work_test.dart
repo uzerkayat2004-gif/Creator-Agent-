@@ -427,6 +427,29 @@ void main() {
     expect(p.model.prompts.single, contains('Calm'));
   });
 
+  test('text saved beside a cut never replaces it: the cut can be approved and is what a revision builds on', () async {
+    p.model.copy = [
+      jsonEncode({'drafts': {for (final c in ['X', 'x', 'YouTube', 'youtube', 'YouTube Shorts']) c: 'Round arches grip harder under weight.'}}),
+    ];
+    await p.say('$bridgeRequest for YouTube and X', project: project);
+    await p.settle();
+    await p.say('I checked the sources', project: project);
+    await p.settle();
+    final first = Map<String, dynamic>.from(p.job);
+    expect(first['status'], 'awaiting_review', reason: '${first['reason']}');
+    expect(first['postId'], isNotNull);
+    String? current() => p.ws.contentItem('${first['itemId']}')!.currentRevisionId;
+    expect(current(), first['revisionId']);
+    p.toolkit.length = 28;
+    await p.say('Make it two seconds shorter', project: project);
+    await p.settle();
+    expect(p.job['baseVersion'], first['revisionId']);
+    expect(p.job['status'], 'awaiting_review', reason: '${p.job['reason']}');
+    expect(current(), p.job['revisionId']);
+    p.ws.resolveApproval('${p.job['approvalId']}', approve: true);
+    expect(p.ws.rows('approvals').firstWhere((a) => a['id'] == p.job['approvalId'])['status'], 'approved');
+  });
+
   test('a repeat asks new or revise, and new is separate work', () async {
     await toPlan();
     expect(await p.say(bridgeRequest, project: project), contains('Should I revise it, or make a new one?'));

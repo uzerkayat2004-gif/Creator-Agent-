@@ -1130,10 +1130,7 @@ Future<Data> _runWorkspaceGoal(
     final package = work?.deliver(current, video: video) ?? '';
     if (package.isNotEmpty) {
       // Copy saved beside the cut never takes its place as the current version.
-      final saved = ws.contentItem(current.id)!;
-      if (saved.currentRevisionId != revision.id) {
-        ws.updateContentItem(saved.copyWith(currentRevisionId: revision.id));
-      }
+      ws.setCurrentRevision(current.id, revision.id);
     }
     // Only a delivered cut is ready; a failure above is reported instead.
     job['status'] = 'awaiting_review';
