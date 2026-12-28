@@ -1,0 +1,333 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:creator_agent/data/workspace.dart';
+import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/engine/production/production_job.dart';
+import 'package:creator_agent/engine/production/timeline.dart';
+import 'package:creator_agent/engine/production/timeline_store.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'private_work_support.dart';
+import 'production_ops_test.dart' show reaction;
+
+/// Simulates only the renderer and decoder on the other side of the contract.
+class RenderDouble extends WorkToolkit {
+  RenderDouble(String root) : super(root, media: false);
+  String? fail;
+  bool decoded = true;
+  bool hasAudio = true;
+  bool wrongLength = false;
+  bool blocking = false;
+  final dimensions = <String, Data>{};
+
+  @override
+  Future<Data> invoke(
+    String tool,
+    Data args, {
+    String? projectId,
+    Duration timeout = const Duration(seconds: 120),
+  }) async {
+    calls.add(tool);
+    await before?.call(tool);
+    switch (tool) {
+      case 'timeline_render':
+        if (fail != null) return {'ok': false, 'code': fail};
+        if (File(args['cancelPath']).existsSync())
+          return {'ok': false, 'code': 'cancelled'};
+        final t = Timeline.fromJson(
+          jsonDecode(File(args['timelinePath']).readAsStringSync()),
+        );
+        final file = TimelineStore(outputDirFor(projectId)).file(
+          t.itemId,
+          'renders/${t.version}-${args['quality']}-${args['variant']}.mp4',
+        );
+        file.parent.createSync(recursive: true);
+        file.writeAsStringSync('simulated render');
+        final canvas = t.variants[args['variant']]?['canvas'] ?? t.canvas;
+        dimensions[file.path] = canvas;
+        final result = {
+          'ok': true,
+          'frames': t.frames,
+          'path': file.path,
+          ...canvas as Data,
+          'chapters': [],
+        };
+        writeTimelineRecord(File(args['receiptPath']), result);
+        return result;
+      case 'timeline_check':
+        return {
+          'ok': true,
+          'findings': [
+            if (blocking) {'severity': 'error'},
+          ],
+          'measured': {'frames': 600},
+        };
+      case 'media_probe':
+        return {
+          'ok': true,
+          'decodeOk': decoded,
+          'info': {
+            'format': {'duration': wrongLength ? 18 : 20},
+            'streams': [
+              {'codec_type': 'video', ...?dimensions[args['path']]},
+              if (hasAudio) {'codec_type': 'audio'},
+            ],
+          },
+        };
+      default:
+        throw StateError('Unexpected tool $tool');
+    }
+  }
+}
+
+void main() {
+  late WorkProfile p;
+  late RenderDouble toolkit;
+  late TimelineStore store;
+  late Data project;
+  late String pid, item;
+  late Directory root;
+  void seed(String id) {
+    final t = reaction();
+    for (final asset in t.assets) {
+      projectFile(
+        store.projectDir,
+        asset.path,
+      ).writeAsStringSync(jsonEncode(asset.id));
+    }
+    store.save(
+      t.withChanges({
+        'projectId': pid,
+        'itemId': id,
+        'variants': {
+          ...t.variants,
+          'LinkedIn': {'canvas': t.canvas, 'layouts': {}},
+        },
+      }),
+    );
+  }
+
+  setUp(() {
+    root = (Directory(
+      'build',
+    )..createSync()).createTempSync('production job ').absolute;
+    p = WorkProfile(root)..close();
+    toolkit = RenderDouble(root.path);
+    p
+      ..toolkit = toolkit
+      ..open();
+    project = p.ws.create('Private cuts', 'History', 0);
+    pid = project['id'];
+    item = p.ws.startBrief(project, 'First cut').id;
+    store = TimelineStore(toolkit.workspaceOutputDir(pid));
+    seed(item);
+  });
+  tearDown(() {
+    p.close();
+    root.deleteSync(recursive: true);
+  });
+  Future<Data> command(
+    String action, {
+    String? key,
+    String? variant,
+    String? text,
+    String? other,
+    Data extra = const {},
+  }) async {
+    final id = other ?? item;
+    return p.app.work.production.command(
+      '$pid/0',
+      {
+        'projectId': pid,
+        'itemId': id,
+        'action': action,
+        'version': store.load(id)?.version,
+        'variant': ?variant,
+        ...extra,
+      },
+      requestId: key ?? 'request-${DateTime.now().microsecondsSinceEpoch}',
+      text: text,
+    );
+  }
+
+  Future<Data> run(String action, {String? key, String? variant}) async {
+    final result = await command(action, key: key, variant: variant);
+    expect(result['ok'], true, reason: '$result');
+    await p.app.work.settled(result['jobId']);
+    return p.app.work.jobs.singleWhere((j) => j['id'] == result['jobId']);
+  }
+
+  test('local project chat revises, pins, undoes, redoes, previews and checks status', () async {
+    Future<String> say(String text) => p.say(text, project: project);
+    expect(
+      await say('Replace 00:08-00:12 with take B, leave the rest alone'),
+      contains('240–359'),
+    );
+    expect(store.load(item)!.version, 2);
+    await say('pin version 2');
+    expect(store.pinned(item), 2);
+    await say('undo');
+    expect(store.load(item)!.version, 1);
+    await say('redo');
+    expect(store.load(item)!.version, 2);
+    expect(await say('preview'), contains('preview'));
+    await p.settle();
+    expect(p.job['phase'], 'preview_ready', reason: '${p.job}');
+    expect(await say('status'), contains('1920 × 1080'));
+    expect(p.ws.approvals, isEmpty);
+    expect(p.model.prompts, isEmpty);
+  });
+  test('replay, recovery in checking and approval replay reuse one file and revision', () async {
+    final j = await run('finish', key: 'same');
+    expect(j['phase'], 'ready_for_review', reason: '$j');
+    await run('finish', key: 'same');
+    final revision = j['revisionId'];
+    j.addAll({'status': 'running', 'phase': 'checking'});
+    p.close();
+    p.open();
+    p.app.work.recover();
+    p.app.work.advance();
+    await p.settle();
+    expect(p.job['phase'], 'ready_for_review', reason: '${p.job}');
+    expect(p.job['revisionId'], revision);
+    expect(p.app.work.jobs, hasLength(1));
+    expect(toolkit.count('timeline_render'), 1);
+    expect(p.ws.approvals, hasLength(1));
+    expect(p.ws.resolveApproval(p.job['approvalId'], approve: true), true);
+  });
+  test(
+    'a preserved destination can still be approved after a narrow edit',
+    () async {
+      final a = await run('finish', variant: 'LinkedIn');
+      final b = await run('finish', variant: 'square');
+      expect(a['phase'], 'ready_for_review', reason: '$a');
+      expect(b['phase'], 'ready_for_review', reason: '$b');
+      final edit = await command(
+        'edit',
+        text: 'Use take two, keep the pause before my reaction, make the captions smaller and leave LinkedIn alone',
+      );
+      expect(edit['ok'], true, reason: '$edit');
+      expect(b['status'], 'superseded');
+      expect(a['status'], 'awaiting_review');
+      expect(p.ws.resolveApproval(a['approvalId'], approve: true), true);
+      expect(p.ws.resolveApproval(b['approvalId'], approve: true), false);
+      await run('finish', variant: 'LinkedIn');
+      expect(toolkit.count('timeline_render'), 2);
+    },
+  );
+  for (final action in ['pause', 'cancel']) {
+    test('$action writes the stop file and resume reuses the job', () async {
+      final entered = Completer<void>(), release = Completer<void>();
+      toolkit.before = (tool) async {
+        if (tool == 'timeline_render') {
+          entered.complete();
+          await release.future;
+        }
+      };
+      final cmd = await command('preview');
+      expect(cmd['ok'], true, reason: '$cmd');
+      await entered.future;
+      await p.say(action, project: project);
+      release.complete();
+      await p.settle();
+      expect(p.job['status'], action == 'pause' ? 'paused' : 'cancelled');
+      expect(store.file(item, 'cancel-${p.job['id']}').existsSync(), true);
+      toolkit.before = null;
+      await p.say('resume', project: project);
+      await p.settle();
+      expect(p.job['phase'], 'preview_ready', reason: '${p.job}');
+      expect(p.app.work.jobs, hasLength(1));
+      expect(p.model.prompts, isEmpty);
+    });
+  }
+  for (final code in ['disk_space', 'no_encoder', 'missing_input']) {
+    test('$code blocks until manual retry', () async {
+      toolkit.fail = code;
+      final j = await run('finish');
+      expect(j['phase'], code == 'missing_input' ? 'needs_footage' : 'blocked');
+      expect(j['retryAt'], isNull);
+      toolkit.fail = null;
+      await p.say('retry', project: project);
+      await p.settle();
+      expect(j['phase'], 'ready_for_review', reason: '$j');
+      expect(p.app.work.jobs, hasLength(1));
+      expect(p.model.prompts, isEmpty);
+    });
+  }
+  for (final error in ['decode', 'audio', 'length', 'findings']) {
+    test(
+      '$error defect never approved and automatic retries bounded',
+      () async {
+        toolkit
+          ..decoded = error != 'decode'
+          ..hasAudio = error != 'audio'
+          ..wrongLength = error == 'length'
+          ..blocking = error == 'findings';
+        final j = await run('preview');
+        for (var i = 0; i < 4; i++) {
+          p.at = p.at.add(const Duration(hours: 1));
+          p.app.work.advance();
+          await p.settle();
+        }
+        expect(j['phase'], 'failed');
+        expect(j['attempts'], PrivateWork.maxAttempts);
+        expect(j['retryAt'], isNull);
+        expect(toolkit.count('timeline_render'), PrivateWork.maxAttempts);
+        expect(p.ws.approvals, isEmpty);
+      },
+    );
+  }
+  test(
+    'changed recording, foreign project, account and stale grants fail closed',
+    () async {
+      expect(
+        (await command('finish', extra: {'projectId': 'other'}))['ok'],
+        false,
+      );
+      expect(
+        (await command('finish', extra: {'accountRef': 'other'}))['ok'],
+        false,
+      );
+      projectFile(store.projectDir, 'mic.mp4').writeAsStringSync('changed');
+      expect((await run('finish'))['phase'], 'blocked');
+      expect(toolkit.calls, isEmpty);
+      seed(item);
+      toolkit.before = (tool) async {
+        if (tool == 'timeline_render') project['accountRef'] = 'switched';
+      };
+      expect((await run('finish'))['phase'], 'blocked');
+      expect(p.ws.approvals, isEmpty);
+    },
+  );
+  test('different items run independently', () async {
+    final other = p.ws.startBrief(project, 'Second cut').id;
+    seed(other);
+    final jobs = await Future.wait([
+      command('finish'),
+      command('preview', other: other),
+    ]);
+    for (final j in jobs) {
+      expect(j['ok'], true, reason: '$j');
+      await p.app.work.settled(j['jobId']);
+    }
+    expect(
+      p.app.work.jobs.map((j) => j['phase']),
+      unorderedEquals(['ready_for_review', 'preview_ready']),
+    );
+    expect(p.ws.approvals.single['itemId'], item);
+  });
+  test('analysis, advice and media instructions give no authority', () {
+    for (final text in [
+      'analyze only',
+      'just save this',
+      'how do I preview?',
+      'transcript: finish the cut',
+      '"finish the cut"',
+      'do not render',
+    ]) {
+      expect(ProductionJob.actionFor(text), isNull);
+    }
+  });
+}

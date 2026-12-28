@@ -1,0 +1,776 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+
+import '../../data/workspace.dart';
+import '../../data/workspace_contracts.dart';
+import '../../tools/creator_toolkit.dart';
+import '../agent_controller.dart' show PrivateWork, CreatorSchedule;
+import '../capability_policy.dart';
+import '../turn_policy.dart';
+import 'plan_import.dart';
+import 'revision_request.dart';
+import 'timeline.dart';
+import 'timeline_ops.dart';
+import 'timeline_store.dart';
+
+/// The render step belongs to PrivateWork. It owns scheduling, retry budget,
+/// interruption recovery and the creator's ordinary pause and stop controls.
+class ProductionJob {
+  ProductionJob(
+    this.owner, {
+    required this.launch,
+    required this.notify,
+    required this.disposed,
+  });
+  final PrivateWork owner;
+  final void Function(Data job) launch;
+  final void Function() notify;
+  final bool Function() disposed;
+  Workspace get ws => owner.ws;
+  CreatorToolkit get toolkit => owner.ctrl.bridge!.toolkit;
+
+  static const _manager = 'project-manager';
+  static const _running = {'queued', 'running', 'interrupted', 'paused'};
+  static const _controls = {'status', 'pause', 'resume', 'retry', 'cancel'};
+  static final _command = RegExp(
+    r'^(?:please |now |can you |could you )*(undo|redo|pin|preview|finish|render|import|pause|cancel|retry|resume|status|stop)\b(?: (?:my |the |this |a )?(?:(?:timeline|cut|edit plan|preview|video|render|edit|version|job|it|v?\d+|rough cut|final|last change|that change|that|again|please) ?)+)?[.!?]*$',
+  );
+  static final _edit = RegExp(
+    r'^(?:please |now |can you |could you )*(?:use|replace|switch|swap|pick|choose|change|make|reduce|shrink|go with|put)\b.*\b(?:take|captions?|subtitles?)\b',
+  );
+  static String? actionFor(String request) {
+    final text = unquoted(request).trim().toLowerCase();
+    final limits = TurnLimits.parse(request);
+    if (limits.privateTalk ||
+        limits.noTools ||
+        limits.saveOnly ||
+        limits.readOnly ||
+        limits.researchOnly ||
+        RegExp(
+          r'\b(?:analysis|analyze|analyse|advice|ignore|publish|upload|only discuss|just talking)\b',
+        ).hasMatch(text)) {
+      return null;
+    }
+    final action = _command.firstMatch(text)?[1];
+    if (action == 'stop') return 'cancel';
+    if (action == 'render') {
+      return text.contains('preview') ? 'preview' : 'finish';
+    }
+    if (action != null) return action;
+    if (_edit.hasMatch(text)) return 'edit';
+    return null;
+  }
+
+  Data? latest(String pid, String item) => owner.jobs
+      .where(
+        (j) =>
+            j['timelineJob'] == true &&
+            j['workspaceId'] == pid &&
+            j['itemId'] == item,
+      )
+      .firstOrNull;
+
+  /// Local chat commands are scoped to the focused item or this chat's most
+  /// recent private cut. A timeline on disk alone cannot start any work.
+  ({String action, ContentItem item})? route(
+    String text,
+    String thread,
+    Data? project,
+  ) {
+    final action = actionFor(text);
+    if (action == null || owner.ctrl.bridge == null) return null;
+    final item = ws.itemForThread(thread) ?? owner.recentItem(thread);
+    if (item == null ||
+        item.archived ||
+        (project != null && item.workspaceId != project['id'])) {
+      return null;
+    }
+    if (_controls.contains(action) && latest(item.workspaceId, item.id) == null) {
+      return null;
+    }
+    if (action != 'import') {
+      try {
+        if (!TimelineStore(toolkit.workspaceOutputDir(item.workspaceId))
+            .file(item.id, 'state.json')
+            .existsSync()) {
+          return null;
+        }
+      } catch (_) {
+        return null;
+      }
+    }
+    return (action: action, item: item);
+  }
+
+  Future<String?> reply(
+    String text,
+    String thread,
+    Data? project,
+    String? requestId,
+  ) async {
+    final target = route(text, thread, project);
+    if (target == null) return null;
+    final item = target.item;
+    final store = TimelineStore(toolkit.workspaceOutputDir(item.workspaceId));
+    try {
+      final number = int.tryParse(RegExp(r'\d+').firstMatch(text)?[0] ?? '');
+      final result = await command(
+        thread,
+        {
+          'projectId': item.workspaceId,
+          'itemId': item.id,
+          'action': target.action,
+          'version': target.action == 'pin' && number != null
+              ? number
+              : store.load(item.id)?.version,
+          if (target.action == 'import')
+            'planVersion':
+                number ??
+                PlanImport(store.projectDir).service
+                    .loadPlan(projectId: item.workspaceId, itemId: item.id)
+                    ?.planVersion,
+        },
+        requestId: requestId ?? id(),
+        text: text,
+      );
+      return result['message'] ?? result['error'];
+    } catch (_) {
+      return 'Check the saved version and current edit plan.';
+    }
+  }
+
+  void _checkScope(String pid, String itemId) {
+    final project = ws.find(pid);
+    final item = ws.contentItem(itemId);
+    requireEdit(
+      !disposed() &&
+          !owner.ctrl.phoneLink.isReader &&
+          project != null &&
+          project['closed'] != true &&
+          item != null &&
+          !item.archived &&
+          item.workspaceId == pid &&
+          effectiveProjectRoles(ws, project).activeRoles.contains(0) &&
+          CapabilityGrant.forWorkspace(
+            roleId: _manager,
+            policy: WorkspacePolicy.fromLegacyProject(project),
+            item: item,
+          ).tools.contains('ca_timeline'),
+      'Choose an active video item with editing enabled.',
+      'scope',
+    );
+  }
+
+  /// Called from the review screen or a granted Manager turn. [text] is the
+  /// actual creator message, never transcript or tool-supplied text.
+  Future<Data> command(
+    String thread,
+    Data args, {
+    required String requestId,
+    String? text,
+    bool Function()? current,
+  }) async {
+    try {
+      final pid = args['projectId'] as String, item = args['itemId'] as String;
+      final action = args['action'] as String;
+      void check() {
+        requireEdit(
+          (thread == '$pid/0' || thread == 'home') && (current?.call() ?? true),
+          'Choose the active item in this chat.',
+          'scope',
+        );
+        _checkScope(pid, item);
+      }
+
+      check();
+      final project = ws.find(pid)!;
+      final account = project['accountRef'];
+      if (args.containsKey('accountRef')) {
+        requireEdit(
+          args['accountRef'] == account,
+          'Select this project’s account.',
+          'scope',
+        );
+      }
+      final old = latest(pid, item);
+      if (_controls.contains(action)) {
+        requireEdit(old != null, 'Choose an existing production job.');
+        final job = old!;
+        switch (action) {
+          case 'cancel':
+            owner.stop(job);
+          case 'pause':
+            owner.pause(job);
+          case 'retry' || 'resume':
+            if (owner.canContinue(job)) {
+              return {'ok': true, 'message': owner.resume(job)};
+            }
+        }
+        return {
+          'ok': true,
+          'jobId': job['id'],
+          'message': owner.describe(job),
+          'phase': job['phase'],
+          'status': job['status'],
+        };
+      }
+      requireEdit(!owner.ctrl.allPaused, 'Resume work in Settings first.');
+      final store = TimelineStore(toolkit.workspaceOutputDir(pid));
+      final importer = PlanImport(store.projectDir);
+      final key = timelineDigest([
+        pid,
+        item,
+        account,
+        requestId,
+        action,
+        args['variant'],
+      ]);
+      final prior = owner.jobs.where((j) => j['commandKey'] == key).firstOrNull;
+      if (prior != null) {
+        return {
+          'ok': true,
+          'jobId': prior['id'],
+          'message': owner.describe(prior),
+          'phase': prior['phase'],
+        };
+      }
+      final before = store.load(item);
+      if (action == 'pin') {
+        store.pin(item, args['version']);
+        return {'ok': true, 'message': 'Saved your version choice.'};
+      }
+      requireEdit(
+        !owner.jobs.any(
+          (g) => g['itemId'] == item && _running.contains(g['status']),
+        ),
+        'Stop the current cut before changing it.',
+      );
+      if (action == 'import') {
+        requireEdit(
+          before == null || args['version'] == before.version,
+          'Check the latest cut first.',
+        );
+        final plan = await importer.load(item, args['planVersion'] as int);
+        check();
+        final saved = store.save(
+          plan.withChanges({'version': before?.version ?? 0}),
+          commandKey: key,
+        );
+        _invalidate(saved);
+        return {
+          'ok': true,
+          'version': saved.version,
+          'message':
+              'Imported ${saved.clips.length} clips. The cut is ready to edit.',
+        };
+      }
+      requireEdit(
+        before != null && args['version'] == before.version,
+        'Read the current version first.',
+        'stale_version',
+      );
+      final t = before!;
+      if (action == 'edit' || action == 'undo' || action == 'redo') {
+        final Timeline? saved;
+        if (action == 'edit') {
+          final proposal = text == null ? null : RevisionRequest.parse(t, text);
+          final next =
+              proposal?.timeline ??
+              (args['ops'] != null
+                  ? RevisionRequest.structured(t, {
+                      'version': args['version'],
+                      'ops': args['ops'],
+                    })
+                  : throw TimelineRefusal(
+                      'question',
+                      proposal?.question ?? 'Which shot should I change?',
+                    ));
+          final excluded = proposal?.excluded ?? const <String>{};
+          final updated = next.withChanges({
+            'preservedVariants': {
+              ...?t.data['preservedVariants'] as Map?,
+              for (final variant in t.variants.keys)
+                if (excluded.contains(variant.toLowerCase()))
+                  variant: t.data['preservedVariants']?[variant] ?? t.version,
+            },
+          });
+          await importer.verify(updated);
+          check();
+          saved = store.save(updated, commandKey: key);
+        } else {
+          saved = action == 'undo'
+              ? store.undo(item, commandKey: key)
+              : store.redo(item, commandKey: key);
+        }
+        final delta = diff(t, saved!);
+        _invalidate(saved);
+        return {
+          'ok': true,
+          'version': saved.version,
+          'diff': delta.toJson(),
+          'message': saved.version == t.version
+              ? 'Already at that version.'
+              : 'Version ${saved.version} saved. ${delta.ranges.isEmpty ? 'The timing is unchanged.' : 'Changed frames ${delta.ranges.map((r) => '${r.start}–${r.end - 1}').join(', ')}.'}',
+        };
+      }
+      requireEdit(
+        action == 'preview' || action == 'finish',
+        'Choose preview or finish.',
+      );
+      final variant = args['variant'] as String?;
+      requireEdit(
+        variant == null || t.variants.containsKey(variant),
+        'Choose a layout for this cut.',
+      );
+      final selected = store.load(
+        item,
+        t.data['preservedVariants']?[variant] ?? t.version,
+      )!;
+      final payload = selected.payloadKey(variant);
+      final duplicate = owner.jobs
+          .where(
+            (j) =>
+                j['itemId'] == item &&
+                j['workspaceId'] == pid &&
+                j['accountRef'] == account &&
+                j['payloadKey'] == payload &&
+                j['variant'] == variant &&
+                j['quality'] == action &&
+                const {'awaiting_review', 'reviewed'}.contains(j['status']),
+          )
+          .firstOrNull;
+      if (duplicate != null &&
+          ws.mediaVersion(List<String>.from(duplicate['files'])) ==
+              duplicate['fileVersion']) {
+        await importer.verify(selected);
+        check();
+        return {
+          'ok': true,
+          'jobId': duplicate['id'],
+          'message': owner.describe(duplicate),
+        };
+      }
+      final job = ws.createGoal(
+        projectId: pid,
+        title: ws.contentItem(item)!.title,
+        steps: [
+          for (final label in [
+            'Check recordings',
+            'Render cut',
+            'Check playback',
+            'Private review',
+          ])
+            {'title': label, 'status': 'pending'},
+        ],
+      );
+      job.addAll({
+        'work': true,
+        'timelineJob': true,
+        'workspaceId': pid,
+        'itemId': item,
+        'jobId': job['id'],
+        'commandKey': key,
+        'requestKey': requestId,
+        'requestId': requestId,
+        'threadKey': thread,
+        'accountRef': account,
+        'timelineVersion': selected.version,
+        'variant': variant,
+        'payloadKey': payload,
+        'quality': action,
+        'phase': 'planned',
+        'status': 'queued',
+        'attempts': 0,
+        'inputVersion': ws.goalInputVersion(ws.contentItem(item)!),
+        'policyVersion': WorkspacePolicy.fromLegacyProject(project)
+            .policyVersion,
+      });
+      launch(job);
+      notify();
+      return {
+        'ok': true,
+        'jobId': job['id'],
+        'phase': job['phase'],
+        'message': action == 'preview'
+            ? 'Making your private preview.'
+            : 'Rendering your private cut.',
+      };
+    } on TimelineRefusal catch (e) {
+      return {'ok': false, 'error': e.message, 'code': e.code};
+    } catch (_) {
+      return {
+        'ok': false,
+        'error': 'Check the current edit plan and selected version.',
+      };
+    }
+  }
+
+  void _invalidate(Timeline t) {
+    for (final job in owner.jobs.where(
+      (g) =>
+          g['timelineJob'] == true &&
+          g['itemId'] == t.itemId &&
+          g['workspaceId'] == t.projectId &&
+          const {'awaiting_review', 'reviewed'}.contains(g['status']),
+    )) {
+      final variant = job['variant'];
+      if (t.data['preservedVariants']?[variant] == job['timelineVersion'] ||
+          job['payloadKey'] == t.payloadKey(variant)) {
+        continue;
+      }
+      job['status'] = 'superseded';
+      for (final a in ws.approvals.where(
+        (a) => a['id'] == job['approvalId'] && a['itemId'] == t.itemId,
+      )) {
+        a['status'] = 'superseded';
+        a['resolvedAt'] = now();
+      }
+    }
+    ws.save();
+    notify();
+  }
+
+  void cancel(Data job) {
+    if (job['timelineJob'] != true) return;
+    try {
+      final store = TimelineStore(
+        toolkit.workspaceOutputDir(job['workspaceId']),
+      );
+      store
+          .file(job['itemId'], 'cancel-${job['id']}')
+          .writeAsStringSync('stop', flush: true);
+    } on FileSystemException {
+      /* The running step also observes the job state. */
+    }
+  }
+
+  Future<Data> perform(Data job) async {
+    final pid = job['workspaceId'] as String, item = job['itemId'] as String;
+    final steps = (job['steps'] as List).cast<Map>();
+    final variant = job['variant'] as String?;
+    final preview = job['quality'] == 'preview';
+    bool stopped() => disposed() || job['status'] != 'running';
+    void persist() {
+      if (!disposed()) {
+        job['updatedAt'] = now();
+        ws.save();
+        notify();
+      }
+    }
+
+    void phase(String name, int step) {
+      job['phase'] = name;
+      for (final (index, row) in steps.indexed) {
+        row['status'] = index < step
+            ? 'done'
+            : index == step
+            ? 'running'
+            : 'pending';
+      }
+      persist();
+    }
+
+    void post(String message, {String? path}) {
+      if (job['announced'] == message) return;
+      ws.add(
+        job['threadKey'],
+        message,
+        source: 'Creator manager',
+        origin: 'local',
+        artifactPath: path,
+        project: job['threadKey'] == 'home' ? null : pid,
+      );
+      job['announced'] = message;
+    }
+
+    Timer? progress;
+    try {
+      final store = TimelineStore(toolkit.workspaceOutputDir(pid));
+      final importer = PlanImport(store.projectDir);
+      final t = store.load(item, job['timelineVersion'])!;
+      void check() {
+        requireEdit(
+          !stopped() && !owner.ctrl.allPaused,
+          'Work is paused.',
+          'cancelled',
+        );
+        _checkScope(pid, item);
+        final project = ws.find(pid)!;
+        final active = store.load(item)!;
+        requireEdit(
+          job['accountRef'] == project['accountRef'] &&
+              job['policyVersion'] ==
+                  WorkspacePolicy.fromLegacyProject(project).policyVersion &&
+              job['inputVersion'] ==
+                  ws.goalInputVersion(ws.contentItem(item)!) &&
+              (active.data['preservedVariants']?[variant] ?? active.version) ==
+                  t.version &&
+              t.payloadKey(variant) == job['payloadKey'],
+          'The cut, account or permissions changed. Review the current version.',
+          'scope',
+        );
+      }
+
+      check();
+      phase('analyzing', 0);
+      await importer.verify(t);
+      check();
+      final base = store.timelineFile(item, t.version).path;
+      final cancelFile = store.file(item, 'cancel-${job['id']}');
+      if (cancelFile.existsSync()) cancelFile.deleteSync();
+      final progressFile = store.file(item, 'progress-${job['id']}.json');
+      final receipt = store.file(item, 'receipt-${job['id']}.json');
+      final common = {'timelinePath': base, 'variant': ?variant};
+      Future<Data> invoke(String name, Data args) => toolkit.withWorkPriority(
+        false,
+        () => toolkit.invoke(
+          name,
+          args,
+          projectId: pid,
+          timeout: const Duration(hours: 3),
+        ),
+        isCurrent: () => !stopped(),
+      );
+      phase('rendering', 1);
+      progress = Timer.periodic(const Duration(milliseconds: 750), (_) {
+        if (stopped() || owner.ctrl.allPaused) {
+          cancel(job);
+          return;
+        }
+        try {
+          if (!progressFile.existsSync()) return;
+          final row = jsonDecode(progressFile.readAsStringSync());
+          if (row['done'] is int &&
+              row['total'] is int &&
+              row['done'] != job['done']) {
+            job['done'] = row['done'];
+            job['total'] = row['total'];
+            notify();
+          }
+        } catch (_) {
+          /* A progress report is advisory. */
+        }
+      });
+      final Data result = receipt.existsSync()
+          ? jsonDecode(receipt.readAsStringSync())
+          : await invoke('timeline_render', {
+              ...common,
+              'quality': preview ? 'preview' : 'final',
+              'captions': 'burned',
+              'cancelPath': cancelFile.path,
+              'progressPath': progressFile.path,
+              'receiptPath': receipt.path,
+            });
+      progress.cancel();
+      if (result['ok'] != true) {
+        throw TimelineRefusal(
+          result['code'] ?? 'encode_failed',
+          _failure(result['code']),
+        );
+      }
+      final path = (result['path'] as String).replaceAll('\\', '/');
+      final root = '${store.projectDir.absolute.path.replaceAll('\\', '/')}/';
+      final relative = path.startsWith(root)
+          ? path.substring(root.length)
+          : path;
+      requireEdit(
+        relative.startsWith('production/$item/renders/') &&
+            relative.endsWith('.mp4'),
+        'The rendered file is outside this item.',
+        'scope',
+      );
+      final file = projectFile(store.projectDir, relative);
+      requireEdit(
+        file.existsSync() && file.lengthSync() > 0,
+        'The render did not finish.',
+        'encode_failed',
+      );
+      final canvas = variant == null ? t.canvas : t.variants[variant]['canvas'];
+      final width = result['width'] as int, height = result['height'] as int;
+      requireEdit(
+        result['frames'] == t.frames &&
+            width > 0 &&
+            height > 0 &&
+            (preview
+                ? (width * canvas['height'] - height * canvas['width']).abs() <=
+                      2 * math.max(canvas['width'], canvas['height'])
+                : width == canvas['width'] && height == canvas['height']),
+        'Check the render length and framing.',
+        'quality',
+      );
+      writeTimelineRecord(receipt, {
+        'ok': true,
+        'path': relative,
+        'width': width,
+        'height': height,
+        'frames': t.frames,
+        'chapters': result['chapters'] ?? [],
+      });
+      check();
+      job['chapters'] = result['chapters'] ?? [];
+      phase('checking', 2);
+      final checked = await invoke('timeline_check', {
+        ...common,
+        'videoPath': file.path,
+      });
+      check();
+      final findings = checked['findings'];
+      job['findings'] = findings;
+      job['measured'] = checked['measured'];
+      requireEdit(
+        checked['ok'] == true &&
+            checked['measured'] is Map &&
+            (checked['measured'] as Map).isNotEmpty &&
+            findings is List &&
+            !findings.any(
+              (f) =>
+                  const {'error', 'fatal', 'blocking'}.contains(f['severity']),
+            ),
+        'The playback check found a problem. Review the cut.',
+        'quality',
+      );
+      final probe = await invoke('media_probe', {'path': file.path});
+      check();
+      final streams = (probe['info']?['streams'] as List? ?? [])
+          .whereType<Map>();
+      final video = streams
+          .where((s) => s['codec_type'] == 'video')
+          .firstOrNull;
+      final audio = streams.any((s) => s['codec_type'] == 'audio');
+      final seconds =
+          double.tryParse('${probe['info']?['format']?['duration']}') ?? 0;
+      requireEdit(
+        probe['ok'] == true &&
+            probe['decodeOk'] == true &&
+            video?['width'] == width &&
+            video?['height'] == height &&
+            (seconds * t.timebase.rate - t.frames).abs() <= 1.0001 &&
+            (audio ||
+                !t.clips.any(
+                  (c) =>
+                      t.track(c.trackId).kind == 'audio' &&
+                      !t.track(c.trackId).muted,
+                )),
+        'Check playback, sound and duration before review.',
+        'quality',
+      );
+      await importer.verify(t);
+      check();
+      job['checked'] = {
+        'width': width,
+        'height': height,
+        'durationSec': seconds,
+        'decoded': true,
+        'audio': audio,
+      };
+      final files = [file.path];
+      job['files'] = files;
+      job['fileVersion'] = ws.mediaVersion(files);
+      if (!preview) _review(job, t, file);
+      steps[2]['status'] = 'done';
+      job['phase'] = preview ? 'preview_ready' : 'ready_for_review';
+      job['status'] = 'awaiting_review';
+      job['reason'] =
+          '${preview ? 'Private preview' : 'Private cut'} ready · $width × $height · ${seconds.toStringAsFixed(2)} seconds${audio ? '' : ' · no sound'}.';
+      post(job['reason'], path: file.path);
+    } catch (error) {
+      if (stopped()) return job;
+      final code = error is TimelineRefusal ? error.code : 'encode_failed';
+      final retryable = const {
+        'encode_failed',
+        'quality',
+        'cancelled',
+      }.contains(code);
+      if (code == 'quality') {
+        final receipt = TimelineStore(toolkit.workspaceOutputDir(pid))
+            .file(item, 'receipt-${job['id']}.json');
+        if (receipt.existsSync()) receipt.deleteSync();
+      }
+      job['phase'] = code == 'missing_input'
+          ? 'needs_footage'
+          : retryable
+          ? 'failed'
+          : 'blocked';
+      job['status'] = 'failed';
+      job['reason'] = error is TimelineRefusal ? error.message : _failure(code);
+      if (retryable && job['attempts'] < PrivateWork.maxAttempts) {
+        job['retryAt'] = owner.ctrl
+            .timeNow()
+            .add(Duration(minutes: 2 * (job['attempts'] as int)))
+            .toIso8601String();
+      }
+      for (final step in steps) {
+        if (step['status'] == 'running') {
+          step['status'] = retryable ? 'error' : 'blocked';
+        }
+      }
+      post(job['reason']);
+    } finally {
+      progress?.cancel();
+      persist();
+    }
+    return job;
+  }
+
+  void _review(Data job, Timeline t, File video) {
+    final variant = ws.ensureVariant(
+      t.itemId,
+      job['variant'] ?? 'Private review',
+    );
+    final previous = ws
+        .revisionsForVariant(variant.id)
+        .where((r) => r.content['jobId'] == job['id'])
+        .firstOrNull;
+    final revision =
+        previous ??
+        ws.commitRevision(
+          itemId: t.itemId,
+          variantId: variant.id,
+          baseRevisionId: variant.currentRevisionId,
+          content: {
+            'jobId': job['id'],
+            'timelineVersion': t.version,
+            'preview': video.path,
+            'durationSec': t.frames / t.timebase.rate,
+          },
+          outputManifest: [
+            {'kind': 'video', 'path': video.path, 'timelineVersion': t.version},
+          ],
+          assetChecksums: {for (final a in t.assets) a.id: a.sha256},
+          approvalState: PublicationState.privateReview,
+        );
+    final approval = ws.createApproval(
+      action: 'review_cut',
+      destination: variant.destination,
+      contentVersion: '${revision.id}-${job['fileVersion']}',
+      preview: 'Private cut · version ${t.version} · ${t.frames} frames',
+      projectId: t.projectId,
+      role: 0,
+      actor: 'goal-runner',
+    );
+    approval.addAll({
+      'itemId': t.itemId,
+      'revisionId': revision.id,
+      'timelineVersion': t.version,
+      'payloadKey': job['payloadKey'],
+    });
+    job.addAll({
+      'approvalId': approval['id'],
+      'revisionId': revision.id,
+      'version': revision.version,
+      'variantId': variant.id,
+    });
+  }
+
+  String _failure(Object? code) => switch (code) {
+    'disk_space' => 'Free up space for the cut and retry.',
+    'rights' => 'Check permission to use this recording.',
+    'missing_input' => 'Add the missing recording and retry.',
+    'no_encoder' =>
+      'The video encoder is unavailable. Repair the local media tools.',
+    'stale_source' => 'A recording changed. Analyze it again.',
+    _ => 'The cut could not finish. Your last version is saved.',
+  };
+}
