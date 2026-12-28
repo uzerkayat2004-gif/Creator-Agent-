@@ -3150,11 +3150,11 @@ class _DeskState extends State<Desk> {
               );
             }),
             _chatComposer(
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: Focus(
+              LayoutBuilder(builder: (context, bounds) {
+                // The browser and project sidebar reduce the composer width
+                // independently of the desktop window's MediaQuery.
+                final narrow = compact || bounds.maxWidth < 560;
+                final editor = Focus(
                       onKeyEvent: (node, event) {
                         if (event is KeyDownEvent &&
                             event.logicalKey == LogicalKeyboardKey.enter &&
@@ -3174,7 +3174,7 @@ class _DeskState extends State<Desk> {
                         cursorColor: ink,
                         style: TextStyle(fontSize: 16, letterSpacing: -.3, color: ink),
                         decoration: InputDecoration(
-                          hintText: compact
+                          hintText: narrow
                               ? 'Message…'
                               : isHome
                               ? 'Message Creator Agent'
@@ -3189,10 +3189,9 @@ class _DeskState extends State<Desk> {
                           focusedBorder: InputBorder.none,
                         ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  if (!Platform.isAndroid) ModelChip(ctrl: ctrl, onManage: modelSettings, compact: compact),
+                    );
+                final actions = <Widget>[
+                  if (!Platform.isAndroid) ModelChip(ctrl: ctrl, onManage: modelSettings, compact: narrow),
                   action(Icons.add_rounded, 'Create or quick actions', quickMenu, color: muted),
                   if (Platform.isWindows || Platform.isAndroid)
                     action(
@@ -3229,8 +3228,22 @@ class _DeskState extends State<Desk> {
                             );
                           },
                         ),
-                ],
-              ),
+                ];
+                if (bounds.maxWidth < 320) {
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      editor,
+                      Wrap(alignment: WrapAlignment.end, children: actions),
+                    ],
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [Expanded(child: editor), const SizedBox(width: 6), ...actions],
+                );
+              }),
             ),
             SizedBox(height: compact ? 10 : 18),
           ],

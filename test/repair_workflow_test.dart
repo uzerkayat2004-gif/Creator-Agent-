@@ -42,6 +42,7 @@ else:
         result["srtPath"] = str(path)
     if command in ("render_hyperframes", "assemble_timeline"):
         result.update(width=1080, height=1920, durationSec=30, hasAudio=True)
+print(json.dumps(result))
 ''');
     final toolkit = CreatorToolkit(
       dataDir: root.absolute.path,
@@ -78,7 +79,11 @@ else:
     final items = ws.itemsForWorkspace(pid);
     expect(a['id'], isNotNull);
     expect(b['id'], isNotNull);
+    expect(a['status'], 'awaiting_review', reason: '${a["reason"]}');
+    expect(b['status'], 'awaiting_review', reason: '${b["reason"]}');
+    expect(a['itemId'], isNot(b['itemId']));
     expect(items, hasLength(2));
+    expect(items.every((item) => item.sourceRefs.length == 1), isTrue);
   });
   test('Optional researcher on a manager-only roster is limited to public research', () async {
     final pid = project['id'] as String;
