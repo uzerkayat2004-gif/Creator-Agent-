@@ -34,7 +34,7 @@ extension MessageEntry on AgentController {
         text.trimLeft().startsWith('/')) {
       return null;
     }
-    var intent = stated ?? readIntent(workspace, text, threadKey: threadKey);
+    var intent = stated ?? directionIntent(workspace, text, threadKey);
     if (stated == null && isBusy(threadKey)) {
       return intent.goal == CreatorGoal.cancel ? _Entry(_Act.stop, intent) : null;
     }
@@ -45,7 +45,7 @@ extension MessageEntry on AgentController {
     // set up there. A project is never assumed.
     var target = project ?? named;
     if (target == null && intent.goal != CreatorGoal.setup) {
-      final low = text.toLowerCase();
+      final low = creatorRequest(text).toLowerCase();
       final named = [
         for (final p in workspace.active)
           if (RegExp('(?<![\\w])${RegExp.escape(clean('${p['name']}').toLowerCase())}(?![\\w])').hasMatch(low)) p,
@@ -56,13 +56,13 @@ extension MessageEntry on AgentController {
         final p = workspace.find(mark['setupProject'] as String?);
         if (p != null && p['closed'] != true) target = p;
       }
-      if (target != null && stated == null) intent = readIntent(workspace, text, threadKey: '${target['id']}/0');
+      if (target != null && stated == null) intent = directionIntent(workspace, text, '${target['id']}/0');
       // A short follow-up is about the piece this chat made last.
       if (target == null && stated == null && const {CreatorGoal.revise, CreatorGoal.pause, CreatorGoal.cancel, CreatorGoal.resume}.contains(intent.goal)) {
         final recent = work.recentItem('home');
         if (recent != null) {
           target = workspace.find(recent.workspaceId);
-          intent = _onItem(readIntent(workspace, text, threadKey: '${recent.workspaceId}/0'), recent.id);
+          intent = _onItem(directionIntent(workspace, text, '${recent.workspaceId}/0'), recent.id);
         }
       }
     }
@@ -107,6 +107,8 @@ extension MessageEntry on AgentController {
   /// where the creator's AI saves the drafts. Anything with a video, a set
   /// format or a project is a job.
   bool _staysInChat(String text, CreatorIntent intent, Data? target) {
+    // A one-off text override still belongs to the private package.
+    if (intent.oneOff && intent.format == 'text') return false;
     if (RegExp(r'^(?:please )?plan (?:the |our |my )?(?:steps|work)\b', caseSensitive: false).hasMatch(text.trim())) return true;
     return target == null &&
         intent.itemId == null &&
@@ -152,7 +154,7 @@ extension MessageEntry on AgentController {
       return const SendResult(SendOutcome.handledLocally);
     }
     final held = _askedChoice.remove(threadKey);
-    if (held != null &&
+    if (held != null && !conversationOnly(text) &&
         const {CreatorGoal.conversation, CreatorGoal.discussion}.contains(readIntent(workspace, text, threadKey: threadKey).goal)) {
       final whole = '$held\n\n$text';
       final entry = _entryFor(whole, threadKey, project);
@@ -228,7 +230,9 @@ extension MessageEntry on AgentController {
   void _hear(String text, String threadKey, String? messageId) {
     if (messageId != null && workspace.findMessageById(threadKey, messageId) != null) return;
     workspace.add(threadKey, text, me: true, clientMessageId: messageId, origin: 'local', state: 'sent')['entered'] = true;
-    _maybeFirstMessageBrief(threadKey: threadKey, automated: false);
+    if (!rehearsalRequest(creatorRequest(text))) {
+      _maybeFirstMessageBrief(threadKey: threadKey, automated: false);
+    }
   }
 
   void _say(String threadKey, String body, Data? project) => workspace.add(
@@ -303,7 +307,7 @@ extension MessageEntry on AgentController {
     final item = _savedItem;
     _savedItem = null;
     if (item == null || item.workspaceId != project['id'] || startPrivateWork == null && (bridge == null || !_rendersHere(project))) return false;
-    final read = readIntent(workspace, text, threadKey: threadKey);
+    final read = directionIntent(workspace, text, threadKey);
     _begin(
       text: text,
       threadKey: threadKey,
