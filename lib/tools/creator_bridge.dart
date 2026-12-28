@@ -68,7 +68,10 @@ class CreatorBridgeServer {
     this.onDelegate,
     this.runs,
   }) : computer = computer ?? ComputerUse(),
-       _footage = FootageTool(toolkit?.dataDir ?? dataDir),
+       _footage = FootageTool(
+         toolkit?.dataDir ?? dataDir,
+         runtime: toolkit?.footageRuntime,
+       ),
        toolkit = toolkit ?? CreatorToolkit(dataDir: dataDir),
        browser =
            browser ??

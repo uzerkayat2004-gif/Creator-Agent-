@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../platform/footage_runtime.dart';
 import '../platform/runtime_paths.dart';
 import '../engine/background_scheduler.dart';
 
@@ -13,12 +14,14 @@ class CreatorToolkit {
   CreatorToolkit({
     required this.dataDir,
     this.scriptOverride,
+    this.footageRuntime,
     this.gatewayUrl,
     this.gatewayToken,
   });
 
   final String dataDir;
   final String? scriptOverride;
+  final FootageRuntime? footageRuntime;
   String? gatewayUrl;
   String? gatewayToken;
   String? Function()? elevenLabsKey;
@@ -120,14 +123,21 @@ class CreatorToolkit {
     String tool, Map<String, dynamic> args, {
     required String? projectId, required Duration timeout,
   }) async {
-    final script = locateScript();
+    final analysis = tool == 'analyze_footage';
+    final runtime = analysis ? footageRuntime ?? FootageRuntime.installed() : null;
+    late final String? script, python;
+    try {
+      script = runtime?.toolkit ?? locateScript();
+      python = runtime?.python ?? locatePython();
+    } on StateError catch (error) {
+      return {'ok': false, 'error': error.message};
+    }
     if (script == null) {
       return {
         'ok': false,
         'error': 'creator_toolkit.py was not found. Reinstall Creator Agent to restore local creator tools.',
       };
     }
-    final python = locatePython();
     if (python == null) {
       return {
         'ok': false,
@@ -141,16 +151,17 @@ class CreatorToolkit {
       'outputDir': outDir.path,
     });
     try {
-      final environment = <String, String>{...Platform.environment}
-        ..remove('CREATOR_AGENT_ELEVENLABS_KEY')
-        ..addAll({
-          'PYTHONIOENCODING': 'utf-8',
-          ...RuntimePaths.engineEnvironment(),
-          if ((gatewayUrl ?? '').trim().isNotEmpty)
-            'CREATOR_AGENT_GATEWAY_URL': gatewayUrl!.trim(),
-          if ((gatewayToken ?? '').trim().isNotEmpty)
-            'CREATOR_AGENT_GATEWAY_TOKEN': gatewayToken!.trim(),
-        });
+      final environment = runtime?.environment ??
+          (<String, String>{...Platform.environment}
+            ..remove('CREATOR_AGENT_ELEVENLABS_KEY')
+            ..addAll({
+              'PYTHONIOENCODING': 'utf-8',
+              ...RuntimePaths.engineEnvironment(),
+              if ((gatewayUrl ?? '').trim().isNotEmpty)
+                'CREATOR_AGENT_GATEWAY_URL': gatewayUrl!.trim(),
+              if ((gatewayToken ?? '').trim().isNotEmpty)
+                'CREATOR_AGENT_GATEWAY_TOKEN': gatewayToken!.trim(),
+            }));
       if (tool == 'tts_generate') {
         final key = elevenLabsKey?.call()?.trim();
         if (key != null && key.isNotEmpty) {
@@ -159,8 +170,9 @@ class CreatorToolkit {
       }
       final proc = await Process.start(
         python,
-        ['-X', 'utf8', script],
+        [if (analysis) ...['-I', '-B'], '-X', 'utf8', script],
         environment: environment,
+        includeParentEnvironment: runtime == null,
         runInShell: false,
       );
       (Zone.current[_workerStarted] as void Function(String)?)?.call(tool);

@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 
+import '../platform/footage_runtime.dart';
 import '../platform/runtime_paths.dart';
 
 typedef FootageJson = Map<String, dynamic>;
@@ -788,6 +789,7 @@ class _InFlight {
 class FootageAnalysisService {
   FootageAnalysisService({
     required this.projectsRoot,
+    this.runtime,
     this.runner,
     this.scriptPath,
     this.pythonExecutable,
@@ -796,6 +798,7 @@ class FootageAnalysisService {
   });
 
   final Directory projectsRoot;
+  final FootageRuntime? runtime;
   final FootageAnalyzerRunner? runner;
   final String? scriptPath;
   final String? pythonExecutable;
@@ -1001,7 +1004,9 @@ class FootageAnalysisService {
     File? transcript,
     CancelToken token,
   ) async {
+    final bundled = runtime ?? FootageRuntime.installed();
     final script =
+        bundled?.analyzer ??
         scriptPath ??
         RuntimePaths.firstExisting([
           for (final root in RuntimePaths.searchRoots) ...[
@@ -1013,10 +1018,12 @@ class FootageAnalysisService {
       throw StateError('Local footage analyzer was not found.');
     }
     token.throwIfCancelled();
-    final ffmpeg = ffmpegExecutable ?? RuntimePaths.engine('ffmpeg');
-    final ffprobe = ffprobeExecutable ?? RuntimePaths.engine('ffprobe');
+    final ffmpeg =
+        bundled?.ffmpeg ?? ffmpegExecutable ?? RuntimePaths.engine('ffmpeg');
+    final ffprobe =
+        bundled?.ffprobe ?? ffprobeExecutable ?? RuntimePaths.engine('ffprobe');
     final process = await Process.start(
-      pythonExecutable ?? RuntimePaths.pythonExe() ?? 'python',
+      bundled?.python ?? pythonExecutable ?? RuntimePaths.pythonExe() ?? 'python',
       [
         '-I',
         '-X',
@@ -1026,6 +1033,8 @@ class FootageAnalysisService {
         if (ffmpeg != null) ...['--ffmpeg', ffmpeg],
         if (ffprobe != null) ...['--ffprobe', ffprobe],
       ],
+      environment: bundled?.environment,
+      includeParentEnvironment: bundled == null,
       runInShell: false,
     );
     final output = process.stdout.transform(utf8.decoder).join();
