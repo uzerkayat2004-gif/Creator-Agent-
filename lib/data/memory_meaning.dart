@@ -382,7 +382,7 @@ final _history = _r(
   r'\b(?:ancient|medieval|romans?|empires?|emperors?|\w+ century|centuries|dynasty|pharaohs?|vikings?|ottomans?|napoleon\w*|world war|civil war|historical|histories|history|legions?|cathedrals?|renaissance|archaeolog\w*|aqueducts?|(?:1[0-8]\d\d|\d{1,4} ?(?:bc|bce|ad|ce))s?)\b',
 );
 final _business = _r(
-  r"\b(?:launch\w*|releas\w+|ship(?:ped|ping)?|builds?|deploy\w*|features?|products?|apps?|start-?ups?|customers?|clients?|onboarding|sign-?ups?|checkout|pricing|investors?|pitch|hires?|hiring|sprints?|code\w*|servers?|databases?|apis?|websites?|site|landing page|prototypes?|beta|users?|saas|invoices?|payments?|billing|migrations?|founders?|company|business|integrations?|pipelines?|software|bugs?|roadmap|demos?|contract|supplier|shipment|stock|store|dashboard|login|emails? (?:queue|service)|backend|frontend|update|subscriptions?|refunds?|cloud|domain|partners?|deadlines?|shop|orders?|deals?|suppliers?|settings?|servers?)\b",
+  r"\b(?:launch\w*|releas\w+|ship(?:ped|ping)?|builds?|deploy\w*|features?|products?|apps?|start-?ups?|customers?|clients?|onboarding|sign-?ups?|checkout|pricing|investors?|pitch|hires?|hiring|sprints?|code\w*|servers?|databases?|apis?|websites?|site|landing page|prototypes?|beta|users?|saas|invoices?|payments?|billing|migrations?|founders?|company|business|integrations?|pipelines?|software|bugs?|roadmap|demos?|contract|supplier|shipment|stock|store|dashboard|login|emails? (?:queue|service)|backend|frontend|update|subscriptions?|refunds?|cloud|domain|partners?|deadlines?|homepage|testers?|sales?|ads?|budget|branch|developers?|importer|plan|shop|orders?|deals?|suppliers?|settings?|servers?)\b",
 );
 final _setback = _r(
   r"\b(?:melted|died|(?:throw|threw|thrown) (?:away|out)|offline|unavailable|forgot\w*|pulled out|backed out|walked away|cancell?ed (?:on us|the|our)|vanished|deleted (?:the|our|my) (?:wrong|whole)|wiped|locked out|expired|overcharged|leaked|froze|frozen|had to (?:redo|rebuild|restart|rewrite|restore|cancel)|from scratch|(?:ate|swallowed|killed|ruined|consumed|cost|burned|burnt|wrecked) (?:\w+ ){0,3}(?:weekends?|days?|nights?|weeks?|hours|sleep|evenings?|month)|(?:took|spent|lost|wasted|needed|burned) (?:\w+ ){0,5}(?:hours?|days?|weeks?|nights?|weekends?|evenings?|saturday|sunday|month)|broke|broken|breaks|crash\w*|outage|went down|down for|bugs?|errors?|fail\w*|stuck|blocked|delay\w*|setbacks?|slipped|postpon\w*|roll(?:ed)? ?back|missed (?:the |our |a )?(?:deadline|date|launch)|went wrong|gone wrong|mistakes?|mess(?:ed|y)?|disaster|fell (?:apart|through|over)|scrapp?ed|rejected|churn\w*|lost (?:a|an|our|the|my) \w+|did ?n.?t work|does ?n.?t work|not working|stopped (?:working|sending|loading)|backfired|regression|incident|corrupt\w*|hiccup|snag|hit a wall|all-?nighter|debugg\w*|issues?|problems?|struggl\w+|nightmare|chasing|hunting (?:down|for)|wrestl\w+|blew up|unravell?ed|collapsed|refund\w* everyone|start(?:ed)? over)\b",
@@ -394,6 +394,16 @@ final _demo = _r(r'\b(?:demos?|walk-?through|feature tour|use case|how (?:it|our
 final _tutorial = _r(r'\b(?:how to|step[- ]by[- ]step|tutorial|tips for|guide to)\b');
 final _personal = _r(r'\b(?:my (?:mum|mom|dad|wife|husband|daughter|son|kids?|dog|cat|doctor|therap\w+|health|marriage|sister|brother)|hospital|funeral|birthday|holiday|divorce)\b');
 final _me = _r(r'\b(?:i|we|my|our|me|us|i.m|we.re|i.ve|we.ve)\b');
+
+/// Signs that something went badly, whatever the event was.
+final _against = _r(
+  r"\b(?:no ?(?:one|body)|never|couldn'?t|could not|can'?t|cannot|won'?t|wouldn'?t|didn'?t|did not|nothing|zero|wrong|blank|late|lose|loses|losing|lost|quit|resigned|said no|turned (?:us|me|it) down|declined|refused|fault|waste|useless|unusable|terrible|awful|painful|worse|worst|too (?:late|few|little|slow|expensive)|unpaid|angry|furious|chewed|down again|under-?priced|over-?priced|burned)\b",
+);
+final _worked = _r(r"\b(?:finally (?:works?|fixed|shipped|launched)|loved (?:it|them)|thrilled|success\w*|so happy|proud|best (?:day|week|month))\b");
+
+/// True for the creator's own story whose kind the words alone do not settle.
+bool storyKindUnsure(String text, String? storyClass) =>
+    (storyClass == null || storyClass == 'founder_story') && _me.hasMatch(withoutUrls(text));
 
 /// What kind of story a text tells, from its meaning rather than from any
 /// one word it shares with an earlier story. Null when it is not a story.
@@ -410,7 +420,8 @@ String? storyClassOf(String text) {
   if (business > 0 && setback) return 'founder_setback';
   if (_tutorial.hasMatch(t)) return 'tutorial';
   if (_demo.hasMatch(t)) return 'product_demo';
-  if (business > 0 && _win.hasMatch(t)) return 'founder_win';
+  if (business > 0 && _win.hasMatch(t) && !_against.hasMatch(t)) return 'founder_win';
+  if (mine && business > 0 && _against.hasMatch(t) && !_worked.hasMatch(t)) return 'founder_setback';
   if (business > 0 && mine) return 'founder_story';
   if (setback && mine && _r(r'\b(?:work|project|team|ship|deadline)\b').hasMatch(t)) return 'founder_setback';
   return null;

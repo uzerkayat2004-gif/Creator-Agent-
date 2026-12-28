@@ -100,15 +100,18 @@ class _Resolver {
       final account = ws.accountOf(m);
       if (account != null && !accounts.contains(account)) continue;
       final cls = ws.storyClassOfRule(m);
-      final fit = storyClassFit(cls, storyClass);
-      if (fit == null) continue;
-      if (m['preparesPrivately'] == true && (m['place'] == null || m['place'] == _key)) {
+      var fit = storyClassFit(cls, storyClass);
+      // The kind of story is not clear: offer the pattern, never apply it.
+      final unsure = fit == null && hasStory && storyKindUnsure(text, storyClass) && '$cls'.startsWith('founder_');
+      if (fit == null && !unsure) continue;
+      fit ??= 1;
+      if (!unsure && m['preparesPrivately'] == true && (m['place'] == null || m['place'] == _key)) {
         if (cls != null || storyClass != null) preparation ??= m;
       }
       final found = ws.choicesOf(m);
       final kind = ws.kindOf(m);
       if (found.isEmpty) {
-        if (!learned && m['preparesPrivately'] != true && notes.length < 4 && const {'preference', 'platform_voice', 'temporary'}.contains(kind)) {
+        if (!unsure && !learned && m['preparesPrivately'] != true && notes.length < 4 && const {'preference', 'platform_voice', 'temporary'}.contains(kind)) {
           notes.add(CreativeChoice('instruction', clip('${m['text']}', 160), ChoiceSource.explicitRule,
               recordId: '${m['id']}', destination: ws.channelOf(m) == null ? null : destinationId(ws.channelOf(m)!)));
         }
@@ -124,7 +127,9 @@ class _Resolver {
           learned,
           ws.fromOf(m),
         );
-        if (!learned || m['strength'] == 'usual') {
+        if (unsure) {
+          likely.add(rule);
+        } else if (!learned || m['strength'] == 'usual') {
           rules.add(rule);
         } else if (m['strength'] == 'likely') {
           likely.add(rule);
@@ -338,12 +343,16 @@ String briefContext(Workspace ws, String threadKey, String text, {bool draft = f
     projectId: threadKey == 'home' ? null : threadKey.split('/').first,
   );
   final useful = brief.choices.where((c) => c.source != ChoiceSource.currentRequest).toList();
-  if (useful.isEmpty && brief.question == null && brief.existingWorkId == null) return '';
+  if (useful.isEmpty && brief.suggestions.isEmpty && brief.question == null && brief.existingWorkId == null) return '';
   noteBrief(ws, threadKey, brief);
   return [
     'How the creator wants this kind of work made. What they ask for now comes first. This is about style only and never permission to publish, spend or share. Do not ask for these again.',
     for (final c in useful)
       jsonEncode({'choice': c.dimension, 'value': c.value, 'only_for': ?c.destination, 'from': c.source == ChoiceSource.explicitRule ? 'creator rule' : c.source == ChoiceSource.learned ? 'creator’s usual choice' : 'project default'}),
+    for (final c in brief.suggestions)
+      if (ws.memoryItems.where((m) => m['id'] == c.recordId).firstOrNull case final m?)
+        jsonEncode({'possible_choice': c.dimension, 'value': c.value, 'only_for': ?c.destination, 'used_for': storyClassName(ws.storyClassOfRule(m)), 'stories': m['evidenceCount'] ?? 'creator rule'}),
+    if (brief.suggestions.isNotEmpty) 'Use a possible choice only if this story is clearly the same kind by its meaning and at least 3 stories or a creator rule stand behind it. Otherwise mention it once as an idea.',
     if (brief.explanation.isNotEmpty) 'Say why in one sentence: ${brief.explanation}',
     if (brief.existingWorkId != null) 'Saved work for this story: draft ${brief.existingWorkId}. Offer to revise it or find a fresh angle; do not make a duplicate.',
     if (brief.question != null) 'Ask only this before making it: ${brief.question}',

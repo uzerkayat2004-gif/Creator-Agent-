@@ -177,6 +177,19 @@ void main() {
     }
   });
 
+  test('a story whose kind is unclear gets the pattern as a suggestion only', () async {
+    await learnThree();
+    await tell('Whenever I share a founder setback here, prepare my usual private package.');
+    const unclear = 'The printer sent us 400 boxes with the old logo. Turn it into content.';
+    final b = brief(unclear);
+    expect(b.choices, isEmpty);
+    expect(b.startsWithoutAsking, isFalse);
+    expect(b.suggestions.map((c) => c.value), contains('short_video'));
+    final sent = briefContext(ws, 'home', unclear);
+    expect(sent, allOf(contains('founder setbacks'), contains('only if this story is clearly the same kind')));
+    expect(brief('Roman bridges survived floods for two thousand years. Turn it into content.').suggestions, isEmpty);
+  });
+
   test('earlier chats are read once, can be refused, and skip hidden ones', () async {
     void old(String s, int d, {bool hidden = false}) => ws.add('home', s, me: true, origin: 'openclaw', state: 'sent')
       ..['at'] = DateTime(2026, 1, d).toIso8601String()
