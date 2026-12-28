@@ -4,6 +4,9 @@ import 'dart:io';
 import '../../data/workspace.dart';
 import '../../tools/creator_toolkit.dart';
 import 'format_profiles.dart';
+import 'plan_import.dart';
+import 'timeline.dart';
+import 'timeline_store.dart';
 
 /// Host authority. Check the current item and account when asset is null,
 /// then each use (including dependencies). Never sourced from model arguments.
@@ -109,19 +112,9 @@ final class Deliverable {
         'Choose a destination, account, format and copy.',
       );
     }
-    bool normalized(Object? values, int length) =>
-        values is List &&
-        values.length == length &&
-        values.every((v) => v is num && v >= 0 && v <= 1);
-    final rect = crop['rect'];
-    if (!{'contain', 'pad', 'cover'}.contains(crop['fit']) ||
-        (crop.containsKey('focus') && !normalized(crop['focus'], 2)) ||
-        (rect != null &&
-            (!normalized(rect, 4) ||
-                rect[2] == 0 ||
-                rect[3] == 0 ||
-                rect[0] + rect[2] > 1 ||
-                rect[1] + rect[3] > 1))) {
+    try {
+      validateLayout(crop);
+    } on TimelineRefusal {
       throw const FormatException('Choose how to frame the picture.');
     }
     final paths = <String>{};
@@ -156,6 +149,49 @@ final class Deliverables {
   Deliverables(this.workspace, this.toolkit);
   final Workspace workspace;
   final CreatorToolkit toolkit;
+
+  /// Host-only picture review. The manager contract exposes no grant operation.
+  /// Passing a null status revokes the use on this item.
+  void reviewPicture({
+    required String projectId,
+    required String itemId,
+    required String assetId,
+    required String sha256,
+    required String? status,
+    bool allowExport = false,
+    String? attribution,
+    String? license,
+  }) {
+    _scope(projectId, itemId);
+    final row = workspace
+        .rows('workspaceAssets')
+        .where((a) => a['workspaceId'] == projectId && a['id'] == assetId)
+        .singleOrNull;
+    if (row == null ||
+        !(row['linkedItemIds'] as List).contains(itemId) ||
+        row['sha256'] != sha256) {
+      throw StateError('Choose the current linked picture.');
+    }
+    final grants = (row['visualGrants'] ??= <String, dynamic>{}) as Data;
+    if (status == null) {
+      grants.remove(itemId);
+    } else {
+      if (!{'creatorOwned', 'publicDomain', 'ccLicensed'}.contains(status) ||
+          status == 'ccLicensed' &&
+              ((license ?? '').trim().isEmpty ||
+                  (attribution ?? '').trim().isEmpty)) {
+        throw StateError('Confirm the image rights and required credit.');
+      }
+      grants[itemId] = {
+        'rightsStatus': status,
+        'sha256': sha256,
+        'allowExport': allowExport,
+        'attribution': ?attribution,
+        'license': ?license,
+      };
+    }
+    workspace.save();
+  }
 
   void _scope(String? projectId, String? itemId) {
     if (projectId == null) return;
@@ -365,6 +401,7 @@ final class Deliverables {
     final project = variants.first['projectId'] as String;
     final item = variants.first['itemId'] as String;
     final grants = <String, Data>{};
+    final timelines = <String>{};
     void recheck() {
       for (final (index, v) in variants.indexed) {
         final live = current(post, channels[index]);
@@ -377,6 +414,7 @@ final class Deliverables {
         }
         final assets = (v['assets'] as List? ?? const []).cast<Data>();
         for (final use in assets.expand(_uses)) {
+          if (use['role'] == 'timeline') timelines.add(use['path'] as String);
           if (!grantCurrent(_copy(v), _copy(use))) {
             throw StateError('Check permission for this file.');
           }
@@ -392,7 +430,24 @@ final class Deliverables {
       }
     }
 
+    Future<void> verifyCuts() async {
+      for (final path in timelines) {
+        final store = TimelineStore(toolkit.workspaceOutputDir(project));
+        final timeline = store.load(item);
+        if (timeline == null ||
+            path != 'production/$item/timeline_v${timeline.version}.json') {
+          throw StateError('Review the current cut before export.');
+        }
+        await checkMediaHash(store.projectDir, path, grants[path]!['sha256']);
+        await PlanImport(store.projectDir).verify(timeline);
+        if (store.load(item)?.version != timeline.version) {
+          throw StateError('The selected cut changed.');
+        }
+      }
+    }
+
     recheck();
+    if (timelines.isNotEmpty) await verifyCuts();
     final result = await toolkit.invoke(
       'package_build',
       {
@@ -417,6 +472,7 @@ final class Deliverables {
     final root = toolkit.outputDirFor(project).path;
     final staged = File('$root/$path');
     try {
+      if (timelines.isNotEmpty) await verifyCuts();
       recheck();
       final finalPath = path.replaceFirst(RegExp(r'\.part$'), '.zip');
       staged.renameSync('$root/$finalPath');

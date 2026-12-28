@@ -7,6 +7,8 @@ import '../data/workspace.dart';
 import '../data/workspace_contracts.dart';
 import '../engine/production/deliverables.dart';
 import '../engine/production/format_profiles.dart';
+import '../engine/production/timeline.dart';
+import '../engine/production/timeline_store.dart';
 import 'creator_toolkit.dart';
 
 /// Only the bridge supplies the item and live capability. Model requests use
@@ -103,13 +105,17 @@ final class VisualTool {
     return sha256.convert(utf8.encode(jsonEncode(binding.toJson()))).toString();
   }
 
-  Data _picture(String item, String assetId) {
+  Data _picture(String item, String assetId, {bool export = false}) {
     final content = workspace.contentItem(item);
     final row = workspace
         .rows('workspaceAssets')
         .where((a) => a['id'] == assetId && a['workspaceId'] == projectId)
         .firstOrNull;
+    final review = row?['visualGrants']?[item] as Data?;
     if (row == null ||
+        review == null ||
+        review['sha256'] != row['sha256'] ||
+        export && review['allowExport'] != true ||
         content == null ||
         content.workspaceId != projectId ||
         content.archived ||
@@ -119,7 +125,7 @@ final class VisualTool {
           'creatorOwned',
           'publicDomain',
           'ccLicensed',
-        }.contains(row['rightsStatus']) ||
+        }.contains(review['rightsStatus']) ||
         row['revoked'] == true) {
       throw StateError('Link a rights-cleared picture to this item first.');
     }
@@ -129,24 +135,13 @@ final class VisualTool {
       'projectId': project,
       'path': row['relativePath'],
       for (final key in ['sha256', 'rightsStatus', 'attribution', 'license'])
-        key: ?row[key],
+        key: ?review[key],
     };
   }
 
   bool _canUse(String item, Data asset, {bool export = false}) {
     if (!allowed() || asset['id'] is! String) return false;
-    final current = _picture(item, asset['id']);
-    if (export &&
-        !workspace
-            .rows('workspaceAssets')
-            .any(
-              (a) =>
-                  a['id'] == asset['id'] &&
-                  a['workspaceId'] == projectId &&
-                  a['allowExport'] == true,
-            )) {
-      return false;
-    }
+    final current = _picture(item, asset['id'], export: export);
     return current.keys.every((k) => current[k] == asset[k]);
   }
 
@@ -166,9 +161,8 @@ final class VisualTool {
       throw StateError('Check the saved artwork location.');
     }
     final root = toolkit.outputDirFor(projectId);
-    final file = File.fromUri(root.uri.resolve(path));
-    if (file.resolveSymbolicLinksSync() != file.absolute.path ||
-        sha256.convert(file.readAsBytesSync()).toString() != asset['sha256']) {
+    final file = projectFile(root, path);
+    if (sha256.convert(file.readAsBytesSync()).toString() != asset['sha256']) {
       throw StateError('A picture changed. Review it again.');
     }
     return file;
@@ -178,6 +172,8 @@ final class VisualTool {
     try {
       return await _handle(args);
     } on StateError catch (e) {
+      return {'ok': false, 'error': e.message};
+    } on TimelineRefusal catch (e) {
       return {'ok': false, 'error': e.message};
     } on FormatException catch (e) {
       return {'ok': false, 'error': e.message};
@@ -195,6 +191,7 @@ final class VisualTool {
 
   Future<Data> _handle(Data args) async {
     final channel = FounderDrafts.draftLabel(args['channel'] as String);
+    final thread = projectId == null ? 'home' : '$projectId/0';
     final action = args['action'];
     final kind = args['kind'] as String?;
     if (action == 'profile') {
@@ -218,12 +215,14 @@ final class VisualTool {
     if ((args['itemId'] != null && args['itemId'] != item) ||
         (activeItem != null && item != activeItem) ||
         (projectId != null &&
-            workspace.contentItem(item)?.workspaceId != projectId) ||
+            (workspace.contentItem(item)?.workspaceId != projectId ||
+                workspace.contentItem(item)?.archived == true)) ||
         !RegExp(r'^[a-zA-Z0-9_-]{1,128}$').hasMatch(item)) {
       throw StateError('Choose the active item in this project.');
     }
     if (action == 'open') {
       final path = args['packagePath'] as String;
+      projectFile(toolkit.workspaceOutputDir(project), path);
       final opened = await studio.open(
         projectId: project,
         itemId: item,
@@ -255,7 +254,9 @@ final class VisualTool {
       kind ?? 'post',
     ).destination;
     final binding = _binding(account, destination);
-    if (old != null && binding != old['bindingVersion']) {
+    if (old != null &&
+        (binding != old['bindingVersion'] ||
+            args['accountRef'] != null && args['accountRef'] != account)) {
       throw StateError('Review the account again.');
     }
     bool current() => allowed() && _binding(account, destination) == binding;
@@ -277,6 +278,18 @@ final class VisualTool {
         },
       );
       if (result['ok'] != true) return result;
+      workspace.add(
+        thread,
+        '$channel · Private package ready',
+        project: projectId,
+        origin: 'local',
+        source: 'Visuals',
+        artifactPath: projectFile(
+          toolkit.workspaceOutputDir(project),
+          result['path'],
+        ).path,
+      );
+      workspace.save();
       return {
         'ok': true,
         'itemId': item,
@@ -343,9 +356,13 @@ final class VisualTool {
       accountRef: account,
       bindingVersion: binding,
       design: layout,
-      text: args['text'] ?? old?['text'] ?? pages.first['title'],
+      text: action == 'choose'
+          ? old!['text']
+          : args['text'] ?? old?['text'] ?? pages.first['title'],
       title: pages.firstWhere((p) => p['id'] == preview['id'])['title'],
-      caption: args['caption'] ?? old?['caption'] ?? '',
+      caption: action == 'choose'
+          ? old!['caption']
+          : args['caption'] ?? old?['caption'] ?? '',
       assets: assets,
       cover: selected?['path'],
       altText: preview['altText'],
@@ -362,6 +379,24 @@ final class VisualTool {
       studio.revise(post, variant, expectedRevision: args['revision']);
     }
     final version = studio.current(saved, channel);
+    for (final (i, image) in images.indexed) {
+      if (action == 'choose' && image != selected) continue;
+      if (action == 'revise' && image['id'] != args['page']['id']) continue;
+      final label = action == 'choose' ? 'Selected cover' : pages[i]['title'];
+      workspace.add(
+        thread,
+        '$channel · $label',
+        project: projectId,
+        post: saved['id'],
+        origin: 'local',
+        source: 'Visuals',
+        artifactPath: projectFile(
+          toolkit.workspaceOutputDir(project),
+          image['path'],
+        ).path,
+      );
+    }
+    workspace.save();
     return {
       'ok': true,
       'postId': saved['id'],

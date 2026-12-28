@@ -161,12 +161,13 @@ def _portable_edit(record, role, args, names):
         _require(record["schema"] == "creator-timeline")
         result = _pick(
             record,
-            common + "version basedOn planVersion rate sampleRate canvas variants",
+            common
+            + "version basedOn planVersion rate sampleRate canvas variants captionStyle",
         )
         for key, fields in {
             "tracks": "id kind role order locked muted gainDb duck",
             "clips": "id trackId start end startSample endSample assetId generator sourceIn hold syncGroup layout audio transitionIn",
-            "captions": "id trackId start end text speaker uncertain",
+            "captions": "id trackId start end text speaker uncertain syncGroup",
             "chapters": "id title start end",
             "markers": "id frame label",
             "intents": "kind start end why",
@@ -187,7 +188,10 @@ def _portable_edit(record, role, args, names):
         sources = [p["image"] for p in result["pages"] if "image" in p]
     for index, source in enumerate(sources, 1):
         _rights(source)
-        src = _pick(source, "id kind rightsStatus sha256 attribution license")
+        src = _pick(
+            source,
+            "id kind rightsStatus sha256 attribution license durationSec shotRole syncUnverified",
+        )
         _require(re.fullmatch("[a-fA-F0-9]{64}", source["sha256"]))
         key = (source["path"], source["sha256"])
         src["path"] = names.get(key, f"relink/source-{index:03}")
