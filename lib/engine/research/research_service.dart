@@ -229,6 +229,9 @@ final class ResearchService {
           final kind = link == null
               ? null
               : ResearchResource.parse(platform!, link)?.kind;
+          if (kind != ResourceKind.member && kind != ResourceKind.company) {
+            return null;
+          }
           return read(
             platform!,
             kind == ResourceKind.company
@@ -237,8 +240,10 @@ final class ResearchService {
             link,
           );
         }
-        return platform == ResearchPlatform.facebook
-            ? read(platform!, ResearchOperation.memberPosts, link)
+        return platform == ResearchPlatform.facebook &&
+                link != null &&
+                ResearchResource.parse(platform!, link)?.url != null
+            ? read(platform, ResearchOperation.memberPosts, link)
             : null;
     }
     return null;

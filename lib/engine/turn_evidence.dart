@@ -6,6 +6,9 @@ import 'evidence_rows.dart';
 import 'metrics_read.dart';
 import 'phase1_contracts.dart';
 import 'read_intent.dart';
+import 'research/research_contracts.dart';
+import 'research/research_dispatch.dart' show providerFor;
+import 'research/research_service.dart';
 import 'role_capabilities.dart';
 import 'tool_routing.dart';
 import 'turn_policy.dart';
@@ -62,6 +65,8 @@ class EvidencePlan {
     this.longForm,
     this.period,
     this.blockedBy = '',
+    this.sourceNotes = const [],
+    this.blockedNetworks = const {},
   });
 
   final EvidenceNeed need;
@@ -75,6 +80,8 @@ class EvidencePlan {
 
   /// Why nothing may be looked up, in words for the creator.
   final String blockedBy;
+  final List<String> sourceNotes;
+  final Set<String> blockedNetworks;
 
   /// The app checks these itself when a model answers without looking.
   bool get required => const {
@@ -99,7 +106,7 @@ const _filler = {
   'tiktok', 'tiktoks', 'reddit', 'instagram', 'linkedin', 'twitter', 'working', 'works', 'work', 'taken', 'taking', 'blowing', 'trending', 'trend',
   'trends', 'popular', 'viral', 'performing', 'landing', 'growing', 'winning', 'top', 'biggest', 'current', 'currently', 'latest', 'recent',
   'recently', 'lately', 'today', 'week', 'month', 'year', 'days', 'moment', 'now', 'nowadays', 'research', 'find', 'look', 'check', 'search',
-  'explore', 'investigate', 'tell', 'show', 'give', 'compare', 'verify', 'confirm', 'only', 'monid', 'use', 'using', 'say', 'saying', 'complaining',
+  'explore', 'investigate', 'tell', 'show', 'give', 'compare', 'verify', 'confirm', 'only', 'monid', 'treg', 'use', 'using', 'say', 'saying', 'complaining',
   'complain', 'complaints', 'comments', 'comment', 'asking', 'hate', 'love', 'want', 'think', 'thinking', 'react', 'true', 'story', 'accurate', 'fact',
   'factcheck', 'fake', 'correct', 'real', 'actually', 'myth', 'try', 'make', 'before', 'after', 'first', 'the', 'and', 'for', 'are', 'was', 'were',
   'did', 'how', 'why', 'who', 'can', 'you', 'out', 'off', 'has', 'had', 'get', 'got', 'any', 'all', 'one', 'two', 'not', 'but', 'too', 'let', 'lets',
@@ -151,6 +158,10 @@ EvidencePlan planEvidence(
   CreatorIntent intent,
   String agent, {
   bool monidReady = false,
+  bool monidPaused = false,
+  bool tregReady = false,
+  bool tregPaused = false,
+  Set<ResearchProvider> scheduledOff = const {},
   String projectTopic = '',
   List<String> projectNetworks = const [],
   List<({String network, String id})> shown = const [],
@@ -167,14 +178,50 @@ EvidencePlan planEvidence(
   final url = RegExp(r'''https?://[^\s"'<>)\]]+''').firstMatch(own)?[0]?.replaceFirst(RegExp(r'[.,;!?]+$'), '');
 
   EvidencePlan finish(EvidenceNeed need, List<EvidenceStep> steps, {String topic = '', List<String> networks = const []}) {
-    final allowed = [
+    final notes = <String>{};
+    final blocked = <String>{};
+    bool available(EvidenceStep s) {
+      if (!s.tool.startsWith('ca_social_')) return true;
+      final provider = _socialProvider(s.tool, s.args);
+      final name = provider == ResearchProvider.tregFree ? 'Treg Free' : 'Monid';
+      final network = s.network.isEmpty ? '${s.args['network']}' : s.network;
+      final prefix = '${platformWords[network] ?? network}: $name is';
+      if (provider == ResearchProvider.tregFree && tregPaused ||
+          provider == ResearchProvider.monidFree && monidPaused) {
+        notes.add('$prefix paused. Check Research sources in Settings.');
+        blocked.add(network);
+        return false;
+      }
+      if (scheduledOff.contains(provider)) {
+        notes.add('$prefix not enabled for scheduled checks.');
+        return false;
+      }
+      if (provider == ResearchProvider.tregFree && !tregReady) {
+        notes.add('$prefix not connected.');
+      }
+      return switch (provider) {
+        ResearchProvider.monidFree => monidReady,
+        ResearchProvider.tregFree => tregReady,
+        _ => false,
+      };
+    }
+    final candidates = [
       for (final s in steps)
-        if (canRoleUseTool(agent, s.tool) && asked.refuses(s.tool, s.args) == null && !(s.tool.startsWith('ca_social_') && !monidReady)) s,
+        if (canRoleUseTool(agent, s.tool) && asked.refuses(s.tool, s.args) == null && available(s)) s,
     ];
+    final allowed = [
+      for (final s in candidates)
+        if (blocked.isEmpty || networks.length > 1 && s.network.isNotEmpty && !blocked.contains(s.network)) s,
+    ];
+    if (networks.contains('linkedin') && !steps.any((s) => s.tool == 'ca_social_channel_posts')) {
+      notes.add('For LinkedIn posts, please share a public profile or company URL.');
+    }
     final open = [for (final s in steps) if (canRoleUseTool(agent, s.tool)) s];
     return EvidencePlan(
       need,
       steps: allowed,
+      sourceNotes: notes.toList(),
+      blockedNetworks: blocked,
       topic: topic,
       networks: networks,
       longForm: switch (intent.format) { 'long_video' => true, 'short_video' when networks.contains('youtube') && has(r'\bshorts?\b') => false, _ => null },
@@ -192,6 +239,16 @@ EvidencePlan planEvidence(
     final works = has(r'\b(?:click|tab|scroll|press|fill|select|log ?in|sign in|inspect|second|third|menu|button|navigate)\b');
     if (works) {
       return finish(EvidenceNeed.page, [EvidenceStep('ca_browser_open', {'url': url}, 'interactive_page'), const EvidenceStep('ca_browser_snapshot', {'screenshot': false}, 'read_page')]);
+    }
+    if (RegExp(r'\b(?:posts?|updates?|posted|posting|published|uploads?)\b').hasMatch(low.replaceFirst(url.toLowerCase(), '')) &&
+        has(r'\b(?:linkedin|facebook)\b')) {
+      final network = has(r'\blinkedin\b') ? 'linkedin' : 'facebook';
+      final args = {'network': network, 'handle': url, 'limit': 10};
+      final resource = ResearchService.needFor('ca_social_channel_posts', args)?.resource;
+      return finish(EvidenceNeed.trend, [
+        if (resource?.url case final link?)
+          EvidenceStep('ca_social_channel_posts', {...args, 'handle': link}, 'public_profile', network: network),
+      ], networks: [network]);
     }
     if (RegExp(r'youtu\.?be').hasMatch(url) && has(r'\b(?:transcript|say|said|summar\w*|about|quote)\b')) {
       return finish(EvidenceNeed.link, [EvidenceStep('ca_youtube_transcript', {'url': url}, 'video_text'), EvidenceStep('ca_web_fetch', {'url': url}, 'readable_page')]);
@@ -217,9 +274,13 @@ EvidencePlan planEvidence(
     return finish(EvidenceNeed.memory, [EvidenceStep('ca_memory_search', {'query': publicTopic(own, question: true).isEmpty ? 'preferences' : publicTopic(own, question: true)}, 'saved_choices')]);
   }
   final suggesting = intent.goal == CreatorGoal.ideaOnly && has(r'\b(?:should|could) (?:i|we)\b|\btry\b');
+  if (has(r'\blinkedin\b') && has(r'\b(?:posts|updates|posted|published)\b') &&
+      has(r'\b(?:show|find|search|look up|check|research|latest|recent)\b') && !intent.needsFreshEvidence) {
+    return finish(EvidenceNeed.trend, const [], networks: const ['linkedin']);
+  }
   if (!intent.needsFreshEvidence && !suggesting && !followUp) {
     return EvidencePlan(
-      const {CreatorGoal.saveOnly, CreatorGoal.setup}.contains(intent.goal) && routeCreatorTurn(own, agent, monidReady: monidReady).tools.every((t) => !_outside(t)) ? EvidenceNeed.supplied : EvidenceNeed.none,
+      const {CreatorGoal.saveOnly, CreatorGoal.setup}.contains(intent.goal) && routeCreatorTurn(own, agent, monidReady: monidReady, tregReady: tregReady).tools.every((t) => !_outside(t)) ? EvidenceNeed.supplied : EvidenceNeed.none,
     );
   }
 
@@ -230,6 +291,7 @@ EvidencePlan planEvidence(
   final named = [
     ...intent.destinations,
     if (has(r'\breddit\b|\bsubreddit\b')) 'reddit',
+    if (has(r'\bgoogle trends\b')) 'google-trends',
   ];
   final networks = named.isNotEmpty ? named : projectNetworks;
   final truth = has(r'\b(?:true|accurate|real|correct|fake|myth|fact|really|actually|happened|legit|factual)\b') && !has(r"\bwhat'?s? (?:is |are )?(?:actually|really)\b");
@@ -268,7 +330,7 @@ EvidencePlan planEvidence(
       EvidenceStep('ca_social_search', {'network': n, 'query': asking, 'limit': 12, if (n != 'youtube') 'postedWithin': ?posted}, 'connected_source', network: n),
     if (n == 'youtube') EvidenceStep('ca_youtube_search', {'query': asking, 'maxResults': 12, 'shortsOnly': intent.format == 'short_video' && !has(r'\blong')}, 'direct_public_lookup', network: n),
     if (n == 'reddit') EvidenceStep('ca_reddit_search', {'query': base}, 'direct_public_lookup', network: n),
-    if (n == 'x') EvidenceStep('ca_x_search', {'query': base}, 'direct_public_lookup', network: n),
+    if (n == 'x' && !tregReady && !tregPaused) EvidenceStep('ca_x_search', {'query': base}, 'direct_public_lookup', network: n),
     EvidenceStep('ca_web_search', {
       'query': [
         base,
@@ -301,6 +363,18 @@ final Set<String> _socialNetworks = switch (toolCatalog['ca_social_search']?.inp
   {'network': {'enum': final List all}} => {for (final n in all) '$n'},
   _ => const {},
 };
+
+ResearchProvider? _socialProvider(String tool, Map<String, dynamic> args) {
+  final need = ResearchService.needFor(tool, args);
+  if (need != null) return providerFor(need.platform, need.operation);
+  final platform = ResearchPlatform.tryParse('${args['network']}');
+  if (platform == null) return null;
+  return switch (tool) {
+    'ca_social_comments' => providerFor(platform, ResearchOperation.comments),
+    'ca_social_post' => providerFor(platform, ResearchOperation.item),
+    _ => null,
+  };
+}
 
 bool _outside(String tool) {
   final e = toolCatalog[tool]?.effect;
@@ -366,6 +440,11 @@ class EvidenceLedger {
   final _urls = <String>{};
   final _tried = <String>{};
   final _added = <EvidenceStep>[];
+  final _sourceNotes = <String>{};
+  late final _blockedNetworks = {...plan.blockedNetworks};
+  final _limitedNetworks = <String>{};
+
+  String get sourceNotice => {...plan.sourceNotes, ..._sourceNotes}.join(' ');
 
   /// The one app-run correction this reply may have.
   bool corrected = false;
@@ -401,10 +480,10 @@ class EvidenceLedger {
   EvidenceStep? next() {
     if (level == Sufficiency.enough || lastReason == 'stop') return null;
     // The same source is not asked again after it failed or refused.
-    final down = {for (final t in trace) if (t['outcome'] == 'outage' || t['outcome'] == 'rate_limited') t['outcome'] == 'outage' && '${t['capability']}'.startsWith('ca_social_') ? '${t['capability']} ${t['network']}' : '${t['capability']}'};
+    final down = {for (final t in trace) if (t['outcome'] == 'outage' || t['outcome'] == 'rate_limited') '${t['capability']}'.startsWith('ca_social_') ? '${t['capability']} ${t['network']}' : '${t['capability']}'};
     final open = [
       for (final s in [..._added, ...plan.steps])
-        if (!_tried.contains(_key(s.tool, s.args)) && !down.contains(s.tool) && !down.contains('${s.tool} ${s.args['network']}') && !(plan.perNetwork && levelOf(s.network) == Sufficiency.enough)) s,
+        if (!_blocked(s.network, s.tool, s.args) && !_tried.contains(_key(s.tool, s.args)) && !down.contains(s.tool) && !down.contains('${s.tool} ${s.args['network']}') && !(plan.perNetwork && levelOf(s.network) == Sufficiency.enough)) s,
     ];
     if (!plan.perNetwork) return open.firstOrNull;
     // Every platform gets a first look before any gets a second one.
@@ -431,6 +510,35 @@ class EvidenceLedger {
     lastReason = v.reason;
     final step = [..._added, ...plan.steps].where((s) => _key(s.tool, s.args) == _key(tool, args)).firstOrNull;
     final about = _about(tool, args, step);
+    if (tool.startsWith('ca_social_') || _platformTools.containsKey(tool)) {
+      final name = platformWords[about] ?? about;
+      if (v.reason == 'access_denied') {
+        _blockedNetworks.add(about);
+        final reason = switch (result['status'] ?? result['outcome']) {
+          'cancelled' => 'The lookup was stopped.',
+          'disconnected' || 'invalidKey' => 'Check the connection in Settings.',
+          'paymentRequired' || 'blockedPrice' => 'This lookup was not confirmed free.',
+          'blockedPolicy' when RegExp('quota|budget').hasMatch('${result['reason']}') =>
+            'The provider quota or call budget is exhausted.',
+          'blockedPolicy' when result['reason'] == 'Invalid value for query.' =>
+            'Use a short public topic without project names or private details.',
+          _ when result['charged'] == true => 'The provider reported a charge and has been paused.',
+          _ when result['error'] == 'The source has opted out of this.' => 'The source has opted out.',
+          _ => 'Check the source permissions in Settings.',
+        };
+        _sourceNotes.add('$name: access was denied. $reason');
+      } else if (v.reason == 'rate_limited') {
+        _limitedNetworks.add(about);
+        _sourceNotes.add('$name: the free source is limiting requests.');
+      } else if (result['status'] == 'partial') {
+        _sourceNotes.add('$name: the source returned only part of the results.');
+      } else if (v.reason == 'outage' || v.reason == 'malformed') {
+        _sourceNotes.add('$name: the public source did not return a usable answer.');
+      }
+    }
+    if (tool == 'ca_web_search' && plan.networks.contains(about)) {
+      _sourceNotes.add('${platformWords[about] ?? about}: I searched the public web as an alternative.');
+    }
     if (plan.perNetwork) {
       for (final n in plan.networks) {
         final got = v.levels[n] ?? Sufficiency.none;
@@ -496,7 +604,10 @@ class EvidenceLedger {
   }
 
   Verdict judge(String tool, Map<String, dynamic> args, Map<String, dynamic> result) {
-    final outcome = '${result['outcome'] ?? ''}'.toLowerCase(), error = '${result['error'] ?? result['reason'] ?? ''}'.toLowerCase();
+    final outcome = '${result['outcome'] ?? result['status'] ?? ''}'.toLowerCase(), error = '${result['error'] ?? result['reason'] ?? ''}'.toLowerCase();
+    if (const {'denied', 'disconnected', 'invalidkey', 'paymentrequired', 'blockedprice', 'blockedpolicy', 'cancelled'}.contains(outcome)) {
+      return const Verdict(Sufficiency.none, 'access_denied');
+    }
     if (result['needsUser'] == true || RegExp(r'captcha|challenge|log ?in|sign ?in|forbidden|access denied').hasMatch(error)) {
       return const Verdict(Sufficiency.none, 'access_denied', gaps: ['a page that needs you to sign in']);
     }
@@ -574,7 +685,8 @@ class EvidenceLedger {
       if (tool == 'ca_social_search') {
         final network = '${args['network'] ?? 'youtube'}';
         _added.addAll([
-          for (final r in kept.where((r) => r['id'] != null).take(2)) EvidenceStep('ca_social_comments', {'network': network, 'id': '${r['id']}', 'limit': 20}, 'comments_on_found', network: network),
+          if (_socialProvider('ca_social_comments', args) != null)
+            for (final r in kept.where((r) => r['id'] != null).take(2)) EvidenceStep('ca_social_comments', {'network': network, 'id': '${r['id']}', 'limit': 20}, 'comments_on_found', network: network),
         ]);
         return comments(Sufficiency.partial, 'comments_not_read', kept.take(3).toList());
       }
@@ -721,7 +833,10 @@ class EvidenceLedger {
     for (final r in ranked) {
       if (_details >= 2) break;
       final network = _networkOf(r, _about(tool, args, null)), key = rowId(r);
-      if (key.length < 3 || !_socialNetworks.contains(network)) continue;
+      if (key.length < 3 || _socialProvider('ca_social_post', {'network': network}) == null ||
+          !plan.steps.any((s) => s.tool == 'ca_social_search' && s.network == network)) {
+        continue;
+      }
       _details++;
       asked = true;
       _pending[key] = r;
@@ -769,10 +884,32 @@ class EvidenceLedger {
     return RegExp(r'\.edu|\.gov|\.ac\.|museum|britannica|jstor|loeb|perseus|archive\.org|nature\.com|cambridge|oxford').hasMatch(u) ? 2 : u.contains('wikipedia') ? 1 : 0;
   }
 
+  bool _blocked(String network, String tool, Map<String, dynamic> args) {
+    bool matches(Set<String> networks) => networks.isNotEmpty &&
+        (!plan.perNetwork || network.isEmpty || networks.contains(network) ||
+            tool.startsWith('ca_browser_') ||
+            args['alsoNetworks'] is List && (args['alsoNetworks'] as List).any(networks.contains));
+    if (matches(_blockedNetworks)) return true;
+    // A direct Shorts lookup never calls Monid. Other search aliases can
+    // dispatch the exact same rate-limited endpoint through the bridge.
+    final directShorts = _limitedNetworks.contains('youtube') && tool == 'ca_youtube_search' && args['shortsOnly'] == true;
+    return matches(_limitedNetworks) && !directShorts;
+  }
+
   /// Tools this message gives no reason to run.
   String? refuses(String tool, Map<String, dynamic> args) {
     final e = toolCatalog[tool]?.effect;
     final lookup = e == ToolEffect.network || e == ToolEffect.browser, desktop = e == ToolEffect.desktop;
+    if (lookup && _blocked(_about(tool, args, null), tool, args)) {
+      return 'Access was denied or limited. Do not try another route around that restriction.';
+    }
+    if (tool == 'ca_social_channel_posts' && const {'linkedin', 'facebook'}.contains(args['network'])) {
+      final url = ResearchService.needFor(tool, args)?.resource?.url;
+      if (url == null || !plan.steps.any((s) => s.tool == tool && s.args['handle'] == url)) {
+        return 'Ask for a public profile or company URL. Do not guess one.';
+      }
+      return null;
+    }
     return switch (plan.need) {
       EvidenceNeed.supplied || EvidenceNeed.memory when lookup && tool != 'ca_sign_in_request' => 'This can be answered from what the creator gave or already saved, so $tool was not run.',
       EvidenceNeed.item when lookup || desktop || tool == 'ca_create_project' => 'This is a change to a saved item, so $tool was not run. Use the item and its files.',
@@ -841,13 +978,19 @@ class EvidenceLedger {
   /// What could not be checked, in the creator's words.
   String limitation({bool general = true}) {
     if (!plan.required) return '';
+    final note = sourceNotice;
+    final limit = _limitation(general);
+    return [limit, note].where((s) => s.isNotEmpty).join(' ');
+  }
+
+  String _limitation(bool general) {
     if (level == Sufficiency.none) {
       final why = plan.blockedBy.isNotEmpty
           ? plan.blockedBy
           : switch (_whyNot) {
               'outage' || 'malformed' => 'the public sources did not respond',
               'rate_limited' => 'the public source is limiting requests right now',
-              'access_denied' => plan.need == EvidenceNeed.ownResults ? 'this project has no current permission to read your results' : 'the page needs you to sign in',
+              'access_denied' => plan.need == EvidenceNeed.ownResults ? 'this project has no current permission to read your results' : _blockedNetworks.isNotEmpty ? 'the source did not permit this read' : 'the page needs you to sign in',
               'stale' => plan.period == null || plan.period!.vague ? 'nothing recent enough came back' : 'nothing published ${plan.period!.words} came back$_nearest',
               'wrong_format' => 'nothing of the length you asked about came back',
               'unrelated' || 'empty' || 'duplicate' => 'the search returned nothing relevant',
