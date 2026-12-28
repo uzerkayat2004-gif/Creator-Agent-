@@ -73,11 +73,14 @@ if tool in names:
     path.write_text(json.dumps(args, sort_keys=True), encoding='utf-8')
     result.update(path=str(path))
 if tool == 'transcribe_audio':
+    path.write_text('1\\n00:00:00,000 --> 00:00:30,000\\nSynthetic captions.\\n', encoding='utf-8')
     result.update(srtPath=str(path))
 if tool == 'assemble_timeline':
     result.update(width=1080, height=1920, durationSec=sum(s['durationSec'] for s in args['scenes']), hasAudio=True)
 if tool == 'media_probe':
-    result.update(info={'format': {'duration': '30'}})
+    result.update(decodeOk=True, info={'format': {'duration': '30'},
+        'streams': [{'codec_type': 'video', 'width': 1080, 'height': 1920},
+                    {'codec_type': 'audio'}]})
 print(json.dumps(result))
 ''');
     final rows = <Data>[];
@@ -142,6 +145,7 @@ print(json.dumps(result))
                     {
                       'assetPath': scene.path,
                       'rightsApproved': true,
+                      'provenance': 'Synthetic creator-owned benchmark footage',
                       'narration': 'Narration for $fixture scene $i',
                       'durationSec': i == 0 && fixture == 'Map revision'
                           ? 8

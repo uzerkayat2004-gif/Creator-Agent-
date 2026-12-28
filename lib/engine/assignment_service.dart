@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import '../data/workspace.dart';
 import '../data/workspace_contracts.dart';
 import '../tools/tool_caller.dart';
+import 'public_links.dart';
 
 const assignmentSchemaVersion = 1;
 
@@ -609,7 +610,8 @@ final class AssignmentService {
     for (final value in sources) {
       if (value is! Map) return 'A source proposal was malformed.';
       final title = value['title']?.toString().trim() ?? '';
-      final url = _canonicalPublicUrl(value['url']?.toString() ?? '');
+      final link = normalizePublicLink(value['url']?.toString() ?? '');
+      final url = link?.canonicalUrl;
       final summary = value['summary']?.toString().trim() ?? '';
       final claim = value['supportedClaim']?.toString().trim() ?? '';
       final provider = value['provider']?.toString().trim() ?? '';
@@ -617,6 +619,8 @@ final class AssignmentService {
       final limits = value['limits']?.toString().trim() ?? '';
       if (title.isEmpty ||
           title.length > 200 ||
+          link == null ||
+          !link.eligible ||
           url == null ||
           summary.isEmpty ||
           summary.length > 4000 ||
@@ -626,7 +630,8 @@ final class AssignmentService {
           provider.length > 80 ||
           !const ['low', 'medium', 'high'].contains(confidence) ||
           limits.length > 1000) {
-        return 'A source proposal is missing a required public-evidence field.';
+        return link?.rejectionReason ??
+            'A source proposal is missing a required public-evidence field.';
       }
       proposals.add({
         'id': id(),
@@ -635,6 +640,9 @@ final class AssignmentService {
         'revisionId': request.revisionId,
         'title': title,
         'url': url,
+        'canonicalUrl': url,
+        if (link.platform != null) 'platform': link.platform,
+        if (link.id != null) 'platformId': link.id,
         'summary': summary,
         'supportedClaim': claim,
         'provider': provider,
@@ -650,7 +658,7 @@ final class AssignmentService {
     for (final proposal in proposals) {
       if (!existing.any(
         (source) =>
-            source['url'] == proposal['url'] &&
+            _sameContent(source, proposal) &&
             source['itemId'] == request.itemId &&
             source['revisionId'] == request.revisionId,
       )) {
@@ -730,7 +738,7 @@ final class AssignmentService {
     for (final source in (request.record['sources'] as List).cast<Data>()) {
       if (source['itemId'] != item.id ||
           source['revisionId'] != item.currentRevisionId ||
-          refs.any((row) => row['url'] == source['url'])) {
+          refs.any((row) => _sameContent(row, source))) {
         continue;
       }
       refs.insert(0, {
@@ -742,21 +750,19 @@ final class AssignmentService {
     workspace.updateContentItem(item.copyWith(sourceRefs: refs));
   }
 
-  static String? _canonicalPublicUrl(String raw) {
-    final uri = Uri.tryParse(raw.trim());
-    if (uri == null ||
-        uri.scheme != 'https' ||
-        !uri.hasAuthority ||
-        uri.host.isEmpty ||
-        uri.userInfo.isNotEmpty ||
-        uri.hasQuery ||
-        uri.hasFragment ||
-        uri.host == 'localhost' ||
-        uri.host.endsWith('.local')) {
-      return null;
+  static bool _sameContent(Data left, Data right) {
+    final leftPlatformId = left['platformId'];
+    final rightPlatformId = right['platformId'];
+    if (leftPlatformId != null && rightPlatformId != null) {
+      return left['platform'] == right['platform'] &&
+          leftPlatformId == rightPlatformId;
     }
-    return uri
-        .replace(path: uri.path.replaceFirst(RegExp(r'/$'), ''))
-        .toString();
+    final leftUrl = normalizePublicLink(
+      (left['canonicalUrl'] ?? left['url'] ?? '').toString(),
+    )?.canonicalUrl;
+    final rightUrl = normalizePublicLink(
+      (right['canonicalUrl'] ?? right['url'] ?? '').toString(),
+    )?.canonicalUrl;
+    return leftUrl != null && leftUrl == rightUrl;
   }
 }

@@ -30,7 +30,9 @@ result = {"ok": True}
 if command == "youtube_search":
     result["videos"] = [{"title": "Synthetic source", "url": "https://example.test/reference"}]
 elif command == "media_probe":
-    result["info"] = {"format": {"duration": "30"}}
+    result.update(decodeOk=True, info={"format": {"duration": "30"},
+        "streams": [{"codec_type": "video", "width": 1080, "height": 1920},
+                    {"codec_type": "audio"}]})
 else:
     names = {"tts_generate": "voice.mp3", "transcribe_audio": "captions.srt",
              "render_hyperframes": "cut.mp4",
@@ -40,6 +42,7 @@ else:
     path.write_text(str(args), encoding="utf-8")
     result["path"] = str(path)
     if command == "transcribe_audio":
+        path.write_text("1\n00:00:00,000 --> 00:00:30,000\nSynthetic captions.\n", encoding="utf-8")
         result["srtPath"] = str(path)
     if command in ("render_hyperframes", "assemble_timeline"):
         result.update(width=1080, height=1920, durationSec=30, hasAudio=True)
@@ -205,7 +208,7 @@ print(json.dumps(result))
     for (final (job, reason) in [
       (silent, 'Narration is missing'),
       (unlicensed, 'approved usage rights'),
-      (unsupported, 'does not authorize'),
+      (unsupported, 'Live operations are unavailable'),
     ]) {
       expect(job['status'], 'needs_input');
       expect(job['reason'], contains(reason));

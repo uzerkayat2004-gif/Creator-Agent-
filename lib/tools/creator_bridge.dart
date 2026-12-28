@@ -243,20 +243,22 @@ class CreatorBridgeServer {
       );
     }
     if (project['closed'] == true) {
-      final legacyProject =
-          project['policy'] == null &&
-          project['workspacePolicy'] == null &&
-          (workspace.data['migrationState'] as Map?)?['status'] !=
-              'completed';
-      if (legacyProject) {
-        return CapabilityGrant(roleId: who.agentId, workspaceId: pid);
+      if (project['policy'] == null && project['workspacePolicy'] == null) {
+        if ((workspace.data['migrationState'] as Map?)?['status'] ==
+            'completed') {
+          return _closedGrant(who.agentId, project);
+        }
+        return CapabilityGrant(
+          roleId: who.agentId,
+          workspaceId: pid,
+          profile: WorkspaceProfile.general,
+          stage: WorkflowStage.archived,
+          tools: CapabilityPolicy.closedProjectReadTools(
+            roleId: who.agentId,
+          ),
+        );
       }
-      return CapabilityGrant(
-        roleId: who.agentId,
-        workspaceId: pid,
-        profile: WorkspaceProfile.general,
-        stage: WorkflowStage.archived,
-      );
+      return _closedProjectGrant(who.agentId, project);
     }
     if (!_usesAssignmentPolicy(project)) {
       if ((workspace.data['migrationState'] as Map?)?['status'] ==
@@ -312,6 +314,33 @@ class CreatorBridgeServer {
     roleId: roleId, workspaceId: project['id']?.toString(),
     profile: WorkspaceProfile.general, stage: WorkflowStage.archived,
   );
+
+  CapabilityGrant _closedProjectGrant(String roleId, Data project) {
+    try {
+      final policy = WorkspacePolicy.fromLegacyProject(project);
+      final retiredRoles = {
+        for (final (index, role) in roleAgentIds.indexed)
+          if (policy.retiredRoles.contains(index) ||
+              index == 1 && !policy.optionalResearchEnabled)
+            role,
+      };
+      return CapabilityGrant(
+        roleId: roleId,
+        workspaceId: policy.workspaceId,
+        profile: CapabilityPolicy.profileFor(policy),
+        stage: WorkflowStage.archived,
+        generation: policy.policyVersion,
+        tools: CapabilityPolicy.closedProjectReadTools(
+          roleId: roleId,
+          retiredRoles: retiredRoles,
+        ),
+      );
+    } on FormatException {
+      return _closedGrant(roleId, project);
+    } on TypeError {
+      return _closedGrant(roleId, project);
+    }
+  }
 
   /// Checks the caller, role, arguments and project before anything runs.
   ({ToolCaller? who, Map<String, dynamic>? refusal}) _gate(
@@ -410,7 +439,19 @@ class CreatorBridgeServer {
         'Project scope mismatch for $tool',
       );
     }
-    final archiveTarget = ScopeGuard(workspace).target(who, tool, args);
+    final archiveTarget = ScopeGuard(
+      workspace,
+      dataDir: toolkit.dataDir,
+    ).target(who, tool, args);
+    if (archiveTarget.project?['closed'] == true &&
+        !CapabilityPolicy.closedProjectReadTools(
+          roleId: who.agentId,
+        ).contains(tool)) {
+      return refuse(
+        'This archived project only permits local history reads.',
+        'Archived project for $tool',
+      );
+    }
     if (spec.writes && archiveTarget.project?['closed'] == true) {
       return refuse(
         'This project is archived. Reopen it before changing it.',
@@ -448,7 +489,10 @@ class CreatorBridgeServer {
     }
     // An archived project is read-only until the creator reopens it.
     // The stored project decides, whether the call names it by id or by name.
-    final aim = ScopeGuard(workspace).target(who, tool, args);
+    final aim = ScopeGuard(
+      workspace,
+      dataDir: toolkit.dataDir,
+    ).target(who, tool, args);
     if (_browserFileAlias(aim.project?['id']?.toString() ?? who.projectId, args)) {
       return refuse('Browser profile storage is private.', 'Private browser storage requested');
     }
@@ -594,7 +638,11 @@ class CreatorBridgeServer {
         posts: workspace.rows('posts'),
         sources: (pid) {
           final p = workspace.find(pid);
-          return p == null ? const [] : workspace.projectSources(p);
+          return p == null
+              ? const []
+              : workspace.projectEvidence(p)
+                  .map((record) => record.toJson())
+                  .toList();
         },
         probe: (path) => toolkit.invoke('media_probe', {'path': path}, projectId: who.projectId, timeout: const Duration(seconds: 30)),
       );
@@ -692,7 +740,9 @@ class CreatorBridgeServer {
             ..._projectSummary(p),
             'goal': p['goal'],
             'steps': p['steps'],
-            'sources': workspace.projectSources(p),
+            'sources': workspace.projectEvidence(p)
+                .map((record) => record.toJson())
+                .toList(),
             'shots': workspace.projectShots(p),
             'covers': workspace.projectCovers(p),
             'team': effectiveProjectRoles(workspace, p).activeRoles

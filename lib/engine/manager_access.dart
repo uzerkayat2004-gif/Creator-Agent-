@@ -1,9 +1,48 @@
 part of 'agent_controller.dart';
 
 final _projectCommand = RegExp(
-  r'^(?:(?:new (?:short|item)|revise item|/new|/revise)[: ]+\S.+|(?:allow local metrics for|/metrics allow) (?:youtube|linkedin|x)|review local metrics|revoke local metrics|/metrics(?: revoke)?)$',
+  r'^(?:(?:new (?:short|item)|revise item|/new|/revise)[: ]+\S.+|make(?: a)?(?: \d{1,3}[- ]?(?:seconds?|secs?|s))? (?:short|item) (?:about|on|for) .+|(?:allow local metrics for|/metrics allow) (?:youtube|linkedin|x)|review local metrics|revoke local metrics|/metrics(?: revoke)?)$',
   caseSensitive: false,
 );
+final _mainShortRequest = RegExp(
+  r'\bmake(?: a)?(?: \d{1,3}[- ]?(?:seconds?|secs?|s))? short (?:about|on|for) .+',
+  caseSensitive: false,
+);
+
+Map<String, Data> _pendingIntakeStore(Workspace workspace) {
+  final current = workspace.data['pendingIntakes'];
+  if (current is Map) {
+    return {
+      for (final entry in current.entries)
+        if (entry.key is String && entry.value is Map)
+          entry.key as String: Map<String, dynamic>.from(entry.value as Map),
+    };
+  }
+  return <String, Data>{};
+}
+
+String _requestedItemTitle(String text) => text
+    .replaceFirst(
+      RegExp(
+        r'^(?:(?:new (?:short|item)|revise item|/new|/revise)[: ]+|make(?: a)?(?: \d{1,3}[- ]?(?:seconds?|secs?|s))? (?:short|item) (?:about|on|for) )',
+        caseSensitive: false,
+      ),
+      '',
+    )
+    .replaceFirst(
+      RegExp(r'\s+(?:in|for)\s+(?:my\s+|the\s+)?[^.]+\s+(?:project|workspace)\b.*$', caseSensitive: false),
+      '',
+    )
+    .trim();
+
+int? _requestedDuration(String text) {
+  final match = RegExp(
+    r'\b(\d{1,3})\s*(?:[- ]?(?:seconds?|secs?)|s)\b',
+    caseSensitive: false,
+  ).firstMatch(text);
+  final seconds = int.tryParse(match?.group(1) ?? '');
+  return seconds != null && seconds > 0 ? seconds : null;
+}
 
 String _bindingKey(String pid) => 'channel-grant-${contentHash(pid)}';
 
@@ -140,15 +179,7 @@ String _managerCommand(AgentController ctrl, Data project, String text) {
     return '${binding.channelId} · saved locally, ${rows.length} of 7 days recorded. Latest daily count was ${rows.last["metric"]} ${rows.last["units"]}. '
         '${rows.length > 1 ? "Change from the first recorded day was $delta. Compare individual posts before attributing that change to a specific edit." : "Add a second day before comparing."}';
   }
-  final title = text
-      .replaceFirst(
-        RegExp(
-          r'^(?:new (?:short|item)|revise item|/new|/revise)[: ]+',
-          caseSensitive: false,
-        ),
-        '',
-      )
-      .trim();
+  final title = _requestedItemTitle(text);
   if (command.startsWith('revise') || command.startsWith('/revise')) {
     final matches = ws
         .itemsForWorkspace(pid)
@@ -166,6 +197,39 @@ String _managerCommand(AgentController ctrl, Data project, String text) {
       ws.updateContentItem(item.copyWith(stage: 'planning'));
     return 'Revising “${item.title}”. Earlier versions are preserved. What should change?';
   }
-  final item = ws.startBrief(project, title);
+  String normalizeTopic(String value) => value
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+      .trim();
+  final topic = normalizeTopic(title);
+  final similar = ws
+      .itemsForWorkspace(pid)
+      .map((item) => (
+            item: item,
+            title: normalizeTopic(item.title),
+            objective: normalizeTopic(item.objective),
+          ))
+      .where((entry) {
+        final prior = '${entry.title} ${entry.objective}'.trim();
+        return prior.contains(topic) ||
+            topic.contains(entry.title) ||
+            _topicSimilarity(topic, prior) >= 0.72;
+      })
+      .firstOrNull;
+  if (similar != null) {
+    return 'New Short or revise ${similar.item.title}?';
+  }
+  final item = ws.startBrief(
+    project,
+    title,
+    targetDurationSec: _requestedDuration(text),
+  );
   return 'Started “${item.title}” as a separate private item. Tell me what to research or plan first.';
+}
+
+double _topicSimilarity(String a, String b) {
+  final left = a.split(' ').where((word) => word.length > 2).toSet();
+  final right = b.split(' ').where((word) => word.length > 2).toSet();
+  if (left.isEmpty || right.isEmpty) return 0;
+  return left.intersection(right).length / left.union(right).length;
 }

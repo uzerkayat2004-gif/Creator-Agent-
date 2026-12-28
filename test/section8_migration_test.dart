@@ -115,6 +115,47 @@ void main() {
     expect(isHistoricalSpecialistThread(ws, '$disabledId/1'), isTrue);
   });
 
+  test('migration compatibility inspection leaves legacy data unchanged', () {
+    final project = ws.create('History Shorts', 'Private goal', 0);
+    project['team'] = [0];
+    project['sources'] = [
+      for (var index = 0; index < 9; index++)
+        {
+          'id': 'legacy-source-$index',
+          'title': 'Inherited source $index',
+          'url': 'https://example.org/source-$index',
+          'status': 'unverified',
+        },
+    ];
+    project['policy'] = WorkspacePolicy.fromLegacyProject(project)
+        .copyWith(optionalResearchEnabled: true, visibleRoles: [0, 1])
+        .toJson();
+    ws.rows('delegations').add({
+      'id': 'interrupted-historical',
+      'projectId': project['id'],
+      'role': 1,
+      'status': 'interrupted',
+      'instruction': 'Historical public research',
+    });
+    final before = jsonEncode({
+      'project': project,
+      'delegations': ws.rows('delegations'),
+    });
+
+    expect(effectiveProjectRoles(ws, project).activeRoles, [0, 1]);
+    expect(project['team'], [0]);
+    expect(project['sources'], hasLength(9));
+    expect(project['sources'], everyElement(containsPair('status', 'unverified')));
+    expect(ws.delegations.single['status'], 'interrupted');
+    expect(
+      jsonEncode({
+        'project': project,
+        'delegations': ws.rows('delegations'),
+      }),
+      before,
+    );
+  });
+
   test('similar projects stay separate; one video maps with original bytes and ambiguous work stays private', () {
     final first = legacy('History shorts');
     final second = legacy('Older project')..['name'] = 'History Shorts';

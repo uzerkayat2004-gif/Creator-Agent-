@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:creator_agent/data/workspace.dart';
+import 'package:creator_agent/data/workspace_contracts.dart';
 import 'package:creator_agent/engine/agent_controller.dart';
 import 'package:creator_agent/tools/creator_toolkit.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,7 +30,9 @@ result = {"ok": True}
 if command == "youtube_search":
     result["videos"] = [{"title": "Synthetic source", "url": "https://example.test/reference"}]
 elif command == "media_probe":
-    result["info"] = {"format": {"duration": "30"}}
+    result.update(decodeOk=True, info={"format": {"duration": "30"},
+        "streams": [{"codec_type": "video", "width": 1080, "height": 1920},
+                    {"codec_type": "audio"}]})
 else:
     names = {"tts_generate": "voice.mp3", "transcribe_audio": "captions.srt",
              "render_hyperframes": "cut.mp4",
@@ -39,6 +42,7 @@ else:
     path.write_text(str(args), encoding="utf-8")
     result["path"] = str(path)
     if command == "transcribe_audio":
+        path.write_text("1\n00:00:00,000 --> 00:00:30,000\nSynthetic captions.\n", encoding="utf-8")
         result["srtPath"] = str(path)
     if command in ("render_hyperframes", "assemble_timeline"):
         result.update(width=1080, height=1920, durationSec=30, hasAudio=True)
@@ -76,14 +80,78 @@ print(json.dumps(result))
       objective: 'Research only: make a different new Short on Egyptian ships',
       requestKey: 'ships',
     );
+    final duplicateTopic = await ctrl.runProjectGoal(
+      project: project,
+      objective: 'Research only: make a new Short on Roman bridges',
+      requestKey: 'bridge-second-item',
+    );
     final items = ws.itemsForWorkspace(pid);
     expect(a['id'], isNotNull);
     expect(b['id'], isNotNull);
     expect(a['status'], 'awaiting_review', reason: '${a["reason"]}');
     expect(b['status'], 'awaiting_review', reason: '${b["reason"]}');
     expect(a['itemId'], isNot(b['itemId']));
-    expect(items, hasLength(2));
+    expect(duplicateTopic['itemId'], isNot(a['itemId']));
+    expect(items, hasLength(3));
     expect(items.every((item) => item.sourceRefs.length == 1), isTrue);
+  });
+
+  test('Main Chat intake resolves exact projects and asks once when ambiguous', () async {
+    final first = project;
+    final second = ws.create('History duplicate', 'Another series', 0);
+    second['name'] = 'History';
+    Future<SendResult> send(String text) => ctrl.sendMessage(
+      rawText: text,
+      threadKey: 'home',
+      forceAi: true,
+    );
+
+    final ambiguous = await send(
+      'Make a 30-second Short about Roman bridges in my History project',
+    );
+    expect(ambiguous.outcome, SendOutcome.handledLocally);
+    expect(ws.itemsForWorkspace(first['id'] as String), isEmpty);
+    expect(ws.itemsForWorkspace(second['id'] as String), isEmpty);
+    expect(ws.delegations, isEmpty);
+    expect(
+      ws.messages('home').last['body'],
+      'Which “History” project do you mean?',
+    );
+
+    second['name'] = 'Ships';
+    final created = await send(
+      'Make a 30-second Short about Roman bridges in my History project',
+    );
+    expect(created.outcome, SendOutcome.handledLocally);
+    final bridge = ws.itemsForWorkspace(first['id'] as String).single;
+    expect(bridge.title, 'Roman bridges');
+    expect(bridge.targetDurationSec, 30);
+    expect(bridge.sourceRefs, isEmpty);
+
+    final duplicate = await send(
+      'Make a 30-second Short about Roman bridges in my History project',
+    );
+    expect(duplicate.outcome, SendOutcome.handledLocally);
+    expect(ws.itemsForWorkspace(first['id'] as String), hasLength(1));
+    expect(
+      ws.messages('home').last['body'],
+      'New Short or revise Roman bridges?',
+    );
+
+    await send('New Short');
+    expect(ws.itemsForWorkspace(first['id'] as String), hasLength(2));
+    expect(
+      ws.itemsForWorkspace(first['id'] as String)
+          .where((item) => item.id != bridge.id),
+      hasLength(1),
+    );
+
+    await send(
+      'Make a 30-second Short about Egyptian ships in my History project',
+    );
+    final separate = ws.itemsForWorkspace(first['id'] as String).last;
+    expect(separate.id, isNot(bridge.id));
+    expect(separate.sourceRefs, isEmpty);
   });
   test('Optional researcher on a manager-only roster is limited to public research', () async {
     final pid = project['id'] as String;
@@ -198,14 +266,22 @@ print(json.dumps(result))
       await say('New short: Roman bridges');
       final a = ws.itemForThread('$pid/0')!;
       ws.addProjectSource(project, title: 'Arches');
-      await say('New short: Ships');
+      await say('New short: Egyptian ships');
       final b = ws.itemForThread('$pid/0')!;
       expect(b.sourceRefs, isEmpty);
+      final version = ws.ensureVariant(a.id, 'Private review');
+      final cut = ws.commitRevision(
+        itemId: a.id,
+        variantId: version.id,
+        content: {'preview': 'old-private-cut.mp4'},
+        approvalState: PublicationState.privateReview,
+      );
       await say('Revise item: Roman bridges');
       expect(ws.itemForThread('$pid/0')!.id, a.id);
+      expect(ws.revisionsForVariant(version.id).single.id, cut.id);
       await say('Allow local metrics for YouTube');
       restart();
-      expect(ws.projectSources(project).single['title'], 'Arches');
+      expect(ws.contentItem(a.id)!.sourceRefs.single['title'], 'Arches');
       expect(ws.contentItem(b.id)!.sourceRefs, isEmpty);
       await say('Review local metrics');
       expect(ws.messages('$pid/0').last.toString(), contains('803'));

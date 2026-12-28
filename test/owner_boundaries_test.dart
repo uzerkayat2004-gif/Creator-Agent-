@@ -119,6 +119,27 @@ void main() {
         expect(s.contains('OtterMountain87'), false);
       });
     }
+    test('Founder voice is excluded from history unless explicitly selected', () {
+      const founderFact = 'Founder fact only for the founder story';
+      ws.profile['founder'] = founderFact;
+      final history = ws.create('History project', 'Roman bridges', 0);
+
+      final ordinary = ctrl.buildScopedPrompt(
+        'Draft X and LinkedIn posts about Roman bridges',
+        history,
+        0,
+        forcePair: true,
+      );
+      final selected = ctrl.buildScopedPrompt(
+        'Use the founder voice for this X and LinkedIn draft',
+        history,
+        0,
+        forcePair: true,
+      );
+
+      expect(ordinary, isNot(contains(founderFact)));
+      expect(selected, contains(founderFact));
+    });
     test('Export after forgetting', () async {
       final m = ws.saveMemory(
         category: 'fact',

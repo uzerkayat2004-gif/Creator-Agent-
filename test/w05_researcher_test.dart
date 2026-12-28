@@ -120,6 +120,11 @@ void main() {
       expect(checkpoint['state'], 'completed');
       expect(checkpoint['toolCalls'], 2);
       expect(checkpoint['handoff']['sourceLinks'], hasLength(2));
+      expect(checkpoint['handoff']['sourcesIndependent'], isTrue);
+      expect(
+        checkpoint['handoff']['independenceReason'],
+        contains('distinct public domains'),
+      );
       expect(toolkit.started.map((a) => a['tool']), ['web_fetch', 'web_fetch']);
       expect(
         toolkit.started.toString(),
@@ -146,6 +151,66 @@ void main() {
       expect(await run(assignment('disabled')), isNull);
     },
   );
+
+  test('same-domain references are not described as independent sources', () async {
+    final base = assignment('same-domain');
+    final result = (await run(
+      ResearchAssignment(
+        assignmentId: base.assignmentId,
+        workspaceId: base.workspaceId,
+        itemId: base.itemId,
+        baseVersion: base.baseVersion,
+        question: base.question,
+        allowedSources: [
+          Uri.parse('https://same.example/first'),
+          Uri.parse('https://same.example/second'),
+        ],
+        deadline: base.deadline,
+        maxToolCalls: base.maxToolCalls,
+        requiredEvidence: base.requiredEvidence,
+        revocationGeneration: base.revocationGeneration,
+      ),
+    ))!;
+
+    expect(result['state'], 'completed');
+    expect(result['handoff']['sourcesIndependent'], isFalse);
+    expect(
+      result['handoff']['independenceReason'],
+      contains('independence is not established'),
+    );
+  });
+
+  test('distinct credited owners can establish independence on one domain', () async {
+    final base = assignment('same-domain-owners');
+    final sources = [
+      Uri.parse('https://same.example/first'),
+      Uri.parse('https://same.example/second'),
+    ];
+    final result = (await run(
+      ResearchAssignment(
+        assignmentId: base.assignmentId,
+        workspaceId: base.workspaceId,
+        itemId: base.itemId,
+        baseVersion: base.baseVersion,
+        question: base.question,
+        allowedSources: sources,
+        sourceAttributions: {
+          sources[0].toString(): 'Channel One',
+          sources[1].toString(): 'Channel Two',
+        },
+        deadline: base.deadline,
+        maxToolCalls: base.maxToolCalls,
+        requiredEvidence: base.requiredEvidence,
+        revocationGeneration: base.revocationGeneration,
+      ),
+    ))!;
+
+    expect(result['handoff']['sourcesIndependent'], isTrue);
+    expect(
+      result['handoff']['independenceReason'],
+      contains('attribution was not independently verified'),
+    );
+  });
 
   test('project-manager delegation can target the optional researcher', () async {
     final projectId = project['id'] as String;

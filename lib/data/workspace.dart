@@ -9,11 +9,13 @@ import 'package:sqlite3/open.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../engine/intent.dart';
+import '../engine/public_links.dart';
 import '../ui/live_sky.dart' show sunElevation;
 import '../engine/upgrade_backup.dart';
 import 'memory_vocabulary.dart';
 import 'publishing.dart' show ReleaseCoordinator;
 import 'workspace_contracts.dart';
+import 'evidence.dart';
 
 part 'post_reviews.dart';
 part 'continuity.dart';
@@ -28,6 +30,7 @@ part 'next_step.dart';
 part 'input_requests.dart';
 part 'forgetting.dart';
 part 'workspace_items.dart';
+part 'evidence_store.dart';
 part 'active_content.dart';
 part 'workspace_migration.dart';
 

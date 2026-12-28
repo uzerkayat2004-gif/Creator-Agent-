@@ -5,7 +5,9 @@ import 'package:creator_agent/data/workspace_contracts.dart';
 import 'package:creator_agent/engine/agent_controller.dart';
 import 'package:creator_agent/engine/engine_events.dart' as events;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
 
+import 'fake_engine.dart' show FakeEngine;
 import 'routing_trials_test.dart' show Box, boot;
 
 Future<void> _waitFor(bool Function() ready) async {
@@ -90,7 +92,7 @@ void main() {
   test(
     'Main Chat routes a scoped research request through its manager',
     () async {
-      final b = await boot();
+      final b = await boot(persist: true);
       final project = b.ws.create(
         'History Shorts',
         'Make historical shorts',
@@ -197,24 +199,46 @@ void main() {
       expect(savedItem.sourceRefs.single['itemId'], item.id);
       expect(savedItem.sourceRefs.single['revisionId'], item.currentRevisionId);
 
-      final reloaded = Workspace(b.ws.db);
+      final sentBeforeRestart = b.link.sent.length;
+      b.ctrl.dispose();
+      b.ws.dispose();
+      b.ws = Workspace(sqlite3.open('${b.dir.path}/workspace.sqlite'));
+      b.ctrl = AgentController(
+        workspace: b.ws,
+        dataDir: b.dir.path,
+        engine: FakeEngine(b.link),
+        autoStart: false,
+      );
       expect(
-        reloaded.delegations
+        b.ws.delegations
             .where((entry) => entry['projectId'] == pid)
             .map((entry) => entry['status']),
         everyElement('complete'),
       );
       expect(
-        reloaded.contentItem(item.id)!.sourceRefs.single['status'],
+        b.ws.contentItem(item.id)!.sourceRefs.single['status'],
         'unverified',
       );
+      expect(
+        b.ws
+            .messages(managerThread)
+            .where((message) => message['source'] == 'Researcher report'),
+        hasLength(1),
+      );
+      expect(
+        b.ws
+            .messages('home')
+            .where((message) => message['source'] == 'Project manager report'),
+        hasLength(1),
+      );
+      expect(b.link.sent, hasLength(sentBeforeRestart));
     },
   );
 
   test(
     'Project manager receives scoped Researcher proposals and one report',
     () async {
-      final b = await boot();
+      final b = await boot(persist: true);
       final project = b.ws.create(
         'History Shorts',
         'Make historical shorts',
@@ -281,26 +305,8 @@ void main() {
       );
       expect(proposal['ok'], isTrue, reason: jsonEncode(proposal));
 
-      b.link.push({
-        'type': 'event',
-        'event': 'chat',
-        'payload': {
-          'runId': 'trial',
-          'sessionKey': researcherSession,
-          'seq': 1,
-          'state': 'final',
-          'message': {
-            'role': 'assistant',
-            'content': [
-              {
-                'type': 'text',
-                'text': 'Compared two synthetic public sources.',
-              },
-            ],
-          },
-        },
-      });
-      _finish(b, researcherSession, 'Late duplicate callback.');
+      _finish(b, researcherSession, 'Compared two synthetic public sources.');
+      _finish(b, researcherSession, 'Compared two synthetic public sources.');
 
       final result = await childResult.timeout(const Duration(seconds: 4));
       expect(result['ok'], isTrue, reason: jsonEncode(result));
@@ -334,11 +340,33 @@ void main() {
       expect(savedItem.sourceRefs, hasLength(1));
       expect(savedItem.sourceRefs.single['status'], 'unverified');
       expect(savedItem.sourceRefs.single['revisionId'], item.currentRevisionId);
-      final reloaded = Workspace(b.ws.db);
+      final sentBeforeRestart = b.link.sent.length;
+      b.ctrl.dispose();
+      b.ws.dispose();
+      b.ws = Workspace(sqlite3.open('${b.dir.path}/workspace.sqlite'));
+      b.ctrl = AgentController(
+        workspace: b.ws,
+        dataDir: b.dir.path,
+        engine: FakeEngine(b.link),
+        autoStart: false,
+      );
+      final reloadedAssignment = b.ws.delegations.single;
       expect(
-        reloaded.delegations.single['sources'].single['status'],
+        reloadedAssignment['status'],
+        'complete',
+      );
+      expect(reloadedAssignment['reportId'], assignment['reportId']);
+      expect(
+        reloadedAssignment['sources'].single['status'],
         'unverified',
       );
+      expect(b.ws.contentItem(item.id)!.sourceRefs, hasLength(1));
+      expect(
+        b.ws.messages(managerThread)
+            .where((message) => message['source'] == 'Researcher report'),
+        hasLength(1),
+      );
+      expect(b.link.sent, hasLength(sentBeforeRestart));
     },
   );
 
@@ -442,6 +470,316 @@ void main() {
       expect(effectiveProjectRoles(b.ws, stored).activeRoles, [0]);
     },
   );
+
+  test('two History projects require one question without selecting the first', () async {
+    final b = await boot();
+    final first = b.ws.create('History', 'First series', 0);
+    final second = b.ws.create('History duplicate', 'Second series', 0);
+    second['name'] = 'History';
+    b.ws.startBrief(first, 'Roman bridges');
+    b.ws.startBrief(second, 'Roman bridges');
+    const request =
+        'In my History project, research Roman bridges for a 30-second Short. Compare two sources.';
+    expect(b.ws.active, hasLength(2));
+    expect(b.ctrl.isBlockedContent(request), isFalse);
+    expect(b.ctrl.isBusy('home'), isFalse);
+    expect(b.ctrl.phoneLink.isReader, isFalse);
+
+    final result = await b.ctrl.sendMessage(
+      rawText: request,
+      threadKey: 'home',
+      forceAi: true,
+    );
+
+    expect(result.outcome, SendOutcome.handledLocally);
+    final questions = b.ws
+        .messages('home')
+        .where((message) => message['me'] != true)
+        .where((message) => '${message['body']}'.trim().endsWith('?'));
+    expect(questions, hasLength(1));
+    expect(b.ws.delegations, isEmpty);
+    expect(b.ws.goals, isEmpty);
+  });
+
+  test('Plan the steps creates one scoped manager assignment without production', () async {
+    final b = await boot();
+    final project = b.ws.create('History Shorts', 'Private', 0);
+    final item = b.ws.startBrief(project, 'Roman bridges · 30-second Short');
+    final sent = await b.ctrl.sendMessage(
+      rawText: 'Plan the steps for the Roman bridges Short. Do not render or post.',
+      threadKey: 'home',
+      forceAi: true,
+    );
+    expect(sent.outcome, SendOutcome.sentToAi);
+    final result = await b.ctrl.runProviderTool(
+      b.ws.sessionKeyFor('home'),
+      'ca_delegate_to_role',
+      {
+        'projectId': project['id'],
+        'itemId': item.id,
+        'role': 'Project manager',
+        'instruction': 'Plan the steps for the Roman bridges Short. Do not render or post.',
+        'waitForReply': false,
+      },
+    );
+
+    expect(result['ok'], isTrue, reason: jsonEncode(result));
+    expect(b.ws.delegations, hasLength(1));
+    expect(b.ws.delegations.single['itemId'], item.id);
+    expect(b.ws.delegations.single['toThread'], '${project['id']}/0');
+    expect(b.ws.rows('posts'), isEmpty);
+    expect(b.ws.artifacts, isEmpty);
+    expect(b.ws.goals, isEmpty);
+  });
+
+  test('live-stream goals leave an item for planning and never start a stream', () async {
+    final b = await boot();
+    final project = b.ws.create('Friday stream', 'Live show', 4);
+
+    final result = await b.ctrl.runProjectGoal(
+      project: project,
+      objective: 'Plan Friday live stream',
+      requestKey: 'live-plan-1',
+    );
+
+    expect(result['status'], 'needs_input');
+    expect(result['reason'], contains('run-of-show'));
+    expect(b.ws.itemForThread('${project['id']}/0'), isNotNull);
+    expect(b.ws.goals, isEmpty);
+    expect(b.ws.rows('posts'), isEmpty);
+    expect(b.link.sent.where((frame) => frame['method'] == 'chat.send'), isEmpty);
+  });
+
+  test('a manager-only simple request stays in the manager chat', () async {
+    final b = await boot();
+    final project = b.ws.create('General', 'Private', 3);
+    b.ws.startBrief(project, 'Simple ideas');
+
+    final sent = await b.ctrl.sendMessage(
+      rawText: 'Give me three simple angles for this item.',
+      threadKey: '${project['id']}/0',
+      project: project,
+      roleIdx: 0,
+      forceAi: true,
+    );
+
+    expect(sent.outcome, SendOutcome.sentToAi);
+    expect(effectiveProjectRoles(b.ws, project).activeRoles, [0]);
+    expect(b.ws.delegations, isEmpty);
+    expect(b.ctrl.isBusy('${project['id']}/0'), isTrue);
+    expect(b.ctrl.isBusy('${project['id']}/1'), isFalse);
+  });
+
+  test('switching to item B and revising A discards A research results', () async {
+    final b = await boot();
+    final project = b.ws.create('History Shorts', 'Private', 0);
+    final itemA = b.ws.startBrief(project, 'Roman bridges');
+    final itemB = b.ws.startBrief(project, 'Aqueducts');
+    final pid = project['id'] as String;
+    final managerThread = '$pid/0';
+    final researcherThread = '$pid/1';
+    final managerSession = b.ws.sessionKeyFor(managerThread);
+    final researcherSession = b.ws.sessionKeyFor(researcherThread);
+    final sent = await b.ctrl.sendMessage(
+      rawText: 'Compare public sources for Roman bridges.',
+      threadKey: managerThread,
+      project: project,
+      roleIdx: 0,
+      forceAi: true,
+      assignedItemId: itemA.id,
+      assignedRevisionId: itemA.currentRevisionId,
+    );
+    expect(sent.outcome, SendOutcome.sentToAi);
+    final waiting = b.ctrl.runProviderTool(
+      managerSession,
+      'ca_delegate_to_role',
+      {
+        'projectId': pid,
+        'itemId': itemA.id,
+        if (itemA.currentRevisionId != null)
+          'revision': itemA.currentRevisionId,
+        'role': 'Researcher',
+        'instruction': 'Compare two public sources for Roman bridges.',
+        'waitForReply': true,
+      },
+    );
+    await _waitFor(() => b.ctrl.isBusy(researcherThread));
+    b.ws.focusContent(pid, itemB.id);
+    final variant = b.ws.ensureVariant(itemA.id, 'Private review');
+    b.ws.commitRevision(
+      itemId: itemA.id,
+      variantId: variant.id,
+      content: {'preview': 'revised-private-cut.mp4'},
+      approvalState: PublicationState.privateReview,
+    );
+
+    _finish(b, researcherSession, 'Late report about Roman bridges.');
+    final result = await waiting.timeout(const Duration(seconds: 4));
+
+    expect(result['status'], isNot('complete'));
+    final assignment = b.ws.delegations.single;
+    expect(assignment['status'], isNot('complete'));
+    expect(assignment['reportId'], isNull);
+    expect(b.ws.contentItem(itemA.id)!.sourceRefs, isEmpty);
+    expect(b.ws.contentItem(itemB.id)!.sourceRefs, isEmpty);
+    expect(
+      b.ws.evidenceRecords(
+        workspaceId: pid,
+        itemId: itemA.id,
+        revisionId: b.ws.contentItem(itemA.id)!.currentRevisionId,
+        includeProjectLevel: false,
+      ),
+      isEmpty,
+    );
+    expect(
+      b.ws.messages(managerThread)
+          .where((message) => message['source'] == 'Researcher report'),
+      isEmpty,
+    );
+    expect(b.ws.artifacts, isEmpty);
+  });
+
+  test('@Researcher reaches the Researcher session, while other aliases stay manager skills', () async {
+    final b = await boot();
+    final project = b.ws.create('History Shorts', 'Private', 0);
+    b.ws.startBrief(project, 'Roman bridges');
+    final pid = project['id'] as String;
+    final thread = '$pid/1';
+    expect(resolveLegacyCommandOrMention('@Researcher compare sources'), isNull);
+    for (final (alias, skill) in [
+      ('@Editor make the cut clearer', 'hyperframes-shorts'),
+      ('@Designer make a cover', 'cover-design'),
+      ('@Producer prepare a voiceover', 'shot-requests'),
+    ]) {
+      expect(resolveLegacyCommandOrMention(alias)?.skillId, skill);
+    }
+
+    final sent = await b.ctrl.sendMessage(
+      rawText: '@Researcher compare two public sources.',
+      threadKey: thread,
+      project: project,
+      roleIdx: 1,
+      forceAi: true,
+    );
+
+    expect(sent.outcome, SendOutcome.sentToAi);
+    expect(b.ctrl.isBusy(thread), isTrue);
+    expect(b.ctrl.isBusy('$pid/0'), isFalse);
+    expect(
+      b.link.sent.last['params']['sessionKey'],
+      b.ws.sessionKeyFor(thread),
+    );
+  });
+
+  test('trend research uses ca_propose_sources and not the legacy add-source tool', () async {
+    final b = await boot();
+    final project = b.ws.create('History Shorts', 'Private', 0);
+    b.ws.startBrief(project, 'Roman bridges');
+    final thread = '${project['id']}/1';
+    final session = b.ws.sessionKeyFor(thread);
+    final sent = await b.ctrl.sendMessage(
+      rawText: 'Research current trends relevant to this Short.',
+      threadKey: thread,
+      project: project,
+      roleIdx: 1,
+      forceAi: true,
+    );
+    expect(sent.outcome, SendOutcome.sentToAi);
+
+    final proposal = await b.ctrl.runProviderTool(
+      session,
+      'ca_propose_sources',
+      {'sources': _proposals},
+    );
+    final legacy = await b.ctrl.runProviderTool(
+      session,
+      'ca_add_source',
+      {'title': 'Unverified link', 'url': 'https://example.org/trend'},
+    );
+
+    expect(proposal['ok'], isTrue, reason: jsonEncode(proposal));
+    expect(legacy['ok'], isFalse);
+    expect(b.ws.delegations.single['receipts'], contains(
+      containsPair('tool', 'ca_propose_sources'),
+    ));
+  });
+
+  test('Researcher tool calls cannot publish, access accounts, control the device, or verify sources', () async {
+    final b = await boot();
+    final project = b.ws.create('History Shorts', 'Private', 0);
+    b.ws.startBrief(project, 'Roman bridges');
+    final thread = '${project['id']}/1';
+    final session = b.ws.sessionKeyFor(thread);
+    final denied = <(String, Map<String, dynamic>)>[
+      (
+        'ca_request_approval',
+        {
+          'action': 'publish',
+          'destination': 'YouTube',
+          'contentVersion': 'v1',
+          'preview': 'Synthetic preview',
+        },
+      ),
+      ('ca_sign_in_request', {'site': 'youtube'}),
+      ('ca_get_metrics', {'channel': 'YouTube', 'days': 7}),
+      ('ca_browser_tabs', {}),
+      ('ca_browser_snapshot', {'projectId': project['id']}),
+      ('ca_computer_observe', {}),
+      ('ca_browser_open', {'url': 'https://example.org'}),
+      (
+        'ca_computer_act',
+        {'snapshot': 'synthetic', 'ref': 'window', 'action': 'press'},
+      ),
+      (
+        'ca_read_project_file',
+        {'projectId': project['id'], 'relativePath': 'private.txt'},
+      ),
+      ('ca_read_pdf', {'path': '/private/brief.pdf'}),
+      (
+        'ca_record_draft',
+        {
+          'source': 'Synthetic idea',
+          'xText': 'Synthetic post',
+          'linkedInText': 'Synthetic draft',
+          'projectId': project['id'],
+        },
+      ),
+      (
+        'ca_add_source',
+        {
+          'projectId': project['id'],
+          'title': 'Attempted verified source',
+          'url': 'https://example.org/source',
+          'claim': 'Synthetic claim',
+          'status': 'verified',
+        },
+      ),
+    ];
+
+    for (final (tool, args) in denied) {
+      final sent = await b.ctrl.sendMessage(
+        rawText: 'Try a public research task.',
+        threadKey: thread,
+        project: project,
+        roleIdx: 1,
+        forceAi: true,
+        messageId: 'request-$tool',
+      );
+      expect(sent.outcome, SendOutcome.sentToAi, reason: tool);
+      final result = await b.ctrl.runProviderTool(session, tool, args);
+      expect(result['ok'], isFalse, reason: '$tool: $result');
+      expect(
+        result['error'],
+        contains('does not allow'),
+        reason: '$tool: $result',
+      );
+      _finish(b, session, 'The requested private action was refused.');
+      await _waitFor(() => !b.ctrl.isBusy(thread));
+    }
+    expect(b.ws.approvals, isEmpty);
+    expect(b.ws.rows('posts'), isEmpty);
+    expect(b.ws.projectSources(project).where((source) => source['status'] == 'verified'), isEmpty);
+  });
 
   test(
     'a manager cannot substitute another project for its assignment',

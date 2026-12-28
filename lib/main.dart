@@ -10,10 +10,12 @@ import 'engine/upgrade_backup.dart';
 import 'engine/accounts.dart';
 import 'engine/agent_controller.dart';
 import 'engine/research_assignment.dart';
+import 'engine/public_links.dart';
 import 'data/workspace_contracts.dart'
-    show ContentItem, ContentRevision, ResearchRecord, WorkspaceContractCompat, WorkspacePolicy;
+    show ContentItem, ContentRevision, WorkspaceContractCompat, WorkspacePolicy;
 import 'ui/agent_timeline.dart';
 import 'data/attachments.dart';
+import 'data/evidence.dart';
 import 'ui/browser_live.dart';
 import 'ui/model_picker.dart';
 import 'ui/sign_in_card.dart';
@@ -1095,15 +1097,56 @@ class _DeskState extends State<Desk> {
     final videoGoal=const [0,4,5].contains(p['kind']);
     final items = ws.itemsForWorkspace(p['id'] as String);
     String? goalItemId = requested == null || objective == focus?.objective ? focus?.id : null;
-    var compareSources = false;
-    var researchJustification = '';
+    var compareSources = RegExp(
+      r'\b(compare|comparison|independent(?:ly)?)\b',
+      caseSensitive: false,
+    ).hasMatch(objective);
     final policy = WorkspacePolicy.fromLegacyProject(p);
-    List<Uri> approvedResearchSources() => {
-      for (final source in ws.contentItem(goalItemId ?? '')?.sourceRefs ?? const <Data>[])
-        if (Uri.tryParse('${source['url'] ?? ''}') case final url?)
-          if (url.scheme == 'https' && url.host.isNotEmpty &&
-              url.userInfo.isEmpty && !url.hasQuery && !url.hasFragment) url,
-    }.take(8).toList();
+    List<EvidenceRecord> sourceCandidates() {
+      final selected = ws.contentItem(goalItemId ?? '');
+      return ws.evidenceRecords(
+        workspaceId: p['id'] as String,
+        itemId: selected?.id,
+        revisionId: selected?.currentRevisionId,
+        includeProjectLevel: false,
+      );
+    }
+    List<Uri> approvedResearchSources() {
+      final links = <String, Uri>{};
+      for (final evidence in sourceCandidates()) {
+        if (const {'expired', 'reused'}.contains(evidence.status)) continue;
+        final link = normalizePublicLink(evidence.canonicalUrl ?? '');
+        final canonicalUrl = link?.canonicalUrl;
+        if (link?.eligible != true || canonicalUrl == null) continue;
+        links.putIfAbsent(
+          canonicalUrl,
+          () => Uri.parse(canonicalUrl),
+        );
+      }
+      return links.values.take(8).toList();
+    }
+    Map<String, String> researchSourceAttributions() {
+      final attributions = <String, String>{};
+      for (final evidence in sourceCandidates()) {
+        if (const {'expired', 'reused'}.contains(evidence.status)) continue;
+        final link = normalizePublicLink(evidence.canonicalUrl ?? '');
+        final canonicalUrl = link?.canonicalUrl;
+        final attribution = (evidence.attribution ?? '').trim();
+        if (link?.eligible != true ||
+            canonicalUrl == null ||
+            attribution.isEmpty) {
+          continue;
+        }
+        attributions.putIfAbsent(canonicalUrl, () => attribution);
+      }
+      return attributions;
+    }
+    List<String> excludedSourceReasons() => [
+      for (final source in sourceCandidates())
+        if (normalizePublicLink(source.canonicalUrl ?? '')?.rejectionReason
+            case final reason?)
+          reason,
+    ];
     if(objective.isEmpty)objective=p['name'].toString();
     final ok = await panel<bool>(
       'Run autonomous Goal',
@@ -1124,23 +1167,30 @@ class _DeskState extends State<Desk> {
             ],
             onChanged: (value) => u(() {
               goalItemId = value == '' ? null : value;
-              compareSources = false;
+              compareSources = RegExp(
+                r'\b(compare|comparison|independent(?:ly)?)\b',
+                caseSensitive: false,
+              ).hasMatch(objective);
             }),
           ),
-        if (videoGoal && policy.optionalResearchEnabled && approvedResearchSources().length >= 2)
-          CheckboxListTile(
-            title: const Text('Independently compare this item’s public sources'),
-            subtitle: const Text('Fetches only the listed public source links. Does not send chat history.'),
-            value: compareSources,
-            onChanged: (value) => u(() => compareSources = value == true),
+        if (videoGoal &&
+            compareSources &&
+            approvedResearchSources().length < 2)
+          Text(
+            excludedSourceReasons().firstOrNull ??
+                'An independent comparison needs at least two distinct public sources.',
+            style: small,
           ),
-        if (compareSources)
-          field('Why is an independent comparison needed?', (value) => researchJustification = value,
-              initial: researchJustification),
         gap,
         field(
           'Goal objective (topic / hook)',
-          (v) => objective = v,
+          (v) => u(() {
+            objective = v;
+            compareSources = RegExp(
+              r'\b(compare|comparison|independent(?:ly)?)\b',
+              caseSensitive: false,
+            ).hasMatch(v);
+          }),
           initial: objective.isEmpty ? p['name'].toString() : objective,
           lines: 2,
         ),
@@ -1170,12 +1220,14 @@ class _DeskState extends State<Desk> {
           ? ResearchAssignment(
               assignmentId: id(), workspaceId: selected.workspaceId, itemId: selected.id,
               baseVersion: selected.currentRevisionId, question: obj, allowedSources: sources,
+              sourceAttributions: researchSourceAttributions(),
               deadline: ctrl.clock().add(const Duration(minutes: 2)), maxToolCalls: sources.length,
               requiredEvidence: 2, revocationGeneration: policy.policyVersion,
             )
           : null;
       final job = await ctrl.runProjectGoal(project: p, objective: obj, itemId: goalItemId, requestKey: id(),
-          independentResearch: research, researchJustification: researchJustification);
+          independentResearch: research,
+          researchJustification: 'Compare independent public sources relevant to: $obj.');
       if (mounted && job['id'] == null && job['reason'] is String) {
         tell(job['reason'] as String);
       }

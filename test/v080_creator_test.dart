@@ -48,7 +48,44 @@ class _Media extends CreatorBridgeServer {
       'ca_tts_generate': 'mp3',
     }[tool]!;
     final name = args['palette'] ?? 'test';
-    final file = File('${toolkit.outputDirFor(null).path}/$name.$ext')..writeAsStringSync('fixture');
+    final file = File('${toolkit.outputDirFor(null).path}/$name.$ext');
+    if (tool == 'ca_render_hyperframes' || tool == 'ca_assemble_timeline') {
+      final rendered = Process.runSync('ffmpeg', [
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=black:s=1080x1920:r=1:d=45',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=440:duration=45',
+        '-t',
+        '45',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'ultrafast',
+        '-pix_fmt',
+        'yuv420p',
+        '-r',
+        '1',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '64k',
+        '-y',
+        file.path,
+      ]);
+      if (rendered.exitCode != 0) {
+        throw StateError(
+          'ffmpeg failed to create the test cut: ${rendered.stderr}',
+        );
+      }
+    } else {
+      file.writeAsStringSync('fixture');
+    }
     if (tool == 'ca_tts_generate') previousNarration = file.path;
     final result = <String, dynamic>{
       'ok': true,
@@ -139,15 +176,35 @@ void main() {
     agent.bridge = media;
     try {
       final p = ws.create('History', 'Tell a story', 0);
-      Future<Data> run() =>
-          agent.runProjectGoal(project: p, objective: 'Old roads');
-      final ref = ws.addProjectSource(
+      final item = ws.startBrief(
         p,
-        title: 'A reference',
-        status: 'verified',
+        'Old roads',
+        targetDurationSec: 45,
       );
+      Future<Data> run() => agent.runProjectGoal(
+        project: p,
+        itemId: item.id,
+        objective: 'Old roads',
+      );
+      void setSourceReview(bool checked) {
+        final current = ws.contentItem(item.id)!;
+        ws.updateContentItem(
+          current.copyWith(
+            sourceRefs: [
+              {
+                'id': 'a-reference',
+                'title': 'A reference',
+                'url': 'https://example.test/reference',
+                'status': checked ? 'verified' : 'unverified',
+                'reviewedByOwner': checked,
+              },
+            ],
+          ),
+        );
+      }
+      setSourceReview(false);
       expect((await run())['status'], 'needs_input');
-      ref['reviewedByOwner'] = true;
+      setSourceReview(true);
       expect((await run())['status'], 'needs_input');
       ws.replaceProjectShots(p, [
         {

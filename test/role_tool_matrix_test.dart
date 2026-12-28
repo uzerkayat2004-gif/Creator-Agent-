@@ -299,6 +299,16 @@ const _byPath = {
 
 /// Tools Main Chat cannot run without naming a project.
 const _needsProject = {'ca_find_project', 'ca_add_source', 'ca_get_shots', 'ca_set_shots', 'ca_list_shared_folder', 'ca_copy_shared_file'};
+const _closedProjectReads = {
+  'ca_list_tools',
+  'ca_list_projects',
+  'ca_find_project',
+  'ca_list_tasks',
+  'ca_read_project_thread',
+  'ca_get_brief',
+  'ca_list_recent_drafts',
+  'ca_read_pdf',
+};
 
 /// Needs the Windows helper, which a Linux test machine does not have.
 const _desktop = {'ca_computer_observe', 'ca_computer_act'};
@@ -377,6 +387,12 @@ void main() {
               'foreign' => manager || !(names || pointsAtRecord),
               'global' => manager ? !_needsProject.contains(tool) : !pointsAtRecord,
               'missing' => !(names || pointsAtRecord),
+              'archived' =>
+                manager && !names && !pointsAtRecord
+                    ? !(writes(tool) && !manager)
+                    : _closedProjectReads.contains(tool) &&
+                          contract[tool]!['effect'] == 'read' &&
+                          (agent != 'researcher' || tool == 'ca_list_tools'),
               // A role in an archived project changes nothing. Main Chat is
               // refused when the call names the archived project or its record.
               _ => !(writes(tool) && (!manager || names || pointsAtRecord)),
@@ -481,13 +497,9 @@ void main() {
           }
           w.kit.hold!.complete();
           final res = await running;
-          // Reading a page in an archived project stays allowed.
-          final stillAllowed = change == 'archived' && tool == 'ca_browser_snapshot';
-          expect(res['ok'] == true, stillAllowed, reason: '$res');
-          if (!stillAllowed) {
-            expect(w.ws.artifacts.length, artifacts, reason: '$res');
-            expect(jsonEncode(res), isNot(contains('made-')));
-          }
+          expect(res['ok'], isFalse, reason: '$res');
+          expect(w.ws.artifacts.length, artifacts, reason: '$res');
+          expect(jsonEncode(res), isNot(contains('made-')));
           w.ws.dispose();
         });
       }

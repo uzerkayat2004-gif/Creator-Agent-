@@ -1,4 +1,5 @@
 import '../data/workspace.dart';
+import 'public_links.dart';
 
 enum ResearchState {
   queued,
@@ -22,16 +23,19 @@ class ResearchAssignment {
     required this.baseVersion,
     required this.question,
     required List<Uri> allowedSources,
+    Map<String, String> sourceAttributions = const {},
     required this.deadline,
     required this.maxToolCalls,
     required this.requiredEvidence,
     required this.revocationGeneration,
     this.state = ResearchState.queued,
-  }) : allowedSources = List.unmodifiable(allowedSources);
+  }) : allowedSources = List.unmodifiable(allowedSources),
+       sourceAttributions = Map.unmodifiable(sourceAttributions);
 
   final String assignmentId, workspaceId, itemId, question;
   final String? baseVersion;
   final List<Uri> allowedSources;
+  final Map<String, String> sourceAttributions;
   final DateTime deadline;
   final int maxToolCalls, requiredEvidence, revocationGeneration;
   final ResearchState state;
@@ -47,26 +51,28 @@ class ResearchAssignment {
     required bool alreadyAnswered,
     required String justification,
     required DateTime now,
-  }) =>
-      policyAllows &&
-      independent &&
-      !alreadyAnswered &&
-      justification.trim().isNotEmpty &&
-      question.trim().isNotEmpty &&
-      deadline.isAfter(now) &&
-      maxToolCalls >= requiredEvidence &&
-      maxToolCalls <= 8 &&
-      requiredEvidence >= 2 &&
-      allowedSources.toSet().length >= requiredEvidence &&
-      allowedSources.length <= 8 &&
-      allowedSources.every(
-        (url) =>
-            url.scheme == 'https' &&
-            url.host.isNotEmpty &&
-            url.userInfo.isEmpty &&
-            !url.hasQuery &&
-            !url.hasFragment,
-      );
+  }) {
+    final canonicalSources = {
+      for (final url in allowedSources)
+        if (normalizePublicLink(url.toString())?.canonicalUrl
+            case final canonical?)
+          canonical,
+    };
+    return policyAllows &&
+        independent &&
+        !alreadyAnswered &&
+        justification.trim().isNotEmpty &&
+        question.trim().isNotEmpty &&
+        deadline.isAfter(now) &&
+        maxToolCalls >= requiredEvidence &&
+        maxToolCalls <= 8 &&
+        requiredEvidence >= 2 &&
+        canonicalSources.length >= requiredEvidence &&
+        allowedSources.length <= 8 &&
+        allowedSources.every(
+          (url) => normalizePublicLink(url.toString())?.eligible == true,
+        );
+  }
 
   Data toJson() => {
     'assignmentId': assignmentId,
@@ -75,6 +81,7 @@ class ResearchAssignment {
     'baseVersion': baseVersion,
     'question': question,
     'allowedSources': allowedSources.map((u) => u.toString()).toList(),
+    'sourceAttributions': sourceAttributions,
     'deadline': deadline.toIso8601String(),
     'maxToolCalls': maxToolCalls,
     'privacyLimits': privacyLimits,
@@ -95,6 +102,8 @@ class ResearchEvidenceHandoff {
     required this.conflictingEvidence,
     required this.recommendation,
     required this.stopReason,
+    this.sourcesIndependent = false,
+    this.independenceReason = 'Source independence is not established.',
   });
 
   final String assignmentId, uncertainty, recommendation, stopReason;
@@ -103,6 +112,8 @@ class ResearchEvidenceHandoff {
       observations,
       conflictingEvidence;
   final List<String?> publicationDates;
+  final bool sourcesIndependent;
+  final String independenceReason;
 
   Data toJson() => {
     'assignmentId': assignmentId,
@@ -112,6 +123,8 @@ class ResearchEvidenceHandoff {
     'observations': observations,
     'uncertainty': uncertainty,
     'conflictingEvidence': conflictingEvidence,
+    'sourcesIndependent': sourcesIndependent,
+    'independenceReason': independenceReason,
     'recommendation': recommendation,
     'stopReason': stopReason,
   };

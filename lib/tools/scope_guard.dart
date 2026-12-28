@@ -10,8 +10,9 @@ import 'tool_caller.dart';
 /// The caller comes from saved chats only ([ToolCaller]). The target is the
 /// stored record, never the id, name or project a request claims for it.
 class ScopeGuard {
-  const ScopeGuard(this.workspace);
+  const ScopeGuard(this.workspace, {this.dataDir});
   final Workspace workspace;
+  final String? dataDir;
 
   /// The project a stored record belongs to. Tasks use `project`, the rest
   /// `projectId`. Null means it belongs to Main Chat.
@@ -52,6 +53,8 @@ class ScopeGuard {
   /// The project a tool call names, by id first, then by name among the
   /// projects the caller may see. `(null, false)` when it names none.
   ({Data? project, bool named}) target(ToolCaller who, String tool, Map args) {
+    final pathProject = _projectForPath(args);
+    if (pathProject != null) return (project: pathProject, named: true);
     final id = args['projectId']?.toString().trim() ?? '';
     if (id.isNotEmpty) return (project: workspace.find(id), named: true);
     // ca_create_project's name is the new project's, not a target.
@@ -65,6 +68,53 @@ class ScopeGuard {
     final byName = workspace.projects.where((p) => '${p['name']}'.toLowerCase() == name).firstOrNull;
     return (project: byName, named: true);
   }
+
+  Data? _projectForPath(Object? value) {
+    final root = dataDir;
+    if (root == null) return null;
+    for (final path in _pathValues(value)) {
+      try {
+        final resolvedPath = _normalPath(File(path).resolveSymbolicLinksSync());
+        for (final project in workspace.projects) {
+          final id = project['id']?.toString();
+          if (id == null) continue;
+          final safe = id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+          final output = Directory(
+            '$root${Platform.pathSeparator}Outputs${Platform.pathSeparator}$safe',
+          );
+          if (!output.existsSync()) continue;
+          final outputPath = _normalPath(output.resolveSymbolicLinksSync());
+          if (resolvedPath.startsWith('$outputPath${Platform.pathSeparator}')) {
+            return project;
+          }
+        }
+      } on FileSystemException {
+        continue;
+      }
+    }
+    return null;
+  }
+
+  Iterable<String> _pathValues(Object? value, [bool isPath = false]) sync* {
+    if (value is Map) {
+      for (final entry in value.entries) {
+        final key = '${entry.key}'.toLowerCase();
+        yield* _pathValues(
+          entry.value,
+          key == 'file' || key == 'path' || key.endsWith('path'),
+        );
+      }
+    } else if (value is List) {
+      for (final item in value) {
+        yield* _pathValues(item, isPath);
+      }
+    } else if (isPath && value is String) {
+      yield value;
+    }
+  }
+
+  String _normalPath(String path) =>
+      Platform.isWindows ? path.toLowerCase() : path;
 }
 
 /// Runs the toolkit for one tool call and asks again, once the wait is over,

@@ -185,7 +185,13 @@ extension WorkspaceResearch on AgentController {
           .toSet();
       var lost = false;
       try {
-        for (final source in a.allowedSources.toSet()) {
+        final normalizedSources = <String>{
+          for (final source in a.allowedSources)
+            if (normalizePublicLink(source.toString()) case final link?
+                when link.eligible && link.canonicalUrl != null)
+              link.canonicalUrl!,
+        };
+        for (final source in normalizedSources) {
           if (invalidated() case final state?) return settle(state);
           final calls = row['toolCalls'] as int;
           if (calls >= a.maxToolCalls) break;
@@ -255,6 +261,20 @@ extension WorkspaceResearch on AgentController {
                   Uri.parse(link).host.toLowerCase().replaceFirst('www.', ''),
             )
             .toSet();
+        final owners = links
+            .map((link) => a.sourceAttributions[link]?.trim().toLowerCase())
+            .whereType<String>()
+            .where((owner) => owner.isNotEmpty)
+            .toSet();
+        final distinctDomains = hosts.length >= 2;
+        final distinctOwners = owners.length >= 2;
+        final independent =
+            links.length >= 2 && (distinctDomains || distinctOwners);
+        final independenceReason = distinctDomains
+            ? 'At least two distinct public domains were checked; no duplicate canonical links were included.'
+            : distinctOwners
+            ? 'Distinct source-channel or owner attributions were observed on the same public domain; attribution was not independently verified.'
+            : 'Source independence is not established because fewer than two distinct public domains or source-channel/owner attributions were identified.';
         final conflicts = <String>[];
         // Only compare amounts next to the same noun. These are leads,
         // never proof of an error or an attribution of cause.
@@ -287,7 +307,7 @@ extension WorkspaceResearch on AgentController {
             ? 'Find an independent primary source with different supporting evidence.'
             : 'Check dates and the original context for each claim before using it in a scene.';
         const caution =
-            'Excerpts are unverified. Publication dates and source independence are unknown.';
+            'Excerpts are unverified. Transcript completeness has not been checked.';
         if (enough) {
           final stamp = this.clock().toUtc();
           final record = ResearchRecord(
@@ -303,7 +323,7 @@ extension WorkspaceResearch on AgentController {
             conflicts: conflicts,
             observations: observations,
             inferences: [diversity],
-            uncertainty: caution,
+            uncertainty: '$caution $independenceReason',
             recommendation: recommendation,
             stopReason: 'Evidence minimum reached',
           );
@@ -322,8 +342,10 @@ extension WorkspaceResearch on AgentController {
             publicationDates: dates,
             observationDates: observed,
             observations: observations,
-            uncertainty: '$caution $diversity',
+            uncertainty: '$caution $independenceReason $diversity',
             conflictingEvidence: conflicts,
+            sourcesIndependent: independent,
+            independenceReason: independenceReason,
             recommendation: recommendation,
             stopReason: enough
                 ? 'Evidence minimum reached'

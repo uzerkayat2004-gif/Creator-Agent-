@@ -40,11 +40,19 @@ class Box {
   Future<Map<String, dynamic>> model(String tool, Map<String, dynamic> args) => ctrl.runProviderTool(session, tool, args);
 }
 
-Future<Box> boot({CreatorToolkit? toolkit, DateTime Function()? clock}) async {
+Future<Box> boot({
+  CreatorToolkit? toolkit,
+  DateTime Function()? clock,
+  bool persist = false,
+}) async {
   final b = Box()
     ..dir = Directory.systemTemp.createTempSync('ca_routing_trial_')
-    ..link = FakeLink()
-    ..ws = Workspace(sqlite3.openInMemory());
+    ..link = FakeLink();
+  b.ws = Workspace(
+    persist
+        ? sqlite3.open('${b.dir.path}/workspace.sqlite')
+        : sqlite3.openInMemory(),
+  );
   b.link.onFrame = (f) {
     if (f['method'] == 'chat.send') {
       b.link.push({'type': 'res', 'id': f['id'], 'ok': true, 'payload': {'runId': 'trial', 'status': 'started'}});

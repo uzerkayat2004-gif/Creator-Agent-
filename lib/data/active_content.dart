@@ -49,38 +49,30 @@ extension ActiveContent on Workspace {
     Data p,
     String objective, {
     String stop = 'private_review',
-    bool takeLegacyInputs = false,
+    int? targetDurationSec,
   }) {
     final pid = p['id'] as String;
-    final copyInputs =
-        takeLegacyInputs &&
-        itemsForWorkspace(pid, includeArchived: true).isEmpty;
-    final sources = copyInputs ? projectSources(p) : const <Data>[];
-    final shots = copyInputs ? projectShots(p) : const <Data>[];
+    final durationMatch = RegExp(
+      r'\b(\d{1,3})\s*(?:[- ]?(?:seconds?|secs?)|s)\b',
+      caseSensitive: false,
+    ).firstMatch(objective);
+    final parsedDuration = int.tryParse(durationMatch?.group(1) ?? '');
     final item = createContentItem(
       workspaceId: pid,
       title: clip(objective, 100),
       objective: objective,
       format: kinds[p['kind'] as int],
+      targetDurationSec: targetDurationSec ??
+          (parsedDuration != null && parsedDuration > 0 ? parsedDuration : null),
       stopPoint: stop,
     );
     final created = updateContentItem(
       item.copyWith(
         stage: stop == 'research_only' ? 'research_only' : 'planning',
-        sourceRefs: sources,
-        shots: shots,
+        sourceRefs: const [],
+        shots: const [],
       ),
     );
-    if (copyInputs) {
-      // Move the legacy editor's lists to the first brief so a pending
-      // source review still updates that brief and no subsequent one.
-      final saved = rows('contentItems')
-          .firstWhere((r) => r['id'] == created.id);
-      saved['sourceRefs'] = sources;
-      saved['shots'] = shots;
-      p['sources'] = <Data>[];
-      p['shots'] = <Data>[];
-    }
     focusContent(pid, created.id);
     return created;
   }

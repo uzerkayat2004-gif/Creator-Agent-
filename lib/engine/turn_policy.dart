@@ -374,7 +374,7 @@ Future<Map<String, dynamic>> verifySaved(
         ? null
         : sources('${args['projectId'] ?? result['projectId'] ?? ''}').where((x) => x['id'] != null && x['id'] == got['id']).firstOrNull;
     if (saved == null) return _unverified('No saved source matches what this step reported.');
-    final link = '${saved['url'] ?? ''}'.trim();
+    final link = '${saved['canonicalUrl'] ?? saved['url'] ?? ''}'.trim();
     if (asked.isNotEmpty && link != asked) return _unverified('The source was saved without the link it was given.');
     final real = Uri.tryParse(link);
     final usable = real != null && real.hasAuthority && (real.scheme == 'https' || real.scheme == 'http');

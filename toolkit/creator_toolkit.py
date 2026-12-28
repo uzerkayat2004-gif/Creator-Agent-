@@ -882,8 +882,57 @@ def media_probe(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
     path_str = str(args.get("path") or "").strip()
     if not path_str or not Path(path_str).is_file():
         return {"ok": False, "error": "Provide an existing local media file path."}
-    info = _ffmpeg_probe(Path(path_str))
-    return {"ok": "error" not in info, "path": path_str, "info": info}
+    file_path = Path(path_str)
+    info = _ffmpeg_probe(file_path)
+    ffmpeg = find_bin("ffmpeg")
+    if not ffmpeg:
+        return {
+            "ok": False,
+            "path": path_str,
+            "info": info,
+            "decodeOk": False,
+            "error": "The bundled FFmpeg decoder is unavailable.",
+        }
+    try:
+        decoded = subprocess.run(
+            [
+                ffmpeg,
+                "-nostdin",
+                "-v",
+                "error",
+                "-xerror",
+                "-protocol_whitelist",
+                "file",
+                "-i",
+                str(file_path),
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {
+            "ok": False,
+            "path": path_str,
+            "info": info,
+            "decodeOk": False,
+            "error": f"FFmpeg decode failed: {exc}",
+        }
+    decode_ok = decoded.returncode == 0
+    return {
+        "ok": "error" not in info and decode_ok,
+        "path": path_str,
+        "info": info,
+        "decodeOk": decode_ok,
+        **(
+            {"decodeError": decoded.stderr[-1000:]}
+            if not decode_ok
+            else {}
+        ),
+    }
 
 
 def tts_generate(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:

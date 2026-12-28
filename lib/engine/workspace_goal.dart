@@ -1,5 +1,42 @@
 part of 'agent_controller.dart';
 
+bool _validTimedCaptions(String path, double durationSec) {
+  try {
+    final text = File(path).readAsStringSync();
+    final matches = RegExp(
+      r'(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})',
+    ).allMatches(text).toList();
+    if (matches.isEmpty) return false;
+    int ms(Match match, int offset) =>
+        (((int.parse(match[offset]!) * 60 + int.parse(match[offset + 1]!)) *
+                    60 +
+                int.parse(match[offset + 2]!)) *
+            1000) +
+        int.parse(match[offset + 3]!);
+    var previous = -1;
+    final limit = (durationSec + 0.25) * 1000;
+    for (final (index, match) in matches.indexed) {
+      final start = ms(match, 1);
+      final end = ms(match, 5);
+      if (start < previous || end <= start || end > limit) return false;
+      final nextStart = index + 1 < matches.length
+          ? matches[index + 1].start
+          : text.length;
+      final cue = text.substring(match.end, nextStart).split('\n').where(
+            (line) {
+              final trimmed = line.trim();
+              return trimmed.isNotEmpty && !RegExp(r'^\d+$').hasMatch(trimmed);
+            },
+          ).join(' ').trim();
+      if (cue.isEmpty) return false;
+      previous = end;
+    }
+    return true;
+  } on Object {
+    return false;
+  }
+}
+
 Future<Data> _runWorkspaceGoal(
   AgentController ctrl,
   String pid,
@@ -28,6 +65,29 @@ Future<Data> _runWorkspaceGoal(
     return {
       'status': 'needs_input',
       'reason': 'Enter a topic without protected details.',
+    };
+  }
+  if (project['kind'] == 4) {
+    final liveItem = itemId == null
+        ? ws.startBrief(project, topic)
+        : ws.contentItem(itemId);
+    if (liveItem == null ||
+        liveItem.workspaceId != pid ||
+        liveItem.archived) {
+      return {
+        'status': 'needs_input',
+        'reason': 'Choose an active item in this live-stream workspace.',
+      };
+    }
+    ws.save();
+    return {
+      'status': 'needs_input',
+      'itemId': liveItem.id,
+      'toolCalls': 0,
+      'workerProcesses': 0,
+      'files': null,
+      'reason':
+          'Live operations are unavailable. Prepare a run-of-show and production checklist in this item; no live session or publishing was started.',
     };
   }
   if (ctrl.allPaused || ws.carriesForgotten(topic)) {
@@ -69,6 +129,11 @@ Future<Data> _runWorkspaceGoal(
       ? 'research_only'
       : mode == 'outline'
       ? 'outline_only'
+      : RegExp(
+          r'\b(?:stop after (?:the )?outline|no rendering|do not render|don.t render)\b',
+          caseSensitive: false,
+        ).hasMatch(topic)
+      ? 'outline_only'
       : 'private_review';
   var item = itemId == null ? null : ws.contentItem(itemId);
   if (itemId != null &&
@@ -101,7 +166,6 @@ Future<Data> _runWorkspaceGoal(
       project,
       topic,
       stop: stopPoint,
-      takeLegacyInputs: true,
     );
   }
   var current = item!;
@@ -364,9 +428,14 @@ Future<Data> _runWorkspaceGoal(
         independentResearch,
         independent: true,
         justification: researchJustification,
-        alreadyAnswered: current.sourceRefs.any(
-          (s) => s['status'] == 'verified' && s['reviewedByOwner'] == true,
-        ),
+        alreadyAnswered: ws
+            .evidenceRecords(
+              workspaceId: pid,
+              itemId: current.id,
+              revisionId: current.currentRevisionId,
+              includeProjectLevel: false,
+            )
+            .any((record) => record.isOwnerChecked),
       );
       checkCurrent();
       if (checkpoint != null) {
@@ -402,7 +471,13 @@ Future<Data> _runWorkspaceGoal(
     output = ws
         .resolveItemOutputFile(root, current.id, 'jobs/$jobId/output')
         .parent;
-    if (current.sourceRefs.isEmpty) {
+    final currentEvidence = () => ws.evidenceRecords(
+      workspaceId: pid,
+      itemId: current.id,
+      revisionId: current.currentRevisionId,
+      includeProjectLevel: false,
+    );
+    if (currentEvidence().isEmpty) {
       final found = await tool('ca_youtube_search', {
         'query': clip(topic, 200),
         'shortsOnly': project['kind'] != 4,
@@ -432,12 +507,9 @@ Future<Data> _runWorkspaceGoal(
         job['inputVersion'] = ws.goalInputVersion(current);
       }
     }
-    final checked = current.sourceRefs.any(
-      (source) =>
-          source['status'] == 'verified' && source['reviewedByOwner'] == true,
-    );
+    final checked = currentEvidence().any((record) => record.isOwnerChecked);
     if (researchOnly) {
-      if (current.sourceRefs.isEmpty) {
+      if (currentEvidence().isEmpty) {
         return stop(
           'Research found no usable references. Add a source or refine the topic.',
         );
@@ -515,6 +587,23 @@ Future<Data> _runWorkspaceGoal(
               ))) {
         return stop(
           'Scene ${i + 1} needs an existing asset in this item’s Files.',
+        );
+      }
+      if (path != null &&
+          path.isNotEmpty &&
+          shot['rightsApproved'] == true &&
+          shot['provenance'] == null &&
+          shot['sourceUrl'] == null &&
+          shot['assetId'] == null) {
+        return stop(
+          'Scene ${i + 1} has no asset provenance. Add its public source or mark it as generated for this item.',
+        );
+      }
+      if ((path == null || path.isEmpty) &&
+          (shot['visual'] is! String ||
+              (shot['visual'] as String).trim().isEmpty)) {
+        return stop(
+          'Scene ${i + 1} has no visual source or generated description. Add one before rendering.',
         );
       }
       scenePaths.add(path == '' ? null : path);
@@ -653,18 +742,45 @@ Future<Data> _runWorkspaceGoal(
         'Prepared narration or captions changed during production. Start a new job.',
       );
     }
+    final probe = await server.toolkit.invoke(
+      'media_probe',
+      {'path': video},
+      projectId: pid,
+    );
+    final info = probe['info'] as Map? ?? const {};
+    final streams = (info['streams'] as List? ?? const []).whereType<Map>();
+    final videoStream =
+        streams.where((stream) => stream['codec_type'] == 'video').firstOrNull;
+    final actualDuration =
+        double.tryParse('${info['format'] is Map ? (info['format'] as Map)['duration'] : ''}') ??
+        0;
+    final targetDuration = current.targetDurationSec;
+    final targetDurationOkay = targetDuration == null ||
+        (actualDuration >= targetDuration * 0.85 &&
+            actualDuration <= targetDuration * 1.15);
+    final captionsOkay = _validTimedCaptions(captions, actualDuration);
     final quality = QualityGate.evaluateShort(
-      width: (cut['width'] as num?)?.toInt(),
-      height: (cut['height'] as num?)?.toInt(),
-      hasAudio: cut['hasAudio'] == true,
-      hasCaptions: true,
-      durationSec: (cut['durationSec'] as num?)?.toDouble() ?? 0,
+      width: (videoStream?['width'] as num?)?.toInt(),
+      height: (videoStream?['height'] as num?)?.toInt(),
+      hasAudio: streams.any((stream) => stream['codec_type'] == 'audio'),
+      hasCaptions: captionsOkay,
+      durationSec: actualDuration,
       noveltyHit: ws.repeated(topic),
     );
+    final issues = List<String>.from(quality['issues'] as List);
+    if (probe['ok'] != true || probe['decodeOk'] != true) {
+      issues.add('The bundled media decoder could not fully decode the cut.');
+    }
+    if (!targetDurationOkay) {
+      issues.add('The cut is outside ±15% of the requested $targetDuration-second target.');
+    }
+    quality['issues'] = issues;
+    quality['ok'] = issues.isEmpty;
+    quality['ready'] = issues.isEmpty;
     job['qualityGate'] = quality;
-    if (quality['ok'] != true || ((cut['durationSec'] as num?) ?? 0) <= 0) {
+    if (quality['ok'] != true || actualDuration <= 0) {
       return stop(
-        'Quality gate: ${(quality['issues'] as List).join(' ')} Verify the cut duration and media.',
+        'Quality gate: ${issues.first}. Next action: correct that output and run the check again.',
       );
     }
     String snapshot(String input, String name) =>
@@ -706,7 +822,29 @@ Future<Data> _runWorkspaceGoal(
           'captions',
           'alternate_cover',
         ].indexed)
-          {'kind': kind, 'path': files[i]},
+          {
+            'kind': kind,
+            'path': files[i],
+            'provenance': kind == 'video'
+                ? [
+                    for (final (scene, shot) in shots.indexed)
+                      {
+                        'scene': scene + 1,
+                        'source': shot['provenance'] ??
+                            shot['sourceUrl'] ??
+                            shot['assetId'] ??
+                            'Generated locally from the saved scene description.',
+                        'rightsApproved': shot['rightsApproved'] == true ||
+                            scenePaths[scene] == null,
+                      },
+                  ]
+                : {
+                    'generatedBy': 'Creator Agent local production workflow',
+                    'workspaceId': pid,
+                    'itemId': current.id,
+                    'revisionId': current.currentRevisionId,
+                  },
+          },
       ],
       approvalState: PublicationState.privateReview,
     );

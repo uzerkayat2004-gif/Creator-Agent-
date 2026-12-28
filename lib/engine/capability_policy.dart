@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import '../data/workspace_contracts.dart';
 import '../tools/tool_catalog.g.dart';
-import '../tools/tool_spec.dart';
 
 enum WorkspaceProfile {
   historyShorts,
@@ -124,6 +123,28 @@ abstract final class CapabilityPolicy {
   static Set<String> contractTools(String roleId) => {
     for (final tool in toolCatalog.values)
       if (tool.roles.contains(roleId)) tool.id,
+  };
+
+  static Set<String> closedProjectReadTools({
+    required String roleId,
+    Set<String> retiredRoles = const {},
+  }) {
+    if (retiredRoles.contains(roleId)) return {};
+    final allowed = contractTools(roleId).intersection(_closedProjectReads);
+    return roleId == 'researcher'
+        ? allowed.intersection({'ca_list_tools'})
+        : allowed;
+  }
+
+  static const _closedProjectReads = {
+    'ca_list_tools',
+    'ca_list_projects',
+    'ca_find_project',
+    'ca_list_tasks',
+    'ca_read_project_thread',
+    'ca_get_brief',
+    'ca_list_recent_drafts',
+    'ca_read_pdf',
   };
 
   static Set<String> allowedTools({

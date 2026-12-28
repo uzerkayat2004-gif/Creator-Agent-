@@ -115,5 +115,31 @@ void main() {
       isEmpty,
     );
     expect(grant.tools.where((id) => id.startsWith('ca_browser_')), isEmpty);
+    expect(
+      grant.tools.every((id) => toolCatalog[id]!.effect == ToolEffect.read),
+      isTrue,
+    );
+    expect(grant.tools, contains('ca_find_project'));
+  });
+
+  test('Main Chat can read a local file from a closed project', () async {
+    project['closed'] = true;
+    project.remove('policy');
+    workspace.data['migrationState'] = {'status': 'legacy'};
+    final file = File(
+      '${toolkit.workspaceOutputDir('${project['id']}').path}/private.pdf',
+    )..writeAsStringSync('private');
+
+    final result = await bridge.dispatch(
+      'ca_read_pdf',
+      {'path': file.path},
+      {
+        'sessionKey': workspace.sessionKeyFor('home'),
+        'agentId': 'creator-manager',
+      },
+    );
+
+    expect(result['ok'], isTrue, reason: '$result');
+    expect(toolkit.calls, ['read_pdf']);
   });
 }

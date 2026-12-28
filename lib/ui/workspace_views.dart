@@ -477,13 +477,16 @@ extension _WorkspaceViews on _DeskState {
   }
 
   Future<void> _workspaceResearch(Data project) async {
-    final pid = project['id'];
+    final pid = project['id'] as String;
+    final selected = ws.itemForThread('$pid/0');
     var question = '';
     final draft = await panel<String>('Research & Insights', (c, update) {
-      final records = ws
-          .rows('researchRecords')
-          .where((row) => row['workspaceId'] == pid)
-          .map(ResearchRecord.fromJson);
+      final records = ws.evidenceRecords(
+        workspaceId: pid,
+        itemId: selected?.id,
+        revisionId: selected?.currentRevisionId,
+        includeAllItems: selected == null,
+      );
       final assignments = ctrl.researchCheckpoints.where(
         (row) => row['workspaceId'] == pid,
       );
@@ -513,17 +516,23 @@ extension _WorkspaceViews on _DeskState {
           ),
         for (final record in records)
           ExpansionTile(
-            title: Text(record.question),
+            title: Text(record.title),
+            subtitle: Text(
+              '${record.linkLabel} · ${_recordLabel(record.status)}'
+              '${record.platform == null ? '' : ' · ${record.platform}'}',
+            ),
             children: [
-              for (final text in [
-                ...record.observations,
-                ...record.inferences,
-                ...record.conflicts,
-                record.uncertainty,
-                record.recommendation,
-                record.stopReason,
-              ])
-                if (text.isNotEmpty) ListTile(title: Text(text)),
+              if (record.canonicalUrl case final url?)
+                ListTile(title: Text(url)),
+              if (record.supportedClaim case final claim?)
+                ListTile(title: Text(claim)),
+              if (record.excerpt case final excerpt?)
+                ListTile(title: Text(excerpt)),
+              if (!record.isLinked && selected != null)
+                TextButton(
+                  onPressed: () => _linkEvidencePreview(record, selected),
+                  child: const Text('Link to this item'),
+                ),
             ],
           ),
       ];
@@ -537,6 +546,69 @@ extension _WorkspaceViews on _DeskState {
     (ws.data['drafts'] as Map)[thread] = input.text;
     refresh();
     focus.requestFocus();
+  }
+
+  Future<void> _linkEvidencePreview(
+    EvidenceRecord record,
+    ContentItem item,
+  ) async {
+    final current = ws.contentItem(item.id);
+    if (current == null ||
+        current.archived ||
+        current.workspaceId != item.workspaceId ||
+        ws.find(item.workspaceId)?['closed'] == true) {
+      return;
+    }
+    final linked = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Link ${record.title} to ${item.title}?'),
+        content: Text([
+          record.canonicalUrl ?? 'No public link',
+          record.supportedClaim ?? record.excerpt ?? 'No saved excerpt',
+          'Status: ${_recordLabel(record.status)}',
+        ].join('\n\n')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Link to this item'),
+          ),
+        ],
+      ),
+    );
+    if (linked != true) return;
+    final latest = ws.contentItem(item.id);
+    if (latest == null ||
+        latest.archived ||
+        latest.workspaceId != item.workspaceId ||
+        ws.find(item.workspaceId)?['closed'] == true) {
+      return;
+    }
+    final url = record.canonicalUrl;
+    if (url != null &&
+        latest.sourceRefs.any(
+          (source) =>
+              (source['canonicalUrl'] ?? source['url'])?.toString() == url,
+        )) {
+      return;
+    }
+    ws.updateContentItem(
+      latest.copyWith(
+        sourceRefs: [
+          ...latest.sourceRefs,
+          {
+            ...record.toJson(),
+            'url': record.canonicalUrl,
+            'claim': record.supportedClaim,
+          },
+        ],
+      ),
+    );
+    refresh();
   }
 
   Future<void> _workspaceCalendar(Data project) => panel<void>('Calendar', (

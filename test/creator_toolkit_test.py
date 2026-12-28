@@ -68,6 +68,43 @@ class MediaExecutables(unittest.TestCase):
                     with patch.dict(os.environ, {"CREATOR_AGENT_FFPROBE": str(configured)}):
                         self.assertEqual(kit.find_bin("ffprobe"), str(configured))
 
+    def test_media_probe_requires_a_successful_local_decode(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "cut.mp4"
+            path.write_bytes(b"synthetic media")
+            info = {
+                "format": {"duration": "30"},
+                "streams": [
+                    {"codec_type": "video", "width": 1080, "height": 1920},
+                    {"codec_type": "audio"},
+                ],
+            }
+            with patch.object(kit, "_ffmpeg_probe", return_value=info):
+                with patch.object(kit, "find_bin", return_value="/bundled/ffmpeg"):
+                    with patch.object(
+                        kit.subprocess,
+                        "run",
+                        return_value=subprocess.CompletedProcess([], 0, "", ""),
+                    ):
+                        result = kit.media_probe({"path": str(path)}, Path(temp))
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["decodeOk"])
+            self.assertEqual(result["info"], info)
+
+            with patch.object(kit, "_ffmpeg_probe", return_value=info):
+                with patch.object(kit, "find_bin", return_value="/bundled/ffmpeg"):
+                    with patch.object(
+                        kit.subprocess,
+                        "run",
+                        return_value=subprocess.CompletedProcess(
+                            [], 1, "", "truncated packet"
+                        ),
+                    ):
+                        result = kit.media_probe({"path": str(path)}, Path(temp))
+            self.assertFalse(result["ok"])
+            self.assertFalse(result["decodeOk"])
+            self.assertIn("truncated packet", result["decodeError"])
+
 
 class ElevenLabsTts(unittest.TestCase):
     def setUp(self):

@@ -167,6 +167,7 @@ void main() {
                   item,
                   '$folder/${i == 0 ? 'opening' : 'scene-$i'}.mp4',
                 ),
+                'provenance': 'Synthetic creator-owned trial footage',
                 'durationSec': 10,
                 'narration': _script[i],
                 'rightsApproved': true,

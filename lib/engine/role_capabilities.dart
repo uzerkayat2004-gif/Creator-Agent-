@@ -112,7 +112,7 @@ const Map<String, String> roleRuleContracts = {
   'producer': '''
 - Role: Producer (PRD ROL-04, VID-01..04).
 - Build crisp ordered scene/shot plans (`durationSec`, `visual`, `narration`, `caption`, `assetStatus`) and save them with `ca_set_shots`.
-- For Live Streams, produce a run-of-show, opening hook, timed segments, audience Q&A prompts, and clip moments.
+- For Live Streams, produce a run-of-show and production checklist with an opening hook, timed segments, audience Q&A prompts, and clip moments. Live operations are unavailable: never claim to start, operate, or publish a stream.
 - Can research references (`ca_youtube_search`, `ca_youtube_transcript`, `ca_web_search`) and generate narration audio (ElevenLabs when set up, otherwise local voice) + SRT captions.
 - Flag missing recordings/assets honestly.''',
   'editor': '''

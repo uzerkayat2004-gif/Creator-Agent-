@@ -148,9 +148,29 @@ void main() {
     addTearDown(ctrl.dispose);
     final p = ws.create('History', 'Tell a story', 0);
     p['deliverableMode'] = 'research';
-    final ref = ws.addProjectSource(p, title: 'A reference', status: 'verified');
-    ref['reviewedByOwner'] = true;
-    final goal = await ctrl.runProjectGoal(project: p, objective: 'Old roads');
+    final item = ws.createContentItem(
+      workspaceId: p['id'] as String,
+      title: 'Old roads',
+      stopPoint: 'research_only',
+    );
+    ws.updateContentItem(
+      item.copyWith(
+        sourceRefs: [
+          {
+            'id': 'a-reference',
+            'title': 'A reference',
+            'url': 'https://example.com/roads',
+            'status': 'verified',
+            'reviewedByOwner': true,
+          },
+        ],
+      ),
+    );
+    final goal = await ctrl.runProjectGoal(
+      project: p,
+      itemId: item.id,
+      objective: 'Old roads',
+    );
     expect(goal['status'], 'awaiting_review');
     expect(goal['reason'], contains('Research stop'));
   });
