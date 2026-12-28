@@ -4,7 +4,7 @@
   "skills": [
     {
       "id": "footage-analysis",
-      "version": 1,
+      "version": 2,
       "roles": [
         "project-manager",
         "producer",
@@ -20,6 +20,7 @@
         "ca_set_shots"
       ],
       "blocks": [
+        "ca_timeline",
         "ca_render_hyperframes",
         "ca_assemble_timeline",
         "ca_video_edit"
@@ -532,7 +533,7 @@
         "project-manager"
       ],
       "tools": [
-        "ca_video_edit",
+        "ca_timeline",
         "ca_media_probe"
       ],
       "blocks": [],
@@ -552,7 +553,7 @@
       ],
       "tools": [
         "ca_media_probe",
-        "ca_video_edit"
+        "ca_timeline"
       ],
       "blocks": [],
       "trigger": "\\b(?:duck (?:the )?music|audio mix|mix (?:the )?dialogue|speech levels|clipping audio)\\b",
@@ -570,6 +571,7 @@
         "project-manager"
       ],
       "tools": [
+        "ca_timeline",
         "ca_transcribe_audio",
         "ca_read_project_file"
       ],
@@ -608,6 +610,7 @@
         "project-manager"
       ],
       "tools": [
+        "ca_timeline",
         "ca_get_shots",
         "ca_media_probe"
       ],
@@ -627,6 +630,7 @@
         "project-manager"
       ],
       "tools": [
+        "ca_timeline",
         "ca_extract_frames",
         "ca_media_probe"
       ],
