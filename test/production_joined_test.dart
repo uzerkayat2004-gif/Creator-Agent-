@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:creator_agent/data/workspace.dart';
-import 'package:creator_agent/engine/production/timeline.dart';
 import 'package:creator_agent/engine/production/timeline_store.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';

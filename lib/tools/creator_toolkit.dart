@@ -10,6 +10,8 @@ import '../engine/background_scheduler.dart';
 /// RSS, edge-tts narration, faster-whisper captions, Pillow cover design,
 /// HyperFrames HTML->MP4 rendering, and Remotion scaffolding.
 class CreatorToolkit {
+  static const timelineWork = {'timeline_render', 'timeline_stems', 'timeline_check'};
+
   CreatorToolkit({
     required this.dataDir,
     this.scriptOverride,
@@ -97,7 +99,6 @@ class CreatorToolkit {
     String? projectId,
     Duration timeout = const Duration(seconds: 120),
   }) async {
-    const timelineWork = {'timeline_render', 'timeline_stems', 'timeline_check'};
     if (timelineWork.contains(tool) && timeout == const Duration(seconds: 120)) {
       timeout = const Duration(hours: 4);
     }
@@ -190,7 +191,10 @@ class CreatorToolkit {
       await proc.stdin.close();
       final outFuture = proc.stdout.transform(utf8.decoder).join();
       final errFuture = proc.stderr.transform(utf8.decoder).join();
-      final current = Zone.current[_workCurrent] as bool Function()?;
+      // Short local writes finish after a stop so their result is reported.
+      final current = timelineWork.contains(tool)
+          ? Zone.current[_workCurrent] as bool Function()?
+          : null;
       final cancelled = Completer<int>();
       final watch = current == null ? null : Timer.periodic(
         const Duration(milliseconds: 250), (timer) {
