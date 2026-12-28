@@ -75,22 +75,29 @@ substitutes another.
 ## Watches
 
 `PublicVideo`, `VideoLookup` and `LookupStatus` are the Phase 1 watch types.
-The compatibility runner adapts typed Monid results before handing them to
+The compatibility runner adapts typed public results before handing them to
 the same delivery path.
 
 | Research side | Phase 1 side |
 | --- | --- |
 | `watchRow` for a YouTube video | `PublicVideo` fields, including an optional handle for matching |
-| `watchRow` otherwise | own `platform` and `kind`; `id` is `platform:canonicalId` |
+| `watchRow` otherwise | own `platform`, `kind`, canonical ID, URL, excerpt, and observation time; the deduplication ID is platform-scoped |
 | `watchStatusName` | a `LookupStatus` name; `disconnected` and `unsupported` become `denied` |
 | `cancelled` | null: not an attempt, nothing marked checked |
 | `ResearchResponse.retryAfter`, `retrievedAt` | `VideoLookup.retryAfter`, `retrievedAt` |
 | `newWatchlistRows` | deduplicates adapted results; the runner still uses `lastSeenIds` to suppress repeats |
 
-`topic_watches.dart` uses the existing watch's request ID and consent settings
-for typed YouTube search and channel uploads. The direct YouTube fallback,
-call budget, retries, outbox and check-in schedule are still owned by the
-watch runner. The runner remains YouTube-only.
+`topic_watches.dart` uses the existing watch's request ID, call budget, retries,
+outbox and check-in schedule. The workspace monitor form lets the creator choose
+YouTube, TikTok, Reddit, Instagram, X, or LinkedIn. Existing watches still
+default to YouTube. Each network uses only its approved public operations:
+YouTube searches and channel uploads, TikTok searches and profile uploads,
+Reddit searches and subreddit posts, Instagram and X searches, and LinkedIn
+member and company posts. Non-YouTube watches require scheduled consent for
+their own provider and never fall back to YouTube. The monitor records the
+number of unidentified rows without presenting their raw payloads as findings.
+The existing chat-created watches and unanswered check-in settings still use
+YouTube; use the workspace monitor form for other networks.
 
 ## Checkpoint B: providers and wiring
 

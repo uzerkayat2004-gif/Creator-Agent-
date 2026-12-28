@@ -77,14 +77,18 @@ extension WatchChat on AgentController {
   /// The saved scope, times, limit and state, exactly as they are stored.
   String describeMonitor(Data monitor) {
     final next = DateTime.tryParse('${monitor['nextRun']}');
+    final network = monitorNetwork(monitor);
+    final social = network != null && network != 'YouTube';
     final when = monitor['cadence'] == 'weekly'
         ? 'every ${const ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][((monitor['weekday'] as num?)?.toInt() ?? 1) - 1]}'
         : 'every day';
     return [
-      '**${monitorLabel(monitor)}** · ${workspace.find('${monitor['projectId']}')?['name'] ?? 'closed project'}',
+      '**${monitorLabel(monitor)}**${social ? ' · $network' : ''} · ${workspace.find('${monitor['projectId']}')?['name'] ?? 'closed project'}',
       'Checks $when at ${clockLabel((monitor['minute'] as num? ?? 0).toInt())} while the app is open, with at most ${monitor['callBudget'] ?? 4} public lookups each time.',
       monitor['delivery'] == 'notify'
           ? 'Recent results are told to you once; the rest wait for your brief.'
+          : social
+          ? 'New public results go into your next brief.'
           : 'New videos go into your next brief.',
       monitor['enabled'] == true
           ? 'On${next == null ? '' : ' · next check ${day(next)} ${clockLabel(next.hour * 60 + next.minute)}'}'
@@ -285,6 +289,7 @@ extension WatchChat on AgentController {
     final same = monitorsFor(project['id'] as String)
         .where(
           (m) =>
+              _watchPlatform(m) == ResearchPlatform.youtube &&
               '${m['topic']}'.toLowerCase() == topic.toLowerCase() &&
               ((m['channels'] as List?) ?? const [])
                   .map((c) => '$c'.toLowerCase())

@@ -63,6 +63,8 @@ class VideoLookup {
     this.status,
     this.provider, {
     this.videos = const [],
+    this.researchRows = const [],
+    this.unidentifiedCount = 0,
     this.reason,
     this.retryAfter,
     this.retrievedAt,
@@ -72,6 +74,8 @@ class VideoLookup {
   final LookupStatus status;
   final String provider;
   final List<PublicVideo> videos;
+  final List<Map<String, dynamic>> researchRows;
+  final int unidentifiedCount;
   final String? reason;
   final Duration? retryAfter;
   final DateTime? retrievedAt;
@@ -208,6 +212,22 @@ class VideoLookup {
   }) {
     final name = watchStatusName(result.status);
     if (name == null) return null;
+    if (result.platform != ResearchPlatform.youtube) {
+      return VideoLookup(
+        LookupStatus.values.byName(name),
+        result.provider == null
+            ? result.platform.name
+            : watchProviderName(result.provider!),
+        researchRows: result.status.answered
+            ? newWatchlistRows(CombinedResearch([result], const {}), const {})
+            : const [],
+        unidentifiedCount: result.unidentified.length,
+        reason: result.reason,
+        retryAfter: result.retryAfter,
+        retrievedAt: result.retrievedAt,
+        allowFallback: false,
+      );
+    }
     var status = LookupStatus.values.byName(name);
     var reason = result.reason;
     final videos = <PublicVideo>[];

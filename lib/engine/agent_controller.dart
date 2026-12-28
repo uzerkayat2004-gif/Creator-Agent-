@@ -53,6 +53,7 @@ import 'run_store.dart';
 import 'research_assignment.dart';
 import 'monid_client.dart';
 import 'research/research_contracts.dart';
+import 'research/research_dispatch.dart' show providerFor;
 import 'research/research_service.dart';
 import 'research/research_synthesis.dart';
 import 'research/treg_client.dart';

@@ -11,6 +11,7 @@ import 'engine/upgrade_backup.dart';
 import 'engine/accounts.dart';
 import 'engine/agent_controller.dart';
 import 'engine/research_assignment.dart';
+import 'engine/research/research_contracts.dart' show ResearchPlatform;
 import 'engine/public_links.dart';
 import 'engine/monid_client.dart';
 import 'data/workspace_contracts.dart'

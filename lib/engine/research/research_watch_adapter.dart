@@ -29,7 +29,7 @@ bool isYouTubeVideo(ResearchEvidence e) =>
     (e.kind == ContentKind.video || e.kind == ContentKind.shortVideo) &&
     _youtubeId.hasMatch(e.canonicalId ?? '');
 
-String _providerName(ResearchProvider provider) => switch (provider) {
+String watchProviderName(ResearchProvider provider) => switch (provider) {
   ResearchProvider.monidFree => 'Monid',
   ResearchProvider.tregFree => 'Treg Free',
   ResearchProvider.freeWeb => 'Web',
@@ -40,7 +40,7 @@ String _providerName(ResearchProvider provider) => switch (provider) {
 /// keys; anything else keeps its own network and kind.
 Map<String, dynamic> watchRow(ResearchEvidence e) => isYouTubeVideo(e)
     ? {
-        'provider': _providerName(e.provider),
+        'provider': watchProviderName(e.provider),
         'platform': 'youtube',
         'id': e.canonicalId,
         'url': 'https://www.youtube.com/watch?v=${e.canonicalId}',
@@ -53,13 +53,16 @@ Map<String, dynamic> watchRow(ResearchEvidence e) => isYouTubeVideo(e)
         'views': ?e.metric('views')?.round(),
       }
     : {
-        'provider': _providerName(e.provider),
+        'provider': watchProviderName(e.provider),
         'platform': e.platform.name,
         'kind': e.kind.name,
         'id': e.ref,
+        'canonicalId': ?e.canonicalId,
         'url': ?e.url,
         'retrievedAt': e.observedAt.toIso8601String(),
+        'observedAt': e.observedAt.toIso8601String(),
         'title': ?e.title,
+        'excerpt': ?e.excerpt,
         'author': ?e.author,
         'publishedAt': ?e.publishedAt?.toIso8601String(),
         if (e.metrics.isNotEmpty)
@@ -95,7 +98,7 @@ EvidenceRecord evidenceRecordFor(
   platform: e.platform.name,
   platformId: e.canonicalId,
   excerpt: e.excerpt,
-  provider: _providerName(e.provider),
+  provider: watchProviderName(e.provider),
   collectionMethod: 'Public read',
   queryDate: e.observedAt,
   createdAt: e.observedAt,

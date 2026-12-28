@@ -8,6 +8,14 @@ final _checkingWatches = Expando<Set<String>>();
 extension TopicWatches on AgentController {
   static const _maxAttempts = 3;
   static const _waits = [Duration(minutes: 5), Duration(minutes: 20)];
+  static const platforms = {
+    ResearchPlatform.youtube: 'YouTube',
+    ResearchPlatform.tiktok: 'TikTok',
+    ResearchPlatform.reddit: 'Reddit',
+    ResearchPlatform.instagram: 'Instagram',
+    ResearchPlatform.x: 'X',
+    ResearchPlatform.linkedin: 'LinkedIn',
+  };
 
   Set<String> get _watchesInFlight => _checkingWatches[this] ??= {};
 
@@ -32,6 +40,7 @@ extension TopicWatches on AgentController {
     String delivery = 'brief',
     String? accountId,
     bool monidOnly = false,
+    ResearchPlatform platform = ResearchPlatform.youtube,
   }) {
     final project = workspace.find(projectId);
     if (project == null ||
@@ -45,6 +54,11 @@ extension TopicWatches on AgentController {
         .map((channel) => clean(channel).trim())
         .where((channel) => channel.isNotEmpty)
         .toList(growable: false);
+    if (!_validWatchTarget(platform, topic, safeChannels, monidOnly, cadence)) {
+      throw const FormatException(
+        'Choose a supported public topic or source for this network.',
+      );
+    }
     if ((topic.trim().isEmpty && safeChannels.isEmpty) ||
         topic.length > 300 ||
         workspace.containsProtectedContent(topic) ||
@@ -86,6 +100,7 @@ extension TopicWatches on AgentController {
       'accountId': ?accountId,
       'topic': clean(topic),
       'channels': safeChannels,
+      if (platform != ResearchPlatform.youtube) 'platform': platform.name,
       'cadence': cadence,
       'weekday': workspace.creatorLocal(timeNow()).weekday,
       'minute': minute,
@@ -121,6 +136,68 @@ extension TopicWatches on AgentController {
     '${monitor['topic'] ?? ''}',
     monitor['channels'] is List ? monitor['channels'] as List : const [],
   );
+
+  ResearchPlatform? _watchPlatform(Data monitor) {
+    final value = monitor['platform'];
+    return value == null
+        ? ResearchPlatform.youtube
+        : ResearchPlatform.values.asNameMap()['$value'];
+  }
+
+  String? monitorNetwork(Data monitor) => platforms[_watchPlatform(monitor)];
+
+  ResearchNeed? _typedWatchNeed(
+    ResearchPlatform platform,
+    String query, {
+    String? source,
+  }) {
+    final resource = source == null
+        ? null
+        : ResearchResource.parse(platform, source);
+    final operation = source == null
+        ? ResearchOperation.search
+        : switch ((platform, resource?.kind)) {
+            (ResearchPlatform.tiktok, ResourceKind.account) =>
+              ResearchOperation.uploads,
+            (ResearchPlatform.reddit, ResourceKind.community) =>
+              ResearchOperation.communityPosts,
+            (ResearchPlatform.linkedin, ResourceKind.member) =>
+              ResearchOperation.memberPosts,
+            (ResearchPlatform.linkedin, ResourceKind.company) =>
+              ResearchOperation.companyPosts,
+            _ => null,
+          };
+    if (operation == null || providerFor(platform, operation) == null) {
+      return null;
+    }
+    return ResearchNeed(
+      platform: platform,
+      operation: operation,
+      query: source == null ? query.trim() : null,
+      resource: resource,
+    );
+  }
+
+  bool _validWatchTarget(
+    ResearchPlatform platform,
+    String topic,
+    List<String> channels,
+    bool monidOnly,
+    String cadence,
+  ) {
+    if (!platforms.containsKey(platform)) return false;
+    if (platform == ResearchPlatform.youtube) return true;
+    if (cadence == 'check_in') return false;
+    if (monidOnly &&
+        platform != ResearchPlatform.reddit &&
+        platform != ResearchPlatform.tiktok) {
+      return false;
+    }
+    return (topic.trim().isEmpty || _typedWatchNeed(platform, topic) != null) &&
+        channels.every(
+          (source) => _typedWatchNeed(platform, '', source: source) != null,
+        );
+  }
 
   void _haltMonitor(Data monitor, String status, {String? reason, String? by}) {
     monitor
@@ -260,6 +337,17 @@ extension TopicWatches on AgentController {
       return 'Its saved settings are incomplete.';
     }
     final label = monitorLabel(monitor);
+    final platform = _watchPlatform(monitor);
+    if (platform == null ||
+        !_validWatchTarget(
+          platform,
+          '${monitor['topic'] ?? ''}',
+          (monitor['channels'] as List? ?? const []).map((value) => '$value').toList(),
+          monitor['provider'] == 'monid',
+          '${monitor['cadence']}',
+        )) {
+      return 'Its saved public source does not match the selected network.';
+    }
     if (isBlockedContent(label) || workspace.carriesForgotten(label)) {
       return 'It names something you made private or removed.';
     }
@@ -408,39 +496,78 @@ extension TopicWatches on AgentController {
 
   Future<VideoLookup> _lookUpWatch(
     Data monitor,
-    ({String key, String query, WatchedChannel? channel}) seed,
+    ({String key, String query, WatchedChannel? channel, String? source}) seed,
     String requestId, {
     required bool manual,
     required bool viaMonid,
   }) => background.run(DeviceWork.research, () async {
     final address = seed.channel?.address;
     final projectId = '${monitor['projectId']}';
+    final platform = _watchPlatform(monitor)!;
+    final research = bridge?.research;
+    final itemId = monitor['itemId']?.toString();
+    final origin = manual ? ResearchOrigin.manual : ResearchOrigin.scheduled;
+    final caller = ResearchCaller(
+      roleId: ResearchCaller.ownerRole,
+      threadKey: 'home',
+      projectId: projectId,
+    );
+
+    Future<VideoLookup> dispatch(
+      ResearchRequest request, {
+      required bool allowFallback,
+    }) async {
+      final dispatcher = research!.dispatcher;
+      final answer = await dispatcher.dispatch(request);
+      final result = VideoLookup.research(
+        answer,
+        allowFallback: allowFallback && dispatcher.gate.check(request) == null,
+      );
+      if (result == null) throw const DeviceWorkStopped();
+      return result;
+    }
+
+    if (platform != ResearchPlatform.youtube) {
+      final need = _typedWatchNeed(platform, seed.query, source: seed.source);
+      if (research == null || need == null) {
+        return VideoLookup(
+          LookupStatus.denied,
+          platforms[platform]!,
+          reason: 'The selected public research source is not available.',
+          allowFallback: false,
+        );
+      }
+      return dispatch(
+        ResearchRequest(
+          operationId: requestId,
+          purpose: ResearchPurpose.watch,
+          caller: caller,
+          projectId: projectId,
+          itemId: itemId,
+          origin: origin,
+          maxAge: ResearchRequest.freshMaxAge,
+          need: need,
+        ),
+        allowFallback: false,
+      );
+    }
     if (viaMonid) {
-      final research = bridge?.research;
       final channel = address == null
           ? null
           : ResearchResource.parse(ResearchPlatform.youtube, address);
       if (research != null && (address == null || channel != null)) {
-        final request = watchlistRequest(
-          operationId: requestId,
-          caller: ResearchCaller(
-            roleId: ResearchCaller.ownerRole,
-            threadKey: 'home',
+        return dispatch(
+          watchlistRequest(
+            operationId: requestId,
+            caller: caller,
             projectId: projectId,
+            itemId: itemId,
+            channel: channel,
+            query: address == null ? seed.query : null,
+            origin: origin,
           ),
-          projectId: projectId,
-          itemId: monitor['itemId']?.toString(),
-          channel: channel,
-          query: address == null ? seed.query : null,
-          origin: manual ? ResearchOrigin.manual : ResearchOrigin.scheduled,
+          allowFallback: true,
         );
-        final answer = await research.dispatcher.dispatch(request);
-        final result = VideoLookup.research(
-          answer,
-          allowFallback: research.dispatcher.gate.check(request) == null,
-        );
-        if (result == null) throw const DeviceWorkStopped();
-        return result;
       }
       final result = await monid.lookup(
         address == null
@@ -453,7 +580,7 @@ extension TopicWatches on AgentController {
         background: !manual,
         allowScheduled: monid.scheduledEnabled,
         workspaceId: projectId,
-        itemId: monitor['itemId']?.toString(),
+        itemId: itemId,
       );
       return VideoLookup.monid(result, timeNow());
     }
@@ -521,14 +648,20 @@ extension TopicWatches on AgentController {
     workspace.save();
 
     final topic = '${monitor['topic'] ?? ''}'.trim();
+    final platform = _watchPlatform(monitor)!;
+    final youtube = platform == ResearchPlatform.youtube;
     final seeds = [
-      if (topic.isNotEmpty) (key: topic, query: topic, channel: null),
+      if (topic.isNotEmpty)
+        (key: youtube ? topic : 'topic:$topic', query: topic, channel: null, source: null),
       for (final raw in monitor['channels'] as List? ?? const [])
-        if (WatchedChannel.parse('$raw') case final channel)
+        if (!youtube)
+          (key: 'source:$raw', query: '', channel: null, source: '$raw')
+        else if (WatchedChannel.parse('$raw') case final channel)
           (
             key: '@${channel.name}',
             query: '$topic ${channel.name}'.trim(),
             channel: channel,
+            source: null,
           ),
     ];
     final budget = (monitor['callBudget'] as num? ?? 4).toInt();
@@ -539,6 +672,7 @@ extension TopicWatches on AgentController {
         .map((value) => '$value')
         .toSet();
     final fresh = {for (final row in found) '${row['id']}'};
+    final unidentified = Map<String, dynamic>.from(run['unidentified'] as Map? ?? const {});
     final problems = <VideoLookup>[];
     final sources = <String>{...?(run['sources'] as List?)?.map((v) => '$v')};
     var spent = false, incomplete = run['incomplete'] == true;
@@ -547,8 +681,8 @@ extension TopicWatches on AgentController {
       for (final (index, seed) in seeds.indexed) {
         if (done.contains(seed.key)) continue;
         VideoLookup? result;
-        for (final viaMonid in [true, false]) {
-          if (viaMonid && !(monid.scheduledEnabled && monid.ready)) {
+        for (final viaMonid in [true, if (youtube) false]) {
+          if (youtube && viaMonid && !(monid.scheduledEnabled && monid.ready)) {
             if (monidOnly) {
               result = const VideoLookup(
                 LookupStatus.denied,
@@ -590,16 +724,24 @@ extension TopicWatches on AgentController {
           return;
         }
         if (result == null) continue;
+        if (!youtube) {
+          unidentified[seed.key] = result.unidentifiedCount;
+          run['unidentified'] = unidentified;
+        }
         if (!result.answered) {
           problems.add(result);
           continue;
         }
-        final own = result.videos
-            .where((v) => seed.channel?.matches(v) ?? true)
-            .toList();
-        for (final video in own) {
-          if (!prior.contains(video.id) && fresh.add(video.id)) {
-            found.add(video.toJson());
+        final own = youtube
+            ? [
+                for (final video in result.videos)
+                  if (seed.channel?.matches(video) ?? true) video.toJson(),
+              ]
+            : result.researchRows;
+        for (final row in own) {
+          final id = row['id'] as String;
+          if (!prior.contains(id) && fresh.add(id)) {
+            found.add(row);
           }
         }
         sources.add(result.provider);
@@ -673,6 +815,10 @@ extension TopicWatches on AgentController {
   }) {
     final answered = (run['done'] as List).isNotEmpty;
     final found = (run['found'] as List).cast<Map>();
+    final platform = _watchPlatform(monitor)!;
+    final network = platforms[platform]!;
+    final youtube = platform == ResearchPlatform.youtube;
+    final unidentified = _watchUnidentifiedCount(run);
     final outcome = !answered
         ? (problems.firstOrNull?.status ?? LookupStatus.unavailable)
         : problems.isNotEmpty || spent || run['incomplete'] == true
@@ -685,6 +831,7 @@ extension TopicWatches on AgentController {
       ..remove('run')
       ..['lastOutcome'] = outcome.name
       ..['nextRun'] = _nextMonitorRun(monitor, time).toIso8601String();
+    if (!youtube) monitor['lastUnidentifiedResultCount'] = unidentified;
     if (answered) {
       final seen = {
         ...?(monitor['lastSeenIds'] as List?)?.map((v) => '$v'),
@@ -696,7 +843,9 @@ extension TopicWatches on AgentController {
             ? 'Checked · some sources did not answer'
             : 'Checked'
         ..['lastSuccessfulCheck'] = time.toIso8601String()
-        ..['coverage'] = sources.length > 1
+        ..['coverage'] = !youtube
+            ? '${sources.join(', ')} · $network'
+            : sources.length > 1
             ? 'Monid and direct YouTube lookups'
             : sources.contains(VideoLookup.monidProvider)
             ? 'Monid free YouTube search'
@@ -717,12 +866,16 @@ extension TopicWatches on AgentController {
         found.insertAll(0, (waiting['items'] as List).whereType<Map>());
       }
       final count = found.length;
+      final coverage = youtube ? '' : ' on $network';
+      final unidentifiedNote = unidentified == 0
+          ? ''
+          : ' $unidentified returned row${unidentified == 1 ? ' was' : 's were'} unidentified.';
       // One outbox entry per check. Delivery removes it in the same save.
       monitor['outbox'] = {
         'runKey': runKey,
         'at': time.toIso8601String(),
         'summary':
-            'Monitor “${monitorLabel(monitor)}” found $count new public result${count == 1 ? '' : 's'}.',
+            'Monitor “${monitorLabel(monitor)}” found $count new public result${count == 1 ? '' : 's'}$coverage.$unidentifiedNote',
         'items': found.take(20).toList(),
       };
     }
@@ -739,6 +892,9 @@ extension TopicWatches on AgentController {
     workspace.save();
     _scheduleChanged();
   }
+
+  int _watchUnidentifiedCount(Data run) =>
+      (run['unidentified'] as Map? ?? const {}).values.whereType<int>().fold(0, (sum, n) => sum + n);
 
   void _recordCheck(
     Data monitor,
@@ -758,6 +914,8 @@ extension TopicWatches on AgentController {
       'results': run['count'],
       'new': (run['found'] as List).length,
       'calls': run['calls'],
+      if (_watchUnidentifiedCount(run) case final count when count > 0)
+        'unidentified': count,
       if (problems.isNotEmpty) 'reason': problems.first.reason,
     });
     if (history.length > 20) history.removeRange(20, history.length);
