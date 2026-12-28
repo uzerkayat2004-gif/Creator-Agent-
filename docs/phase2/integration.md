@@ -25,19 +25,18 @@ An operation a provider client cannot verify must be answered by that source as
 
 ### Identity and grants (checkpoint C)
 
-- Accounts side: implement `ResearchGrant` (`connectionId`, `externalAccountId`,
-  `destinationId`, `revocationGeneration`, `workspaceId`, `platform`) and pass
-  `ResearchGate.grantCurrent`. Without the callback every private read is
-  `disconnected`; without a grant it is `denied`.
-- `p2/accounts` at `650c42e` has no grant class yet. Its
-  `ProjectDestinationBinding` carries these fields under the same names, with
-  `provider` as the platform name (`ResearchPlatform.tryParse`).
+- `ResearchAccountGrant.fromAnalytics` adapts a verified
+  `SocialAccountGrant` for the analytics operation; ordinary account read
+  grants do not authorize metrics. The controller supplies its own
+  `SocialAccountStore` to `ResearchService`. Without a grant the read is
+  `denied`; a stale grant or one the store did not issue is `disconnected`.
 - `destinationId` is the channel, profile or page. It and
-  `revocationGeneration` are part of `ResearchRequest.fingerprint`, so channels
-  under one login never share a cache or dedupe key. A request may also name
-  `destinationId`; a grant for another destination is `denied`.
-- `grantCurrent` must check revocation generation, expiry and the signed-in
-  identity. It is called before dispatch and again before a result is returned.
+  `revocationGeneration`, `channelEpoch`, and `bindingEpoch` are part of
+  `ResearchRequest.fingerprint`. A grant for another destination is `denied`.
+- `ResearchGate.grantCurrent` delegates to `SocialAccountStore.isGrantCurrent`
+  before dispatch and again before a result is returned. It checks the active
+  identity, operation, expiry and revocation; relinking a project does not
+  reactivate its prior grants.
 - Only `project-manager` and the app's own screens (`ResearchCaller.ownerRole`)
   may make private reads. App code sets the role; `ResearchNeed.fromModelArgs`
   rejects role, account, provider and endpoint arguments.
@@ -147,6 +146,6 @@ Shared files touched:
 
 ### Checkpoint C
 
-`ResearchService` has no `grantCurrent` yet, so every private read is
-`disconnected`. Pass it to the `ResearchGate` built in `research_service.dart`
-and register the `ownerRecords` source there.
+The controller's grant gate is covered with a fixture `ownerRecords` source.
+No production source is registered, so a valid grant does not yet enable
+actual private metrics in the app.
