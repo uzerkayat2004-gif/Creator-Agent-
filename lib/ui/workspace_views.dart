@@ -445,7 +445,7 @@ extension _WorkspaceViews on _DeskState {
     return [
       Text('Stage: ${item.stage} · ${item.privacy}', style: label),
       if (item.objective.isNotEmpty) Text(item.objective),
-      Text('Next: ${_itemNextAction(item)}'),
+      productionLink(ctrl, item.workspaceId, item.id) ?? Text('Next: ${_itemNextAction(item)}'),
       if (item.deadline case final deadline?) Text('Deadline: $deadline'),
       gap,
       Text('Versions & previews', style: label),

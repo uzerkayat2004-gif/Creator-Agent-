@@ -473,6 +473,7 @@ extension _AppDialogs on _DeskState {
                   ),
                   const SizedBox(height: 6),
                   SelectableText(a['preview'].toString(), style: small),
+                  ?productionLink(ctrl, '${a['projectId']}', '${a['itemId']}', approval: a),
                   if (a['status'] == 'pending') ...[
                     const SizedBox(height: 8),
                     Wrap(

@@ -36,6 +36,8 @@ import 'platform/desktop_shell.dart';
 import 'platform/device_bridge.dart';
 import 'engine/intent.dart';
 import 'ui/home_work_strip.dart';
+import 'ui/production/review_links.dart';
+import 'ui/production/review_store.dart' show reviewScope;
 import 'ui/live_sky.dart';
 import 'platform/local_weather.dart';
 import 'ui/onboarding.dart';
@@ -3290,7 +3292,7 @@ class _DeskState extends State<Desk> {
                                 }),
                               ),
                             ],
-                            if (activeGoal != null) ...[
+                            if (activeGoal != null && reviewScope(activeGoal) == null) ...[
                               gap,
                               goalProgressCard(
                                 goal: activeGoal,
@@ -3307,7 +3309,7 @@ class _DeskState extends State<Desk> {
                                     ? () => shortsPanel(p)
                                     : null,
                               ),
-                            ] else if (hasProduction) ...[
+                            ] else if (activeGoal == null && hasProduction) ...[
                               const SizedBox(height: 8),
                               OutlinedButton.icon(
                                 onPressed: () => unawaited(startGoalPrompt(p)),
@@ -3924,7 +3926,10 @@ class _DeskState extends State<Desk> {
                   ),
                 ),
               ),
-            if (isHome) homeWorkStrip(ctrl),
+            if (isHome)
+              productionStrip(ctrl, HomeWork.id) ?? homeWorkStrip(ctrl)
+            else if (agent == 0 && project != null)
+              ?productionStrip(ctrl, project!['id'] as String),
             // Autocomplete strip for `/` commands & `@` specialist mentions.
             Builder(
               builder: (ctx) {
