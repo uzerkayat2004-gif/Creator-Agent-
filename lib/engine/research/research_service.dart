@@ -335,6 +335,51 @@ final class ResearchService {
     String why,
   ) => {...result, 'sourceSubstitution': why};
 
+  static Map<String, dynamic> _formats(ResearchResponse response) {
+    final compared = compareFormats(
+      response.evidence,
+      now: response.retrievedAt ?? DateTime.now(),
+    );
+    return compared.baselines.isEmpty
+        ? const {}
+        : {'formatComparison': compared.toJson()};
+  }
+
+  /// What a page of public comments asks of the creator, as a count and a few
+  /// examples per group.
+  static Map<String, dynamic> feedbackSummary(
+    String network,
+    Object? data, {
+    required DateTime now,
+  }) {
+    final platform = ResearchPlatform.tryParse(network);
+    final body = data is Map ? data['untrustedData'] ?? data : data;
+    final rows = resultRows(data) ?? (body is List ? body : const []);
+    if (platform == null) return const {};
+    final groups = groupFeedback([
+      for (final (i, row) in rows.indexed)
+        if (row is Map)
+          ResearchEvidence(
+            provider: ResearchProvider.monidFree,
+            platform: platform,
+            kind: ContentKind.comment,
+            observedAt: now,
+            canonicalId: '${row['commentId'] ?? row['id'] ?? i}',
+            excerpt: clip(
+              '${row['text'] ?? row['body'] ?? row['content'] ?? ''}',
+              300,
+            ),
+          ),
+    ]);
+    return {
+      for (final group in groups.entries)
+        group.key: {
+          'count': group.value.length,
+          'examples': [for (final e in group.value.take(3)) e.excerpt],
+        },
+    };
+  }
+
   /// The shape the existing source cards and jobs already read.
   static Map<String, dynamic> toolResult(
     String tool,
@@ -372,6 +417,8 @@ final class ResearchService {
       'retrievedAt': ?response.retrievedAt?.toIso8601String(),
       'calls': response.cost.calls,
       if (response.cost.charged == true) 'charged': true,
+      if (response.operation == ResearchOperation.uploads)
+        ..._formats(response),
       if (tool == 'ca_youtube_transcript' && rows.isNotEmpty) ...{
         'url': response.evidence.first.url,
         'hasTranscript': response.evidence.first.excerpt != null,

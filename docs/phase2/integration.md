@@ -133,6 +133,9 @@ Shared files touched:
 - `ca_social_*` for YouTube, Reddit and TikTok keep the direct `MonidClient`
   path, unless `alsoNetworks` asks for a combined answer.
 - Treg results are never used for YouTube, Reddit or TikTok.
+- An uploads read with confirmed formats and public view counts carries
+  `formatComparison`. `ca_social_comments` carries `feedbackGroups`, a keyword
+  reading of the returned comments.
 
 ### Still on their own paths
 

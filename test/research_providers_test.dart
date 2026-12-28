@@ -628,6 +628,35 @@ void main() {
     expect(log, ['treg treg.web.search:free']);
   });
 
+  test('channel uploads and comment reads carry their summaries', () async {
+    monidOutput = {
+      'videos': [
+        {
+          'id': 'abcdefghijk',
+          'url': 'https://www.youtube.com/watch?v=abcdefghijk',
+          'title': 'A long one',
+          'isShort': false,
+          'views': 100,
+          'publishedAt': '2026-01-01T00:00:00Z',
+        },
+      ],
+    };
+    final uploads = await tool('ca_youtube_channel', {'handle': '@maker'});
+    expect('${uploads['formatComparison']}', contains('medianViews: 100'));
+
+    final feedback = ResearchService.feedbackSummary('youtube', {
+      'untrustedData': {
+        'comments': [
+          {'text': 'Please make a part 2'},
+          {'text': 'How did you map it?'},
+          {'text': ''},
+        ],
+      },
+    }, now: _now);
+    expect(feedback.keys, ['requests', 'questions']);
+    expect((feedback['questions'] as Map)['count'], 1);
+  });
+
   test('long videos and Shorts are compared at a similar age', () {
     ResearchEvidence video(
       int i,

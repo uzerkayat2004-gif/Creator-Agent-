@@ -1848,6 +1848,12 @@ class CreatorBridgeServer {
           if (result.reason != null) 'reason': result.reason,
           if (result.runId != null) 'runId': result.runId,
           if (result.data != null) 'data': result.data,
+          if (tool == 'ca_social_comments' && result.data != null)
+            'feedbackGroups': ResearchService.feedbackSummary(
+              network,
+              result.data,
+              now: DateTime.now(),
+            ),
         });
 
       // --- Project Sources, Shots & Experiments ---
