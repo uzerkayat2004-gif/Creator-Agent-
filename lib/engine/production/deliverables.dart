@@ -28,6 +28,8 @@ final class Deliverable {
     required this.accountRef,
     required this.format,
     this.assets = const [],
+    this.design,
+    this.bindingVersion,
     this.title = '',
     this.description = '',
     this.altText = '',
@@ -64,6 +66,8 @@ final class Deliverable {
       credits,
       sources;
   final Data crop;
+  final Data? design;
+  final String? bindingVersion;
   final String? cover, captions;
 
   String get label => FounderDrafts.draftLabel(channel);
@@ -74,6 +78,8 @@ final class Deliverable {
       : 'cover';
   Data get metadata => _copy({
     'profileVersion': FormatProfile.version,
+    'design': ?design,
+    'bindingVersion': ?bindingVersion,
     'destination': profile.destination,
     'format': profile.format,
     'accountRef': accountRef,
