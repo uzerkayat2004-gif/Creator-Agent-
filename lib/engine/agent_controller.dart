@@ -131,6 +131,9 @@ class ActiveThreadRun {
   EvidenceLedger? evidence;
 
   bool privateFigure = false;
+  final privateReads = <ResearchGrant>[];
+  bool get holdPrivateReply =>
+      privateReads.isNotEmpty || evidence?.plan.need == EvidenceNeed.ownResults;
 
   /// What the tools of this reply returned, for checking the figures in it.
   String get seen => '$_seen';
@@ -276,6 +279,7 @@ class AgentController extends ChangeNotifier {
       allowTools: (thread) => _activeRuns[thread]?.toolsDisabled != true,
       limit: _limitFor,
     );
+    bridge!.browser.onOwnerTakeover = socialAccounts.invalidatePendingReads;
     treg = TregClient(
       vault: vault,
       workspace: workspace,
@@ -287,6 +291,9 @@ class AgentController extends ChangeNotifier {
       monid: monid,
       treg: treg,
       socialAccounts: socialAccounts,
+      localBroker: bridge!.accountBroker,
+      onPrivateRead: (thread, grant) =>
+          _activeRuns[thread]?.privateReads.add(grant),
       grantedTools: bridge!.toolsFor,
       helper: (tool, args, projectId) => this.toolkit.invoke(
         tool,
@@ -1710,7 +1717,7 @@ class AgentController extends ChangeNotifier {
         } else {
           _say(
             threadKey,
-            _managerCommand(
+            await _managerCommand(
               this,
               pendingProject,
               'Revise item: ${existing?.id ?? pendingIntake['existingTitle']}',
@@ -1781,7 +1788,7 @@ class AgentController extends ChangeNotifier {
           message: 'Use the active project manager on the owner device when the chat is free.',
         );
       }
-      final reply = _managerCommand(this, project, text);
+      final reply = await _managerCommand(this, project, text);
       final question = RegExp(r'^New Short or revise (.+)\?$')
           .firstMatch(reply);
       if (question != null) {
@@ -1900,7 +1907,7 @@ class AgentController extends ChangeNotifier {
           );
         }
         final reply = exact.length == 1
-            ? _managerCommand(this, exact.single, command)
+            ? await _managerCommand(this, exact.single, command)
             : 'Which “${exact.first['name']}” project do you mean?';
         final question = RegExp(r'^New Short or revise (.+)\?$')
             .firstMatch(reply);
@@ -2886,7 +2893,7 @@ class AgentController extends ChangeNotifier {
         unawaited(cancelRun(run.threadKey));
         return;
       }
-      msg['body'] = run.buffer;
+      if (!run.holdPrivateReply) msg['body'] = run.buffer;
       msg['state'] = 'streaming';
       notifyListeners();
       return;
@@ -2951,7 +2958,7 @@ class AgentController extends ChangeNotifier {
     if (event.state == 'aborted') {
       final partial = applyChatEventBuffer(run.buffer, event).trim();
       _removeActiveRun(run.threadKey);
-      msg['body'] = partial.isEmpty ? 'Run stopped.' : partial;
+      msg['body'] = partial.isEmpty || run.holdPrivateReply ? 'Run stopped.' : partial;
       msg['state'] = 'aborted';
       workspace.save();
       notifyListeners();
@@ -2961,7 +2968,7 @@ class AgentController extends ChangeNotifier {
     if (event.state == 'error') {
       _removeActiveRun(run.threadKey);
       msg['state'] = 'error';
-      msg['body'] = run.buffer.trim();
+      msg['body'] = run.holdPrivateReply ? '' : run.buffer.trim();
       msg['errorDetail'] = SecretVault.redact(
         event.errorMessage ?? 'Model execution failed. Check authentication, quota, and selected model.',
       );
@@ -3538,6 +3545,9 @@ class AgentController extends ChangeNotifier {
       }
       return stop('The creator stopped this reply.');
     }
+    if (accountRead && !_privateReadsCurrent(run)) {
+      result = stop('The selected account changed. Ask again for its saved results.');
+    }
     if (isBlockedContent(jsonEncode(result))) {
       result = stop('Private tool output withheld.');
     }
@@ -3752,6 +3762,7 @@ class AgentController extends ChangeNotifier {
 
   @override
   void dispose() {
+    socialAccounts.invalidatePendingReads();
     _interruptResearch(ResearchState.interrupted);
     background.invalidate(close: true);
     var interruptedGoal = false;

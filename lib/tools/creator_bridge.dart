@@ -1255,6 +1255,17 @@ class CreatorBridgeServer {
         if (accountBroker != null &&
             (!isGlobalManager || !accountBroker!.localRecordsOnly)) {
           final broker = accountBroker!;
+          final service = research;
+          if (broker.localRecordsOnly && service?.ownerRecords != null) {
+            if ((accountActor?.call(who.thread) ?? AccountActor.workspaceManager) !=
+                AccountActor.workspaceManager) {
+              return _accountDenied;
+            }
+            return service!.projectMetrics(
+              ResearchCaller(roleId: who.agentId, threadKey: who.thread, projectId: who.projectId),
+              ch, days, itemId: assignmentItem?.call(who.thread)?.id,
+            );
+          }
           final access = _accountGrant(
             who,
             AccountOperation.analytics,

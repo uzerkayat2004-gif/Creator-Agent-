@@ -379,8 +379,12 @@ class BrowserServiceClient {
     ]);
   }
 
-  Future<Map<String, dynamic>> takeover(Map<String, dynamic> target) =>
-      call({...target, 'action': 'takeover'});
+  void Function()? onOwnerTakeover;
+
+  Future<Map<String, dynamic>> takeover(Map<String, dynamic> target) {
+    onOwnerTakeover?.call();
+    return call({...target, 'action': 'takeover'});
+  }
 
   Future<Map<String, dynamic>> releaseControl(Map<String, dynamic> target) =>
       call({...target, 'action': 'release_control'});
