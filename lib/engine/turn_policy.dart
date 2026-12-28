@@ -661,7 +661,7 @@ String offlineAnswer(String tool, Map<String, dynamic> result) {
     if (read.stale > 0) out.add('- Older figures are saved, but none count for the last ${read.windowDays} days.');
     if (read.unreadable > 0) out.add('- ${read.unreadable} saved record${read.unreadable == 1 ? '' : 's'} could not be read and ${read.unreadable == 1 ? 'was' : 'were'} left out.');
     if (out.isEmpty) out.add('No analytics are saved on this device yet.');
-    out.add('These are saved figures and may be out of date. Go online to refresh them.');
+    out.add('These saved figures may be out of date. There is no approved live dashboard route. Import newer counts in Accounts or Channels.');
   } else if (tool == 'ca_get_brief') {
     out.add('${result['brief'] ?? 'No brief is saved.'}');
   } else {

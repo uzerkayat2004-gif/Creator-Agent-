@@ -1,6 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../engine/account_broker.dart';
+import '../engine/research/research_account_grant.dart';
+import '../engine/research/research_contracts.dart';
+import '../engine/research/research_service.dart';
+import '../data/workspace.dart' show day;
+import '../data/workspace_contracts.dart' show WorkspacePolicy;
 import '../engine/social_account_store.dart';
 import '../engine/social_accounts.dart';
 import 'design.dart';
@@ -536,6 +541,7 @@ class ProjectDestinationSelector extends StatefulWidget {
     super.key,
     required this.store,
     required this.workspaceId,
+    this.research,
     this.taskId,
     this.platforms = const ['youtube', 'x', 'linkedin', 'instagram'],
     this.onManageAccounts,
@@ -545,6 +551,7 @@ class ProjectDestinationSelector extends StatefulWidget {
 
   final SocialAccountStore store;
   final String workspaceId;
+  final ResearchService? research;
   final String? taskId;
   final List<String> platforms;
   final VoidCallback? onManageAccounts;
@@ -621,7 +628,7 @@ class _ProjectDestinationSelectorState
         ],
       ),
     );
-    if (selected == null) return;
+    if (selected == null || !mounted) return;
     final (connId, destId, temporaryOverride) = selected;
     final conn = widget.store.connectionById(connId);
     if (conn == null) return;
@@ -630,12 +637,16 @@ class _ProjectDestinationSelectorState
         .where((b) => b.connectionId == connId && b.destinationId == destId)
         .firstOrNull;
     if (existing == null) {
+      final project = widget.research?.workspace.find(widget.workspaceId);
       widget.store.linkToProject(
         workspaceId: widget.workspaceId,
         connectionId: connId,
         destinationId: destId,
         purpose: 'Owner-selected project destination',
         permittedOperations: conn.allowedOperations,
+        policyVersion: project == null
+            ? 1
+            : WorkspacePolicy.fromLegacyProject(project).policyVersion,
         setAsDefault: !temporaryOverride,
       );
     } else if (!temporaryOverride) {
@@ -656,6 +667,144 @@ class _ProjectDestinationSelectorState
       );
     }
     _notify();
+  }
+
+  Future<void> _stats(String provider) async {
+    final service = widget.research!;
+    final records = service.ownerRecords!;
+    final project = widget.workspaceId;
+    final grant = records.authorize(project, provider, taskId: widget.taskId);
+    if (grant == null || !records.current(grant)) {
+      final name = socialProviderName(provider);
+      final local =
+          !records.hasBinding(project, provider) &&
+          const ['youtube', 'x', 'linkedin'].contains(provider);
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('$name saved stats'),
+          content: Text(
+            'No approved private dashboard route. '
+            'Select a verified destination with analytics permission.'
+            '${local ? ' Or say “Allow local metrics for $name” in the project chat to use saved channel totals without signing in, then return here to import.' : ''}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    final result = await service.readAccount(
+      grant,
+      ResearchCaller(
+        roleId: ResearchCaller.ownerRole,
+        threadKey: 'accounts',
+        projectId: project,
+      ),
+      days: 90,
+      itemId: widget.taskId,
+    );
+    if (!mounted || widget.workspaceId != project || !records.current(grant)) {
+      return;
+    }
+    final connection = widget.store.connectionById(grant.connectionId);
+    final label = grant is ResearchAccountGrant
+        ? '${connection!.displayLabel} · ${connection.destinationById(grant.destinationId)!.label}'
+        : '${socialProviderName(provider)} · local totals only';
+    final unit = records.unitFor(grant);
+    final available = records.savedDays(grant);
+    var csv = '', error = '';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) {
+          void save(void Function() write) {
+            try {
+              write();
+              Navigator.pop(ctx);
+            } on FormatException catch (e) {
+              update(() => error = e.message);
+            } on StateError catch (e) {
+              update(() => error = e.message);
+            }
+          }
+
+          return AlertDialog(
+            title: Text(label),
+            content: SizedBox(
+              width: 400,
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(result.reason ?? 'No live dashboard access.'),
+                    if (!result.status.answered || !records.current(grant))
+                      const Text('Close and select the destination again.')
+                    else ...[
+                      const SizedBox(height: 12),
+                      Text('Last 90 days · daily $unit'),
+                      if (result.evidence.isEmpty)
+                        const Text('No saved observations.'),
+                      for (final e in result.evidence)
+                        Text(
+                          '${day(e.observedAt)} · ${e.metric(unit) ?? "unknown"} · ${e.provenance["source"]?.replaceAll("_", " ")}',
+                        ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Share daily $unit with this project manager only. A new entry replaces that day. Leave count blank for unknown.',
+                      ),
+                      TextField(
+                        key: const ValueKey('owner-stats-csv'),
+                        minLines: 2,
+                        maxLines: 5,
+                        decoration: const InputDecoration(
+                          labelText: 'date,count',
+                          hintText: 'YYYY-MM-DD,125',
+                        ),
+                        onChanged: (value) => csv = value,
+                      ),
+                      if (error.isNotEmpty)
+                        Text(error, style: caption.copyWith(color: coral)),
+                      FilledButton(
+                        onPressed: () =>
+                            save(() => records.importDaily(grant, csv)),
+                        child: const Text('Import daily counts'),
+                      ),
+                      if (available.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Channel totals are not linked to an account. Only attach a day if it belongs to this destination.',
+                        ),
+                        for (final row in available)
+                          TextButton(
+                            onPressed: () =>
+                                save(() => records.attachDay(grant, row)),
+                            child: Text(
+                              'Attach ${row["day"]} · ${row["count"]} $unit',
+                            ),
+                          ),
+                      ],
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Close'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (mounted) _notify();
   }
 
   @override
@@ -751,6 +900,12 @@ class _ProjectDestinationSelectorState
               ],
             ),
           ),
+          if (widget.research?.ownerRecords != null)
+            TextButton(
+              key: ValueKey('saved-stats-${widget.workspaceId}-$provider'),
+              onPressed: () => _stats(provider),
+              child: const Text('Saved stats'),
+            ),
           OutlinedButton(
             key: ValueKey('select-dest-${widget.workspaceId}-$provider'),
             onPressed: () => _pickDestination(provider),

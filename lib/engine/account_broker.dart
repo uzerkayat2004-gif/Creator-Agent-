@@ -38,6 +38,10 @@ final class AccountGrant {
   final AccountBroker _broker;
   final ConnectionBinding _binding;
   final AccountOperation operation;
+
+  ConnectionBinding? localAnalyticsBinding(AccountBroker broker) =>
+      operation == AccountOperation.analytics && broker.localRecordsOnly &&
+      broker.isCurrent(this) ? _binding : null;
 }
 
 final class _Connection {
@@ -59,6 +63,7 @@ final class AccountBroker {
     required this.deviceId,
     this.metrics,
     this.localRecordsOnly = false,
+    this.localPermissionCurrent,
     DateTime Function()? clock,
   }) : _now = clock ?? DateTime.now;
 
@@ -66,6 +71,7 @@ final class AccountBroker {
   final String deviceId;
   final AccountMetrics? metrics;
   final bool localRecordsOnly;
+  final bool Function(ConnectionBinding binding)? localPermissionCurrent;
   final DateTime Function() _now;
   final _connections = <String, _Connection>{};
   final _bindings = <(String, String, String), ConnectionBinding>{};
@@ -159,7 +165,8 @@ final class AccountBroker {
         connection.generation == binding.revocationGeneration &&
         _selectedConnections[binding.workspaceId] == binding.id &&
         _channels[binding.workspaceId] == binding.channelId &&
-        binding.allowsOperation(operation.name, now: _now());
+        binding.allowsOperation(operation.name, now: _now()) &&
+        (localPermissionCurrent?.call(binding) ?? true);
   }
 
   bool isCurrent(AccountGrant grant) {

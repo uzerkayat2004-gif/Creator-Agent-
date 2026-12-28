@@ -26,6 +26,7 @@ final class SocialAccountGrant {
     required this.revocationGeneration,
     required this.channelEpoch,
     required this.bindingEpoch,
+    required this.taskId,
     required this.issuedAt,
   });
 
@@ -41,6 +42,7 @@ final class SocialAccountGrant {
   final int revocationGeneration;
   final int channelEpoch;
   final int bindingEpoch;
+  final String? taskId;
   final DateTime issuedAt;
 }
 
@@ -138,6 +140,8 @@ final class SocialAccountStore {
   final Set<String> _suppressedWorkIds = {};
   Map<String, dynamic>? _legacyMigrationMeta;
   int _grantSeq = 0;
+  int _readEpoch = 0;
+  int get readEpoch => _readEpoch;
   int _idSeq = 0;
 
   File get _storeFile =>
@@ -295,6 +299,9 @@ final class SocialAccountStore {
       updatedAt: _now().toUtc().toIso8601String(),
     );
     _connections[connectionId] = updated;
+    if (current.activeChannelId == destination.id) {
+      _channelEpochs[connectionId] = (_channelEpochs[connectionId] ?? 0) + 1;
+    }
     _save();
     return updated;
   }
@@ -333,14 +340,18 @@ final class SocialAccountStore {
               b.destinationId == destinationId,
         )
         .firstOrNull;
-    final bindingId =
-        existing?.id ?? 'bind_${++_idSeq}_${_now().microsecondsSinceEpoch}';
+    if (existing != null && !existing.active) _bindings.remove(existing.id);
+    final bindingId = existing != null && existing.active
+        ? existing.id
+        : 'bind_${id()}';
     if (existing != null) {
       _bindingEpochs[bindingId] = (_bindingEpochs[bindingId] ?? 0) + 1;
     }
 
     if (setAsDefault) {
       _clearProviderDefaults(workspaceId, connection.provider);
+    } else {
+      _invalidateSelection(workspaceId, connection.provider);
     }
 
     final binding = ProjectDestinationBinding(
@@ -358,7 +369,9 @@ final class SocialAccountStore {
       revocationGeneration: connection.revocationGeneration,
       expiresAt: expiresAt,
       active: true,
-      createdAt: existing?.createdAt ?? _now().toUtc().toIso8601String(),
+      createdAt: existing != null && existing.active
+          ? existing.createdAt
+          : _now().toUtc().toIso8601String(),
     );
     _bindings[binding.id] = binding;
     _save();
@@ -396,6 +409,7 @@ final class SocialAccountStore {
   }
 
   void _clearProviderDefaults(String workspaceId, String provider) {
+    _invalidateSelection(workspaceId, provider);
     for (final entry in _bindings.entries.toList()) {
       final b = entry.value;
       if (b.workspaceId == workspaceId &&
@@ -403,6 +417,22 @@ final class SocialAccountStore {
           b.isDefaultForProvider) {
         _bindings[entry.key] = b.copyWith(isDefaultForProvider: false);
       }
+    }
+  }
+
+  // A switch away and back must not revive an outstanding read, including
+  // when the old selection was implicit (the only linked account).
+  void _invalidateSelection(String workspaceId, String provider) {
+    for (final b in bindingsForWorkspace(workspaceId, provider: provider)) {
+      _bindingEpochs[b.id] = (_bindingEpochs[b.id] ?? 0) + 1;
+    }
+  }
+
+  void invalidatePendingReads() {
+    _readEpoch++;
+    for (final conn in _connections.keys) {
+      _channelEpochs[conn] = (_channelEpochs[conn] ?? 0) + 1;
+      _cancelInFlightFor(connectionId: conn, reason: 'Owner took control.');
     }
   }
 
@@ -444,6 +474,7 @@ final class SocialAccountStore {
       createdAt: _now().toUtc().toIso8601String(),
     );
     _overrides[_overrideKey(workspaceId, taskId, normalized)] = override;
+    _invalidateSelection(workspaceId, normalized);
     _save();
     return override;
   }
@@ -456,7 +487,10 @@ final class SocialAccountStore {
     final removed = _overrides.remove(
       _overrideKey(workspaceId, taskId, provider),
     );
-    if (removed != null) _save();
+    if (removed != null) {
+      _invalidateSelection(workspaceId, provider);
+      _save();
+    }
   }
 
   /// Switches the active channel/page under one login.
@@ -596,7 +630,10 @@ final class SocialAccountStore {
         reason: 'Bound connection no longer exists.',
       );
     }
-    if (connection.externalAccountId != chosen.externalAccountId) {
+    if (connection.externalAccountId != chosen.externalAccountId ||
+        connection.provider != normalized ||
+        connection.ownerId != ownerId ||
+        connection.deviceId != deviceId) {
       return AccountResolutionResult(
         status: AccountResolutionStatus.denied,
         reason:
@@ -671,7 +708,8 @@ final class SocialAccountStore {
         binding: chosen,
       );
     }
-    if (!connection.allowsOperation(operation, now) ||
+    if (operation == AccountOperation.analytics && !destination.verified ||
+        !connection.allowsOperation(operation, now) ||
         !chosen.allowsOperation(operation, now)) {
       return AccountResolutionResult(
         status: AccountResolutionStatus.denied,
@@ -725,6 +763,17 @@ final class SocialAccountStore {
     if (!resolved.isResolved) return null;
     final connection = resolved.connection!;
     final binding = resolved.binding!;
+    if (operation == AccountOperation.analytics &&
+        (explicitConnectionId != null || explicitDestinationId != null) &&
+        resolveForTask(
+              workspaceId: workspaceId,
+              provider: provider,
+              taskId: taskId,
+              operation: operation,
+            ).binding?.id !=
+            binding.id) {
+      return null;
+    }
     return SocialAccountGrant._(
       store: this,
       grantId: 'grant_${++_grantSeq}',
@@ -738,6 +787,7 @@ final class SocialAccountStore {
       revocationGeneration: connection.revocationGeneration,
       channelEpoch: _channelEpochs[connection.id] ?? 0,
       bindingEpoch: _bindingEpochs[binding.id] ?? 0,
+      taskId: taskId,
       issuedAt: _now(),
     );
   }
@@ -750,8 +800,23 @@ final class SocialAccountStore {
     final connection = _connections[grant.connectionId];
     final binding = _bindings[grant.bindingId];
     if (connection == null || binding == null) return false;
+    if (grant.operation == AccountOperation.analytics) {
+      final selected = resolveForTask(
+        workspaceId: grant.workspaceId,
+        provider: grant.provider,
+        taskId: grant.taskId,
+        operation: grant.operation,
+      );
+      if (!selected.isResolved || selected.binding?.id != grant.bindingId) {
+        return false;
+      }
+    }
     final now = _now();
     return connection.externalAccountId == grant.externalAccountId &&
+        binding.connectionId == grant.connectionId &&
+        binding.externalAccountId == grant.externalAccountId &&
+        binding.provider == grant.provider &&
+        connection.provider == grant.provider &&
         connection.revocationGeneration == grant.revocationGeneration &&
         binding.revocationGeneration == grant.revocationGeneration &&
         (_channelEpochs[connection.id] ?? 0) == grant.channelEpoch &&
@@ -986,6 +1051,7 @@ final class SocialAccountStore {
   /// Distinct from disconnect, logout, revoke, and removing project records.
   bool clearBrowserProfileData(String connectionId) {
     final connection = _requireConnection(connectionId);
+    _channelEpochs[connectionId] = (_channelEpochs[connectionId] ?? 0) + 1;
     final spec = resolveSignInStorage(connectionId);
     final dirPath = spec.resolveDirectory(dataDir);
     _cancelInFlightFor(

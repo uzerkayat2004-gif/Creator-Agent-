@@ -3,10 +3,11 @@
 library;
 
 import '../../data/workspace.dart';
+import '../account_broker.dart';
 import '../monid_client.dart';
 import '../social_account_store.dart';
 import 'monid_source.dart';
-import 'research_account_grant.dart';
+import 'owner_records.dart';
 import 'research_cache.dart';
 import 'research_contracts.dart';
 import 'research_dispatch.dart';
@@ -89,7 +90,12 @@ final class ResearchService {
     required GrantedTools grantedTools,
     required FreeHelper helper,
     SocialAccountStore? socialAccounts,
+    AccountBroker? localBroker,
+    this.onPrivateRead,
   }) {
+    final records = ownerRecords = socialAccounts == null
+        ? null
+        : OwnerRecords(workspace, socialAccounts, localBroker, treg.clock);
     final monidSource = CachedResearchSource(
       MonidSource(monid),
       // Removing or replacing the key starts a new cache.
@@ -110,10 +116,7 @@ final class ResearchService {
       gate: ResearchGate(
         workspace: workspace,
         grantedTools: grantedTools,
-        grantCurrent: (grant, _) =>
-            socialAccounts != null &&
-            grant is ResearchAccountGrant &&
-            grant.isCurrentIn(socialAccounts),
+        grantCurrent: records?.permits,
         scheduledAllowed: (provider) => switch (provider) {
           ResearchProvider.monidFree => monid.scheduledEnabled,
           ResearchProvider.tregFree => treg.scheduledEnabled,
@@ -121,7 +124,12 @@ final class ResearchService {
           ResearchProvider.ownerRecords => false,
         },
       ),
-      sources: [monidSource, tregSource, webSource],
+      sources: [
+        monidSource,
+        tregSource,
+        webSource,
+        if (records != null) OwnerRecordsSource(records),
+      ],
       fallbacks: {ResearchPlatform.web: tregSource},
       clock: treg.clock,
     );
@@ -134,7 +142,106 @@ final class ResearchService {
   final Workspace workspace;
   final MonidClient monid;
   final TregClient treg;
+  final void Function(String thread, ResearchGrant grant)? onPrivateRead;
   late final ResearchDispatcher dispatcher;
+  late final OwnerRecords? ownerRecords;
+
+  Future<ResearchResponse> readAccount(
+    ResearchGrant grant,
+    ResearchCaller caller, {
+    int days = 7,
+    String? itemId,
+  }) {
+    final today = workspace.creatorLocal(treg.clock());
+    final window = days.clamp(1, 90);
+    return dispatcher.dispatch(
+      ResearchRequest(
+        operationId: id(),
+        caller: caller,
+        purpose: ResearchPurpose.answer,
+        projectId: grant.workspaceId,
+        destinationId: grant.destinationId,
+        grant: grant,
+        itemId: itemId,
+        maxAge: Duration(days: window + 1),
+        need: ResearchNeed(
+          platform: grant.platform,
+          operation: ResearchOperation.accountMetrics,
+          filters: ResearchFilters(
+            limit: window,
+            publishedAfter: DateTime(
+              today.year,
+              today.month,
+              today.day - window + 1,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<Data> projectMetrics(
+    ResearchCaller caller,
+    String? channel,
+    int days, {
+    String? itemId,
+  }) async {
+    const denied = {
+      'ok': false,
+      'error':
+          'No authorized selection for this project. No approved private dashboard route. '
+          'Choose a destination with analytics permission in Accounts or allow local metrics for a saved channel.',
+    };
+    final records = ownerRecords;
+    final project = caller.projectId;
+    if (records == null ||
+        project == null ||
+        caller.roleId != 'project-manager') {
+      return denied;
+    }
+    final candidates = channel != null
+        ? [channel]
+        : [
+            for (final c in channels)
+              if (records.hasBinding(project, c) ||
+                  records.authorize(project, c.toLowerCase(), taskId: itemId) !=
+                      null)
+                c,
+          ];
+    if (candidates.length != 1) return denied;
+    final grant = records.authorize(
+      project,
+      candidates.single.toLowerCase(),
+      taskId: itemId,
+    );
+    if (grant == null) return denied;
+    final response = await readAccount(
+      grant,
+      caller,
+      days: days,
+      itemId: itemId,
+    );
+    if (!response.status.answered || !records.current(grant)) return denied;
+    onPrivateRead?.call(caller.threadKey, grant);
+    return {
+      'ok': true,
+      'source': response.reason,
+      'windowDays': days,
+      'nextAction': response.nextAction,
+      'review': [
+        for (final (i, e) in response.evidence.indexed)
+          {
+            'item': 'day-${i + 1}',
+            'format': 'channel',
+            'metric': e.metrics.single.value,
+            'units': e.metrics.single.name,
+            'missingData': e.metrics.single.value == null,
+            'observedAt': e.observedAt.toUtc().toIso8601String(),
+            'source': e.provenance['source'],
+          },
+      ],
+    };
+  }
 
   static const tools = {
     'ca_youtube_search',

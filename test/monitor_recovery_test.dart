@@ -652,6 +652,16 @@ void main() {
       expect(monitor['lastOutcome'], 'empty');
       expect(monitor['nextAction'], isNull);
       expect(queries, hasLength(1));
+      final lastSuccess = monitor['lastSuccessfulCheck'];
+      status = 429;
+      clock = clock.add(const Duration(days: 1));
+      await tap(runNow);
+      expect(statusText('Status: Not checked'), findsOneWidget);
+      expect(statusText('Status: Checked'), findsNothing);
+      expect(monitor['lastOutcome'], 'rateLimited');
+      expect(monitor['lastSuccessfulCheck'], lastSuccess);
+      expect(queries, hasLength(2));
+      expect(monitor['history'], hasLength(3));
       expect(tools.calls, isEmpty);
       await t.pumpWidget(const SizedBox.shrink());
     });

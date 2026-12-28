@@ -14,6 +14,9 @@ final class ResearchAccountGrant implements ResearchGrant {
 
   final SocialAccountGrant _account;
 
+  String get bindingId => _account.bindingId;
+  String? get taskId => _account.taskId;
+
   @override
   final ResearchPlatform platform;
   @override
