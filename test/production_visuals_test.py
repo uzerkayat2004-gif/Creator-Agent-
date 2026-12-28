@@ -19,36 +19,37 @@ SCOPE = dict(projectId=PROJECT, itemId=ITEM)
 BRIDGE = dict(
     id="river",
     title="Roman bridges",
-    concept="bridge",
-    altText="Three stone arches cross a river at sunset.",
+    family="type",
+    altText="Large type reading Roman bridges.",
 )
 ARCH = dict(
     id="stone",
     title="Inside a Roman arch",
-    concept="arch",
-    altText="A raised keystone between two rows of wedge-shaped blocks.",
+    family="split",
+    body="How the stones meet",
+    altText="Split headline about how stones meet.",
 )
 SLIDES = [
     dict(
         id="delay",
         title="Two days late",
         body="I held the release when the sound slipped out of sync.",
-        concept="calendar",
-        altText="Two calendar sheets mark the length of the delay.",
+        family="type",
+        altText="Two days late after a sync issue.",
     ),
     dict(
         id="drift",
         title="One clap was missing",
         body="The opening matched. At the end, I heard the clap after the hands met.",
-        concept="signal",
-        altText="Two waveforms peak on opposite sides of a timing mark.",
+        family="quote",
+        altText="A late clap revealed the drift.",
     ),
     dict(
         id="check",
         title="Check both ends",
         body="Now I watch the first and last clap before I call a cut done.",
-        concept="route",
-        altText="A line joins six checkpoints from the opening to the end.",
+        family="split",
+        altText="A reminder to check the first and last clap.",
     ),
 ]
 
@@ -163,10 +164,10 @@ class VisualTests(unittest.TestCase):
         still = self.render("still", [SLIDES[0]])
         page = dict(
             BRIDGE,
-            concept="photo",
+            family="bleed",
             image=still["assets"][0],
             title="A timing lesson",
-            altText="Two calendar sheets on a square illustrated poster.",
+            altText="A poster on delayed sound.",
         )
         feed = self.render("feed", [page])
         nested = dict(
@@ -183,7 +184,7 @@ class VisualTests(unittest.TestCase):
 
     def test_missing_photo_and_overflow_are_not_finished_art(self):
         for page in [
-            dict(BRIDGE, concept="photo"),
+            dict(BRIDGE, family="bleed"),
             dict(BRIDGE, title="longword" * 18),
         ]:
             result = invoke(self.root, "visual_render", kind="cover", pages=[page])

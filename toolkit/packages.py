@@ -176,9 +176,12 @@ def _portable_edit(record, role, args, names):
         result["assets"] = []
     else:
         _require(record["schema"] == "creator-layout")
-        result = _pick(record, common + "kind width height format series")
+        result = _pick(record, common + "kind width height format series style")
         result["pages"] = [
-            _pick(p, "id title body concept caption altText fit focus image")
+            _pick(
+                p,
+                "id title body family layers points number items labels values caption altText fit focus image",
+            )
             for p in record["pages"]
         ]
         sources = [p["image"] for p in result["pages"] if "image" in p]

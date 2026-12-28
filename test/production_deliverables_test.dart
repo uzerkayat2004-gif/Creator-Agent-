@@ -197,16 +197,16 @@ void main() {
           'pages': [
             {
               'id': 'river',
-              'concept': 'bridge',
+              'family': 'type',
               'title': 'Roman bridges',
-              'altText': 'Three stone arches cross a river at sunset.',
+              'altText': 'Large type reading Roman bridges.',
             },
             {
               'id': 'stone',
-              'concept': 'arch',
+              'family': 'split',
+              'body': 'How stones meet',
               'title': 'Inside a Roman arch',
-              'altText':
-                  'A raised keystone between two rows of wedge-shaped blocks.',
+              'altText': 'Split headline about how stones meet.',
             },
           ],
         },
