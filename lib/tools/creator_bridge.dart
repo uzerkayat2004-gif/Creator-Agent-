@@ -190,8 +190,22 @@ class CreatorBridgeServer {
   }
 
   CapabilityGrant? capabilityGrant(String sessionKey, String roleId) {
-    final who = ToolCaller.resolve(workspace, {'sessionKey': sessionKey, 'agentId': roleId}, scoped: assignmentItem != null);
-    return who == null ? null : _grantFor(who);
+    try {
+      final who = ToolCaller.resolve(workspace, {'sessionKey': sessionKey, 'agentId': roleId}, scoped: assignmentItem != null);
+      return who == null ? null : _grantFor(who);
+    } on FormatException {
+      return CapabilityGrant(
+        roleId: roleId,
+        profile: WorkspaceProfile.general,
+        stage: WorkflowStage.archived,
+      );
+    } on TypeError {
+      return CapabilityGrant(
+        roleId: roleId,
+        profile: WorkspaceProfile.general,
+        stage: WorkflowStage.archived,
+      );
+    }
   }
 
   CapabilityGrant _grantFor(ToolCaller who, [Map<String, dynamic>? caller]) {
@@ -306,7 +320,20 @@ class CreatorBridgeServer {
     Map<String, dynamic> caller, {
     CapabilityGrant? grant,
   }) {
-    final resolved = ToolCaller.resolve(workspace, caller, scoped: assignmentItem != null);
+    ToolCaller? resolved;
+    try {
+      resolved = ToolCaller.resolve(workspace, caller, scoped: assignmentItem != null);
+    } on FormatException {
+      return (
+        who: null,
+        refusal: {'ok': false, 'error': 'The project policy is invalid.'},
+      );
+    } on TypeError {
+      return (
+        who: null,
+        refusal: {'ok': false, 'error': 'The project policy is invalid.'},
+      );
+    }
     if (resolved == null) {
       final thread = workspace.threadKeyForSession(
         caller['sessionKey']?.toString() ?? '',

@@ -295,14 +295,6 @@ abstract final class CapabilityPolicy {
       ..._account,
       ..._insights,
     },
-    WorkflowStage.archived => {
-      for (final tool in toolCatalog.values)
-        if (tool.effect == ToolEffect.read ||
-            tool.effect == ToolEffect.network)
-          tool.id,
-      'ca_browser_open',
-      'ca_browser_snapshot',
-      'ca_browser_tabs',
-    },
+    WorkflowStage.archived => {},
   };
 }
