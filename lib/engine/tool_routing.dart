@@ -222,6 +222,12 @@ ToolRoute _route(String input, String agent, bool followUp, bool monidReady) {
         'Monid is not connected; say so in one line and use the free direct tools. Prefer matching source tools, read primary sources, and cite retrieved URLs.',
       );
     }
+    if (has(r'\b(instagram|facebook|threads|linkedin)\b')) {
+      return plan(
+        'ca_social_search ca_social_channel_posts $source ca_web_search ca_web_fetch ca_browser_open $saveSource',
+        'Search the named network with the social tools; the app picks the provider, so never ask which. If it is not connected, say so and use public web results, labelled as a substitute. Cite retrieved URLs.',
+      );
+    }
     final platformResearch = has(
       r'\b(youtube|you\.?tube|shorts?|tiktok|reddit)\b',
     );
