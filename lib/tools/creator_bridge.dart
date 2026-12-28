@@ -15,6 +15,7 @@ import '../engine/run_store.dart';
 import '../engine/account_broker.dart';
 import '../engine/assignment_service.dart';
 import '../engine/footage_analysis.dart' show FootageAnalysisStopped;
+import '../engine/production/timeline_store.dart';
 import '../engine/monid_client.dart';
 import '../engine/research/research_contracts.dart';
 import '../engine/research/research_service.dart';
@@ -64,6 +65,7 @@ class CreatorBridgeServer {
     this.research,
     required String dataDir,
     this.onStatedGoal,
+    this.onTimeline,
     this.onSave,
     this.onDelegate,
     this.runs,
@@ -99,6 +101,7 @@ class CreatorBridgeServer {
   final String? Function(String thread, String tool, Map<String, dynamic> args)?
   limit;
   final Future<Map<String, dynamic>> Function(String thread, Map<String, dynamic> args)? onStatedGoal;
+  final Future<Data> Function(String thread, Data args, bool Function() current)? onTimeline;
   final void Function()? onSave;
   final DelegateHandler? onDelegate;
 
@@ -2141,6 +2144,36 @@ class CreatorBridgeServer {
           res,
         );
 
+      case 'ca_timeline':
+        final itemId = args['itemId'] as String;
+        bool active() {
+          final item = workspace.contentItem(itemId);
+          return !goalJob && who.agentId == 'project-manager' &&
+              requestedId == scopedProjectId && item != null &&
+              item.workspaceId == scopedProjectId && !item.archived &&
+              (grant.itemId == null || grant.itemId == itemId) &&
+              _gate(tool, args, caller, grant: grant).refusal == null;
+        }
+        if (!active()) return {'ok': false, 'error': 'Choose the active item in this project.'};
+        if (args['action'] == 'read') {
+          try {
+            final store = TimelineStore(toolkit.outputDirFor(requestedId));
+            final t = store.load(itemId);
+            return {
+              'ok': true, 'version': t?.version, 'pinned': store.pinned(itemId),
+              if (t != null) ...{
+                'frames': t.frames, 'rate': t.rate, 'variants': t.variants.keys.toList(),
+                'assets': [for (final a in t.assets) a.id],
+                'clips': [for (final c in t.clips) {'id': c.id, 'trackId': c.trackId, 'assetId': c.assetId, 'start': c.start, 'end': c.end}],
+                'captions': [for (final c in t.captions) {'id': c.id, 'start': c.start, 'end': c.end}],
+              },
+            };
+          } catch (_) {
+            return {'ok': false, 'error': 'Check this item’s saved version.'};
+          }
+        }
+        if (onTimeline == null) return {'ok': false, 'error': 'Open this item in the editor.'};
+        return onTimeline!(who.thread, args, active);
       case 'ca_analyze_footage':
         final itemId = args['itemId'] as String;
         bool activeItem() {
@@ -2342,21 +2375,25 @@ class CreatorBridgeServer {
           'assemble_timeline',
           {
             'scenes': scenes,
+            for (final field in ['width', 'height', 'fit', 'includeClipAudio'])
+              if (args.containsKey(field)) field: args[field],
             'audioPath': args['audioPath'],
             'srtPath': args['srtPath'],
           },
           projectId: p?['id']?.toString() ?? scopedProjectId,
-          timeout: const Duration(seconds: 180),
+          timeout: Duration(seconds: 180 + scenes.whereType<Map>().fold<int>(
+            0, (sum, scene) => sum + 8 * ((scene['durationSec'] as num?) ?? 4).ceil(),
+          ).clamp(0, 14400).toInt()),
         );
         if (!goalJob && res['ok'] == true && p != null && res['path'] != null) {
           workspace.addArtifact(
             projectId: p['id'].toString(),
             role: 5,
             kind: 'video',
-            title: 'Assembled vertical cut',
+            title: 'Assembled cut',
             path: res['path'].toString(),
             summary: res['ready'] == true
-                ? '1080x1920 with audio and captions'
+                ? '${res['width']}×${res['height']} with audio and captions'
                 : 'Timeline assembled; quality gate still open',
           );
           workspace.save();

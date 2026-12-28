@@ -254,6 +254,13 @@ ToolRoute _route(String input, String agent, bool followUp, bool monidReady) {
       'Prefer matching source tools. Run independent searches together. Read primary sources, cite retrieved URLs and escalate dynamic pages to the browser.',
     );
   }
+  if (allowed('ca_timeline') && has(r'\b(timeline|rough cut|edit plan|(?:trim|split|align|move|hold|reorder) (?:the )?(?:clip|shot|track)|preview cut|finish cut|split screen)\b') &&
+      !has(r'\b(analy[sz]e|advice|research only)\b')) {
+    return plan(
+      'ca_timeline ca_get_shots',
+      'Read the current timeline. Make only the requested changes. A queued render is still in progress.',
+    );
+  }
   if (allowed('ca_analyze_footage') && matchesFootageSkill(agent, input)) {
     return plan(
       'ca_list_project_files ca_analyze_footage',

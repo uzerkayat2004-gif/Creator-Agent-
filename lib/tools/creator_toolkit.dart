@@ -97,9 +97,14 @@ class CreatorToolkit {
     String? projectId,
     Duration timeout = const Duration(seconds: 120),
   }) async {
+    const timelineWork = {'timeline_render', 'timeline_stems', 'timeline_check'};
+    if (timelineWork.contains(tool) && timeout == const Duration(seconds: 120)) {
+      timeout = const Duration(hours: 4);
+    }
     final scheduler = background;
     if (scheduler != null &&
-        const {'video_edit', 'assemble_timeline', 'render_hyperframes'}.contains(tool)) {
+        (timelineWork.contains(tool) ||
+            const {'video_edit', 'assemble_timeline', 'render_hyperframes'}.contains(tool))) {
       try {
         return await scheduler.run(DeviceWork.render, () async {
           final current = Zone.current[_workCurrent] as bool Function()?;
@@ -114,6 +119,22 @@ class CreatorToolkit {
       }
     }
     return _invoke(tool, args, projectId: projectId, timeout: timeout);
+  }
+
+  Future<void> _stopWorker(Process process, bool separateGroup) async {
+    try {
+      if (Platform.isWindows) {
+        final system = Platform.environment['SystemRoot'] ?? r'C:\Windows';
+        await Process.run('$system\\System32\\taskkill.exe',
+            ['/PID', '${process.pid}', '/T', '/F']);
+      } else if (separateGroup) {
+        await Process.run('/bin/kill', ['-KILL', '--', '-${process.pid}']);
+      }
+    } on ProcessException {
+      // Still stop the worker if the OS utility is unavailable.
+    } finally {
+      process.kill(ProcessSignal.sigkill);
+    }
   }
 
   Future<Map<String, dynamic>> _invoke(
@@ -157,9 +178,10 @@ class CreatorToolkit {
           environment['CREATOR_AGENT_ELEVENLABS_KEY'] = key;
         }
       }
+      final separateGroup = Platform.isLinux && File('/usr/bin/setsid').existsSync();
       final proc = await Process.start(
-        python,
-        ['-X', 'utf8', script],
+        separateGroup ? '/usr/bin/setsid' : python,
+        [if (separateGroup) python, '-X', 'utf8', script],
         environment: environment,
         runInShell: false,
       );
@@ -168,15 +190,27 @@ class CreatorToolkit {
       await proc.stdin.close();
       final outFuture = proc.stdout.transform(utf8.decoder).join();
       final errFuture = proc.stderr.transform(utf8.decoder).join();
-      final exit = await proc.exitCode.timeout(
-        timeout,
-        onTimeout: () {
-          proc.kill();
-          return -1;
+      final current = Zone.current[_workCurrent] as bool Function()?;
+      final cancelled = Completer<int>();
+      final watch = current == null ? null : Timer.periodic(
+        const Duration(milliseconds: 250), (timer) {
+          if (!current()) {
+            timer.cancel();
+            cancelled.complete(-2);
+          }
         },
       );
+      final exit = await Future.any([proc.exitCode, cancelled.future])
+          .timeout(timeout, onTimeout: () => -1)
+          .whenComplete(() => watch?.cancel());
+      if (exit == -1 || cancelled.isCompleted) {
+        await _stopWorker(proc, separateGroup);
+      }
       final out = (await outFuture).trim();
       final err = (await errFuture).trim();
+      if (cancelled.isCompleted) {
+        return {'ok': false, 'code': 'cancelled', 'stop': true, 'error': 'Work stopped.'};
+      }
       if (exit == -1) {
         return {'ok': false, 'error': 'Tool "$tool" timed out after ${timeout.inSeconds}s.'};
       }

@@ -1,7 +1,7 @@
 // Generated from contracts/tools/tools.json by tool/generate_tools.dart. Do not edit.
 import 'tool_spec.dart';
 
-const toolContractVersion = '0.16.9-tools.6';
+const toolContractVersion = '0.16.9-tools.7';
 
 const toolCatalog = <String, ToolSpec>{
   'ca_list_tools': ToolSpec(
@@ -308,6 +308,14 @@ const toolCatalog = <String, ToolSpec>{
     roles: ['project-manager', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['path'], 'properties': {'path': {'type': 'string', 'minLength': 1, 'maxLength': 4000}}},
   ),
+  'ca_timeline': ToolSpec(
+    id: 'ca_timeline',
+    label: 'Edit a private timeline',
+    description: 'Read the active item before editing. On explicit request only, import a current edit plan, edit at integer frames, preview or finish privately. Supply the version read. Optional ops use {op,id,start,end,assetId,sourceIn} for replace, {op,id,frame} for split or reorder, {op,id,text} for caption, {op,scale} for captionSize. Check status before reporting a render.',
+    effect: ToolEffect.media,
+    roles: ['project-manager'],
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['projectId', 'itemId', 'action'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'itemId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'action': {'type': 'string', 'enum': ['read', 'import', 'edit', 'preview', 'finish', 'status', 'pause', 'resume', 'retry', 'cancel', 'undo', 'redo', 'pin']}, 'version': {'type': 'integer', 'minimum': 1}, 'planVersion': {'type': 'integer', 'minimum': 1}, 'variant': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'ops': {'type': 'array', 'maxItems': 64, 'items': {'type': 'object'}}}},
+  ),
   'ca_analyze_footage': ToolSpec(
     id: 'ca_analyze_footage',
     label: 'Analyze project footage and plan shots',
@@ -350,11 +358,11 @@ const toolCatalog = <String, ToolSpec>{
   ),
   'ca_assemble_timeline': ToolSpec(
     id: 'ca_assemble_timeline',
-    label: 'Assemble 1080x1920 Short timeline',
-    description: 'Build a real 1080x1920 cut from scene assets, narration audio, and timed SRT captions using bundled FFmpeg. Prefer this for history Shorts.',
+    label: 'Assemble a video timeline',
+    description: 'Build a private cut with scene audio, optional replacement narration and timed SRT. Defaults to 1080x1920 with padding. Set even width and height for other formats.',
     effect: ToolEffect.media,
     roles: ['project-manager', 'producer', 'editor'],
-    input: {'type': 'object', 'additionalProperties': false, 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'audioPath': {'type': 'string', 'maxLength': 4000}, 'srtPath': {'type': 'string', 'maxLength': 4000}, 'scenes': {'type': 'array', 'items': {'type': 'object', 'properties': {'path': {'type': 'string', 'maxLength': 4000}, 'durationSec': {'type': 'number'}}, 'additionalProperties': false}, 'maxItems': 200}}},
+    input: {'type': 'object', 'additionalProperties': false, 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'audioPath': {'type': 'string', 'maxLength': 4000}, 'srtPath': {'type': 'string', 'maxLength': 4000}, 'width': {'type': 'integer', 'minimum': 64, 'maximum': 4096}, 'height': {'type': 'integer', 'minimum': 64, 'maximum': 4096}, 'fit': {'type': 'string', 'enum': ['pad', 'contain', 'cover']}, 'includeClipAudio': {'type': 'boolean'}, 'scenes': {'type': 'array', 'items': {'type': 'object', 'properties': {'path': {'type': 'string', 'maxLength': 4000}, 'durationSec': {'type': 'number'}}, 'additionalProperties': false}, 'maxItems': 200}}},
   ),
   'ca_computer_observe': ToolSpec(
     id: 'ca_computer_observe',
