@@ -1613,6 +1613,14 @@ def _pick_font(size: int, bold: bool = True):
     return ImageFont.load_default()
 
 
+COVER_PALETTES = {
+    "twilight": ((16, 22, 42), (76, 49, 118), (242, 160, 123), (191, 169, 255)),
+    "crimson": ((24, 14, 20), (112, 26, 48), (255, 196, 120), (255, 122, 140)),
+    "emerald": ((11, 28, 28), (18, 84, 72), (245, 204, 128), (98, 224, 182)),
+    "paper": ((244, 239, 230), (218, 208, 192), (180, 83, 45), (30, 36, 52)),
+}
+
+
 def generate_cover(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     if not has_py_mod("PIL"):
         return {"ok": False, "error": "Pillow (PIL) is not installed."}
@@ -1626,13 +1634,7 @@ def generate_cover(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     bg_path = str(args.get("backgroundImage") or "").strip()
 
     w, h = (1280, 720) if fmt == "landscape" else (1080, 1920)
-    palettes = {
-        "twilight": ((16, 22, 42), (76, 49, 118), (242, 160, 123), (191, 169, 255)),
-        "crimson": ((24, 14, 20), (112, 26, 48), (255, 196, 120), (255, 122, 140)),
-        "emerald": ((11, 28, 28), (18, 84, 72), (245, 204, 128), (98, 224, 182)),
-        "paper": ((244, 239, 230), (218, 208, 192), (180, 83, 45), (30, 36, 52)),
-    }
-    top_c, bot_c, accent_c, badge_c = palettes.get(palette, palettes["twilight"])
+    top_c, bot_c, accent_c, badge_c = COVER_PALETTES.get(palette, COVER_PALETTES["twilight"])
     is_light = palette == "paper"
     text_c = (20, 24, 36) if is_light else (246, 247, 251)
     sub_c = (66, 74, 92) if is_light else (196, 204, 222)
