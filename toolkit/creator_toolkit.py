@@ -2150,12 +2150,68 @@ DISPATCH = {
 }
 
 
+def analyze_footage(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
+    from footage_analyzer import AnalysisError, analyze_asset
+
+    def scoped_file(asset: dict[str, Any], key: str) -> Path:
+        raw = asset.get(key)
+        excluded = {"shared-browser", "browser-profiles", "site-data", "footage_analysis"}
+        if not isinstance(raw, str) or any(
+            not part or part in {".", ".."} or part.endswith((".", " "))
+            or part.lower() in excluded or re.search(r'[<>:"|?*\x00-\x1f]', part)
+            for part in re.split(r"[/\\]", raw)
+        ):
+            raise AnalysisError(f"{key} must be a local file in the project output.")
+        path = out_dir.joinpath(*re.split(r"[/\\]", raw)).resolve(strict=True)
+        if not path.is_file() or not path.is_relative_to(out_dir):
+            raise AnalysisError(f"{key} must be a local file in the project output.")
+        if any(part.lower() in excluded for part in path.relative_to(out_dir).parts):
+            raise AnalysisError("The selected path is not project media.")
+        return path
+
+    try:
+        batch = "assets" in args
+        assets = args.get("assets") if batch else [args]
+        if not isinstance(assets, list) or any(not isinstance(asset, dict) for asset in assets):
+            raise AnalysisError("assets must be a list of project-relative media entries.")
+        paths = [
+            (scoped_file(asset, "path"),
+             scoped_file(asset, "srtPath") if asset.get("srtPath") is not None else None)
+            for asset in assets
+        ]
+        if not paths:
+            return {"ok": True, "assets": []}
+        ffmpeg, ffprobe = find_bin("ffmpeg"), find_bin("ffprobe")
+        if not ffmpeg or not ffprobe:
+            raise AnalysisError("FFmpeg and FFprobe are required for local footage analysis.")
+        measured = [
+            analyze_asset(media, transcript, ffmpeg=ffmpeg, ffprobe=ffprobe)
+            for media, transcript in paths
+        ]
+        if not batch:
+            return {"ok": True, **measured[0]}
+        return {"ok": True, "assets": [
+            {**result, **{key: asset[key] for key in ("assetId", "role") if key in asset}}
+            for asset, result in zip(assets, measured)
+        ]}
+    except AnalysisError as error:
+        return {"ok": False, "error": str(error)}
+    except (OSError, ValueError, RuntimeError):
+        return {"ok": False, "error": "Could not read a local project media or SRT file."}
+
+
+DISPATCH["analyze_footage"] = analyze_footage
+
+
 def main() -> None:
     try:
         raw = sys.stdin.read()
         req = json.loads(raw) if raw.strip() else {}
         tool = str(req.get("tool") or "").strip()
         args = req.get("args") if isinstance(req.get("args"), dict) else {}
+        if tool == "analyze_footage" and not req.get("outputDir"):
+            print(json.dumps({"ok": False, "error": "An explicit project output directory is required."}))
+            return
         out_dir = ensure_out_dir(req.get("outputDir"))
         fn = DISPATCH.get(tool)
         if not fn:

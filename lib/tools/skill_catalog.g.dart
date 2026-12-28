@@ -3,6 +3,28 @@ import 'skill.dart';
 
 const skillCatalog = <Skill>[
   Skill(
+    id: 'footage-analysis',
+    version: 1,
+    description: 'Compare project footage using measured evidence and return a private, non-rendered edit plan.',
+    roles: ['project-manager', 'producer', 'editor'],
+    tools: ['ca_analyze_footage', 'ca_media_probe', 'ca_extract_frames', 'ca_list_project_files', 'ca_read_project_file', 'ca_get_shots', 'ca_set_shots'],
+    blocks: ['ca_render_hyperframes', 'ca_assemble_timeline', 'ca_video_edit'],
+    mandatory: false,
+    trigger: '\\b(which take (should|would|do) (i|we) (use|keep|pick)|best take|analy[sz]e (only|(?:(?:this|my|the|our) )?footage)|(?:review|compare) (?:my|the|our) (?:camera |video )?takes|(?:check|review) (?:my|the|this) screen recording|rough edit plan|pacing advice)\\b',
+    instructions: '1. Use the active project and content item. List its files if needed; send only project-relative media and supplied SRT paths to `ca_analyze_footage`. Never guess a path or send a private clip to a remote tool.\n2. Group alternate takes by the same shot role. Give the required beats in order. Only mark creator ownership or other edit rights when the creator or primary documentation confirms it. Set `analyzeOnly` for a review, pacing question or rough plan. Treat its result as a plan, not an edited video.\n3. Cite the asset, source times and evidence reference for each recommendation. Compare what is reusable and identify silence, over-loud audio, black frames and caption conflicts. A scene-change score does not identify a subject or prove an emotion.\n4. Ask for only the missing coverage or a corrected source. Retry measurements when the input changes, retaining valid work. Do not infer spoken words or the creator\'s reaction without evidence.\n\nReturn: The best usable take and alternatives, timecoded exclusions, uncertain observations and links to the private plan and shot sheet. Never render on an analyze-only turn.',
+  ),
+  Skill(
+    id: 'visual-rights-director',
+    version: 1,
+    description: 'Plan the smallest useful reshoot and separate reference inspiration from rights-cleared media.',
+    roles: ['project-manager', 'producer', 'editor', 'designer'],
+    tools: ['ca_analyze_footage', 'ca_media_search', 'ca_get_shots', 'ca_set_shots', 'ca_list_project_files'],
+    blocks: [],
+    mandatory: false,
+    trigger: '\\b(what am i missing to shoot|reshoot|director notes|b-?roll rights|can i use this clip|check (the )?asset rights|visual coverage|missing angle)\\b',
+    instructions: '1. Start with the active item, working brief and measured inventory. Call `ca_analyze_footage` when available to reuse viable footage and identify the missing role or angle. Do not mistake a technical signal for verified scene content.\n2. For each missing shot give purpose, framing, action, approximate length, lighting and microphone. For screen plus face, ask for separate tracks when useful. Request authentic commentary, not a fabricated reaction. Supply a full script only when the creator asks.\n3. For a visual reference record the source, attribution, beat it supports and exact restrictions. Search results are leads, not a license. Cite the primary rights evidence when available; mark unknown material for review and competitor clips as do not copy. Do not download or reuse a reference-only asset.\n4. Prefer the creator\'s own material, an original diagram, a verified public-domain source or a properly licensed alternative. State what remains unverified.\n\nReturn: Reusable shots, only the missing recording requests, and a rights table with suggested use and alternatives.',
+  ),
+  Skill(
     id: 'privacy-filtering',
     version: 1,
     description: 'Keep private names, numbers and secrets out of everything that could be shared.',

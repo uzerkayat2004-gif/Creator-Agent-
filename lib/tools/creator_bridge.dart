@@ -6,11 +6,13 @@ import 'browser_service.dart';
 import 'sign_in_sites.dart';
 import 'computer_use.dart';
 import 'creator_toolkit.dart';
+import 'footage_tool.dart';
 import 'change_evidence.dart';
 import 'retry_policy.dart';
 import '../engine/run_store.dart';
 import '../engine/account_broker.dart';
 import '../engine/assignment_service.dart';
+import '../engine/footage_analysis.dart' show FootageAnalysisStopped;
 import '../engine/monid_client.dart';
 import '../engine/research/research_contracts.dart';
 import '../engine/research/research_service.dart';
@@ -61,6 +63,7 @@ class CreatorBridgeServer {
     this.onDelegate,
     this.runs,
   }) : computer = computer ?? ComputerUse(),
+       _footage = FootageTool(toolkit?.dataDir ?? dataDir),
        toolkit = toolkit ?? CreatorToolkit(dataDir: dataDir),
        browser =
            browser ??
@@ -79,6 +82,7 @@ class CreatorBridgeServer {
   /// Approved research providers. Without it the free helpers answer as before.
   ResearchService? research;
   final CreatorToolkit toolkit;
+  final FootageTool _footage;
   final BrowserServiceClient browser;
   final ComputerUse computer;
   final bool Function(String thread)? allowDesktop;
@@ -645,6 +649,7 @@ class CreatorBridgeServer {
     }
     // Local inputs for a project specialist must resolve within its own folder.
     if (!who.isManager &&
+        tool != 'ca_analyze_footage' &&
         !_pathsInside(
           who.projectId!,
           args,
@@ -2043,6 +2048,41 @@ class CreatorBridgeServer {
           res,
         );
 
+      case 'ca_analyze_footage':
+        final itemId = args['itemId'] as String;
+        bool activeItem() {
+          final item = workspace.contentItem(itemId);
+          return scopedProjectId != null &&
+              requestedId == scopedProjectId &&
+              item != null &&
+              item.workspaceId == scopedProjectId &&
+              !item.archived &&
+              (grant.itemId == null || grant.itemId == itemId);
+        }
+        if (!activeItem()) {
+          return {'ok': false, 'error': 'Use an active item in the current project.'};
+        }
+        try {
+          return await _footage.run(
+            args,
+            projectId: requestedId,
+            itemId: itemId,
+            restrictToItem: goalJob,
+            checkScope: () {
+              if (!activeItem() || _gate(tool, args, caller, grant: grant).refusal != null) {
+                throw const FootageAnalysisStopped();
+              }
+            },
+          );
+        } on FootageAnalysisStopped {
+          return {'ok': false, 'stop': true, 'error': 'Footage analysis stopped; the active scope changed.'};
+        } on ArgumentError catch (error) {
+          return {'ok': false, 'error': error.message};
+        } on StateError catch (error) {
+          return {'ok': false, 'error': error.message};
+        } on FileSystemException {
+          return {'ok': false, 'error': 'Could not read the project files or write the edit plan.'};
+        }
       case 'ca_media_probe':
         final path = args['path']?.toString() ?? '';
         if (!_isAllowedMediaPath(path)) {

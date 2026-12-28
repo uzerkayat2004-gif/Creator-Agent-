@@ -224,7 +224,8 @@ abstract final class CapabilityPolicy {
     'ca_list_recent_drafts',
   };
   static const _scenes = {'ca_get_shots', 'ca_set_shots'};
-  static const _verify = {'ca_media_probe', 'ca_extract_frames'};
+  static const _footage = 'ca_analyze_footage';
+  static const _verify = {'ca_media_probe', 'ca_extract_frames', _footage};
   static const _media = {
     ..._verify,
     'ca_tts_generate',
@@ -257,7 +258,7 @@ abstract final class CapabilityPolicy {
     WorkspaceProfile.historyShorts ||
     WorkspaceProfile.longVideo ||
     WorkspaceProfile.reels => {..._common, ..._scenes, ..._media, ..._insights},
-    WorkspaceProfile.founderPresence => {..._common, ..._drafts, ..._insights},
+    WorkspaceProfile.founderPresence => {..._common, ..._drafts, ..._insights, _footage},
     WorkspaceProfile.launchCampaign ||
     WorkspaceProfile.sponsor ||
     WorkspaceProfile.general => {
@@ -301,6 +302,7 @@ abstract final class CapabilityPolicy {
       ..._tasks,
       ..._scenes,
       ..._drafts,
+      _footage,
     },
     WorkflowStage.production => {
       ..._lookup,

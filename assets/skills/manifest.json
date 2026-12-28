@@ -3,6 +3,67 @@
   "source": "Written for Creator Agent. Six replace the playbooks from 87c5e8a.",
   "skills": [
     {
+      "id": "footage-analysis",
+      "version": 1,
+      "roles": [
+        "project-manager",
+        "producer",
+        "editor"
+      ],
+      "tools": [
+        "ca_analyze_footage",
+        "ca_media_probe",
+        "ca_extract_frames",
+        "ca_list_project_files",
+        "ca_read_project_file",
+        "ca_get_shots",
+        "ca_set_shots"
+      ],
+      "blocks": [
+        "ca_render_hyperframes",
+        "ca_assemble_timeline",
+        "ca_video_edit"
+      ],
+      "trigger": "\\b(which take (should|would|do) (i|we) (use|keep|pick)|best take|analy[sz]e (only|(?:(?:this|my|the|our) )?footage)|(?:review|compare) (?:my|the|our) (?:camera |video )?takes|(?:check|review) (?:my|the|this) screen recording|rough edit plan|pacing advice)\\b",
+      "examples": [
+        "Which take should I use?",
+        "Can you check my screen recording for bad audio?",
+        "Analyze only; give me a rough edit plan."
+      ],
+      "counterExamples": [
+        "Render the approved Short",
+        "Take a note about the release"
+      ]
+    },
+    {
+      "id": "visual-rights-director",
+      "version": 1,
+      "roles": [
+        "project-manager",
+        "producer",
+        "editor",
+        "designer"
+      ],
+      "tools": [
+        "ca_analyze_footage",
+        "ca_media_search",
+        "ca_get_shots",
+        "ca_set_shots",
+        "ca_list_project_files"
+      ],
+      "blocks": [],
+      "trigger": "\\b(what am i missing to shoot|reshoot|director notes|b-?roll rights|can i use this clip|check (the )?asset rights|visual coverage|missing angle)\\b",
+      "examples": [
+        "What am I missing to shoot?",
+        "Can I use this clip for B-roll?",
+        "Give me director notes for the missing angle."
+      ],
+      "counterExamples": [
+        "Make a cover for the approved draft",
+        "Check yesterday’s post metrics"
+      ]
+    },
+    {
       "id": "privacy-filtering",
       "version": 1,
       "roles": [
