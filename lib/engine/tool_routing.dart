@@ -254,7 +254,7 @@ ToolRoute _route(String input, String agent, bool followUp, bool monidReady) {
       'Prefer matching source tools. Run independent searches together. Read primary sources, cite retrieved URLs and escalate dynamic pages to the browser.',
     );
   }
-  if (allowed('ca_timeline') && has(r'\b(timeline|rough cut|edit plan|replace|swap|preview cut|finish cut|split screen)\b') &&
+  if (allowed('ca_timeline') && has(r'\b(timeline|rough cut|edit plan|(?:trim|split|align|move|hold|reorder) (?:the )?(?:clip|shot|track)|preview cut|finish cut|split screen)\b') &&
       !has(r'\b(analy[sz]e|advice|research only)\b')) {
     return plan(
       'ca_timeline ca_get_shots',

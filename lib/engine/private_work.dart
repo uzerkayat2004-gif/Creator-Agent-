@@ -53,6 +53,7 @@ class PrivateWork {
 
   /// Work cut off by the app closing is picked up again, never left "running".
   void recover() {
+    production.recoverReviews();
     var changed = false;
     for (final job in ws.goals.where(
       (g) => const {'running', 'queued'}.contains(g['status']),
@@ -661,6 +662,8 @@ class PrivateWork {
     final steps = (job['steps'] as List? ?? const []).whereType<Map>();
     return [
       '**${ws.contentItem('${job['itemId']}')?.title ?? job['title']}** · ${statusLabel(job)}',
+      if (job['timelineJob'] == true && job['phase'] == 'rendering' && job['total'] != null)
+        'Rendering ${job['done']} of ${job['total']}',
       for (final step in steps)
         '- ${step['title']}: ${switch (step['status']) {
           'done' => 'done',
