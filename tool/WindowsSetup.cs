@@ -18,11 +18,11 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("Uzer Kayat")]
 [assembly: AssemblyDescription("Creator Agent Setup")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 Uzer Kayat")]
-[assembly: AssemblyVersion("0.16.8.0")]
-[assembly: AssemblyFileVersion("0.16.8.35")]
-[assembly: AssemblyInformationalVersion("0.16.8+35")]
+[assembly: AssemblyVersion("0.16.9.0")]
+[assembly: AssemblyFileVersion("0.16.9.36")]
+[assembly: AssemblyInformationalVersion("0.16.9+36")]
 internal static class Setup {
-    const string Version = "0.16.8+35";
+    const string Version = "0.16.9+36";
     const string App = "Creator Agent";
     const string Publisher = "Uzer Kayat";
     const string AppId = "UzerKayat.CreatorAgent";

@@ -8,9 +8,9 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyProduct("Creator Agent")]
 [assembly: System.Reflection.AssemblyCompany("Uzer Kayat")]
 [assembly: System.Reflection.AssemblyDescription("Creator Agent")]
-[assembly: System.Reflection.AssemblyVersion("0.16.8.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.16.8.35")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.16.8+35")]
+[assembly: System.Reflection.AssemblyVersion("0.16.9.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.16.9.36")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.16.9+36")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (C) 2026 Uzer Kayat")]
 
 internal static class StableLauncher {
