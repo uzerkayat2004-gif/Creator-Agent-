@@ -4,7 +4,10 @@ import 'package:crypto/crypto.dart';
 
 import '../../tools/skill.dart';
 import '../footage_analysis.dart';
+import '../research/research_contracts.dart';
+import '../research/research_service.dart';
 import '../../data/memory_meaning.dart' show destinationId;
+import '../../data/evidence.dart';
 import '../../data/workspace.dart';
 import '../../data/workspace_contracts.dart';
 import '../phase1_contracts.dart';
@@ -65,11 +68,12 @@ bool rehearsalRequest(String text) =>
 DesiredOutcome desiredOutcome(String input, CreatorIntent read) {
   final text = creatorRequest(input).toLowerCase();
   bool has(String p) => RegExp(p).hasMatch(text);
-  if (conversationOnly(input) || read.private || TurnLimits.parse(text).noTools) {
+  if (conversationOnly(input) ||
+      read.private ||
+      TurnLimits.parse(text).noTools) {
     return DesiredOutcome.advice;
   }
   if (read.goal == CreatorGoal.saveOnly) return DesiredOutcome.save;
-  if (read.goal == CreatorGoal.ideaOnly) return DesiredOutcome.ideaOnly;
   if (read.stopAt == 'research') return DesiredOutcome.researchOnly;
   final action = text.replaceFirst(
     RegExp(
@@ -92,7 +96,7 @@ DesiredOutcome desiredOutcome(String input, CreatorIntent read) {
             r'analy[sz]e|inspect|evaluate|audit|assess|review|compare|check|go through|look through|look over|pick the best',
           ) &&
           has(
-            r'\b(?:footage|takes?|recordings?|clips?|rushes|dailies|raw files|camera rolls?|audio tracks?|these files)\b',
+            r'\b(?:footage|takes?|recordings|screen recording|clips?|rushes|dailies|raw files|camera rolls?|audio tracks?|these files)\b',
           ) &&
           !has(
             r'\b(?:then|and) (?:make|produce|cut|build|assemble|render)\b',
@@ -101,14 +105,19 @@ DesiredOutcome desiredOutcome(String input, CreatorIntent read) {
     return DesiredOutcome.analyzeOnly;
   }
   if (read.stopAt == 'shot_list' ||
-      has(
-        r'\b(?:what (?:else |exactly )?(?:do|should|must) i (?:need to )?(?:record|shoot|film|capture)|what (?:shots?|footage|angles?) (?:do|are|should)|how (?:do|should) i (?:record|film|shoot)|which (?:shots|takes|angles) (?:are missing|do i need))\b',
+      starts(
+        r'what (?:else |exactly )?(?:do|should|must) i (?:need to )?(?:record|shoot|film|capture)|what (?:shots?|footage|angles?) (?:do|are|should)|how (?:do|should) i (?:record|film|shoot)|which (?:shots|takes|angles) (?:are missing|do i need)',
       ) ||
       (ask || starts(r'direct|guide|tell|list|write|draft')) &&
           has(
             r'\b(?:shot ?list|recording (?:guide|directions?|checklist)|what to (?:record|film|shoot)|shooting plan|missing shots?)\b',
           )) {
     return DesiredOutcome.recordingDirection;
+  }
+  if (read.goal == CreatorGoal.ideaOnly) return DesiredOutcome.ideaOnly;
+  if (starts(r'give|write|suggest|draft') &&
+      has(r'\b(?:a metaphor|one line|an analogy|a simile|a joke|a title)\b')) {
+    return DesiredOutcome.advice;
   }
   if (const {'script', 'outline'}.contains(read.stopAt) ||
       starts(
@@ -118,7 +127,7 @@ DesiredOutcome desiredOutcome(String input, CreatorIntent read) {
             r'\b(?:script|outline|story beats|beat sheet|teleprompter (?:text|copy))\b',
           ) &&
           !has(
-            r'\b(?:from|using|use|with|based on) (?:this |the |my |that |our )?(?:approved )?script\b|\b(?:and|then) (?:cut|render|film|make|produce)\b',
+            r'\b(?:from|using|use|with|based on|in|for) (?:this |the |my |that |our |a )?(?:approved |youtube )?script\b|\b(?:and|then) (?:cut|render|film|make|produce)\b',
           )) {
     return DesiredOutcome.scriptOnly;
   }
@@ -141,7 +150,9 @@ DesiredOutcome desiredOutcome(String input, CreatorIntent read) {
       )) {
     return DesiredOutcome.preview;
   }
-  if (read.stopAt == 'no_render') return DesiredOutcome.scriptOnly;
+  if (read.stopAt == 'no_render' && read.goal == CreatorGoal.make) {
+    return DesiredOutcome.scriptOnly;
+  }
   if (starts(
         r'export|bundle|package (?:this|the|my|it)|deliver (?:the |a )?(?:files|bundle|package)',
       ) ||
@@ -199,6 +210,9 @@ CreatorIntent directionIntent(Workspace ws, String input, String threadKey) {
     return base;
   }
   final outcome = desiredOutcome(own, base);
+  if (outcome == DesiredOutcome.researchOnly && personalMaterial(own)) {
+    return const CreatorIntent(goal: CreatorGoal.discussion, private: true);
+  }
   final goal = switch (outcome) {
     DesiredOutcome.advice
         when base.goal == CreatorGoal.make || base.goal == CreatorGoal.revise =>
@@ -215,7 +229,7 @@ CreatorIntent directionIntent(Workspace ws, String input, String threadKey) {
   };
   final stop = switch (outcome) {
     DesiredOutcome.recordingDirection => 'shot_list',
-    DesiredOutcome.scriptOnly => base.stopAt ?? 'script',
+    DesiredOutcome.scriptOnly => 'script',
     DesiredOutcome.analyzeOnly ||
     DesiredOutcome.roughCut ||
     DesiredOutcome.preview ||
@@ -815,11 +829,16 @@ Direction resolveDirection({
       ? DesiredOutcome.finish
       : desiredOutcome(text, intent);
   final kind = storyKind(
-    '$own ${item.title} ${plan['niche']}',
+    '$own ${item.title} ${plan['niche']} ${project['name']}',
     intent.contentClass,
   );
   final history =
-      kind == StoryKind.history || intent.contentClass == 'history_story';
+      kind == StoryKind.history ||
+      intent.contentClass == 'history_story' ||
+      RegExp(
+        r'\bhistory\b',
+        caseSensitive: false,
+      ).hasMatch('${project['name']} ${plan['niche']}');
   String? match(String p) =>
       RegExp(p, caseSensitive: false).firstMatch(own)?[1]?.trim();
   final places = requestedDestinations(
@@ -853,7 +872,11 @@ Direction resolveDirection({
       policy.defaults[name],
       ...fit
           .where(
-            (c) => !history || !const {'tone', 'voice', 'style'}.contains(name),
+            (c) =>
+                !history ||
+                !const {'tone', 'voice', 'style'}.contains(name) ||
+                c.source == ChoiceSource.explicitRule &&
+                    !'${c.value}'.toLowerCase().contains('founder'),
           )
           .map((c) => c.value),
       fallback,
@@ -866,7 +889,11 @@ Direction resolveDirection({
 
   final tone = choice(
     'tone',
-    [previous?.tone, plan['voice'], policy.style],
+    [
+      if (!history || previous?.kind != StoryKind.founder) previous?.tone,
+      plan['voice'],
+      policy.style,
+    ],
     explicit: match(
       r'\b(?:tone[: ]+|keep it |make it |in a )((?:\w+ )?(?:warm|casual|plain|formal|calm|direct|playful|serious|dry|friendly|conversational))\b',
     ),
@@ -901,7 +928,7 @@ Direction resolveDirection({
       'language',
       [previous?.language, policy.language],
       explicit: match(
-        r'\b(?:in|language[: ]+) (English|Hindi|Spanish|French|German|Portuguese|Arabic|Urdu|Bengali|Japanese|Mandarin|Italian|Korean)\b',
+        r'\b(?:in |language[: ]+)(English|Hindi|Spanish|French|German|Portuguese|Arabic|Urdu|Bengali|Japanese|Mandarin|Italian|Korean)\b',
       ),
       fallback: 'original',
     ),
@@ -934,6 +961,38 @@ bool personalMaterial(String text) =>
       r"\b(?:my|our) (?:own |personal )?(?:story|experience|setback|life|family|childhood|journey|diary|struggle|mistake|failure|breakup|recording|footage|interview|health)\b|\b(?:i|we) (?:spent|lost|met|failed|broke|grew|had|felt|went|struggled|built|shipped|launched|remember|worked|missed|fixed|started)\b",
       caseSensitive: false,
     ).hasMatch(text);
+
+bool usableDirectionSource(
+  Workspace ws,
+  ContentItem item,
+  Data source, {
+  bool current = false,
+}) {
+  final record = EvidenceRecord.fromJson(source, workspaceId: item.workspaceId);
+  if (current &&
+      record.collectionMethod != 'Creator' &&
+      (record.queryDate ?? record.createdAt ?? DateTime(1970)).isBefore(
+        DateTime.now().subtract(ResearchRequest.freshMaxAge),
+      )) {
+    return false;
+  }
+  final claim = (record.excerpt ?? record.supportedClaim ?? '').trim();
+  return !const {
+        'disputed',
+        'expired',
+        'revoked',
+        'removed',
+      }.contains(record.status) &&
+      record.workspaceId == item.workspaceId &&
+      (record.itemId == null || record.itemId == item.id) &&
+      (record.revisionId == null ||
+          record.revisionId == item.currentRevisionId) &&
+      record.conflicts.isEmpty &&
+      source['excluded'] != true &&
+      claim.isNotEmpty &&
+      !ws.carriesForgotten(claim) &&
+      !ws.containsProtectedContent(claim);
+}
 
 /// Reuse checked records only within their scope. Project-level evidence needs
 /// topical overlap and a current claim needs an explicit freshness window.
@@ -973,7 +1032,10 @@ List<Data> reusableSources(
       continue;
     }
     final claim = (r.excerpt ?? r.supportedClaim ?? '').trim();
-    if (claim.isEmpty || ws.carriesForgotten(claim) || marksPrivate(claim)) {
+    if (claim.isEmpty ||
+        ws.carriesForgotten(claim) ||
+        ws.containsProtectedContent(claim) ||
+        marksPrivate(claim)) {
       continue;
     }
     if (r.itemId == null &&
@@ -982,7 +1044,7 @@ List<Data> reusableSources(
     }
     if (current &&
         r.queryDate?.isAfter(
-              DateTime.now().subtract(const Duration(days: 1)),
+              DateTime.now().subtract(ResearchRequest.freshMaxAge),
             ) !=
             true) {
       continue;
@@ -999,6 +1061,40 @@ List<Data> reusableSources(
     });
   }
   return rows;
+}
+
+/// Time-sensitive claims and audience comparisons go through Phase 2's
+/// dispatcher, including its source, privacy and freshness checks.
+Future<Data> currentDirectionSearch(
+  ResearchService service,
+  Data job,
+  Data args,
+) async {
+  final pid = job['workspaceId'] as String;
+  final request = ResearchRequest(
+    operationId: 'direction-${job['id']}-${job['toolCalls']}',
+    purpose: ResearchPurpose.factCheck,
+    caller: ResearchCaller(
+      roleId: 'project-manager',
+      threadKey: '$pid/0',
+      projectId: pid,
+    ),
+    projectId: pid,
+    itemId: job['itemId'],
+    revisionId: job['baseVersion'],
+    restrictions: ResearchRestrictions.fromLimits(
+      TurnLimits.parse(job['request']),
+    ),
+    maxAge: ResearchRequest.freshMaxAge,
+    need: ResearchNeed(
+      platform: ResearchPlatform.web,
+      operation: ResearchOperation.search,
+      query: args['query'],
+      filters: ResearchFilters(limit: args['maxResults']),
+    ),
+  );
+  final response = await service.dispatcher.dispatch(request);
+  return ResearchService.toolResult('ca_web_search', response);
 }
 
 Set<String> directionTools(
@@ -1020,8 +1116,6 @@ Set<String> directionTools(
 typedef DirectionExecutor = Future<({bool complete, String message})> Function(
   Data job,
   Direction direction,
-  Set<String> tools,
-  void Function() checkCurrent,
 );
 
 bool usesFootage(Direction d, String text) =>
@@ -1034,7 +1128,7 @@ bool usesFootage(Direction d, String text) =>
     d.outcome == DesiredOutcome.finish &&
         (d.kind == StoryKind.reaction ||
             RegExp(
-              r'\b(?:footage|rushes|my clips|these clips|recordings|my takes|rough cut|the cut)\b',
+              r'\b(?:footage|rushes|my clips|these clips|recordings|my takes|rough cut|the cut|this cut|the preview|this preview|attached files?)\b',
               caseSensitive: false,
             ).hasMatch(text));
 
@@ -1072,8 +1166,9 @@ Future<List<Data>> directionInputs(
       RegExp(
         r'\b(?:i (?:own|recorded|shot|filmed)|my (?:own |original )?(?:recordings?|footage|clips?|takes?|tracks?|video)|we (?:own|recorded|filmed))\b',
       ).hasMatch(own) &&
-      !RegExp(r'\b(?:except|unknown|unclear|unsure|not mine|third.party)\b')
-          .hasMatch(own);
+      !RegExp(
+        r"\b(?:except|unknown|unclear|unsure|not|don.t|do not|without permission|third.party)\b",
+      ).hasMatch(own);
   final assets = <Data>[];
   for (final (index, a) in listed.indexed) {
     final source = File(a['path']);
@@ -1132,17 +1227,66 @@ String shotInstructions(
   DirectorShotList list,
   List<String> missing,
 ) {
-  final lines = <String>[
-    if (d.kind == StoryKind.reaction) 'Keep separate face, microphone and permitted source tracks. Clap once on camera for sync and mark playback start. Respond naturally. Keep real pauses.',
-    for (final shot in list.shots.where(
-      (s) => missing.contains(s.shotRole),
-    )) ...[
-      '${shot.shotRole} — ${shot.framing} ${shot.lighting} ${shot.microphone}',
-      '${d.beats.where((b) => b.needs.contains(shot.shotRole)).firstOrNull?.action ?? shot.action} Aim for ${shot.durationSec.toStringAsFixed(1)} seconds.',
-    ],
-    if (missing.isNotEmpty) 'Set the camera at eye level on a steady support. Leave two seconds at both ends. Replay once and retake if clipped, blurred or interrupted. Attach each recording with its role and confirm ownership.',
-  ];
+  if (missing.isEmpty) return '';
+  final lines = <String>[];
+  if (d.kind == StoryKind.reaction) {
+    final seconds = d.beats.fold<double>(
+      0,
+      (total, beat) => total + beat.durationSec,
+    );
+    lines.add(
+      'Keep separate face, microphone and permitted source tracks for the full ${seconds.toStringAsFixed(1)} seconds. Clap once on camera for sync and mark playback start.',
+    );
+  }
+  for (final shot in list.shots.where((s) => missing.contains(s.shotRole))) {
+    final role = shot.shotRole;
+    if (role == 'mic') {
+      lines.add(
+        'Microphone — Record continuously on a separate track. Keep the mic close, clear of clothing. Replay on headphones and retake if it clips.',
+      );
+    } else if (role == 'source') {
+      lines.add(
+        'Source — Include only the permitted excerpt with its original sound. Preserve the lead-in, playback order and sync cue.',
+      );
+    } else if (role == 'face' && d.kind == StoryKind.reaction) {
+      lines.add(
+        'Face — Frame your head and shoulders at eye level with soft side light. Respond naturally. Keep real pauses and use the original reaction.',
+      );
+    } else {
+      final action =
+          d.beats.where((b) => b.needs.contains(role)).firstOrNull?.action ??
+          shot.action;
+      final position = role == 'screen'
+          ? 'Hide notifications.'
+          : 'Hold the camera steady at eye level.';
+      lines.add(
+        '$role — ${shot.framing} $position ${shot.lighting} ${shot.microphone}',
+      );
+      lines.add('$action (${shot.durationSec.toStringAsFixed(1)} seconds).');
+    }
+  }
+  lines.add(
+    'Leave two seconds at both ends. Check focus and sound before the take. Redo a technical check if blurred or interrupted. Attach each recording with its role and confirm rights.',
+  );
   return lines.join('\n');
+}
+
+/// Break a first-person account into host cues, preserving the speaker and
+/// separating an action from its consequence. Omit the production command.
+List<Data> rehearsalStory(String story) {
+  final opening = story.split(RegExp(r'(?<=[.!?])\s+|\n')).first;
+  final clauses = RegExp(
+    r'^(I|We) (.+?) (?:and|but) ((?:\w+ed|lost|won|spent|had|got|found|took|made|broke) .+)$',
+  ).firstMatch(opening);
+  if (clauses == null) {
+    return [
+      {'label': 'Opening story', 'text': opening},
+    ];
+  }
+  return [
+    {'label': 'Setup', 'text': '${clauses[1]} ${clauses[2]}.'},
+    {'label': 'Outcome', 'text': '${clauses[1]} ${clauses[3]}'},
+  ];
 }
 
 /// Keep the Phase 2 plan as the source of truth. A cached selection alone
@@ -1185,10 +1329,195 @@ Future<void> checkDirectionMedia(
           file.path,
         ) ||
         !file.existsSync() ||
-        (await sha256.bind(file.openRead()).first).toString() != a.contentHash) {
+        (await sha256.bind(file.openRead()).first).toString() !=
+            a.contentHash) {
       throw const FormatException(
         'A selected recording moved or changed. Analyze it again.',
       );
     }
   }
+}
+
+typedef DirectionStep = ({bool complete, String message});
+
+/// Dispatch inside the existing workspace job. Null lets legacy script, copy
+/// and narrated-video work proceed through their normal approval gates.
+Future<DirectionStep?> directProduction({
+  required Workspace ws,
+  required Data job,
+  required String root,
+  required Future<Data> Function(String, Data) tool,
+  required Set<String> tools,
+  required void Function() checkCurrent,
+  DirectionExecutor? execute,
+}) async {
+  if (job['direction'] == null) return null;
+  final d = Direction.fromJson(job['direction']);
+  final request = job['request'] as String;
+  final project = ws.find(d.projectId);
+  DirectionStep blocked(String reason) => (complete: false, message: reason);
+  DirectionStep done(String reason) => (complete: true, message: reason);
+  if (project == null ||
+      project['accountRef']?.toString() != d.accountRef ||
+      d.itemId != job['itemId'] ||
+      d.projectId != job['workspaceId']) {
+    return blocked('Check the item and selected account before continuing.');
+  }
+  if (d.kind == StoryKind.reaction && d.outcome == DesiredOutcome.scriptOnly) {
+    return done(
+      [
+        'Unscripted reaction cues',
+        for (final beat in d.beats) '${beat.purpose} — ${beat.action}.',
+        'Leave your response and pauses as recorded.',
+      ].join('\n'),
+    );
+  }
+  if (d.kind == StoryKind.rehearsal) {
+    job['rehearsal'] = d.rehearsal;
+    if (job['story'] == null ||
+        job['kind'] != 'text' ||
+        d.destinations.isEmpty) {
+      return done(d.rehearsal);
+    }
+    // Story-based run sheets still appear in the existing private drafts.
+    job['copy'] = {
+      'Livestream': <String, dynamic>{
+        'text': d.rehearsal,
+        'parts': <Data>[
+          ...rehearsalStory(job['story']),
+          for (final beat in d.beats)
+            {'label': beat.purpose, 'text': beat.action},
+        ],
+      },
+    };
+    return null;
+  }
+  final footage = usesFootage(d, request);
+  final timeline =
+      footage ||
+      d.outcome == DesiredOutcome.export ||
+      d.outcome == DesiredOutcome.revise &&
+          job['kind'] != 'text' &&
+          execute != null;
+  if (!timeline) return null;
+  job['timelineCues'] = d.timelineCues();
+  if (footage) {
+    if (!tools.contains('ca_analyze_footage')) {
+      return blocked('Footage analysis is unavailable for this item.');
+    }
+    job['phase'] = 'analyzing';
+    final service = FootageAnalysisService(
+      projectsRoot: Directory(root).parent,
+    );
+    final prior = service.loadPlan(projectId: d.projectId, itemId: d.itemId);
+    final known = service.inventory(projectId: d.projectId, itemId: d.itemId);
+    final missing = List<String>.from(job['missingRoles'] ?? const []);
+    final assets = await directionInputs(
+      ws,
+      d,
+      job['replacement'] ?? request,
+      root,
+      missing,
+    );
+    checkCurrent();
+    final roles = coverageRoles(
+      d,
+      prior?.shotRoles ?? [],
+      {
+        for (final a in known.assets) a.shotRole,
+        for (final a in assets) a['role'] as String,
+      }.toList(),
+    );
+    if (roles.length > 12) {
+      return blocked('Choose up to twelve shot roles to check together.');
+    }
+    final result = await tool('ca_analyze_footage', {
+      'projectId': d.projectId,
+      'itemId': d.itemId,
+      'assets': assets,
+      'plannedBeats': roles,
+      'analyzeOnly': true,
+      'brief': {
+        'shots': [
+          for (final role in roles)
+            if (d.beats.where((b) => b.needs.contains(role)).firstOrNull
+                case final beat?)
+              {
+                'shotRole': role,
+                'purpose': beat.purpose,
+                'action': beat.action,
+                'durationSec': beat.durationSec,
+                'framing': role == 'screen'
+                    ? 'Capture the full readable window.'
+                    : 'Frame ${beat.visual} with clean edges.',
+                'lighting': 'Use soft side light, away from glare.',
+                'microphone': 'Keep a close microphone clear of clothing.',
+              },
+        ],
+      },
+    });
+    if (result['ok'] != true) {
+      return blocked(
+        'I could not analyze these recordings. Check the files and permissions, then retry.',
+      );
+    }
+    final inventory = FootageInventory.fromJson(result['clipIndex']);
+    final plan = RoughEditPlan.fromJson(result['roughEditPlan']);
+    final list = DirectorShotList.fromJson(result['directorShotList']);
+    await checkDirectionMedia(root, d, inventory, plan);
+    checkCurrent();
+    final gaps = roles
+        .where((role) => !plan.decisions.any((c) => c.shotRole == role))
+        .toList();
+    final guide = shotInstructions(d, list, gaps);
+    job.remove('replacement');
+    job.addAll({
+      'missingRoles': gaps,
+      'planVersion': plan.planVersion,
+      'roughEditPlan': plan.toJson(),
+      'directorShotList': list.toJson(),
+      'checkpoint': 'analyzed',
+    });
+    final report =
+        '${inventory.assets.length} recordings checked, ${plan.decisions.length} selected. ${plan.qualityFlags.join(' ')}';
+    if (d.outcome == DesiredOutcome.analyzeOnly &&
+        inventory.assets.isNotEmpty) {
+      return done('$report\n$guide'.trim());
+    }
+    if (gaps.isNotEmpty) {
+      job['phase'] = 'needs_footage';
+      job['gate'] = 'direction_footage';
+      return blocked('$report\n$guide');
+    }
+    if (d.outcome == DesiredOutcome.recordingDirection) {
+      return done('$report All the requested shots are covered.');
+    }
+  }
+  if (execute == null) {
+    return blocked(
+      'The plan is saved. This build needs the private editing or export service to continue.',
+    );
+  }
+  checkCurrent();
+  job['phase'] = 'editing';
+  job['directionTools'] = tools.toList()..sort();
+  final result = await execute(job, d);
+  checkCurrent();
+  return result;
+}
+
+void recordPlannedBeats(Data job, ContentItem item) {
+  if (job['direction'] == null) return;
+  final d = Direction.fromJson(job['direction']);
+  final beats = storyBeats(
+    d.kind,
+    seconds: item.targetDurationSec ?? 30,
+    shots: item.shots,
+  );
+  final updated = Direction.fromJson({
+    ...d.toJson(),
+    'beats': [for (final b in beats) b.toJson()],
+  });
+  job['direction'] = updated.toJson();
+  job['timelineCues'] = updated.timelineCues();
 }
