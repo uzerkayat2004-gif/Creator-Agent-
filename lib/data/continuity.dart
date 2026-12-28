@@ -121,6 +121,7 @@ extension Continuity on Workspace {
     }
     data['privacyEdits'] = ((data['privacyEdits'] as num?)?.toInt() ?? 0) + 1;
     unlearnMessage('${thread[i]['id']}');
+    _keepForgotten({'message': '${thread[i]['id']}', 'thread': key});
   }
 
   void suppressOrigin(Data m) {
@@ -163,6 +164,7 @@ extension Continuity on Workspace {
     }
     if (memoryItems.length > before) structureRule(memoryItems.first, at: now);
     learnChoices(key, read, text: '${read['body']}', now: now);
+    applyReading(key, msg);
   }
 
   /// The creator's words inside a request the draft screen composed.

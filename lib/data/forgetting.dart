@@ -48,15 +48,38 @@ extension Forgetting on Workspace {
     return true;
   }
 
+  /// Patterns and messages that must not be learned from again. Kept beside
+  /// the database with the fingerprints, so an older copy cannot undo them.
+  List get _unlearned => (data['unlearned'] ??= <dynamic>[]) as List;
+
+  void _keepForgotten(Data row) {
+    _unlearned
+      ..removeWhere((r) => row['slot'] != null ? r['slot'] == row['slot'] : r['message'] == row['message'])
+      ..add(row);
+    _savePrints();
+  }
+
   void _savePrints() {
     final file = _printsFile;
     if (file == null) return;
     try {
-      file.writeAsStringSync(jsonEncode(_prints), flush: true);
+      // Written whole and then swapped in, so a crash cannot cut it short.
+      final part = File('${file.path}.part')..writeAsStringSync(jsonEncode([..._prints, ..._unlearned]), flush: true);
+      part.renameSync(file.path);
+      data.remove('forgetListUnsaved');
     } on FileSystemException {
-      // The copy inside the database still applies.
+      // The copy inside the database still applies, but not to an older one.
+      if (data['forgetListUnsaved'] != true) {
+        data['forgetListUnsaved'] = true;
+        _tellForgetting('I could not save the list of things you asked me to forget on this device. They are gone here, but restoring an older backup could bring them back. Check that the disk is not full.');
+      }
     }
   }
+
+  void _tellForgetting(String text) => add('home', text, source: 'Creator manager', origin: 'local', state: 'local');
+
+  static const listMissing = 'A backup was restored without the list of things you asked me to forget, because that list was not next to it. '
+      'Anything you removed after the backup was made may be back. Ask “What have you learned about my style?” and forget it again.';
 
   /// True when the text holds words the creator removed.
   bool carriesForgotten(Object? value) {
@@ -104,25 +127,71 @@ extension Forgetting on Workspace {
   /// This is what stops a restored backup from undoing a removal.
   void applyForgotten() {
     final file = _printsFile;
-    var grew = false;
+    var grew = false, unlearned = false;
     if (file != null && file.existsSync()) {
       try {
         final known = {for (final p in _prints) '${p['n']}|${p['h']}'};
         for (final p in (jsonDecode(file.readAsStringSync()) as List).whereType<Map>()) {
+          if (p['missing'] == true) {
+            _tellForgetting(listMissing);
+            _savePrints();
+            save();
+            continue;
+          }
+          if (p['h'] == null) {
+            if (_unlearnAgain(Map<String, dynamic>.from(p))) unlearned = true;
+            continue;
+          }
           if (known.add('${p['n']}|${p['h']}')) {
             _prints.add(Map<String, dynamic>.from(p));
             grew = true;
           }
         }
       } on FormatException {
-        // An unreadable file adds nothing.
+        _tellForgetting('The list of things you asked me to forget could not be read. If you restored an older backup, something you removed may be back. Ask “What have you learned about my style?” to check.');
+        _savePrints();
+        save();
       }
     }
-    if (grew) {
-      purgeForgotten();
+    if (grew || unlearned) {
+      if (grew) purgeForgotten();
+      _savePrints();
       recordAudit(actor: 'system', action: 'removed_content_reapplied', outcome: 'ok');
       save();
     }
+  }
+
+  /// Repeats one removal in a database that does not know about it yet.
+  bool _unlearnAgain(Data row) {
+    final id = row['message'], slot = row['slot'];
+    if (id != null) {
+      if (_unlearned.any((r) => r['message'] == id)) return false;
+      _unlearned.add(row);
+      if (messages('${row['thread']}').any((m) => m['id'] == id)) hideExchange('${row['thread']}', '$id');
+      unlearnMessage('$id');
+      for (final m in memoryItems.where((m) => m['messageId'] == id && m['source'] == 'Your chat' && m['status'] == 'active').toList()) {
+        m
+          ..['status'] = 'forgotten'
+          ..['text'] = removed;
+      }
+      return true;
+    }
+    final after = DateTime.tryParse('${row['after']}');
+    if (slot == null || after == null) return false;
+    final have = DateTime.tryParse('${(data['learnAfter'] as Map?)?[slot] ?? ''}');
+    if (have != null && !have.isBefore(after)) return false;
+    // A database without this mark is older than the removal.
+    final old = memoryItems.where((m) => m['inferred'] == true && m['slot'] == slot && m['status'] != 'forgotten').toList();
+    for (final m in old) {
+      recheckWorkUsing('${m['id']}');
+      forgetPattern(m, at: after);
+    }
+    ((data['learnAfter'] ??= <String, dynamic>{}) as Map)[slot] = after.toIso8601String();
+    _unlearned
+      ..removeWhere((r) => r['slot'] == slot)
+      ..add(row);
+    rebuildLearned();
+    return true;
   }
 
   /// Removes the forgotten words from every store in the workspace. Returns
@@ -145,7 +214,7 @@ extension Forgetting on Workspace {
       }
     }
     for (final entry in data.entries.toList()) {
-      if (const {'threads', 'profile', 'forgotten', 'sessionMap'}.contains(entry.key)) continue;
+      if (const {'threads', 'profile', 'forgotten', 'unlearned', 'sessionMap'}.contains(entry.key)) continue;
       final value = entry.value;
       if (value is String) {
         if (carriesForgotten(value)) {

@@ -388,7 +388,7 @@
     {
       "id": "ca_record_draft",
       "label": "Save private drafts",
-      "description": "Save private drafts of one story for exactly the destinations the creator asked for: one, a few or a new kind of place. X uses xText, LinkedIn uses linkedInText, everything else goes in drafts. Put slides, scenes, chapters or segments in parts. Never publishes.",
+      "description": "Save private drafts of one story for exactly the destinations the creator asked for: one, a few or a new kind of place. X uses xText, LinkedIn uses linkedInText, everything else goes in drafts. Put slides, scenes, chapters or segments in parts. Never publishes. Add reading for the creator's message.",
       "effect": "write",
       "roles": [
         "creator-manager",
@@ -483,6 +483,69 @@
                 }
               }
             }
+          },
+          "reading": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ],
+            "description": "Your reading of the creator's own message you are answering, by meaning and in any language: what kind of story it tells and the choices its words make. A classification only.",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "founder_setback",
+                  "founder_win",
+                  "founder_story",
+                  "product_demo",
+                  "history_story",
+                  "tutorial",
+                  "personal",
+                  "other"
+                ]
+              },
+              "once": {
+                "type": "boolean",
+                "description": "True when they said it is only for this time."
+              },
+              "choices": {
+                "type": "array",
+                "maxItems": 12,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "dimension",
+                    "value"
+                  ],
+                  "properties": {
+                    "dimension": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "value": {
+                      "type": "string",
+                      "maxLength": 40,
+                      "description": "One of the fixed values, seconds for duration, or not_stated."
+                    },
+                    "only_for": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "avoid": {
+                      "type": "boolean"
+                    },
+                    "words": {
+                      "type": "string",
+                      "maxLength": 300,
+                      "description": "The creator's exact words that make this choice."
+                    }
+                  }
+                },
+                "description": "Only what they plainly asked for, never your own idea or someone else's words. format: text, thread, short_video, long_video, carousel, image, article, story, shot_list; presence: faceless, on_camera; voice: narration, reaction, none; visual_style: picture_led, screen_recording, animation; captions: plain, animated, on, none; tone, length, emoji, hashtags, call_to_action, perspective, destination, duration."
+              }
+            }
           }
         }
       }
@@ -554,6 +617,84 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 100
+          },
+          "reading": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ],
+            "description": "Your reading of the creator's own message you are answering, by meaning and in any language: what kind of story it tells and the choices its words make. A classification only.",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "founder_setback",
+                  "founder_win",
+                  "founder_story",
+                  "product_demo",
+                  "history_story",
+                  "tutorial",
+                  "personal",
+                  "other"
+                ]
+              },
+              "once": {
+                "type": "boolean",
+                "description": "True when they said it is only for this time."
+              },
+              "choices": {
+                "type": "array",
+                "maxItems": 12,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "dimension",
+                    "value"
+                  ],
+                  "properties": {
+                    "dimension": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "value": {
+                      "type": "string",
+                      "maxLength": 40,
+                      "description": "One of the fixed values, seconds for duration, or not_stated."
+                    },
+                    "only_for": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "avoid": {
+                      "type": "boolean"
+                    },
+                    "words": {
+                      "type": "string",
+                      "maxLength": 300,
+                      "description": "The creator's exact words that make this choice."
+                    }
+                  }
+                },
+                "description": "Only what they plainly asked for, never your own idea or someone else's words. format: text, thread, short_video, long_video, carousel, image, article, story, shot_list; presence: faceless, on_camera; voice: narration, reaction, none; visual_style: picture_led, screen_recording, animation; captions: plain, animated, on, none; tone, length, emoji, hashtags, call_to_action, perspective, destination, duration."
+              }
+            }
+          },
+          "restoreVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Put an earlier version's words back as a new version."
+          },
+          "account": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "The account this one version is for."
+          },
+          "skipUntil": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Leave this one version out until this date."
           }
         }
       }
@@ -621,7 +762,7 @@
     {
       "id": "ca_memory_save",
       "label": "Save memory item",
-      "description": "Store a preference, decision, or lesson. Superseded preferences move to historical status. What you save is your note until the creator confirms it; an audience comment or your own inference is never the creator's decision.",
+      "description": "Store a preference, decision, or lesson. Superseded preferences move to historical status. What you save is your note until the creator confirms it; an audience comment or your own inference is never the creator's decision. With only reading and no text it saves no memory: it notes what the creator's message is and returns how they usually make that kind.",
       "effect": "write",
       "roles": [
         "creator-manager",
@@ -636,10 +777,7 @@
       "input": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "category",
-          "text"
-        ],
+        "required": [],
         "properties": {
           "category": {
             "type": "string",
@@ -700,6 +838,69 @@
           "account": {
             "type": "string",
             "maxLength": 80
+          },
+          "reading": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ],
+            "description": "Your reading of the creator's own message you are answering, by meaning and in any language: what kind of story it tells and the choices its words make. A classification only.",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "founder_setback",
+                  "founder_win",
+                  "founder_story",
+                  "product_demo",
+                  "history_story",
+                  "tutorial",
+                  "personal",
+                  "other"
+                ]
+              },
+              "once": {
+                "type": "boolean",
+                "description": "True when they said it is only for this time."
+              },
+              "choices": {
+                "type": "array",
+                "maxItems": 12,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "dimension",
+                    "value"
+                  ],
+                  "properties": {
+                    "dimension": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "value": {
+                      "type": "string",
+                      "maxLength": 40,
+                      "description": "One of the fixed values, seconds for duration, or not_stated."
+                    },
+                    "only_for": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "avoid": {
+                      "type": "boolean"
+                    },
+                    "words": {
+                      "type": "string",
+                      "maxLength": 300,
+                      "description": "The creator's exact words that make this choice."
+                    }
+                  }
+                },
+                "description": "Only what they plainly asked for, never your own idea or someone else's words. format: text, thread, short_video, long_video, carousel, image, article, story, shot_list; presence: faceless, on_camera; voice: narration, reaction, none; visual_style: picture_led, screen_recording, animation; captions: plain, animated, on, none; tone, length, emoji, hashtags, call_to_action, perspective, destination, duration."
+              }
+            }
           }
         }
       }

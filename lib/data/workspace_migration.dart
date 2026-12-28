@@ -144,6 +144,7 @@ Data restoreVerifiedBackup(String backupDir, String targetDir) {
       );
     }
     final managed = Directory(backupDir).absolute.parent;
+    var listed = false;
     if (managed.uri.pathSegments.where((s) => s.isNotEmpty).last ==
         workspaceRecoveryFolder) {
       final ledger = File(
@@ -151,10 +152,15 @@ Data restoreVerifiedBackup(String backupDir, String targetDir) {
       );
       if (ledger.existsSync()) {
         ledger.copySync(_migrationPath(stage.path, 'forgotten.json'));
+        listed = true;
       }
     }
+    // Without that list the app says so the first time this copy opens.
+    if (!listed) {
+      File(_migrationPath(stage.path, 'forgotten.json')).writeAsStringSync('[{"missing":true}]', flush: true);
+    }
     _installCopy(stage, targetDir);
-    return {'verified': true, ...description, 'sha256': manifest['sha256']};
+    return {'verified': true, 'forgottenKept': listed, ...description, 'sha256': manifest['sha256']};
   } finally {
     if (stage.existsSync()) stage.deleteSync(recursive: true);
   }

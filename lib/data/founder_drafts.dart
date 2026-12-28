@@ -70,6 +70,7 @@ extension FounderDrafts on Workspace {
     Map<String, List<Data>> parts = const {},
     String? format,
     bool emitBubble = true,
+    String? messageId,
   }) {
     final written = <String, String>{
       for (final e in drafts.entries)
@@ -95,7 +96,7 @@ extension FounderDrafts on Workspace {
       if (e.value.isNotEmpty) _draftRow(p, draftLabel(e.key))['parts'] = e.value;
     }
     final at = readClock();
-    final story = knownStory(source) ?? (storyIn(source).isEmpty ? currentStory(key, at) : noteStory(source, key: key, at: at));
+    final story = knownStory(source) ?? storyOfMessage(messageId) ?? (storyIn(source).isEmpty ? currentStory(key, at) : noteStory(source, key: key, at: at));
     if (story != null) linkStory(story, p);
     indexFounderDraft(p);
     final what = names.length == 2 && names.toSet().containsAll(_reserved)
@@ -254,6 +255,7 @@ extension FounderDrafts on Workspace {
     draftOf(post, channel),
     ((post['versions'] as Map?)?[channel] as Map?)?['parts'],
     [for (final f in draftFiles(post, channel)) f['sha256']],
+    ?((post['versions'] as Map?)?[channel] as Map?)?['account'],
   ]))).toString();
 
   /// `review`, `approved`, `rejected` or `changed` since it was reviewed.
@@ -301,6 +303,31 @@ extension FounderDrafts on Workspace {
     return row;
   }
 
+  /// Sends this version to another account. Its words stay until they are
+  /// revised, and a review of the old account's version no longer counts.
+  void setDraftAccount(Data post, String channel, String account) {
+    _requireChannel(post, channel);
+    final name = clean(account), base = channel.split(' · ').first;
+    if (draftChannels(post).any((c) => c != channel && c.split(' · ').first == base && (c.toLowerCase().endsWith(' · ${name.toLowerCase()}') || '${((post['versions'] as Map?)?[c] as Map?)?['account']}'.toLowerCase() == name.toLowerCase()))) {
+      throw ArgumentError('This story already has a $base version for $name.');
+    }
+    final row = _draftRow(post, channel)..['account'] = name;
+    if (row['wanted'] is Map) {
+      wantDraftPosted(post, channel, account: name, when: DateTime.tryParse('${row['wanted']['when'] ?? ''}'));
+    }
+    save();
+  }
+
+  /// Leaves this version out until [until]. Only its own plans are dropped.
+  void skipDraft(Data post, String channel, DateTime until) {
+    _requireChannel(post, channel);
+    _draftRow(post, channel)
+      ..['skippedUntil'] = until.toIso8601String()
+      ..remove('remindAt')
+      ..remove('wanted');
+    save();
+  }
+
   void remindDraft(Data post, String channel, DateTime at) {
     _requireChannel(post, channel);
     _draftRow(post, channel)['remindAt'] = at.toIso8601String();
@@ -317,6 +344,8 @@ extension FounderDrafts on Workspace {
   String draftStatus(Data post, String channel) {
     final row = ((post['versions'] as Map?)?[channel] as Map?) ?? const {};
     if (row['postedByCreator'] != null) return 'You said you posted this';
+    final skipped = DateTime.tryParse('${row['skippedUntil'] ?? ''}');
+    if (skipped != null && skipped.isAfter(readClock())) return 'Skipped until ${day(skipped)} · not posted';
     if (row['wanted'] is Map) return 'Not posted · ${row['wanted']['why']}';
     final review = switch (draftReview(post, channel)) {
       'approved' => 'Kept',
@@ -326,6 +355,7 @@ extension FounderDrafts on Workspace {
     };
     return [
       review,
+      if (row['account'] != null) 'for ${row['account']}',
       if (row['checkFacts'] == true) 'check it against your correction',
       if (row['remindAt'] != null) 'reminder ${day(DateTime.parse('${row['remindAt']}'))}',
       if (row['exportedAt'] != null) 'exported',
@@ -520,6 +550,21 @@ extension DraftRequests on Workspace {
         if (at == null || !at.isAfter(readClock())) return no('Give a future date and time for the reminder.');
         remindDraft(post, channel, at);
         out['reminder'] = at.toIso8601String();
+      }
+      if (said('account').isNotEmpty) {
+        final name = said('account'), low = name.toLowerCase();
+        final own = messages(key).where((m) => m['me'] == true && m['automated'] != true).toList().reversed.take(6).map((m) => '${m['body']}'.toLowerCase());
+        if (!knownAccounts.containsKey(low) && !own.any((t) => t.contains(low))) {
+          return no('Ask which account. Known accounts: ${accountNames.isEmpty ? 'none' : accountNames.join(', ')}.');
+        }
+        setDraftAccount(post, channel, name);
+        out['account'] = name;
+      }
+      if (said('skipUntil').isNotEmpty) {
+        final at = DateTime.tryParse(said('skipUntil'));
+        if (at == null || !at.isAfter(readClock())) return no('Give a future date to skip until.');
+        skipDraft(post, channel, at);
+        out['skippedUntil'] = at.toIso8601String();
       }
       if (said('wantedAccount').isNotEmpty || said('wantedAt').isNotEmpty) {
         out['wanted'] = wantDraftPosted(post, channel, account: said('wantedAccount').isEmpty ? null : said('wantedAccount'), when: DateTime.tryParse(said('wantedAt')));

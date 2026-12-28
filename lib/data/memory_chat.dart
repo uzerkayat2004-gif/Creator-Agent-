@@ -15,6 +15,11 @@ String? answerMemoryControl(Workspace ws, String key, String raw, DateTime time)
   final prompted = key == 'home' && before?['source'] == 'Creator manager' && '${before?['body']}'.contains('Say skip or pause');
   final checkIn = has(r'\bcheck[- ]?in\b|\bevening prompt\b');
   if (prompted || checkIn) {
+    if (has(checkIn ? r'\bskip\b.*\bthis week\b' : r'^skip this week[.!]?$')) {
+      final monday = DateTime(time.year, time.month, time.day + 8 - time.weekday);
+      ws.pauseCheckIn(until: monday);
+      return 'Skipped for this week. The next check-in comes on ${day(monday)} or later.';
+    }
     if (has(checkIn ? r'\bskip\b' : r'^skip(?: (?:it|today|this(?: one)?))?[.!]?$')) {
       ws.skipCheckIn(time);
       return 'Skipped. The next check-in comes at its usual time.';
@@ -78,7 +83,7 @@ String? answerMemoryControl(Workspace ws, String key, String raw, DateTime time)
   }
 
   final act = RegExp(
-    r'^(?:please )?(pause|resume|confirm|forget|explain|keep|limit) (?:the |my |your )?(.+?)(?: (?:preference|rule|pattern|habit))(?: (?:to|for|only for|only in) (this project|@[\w.]+))?[.!]?$',
+    r'^(?:please )?(pause|resume|confirm|forget|explain|keep|limit) (?:the |my |your )?(.+?)(?: (?:preference|rule|pattern|habit))(?: (?:to|for|only for|only in) (this project|@[\w.]+|(?:my |the )?.{2,40}? series))?[.!]?$',
     caseSensitive: false,
   ).firstMatch(text);
   if (act == null) return null;
@@ -110,7 +115,12 @@ String? answerMemoryControl(Workspace ws, String key, String raw, DateTime time)
       return 'Forgotten. Work planned with it is marked to be checked again.';
     case 'limit':
       final to = act[3]?.toLowerCase();
-      if (to == null || to == 'this project' && pid == null) return 'Say which account, like @name, or do this inside the project.';
+      if (to == null || to == 'this project' && pid == null) return 'Say which account, like @name, which series, or do this inside the project.';
+      if (to.endsWith(' series')) {
+        final name = act[3]!.replaceFirst(RegExp(r'^(?:my|the) ', caseSensitive: false), '').replaceFirst(RegExp(r' series$', caseSensitive: false), '');
+        ws.limitMemoryToSeries(id, name);
+        return 'Now used only in the $name series: $said';
+      }
       to.startsWith('@') ? ws.limitMemoryToAccount(id, to) : ws.limitMemoryToProject(id, pid!);
       return 'Now used only for ${to.startsWith('@') ? to : 'this project'}: $said';
     default:
