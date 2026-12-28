@@ -181,7 +181,7 @@ class CreatorBridgeServer {
   }
 
   CapabilityGrant? capabilityGrant(String sessionKey, String roleId) {
-    final who = ToolCaller.resolve(workspace, {'sessionKey': sessionKey, 'agentId': roleId});
+    final who = ToolCaller.resolve(workspace, {'sessionKey': sessionKey, 'agentId': roleId}, scoped: assignmentItem != null);
     return who == null ? null : _grantFor(who);
   }
 
@@ -231,6 +231,16 @@ class CreatorBridgeServer {
         throw const FormatException('Missing scope');
       }
       final policy = WorkspacePolicy.fromLegacyProject(project);
+      // An optional research chat has its own read-only stage, even when
+      // the manager is at intake or reviewing a cut. Never inherit account tools.
+      if (roleId == 'researcher' && assignmentItem != null &&
+          !(project['team'] as List).contains(1) &&
+          researcherEnabledForProject(project) &&
+          (item == null || !item.archived && item.workspaceId == policy.workspaceId)) {
+        return CapabilityGrant(roleId: roleId, workspaceId: policy.workspaceId,
+          profile: CapabilityPolicy.profileFor(policy), stage: WorkflowStage.researchOnly,
+          generation: policy.policyVersion, itemId: item?.id, revisionId: item?.currentRevisionId);
+      }
       return CapabilityGrant.forWorkspace(
         roleId: roleId,
         policy: policy,
@@ -260,7 +270,7 @@ class CreatorBridgeServer {
     Map<String, dynamic> caller, {
     CapabilityGrant? grant,
   }) {
-    final resolved = ToolCaller.resolve(workspace, caller);
+    final resolved = ToolCaller.resolve(workspace, caller, scoped: assignmentItem != null);
     if (resolved == null) {
       workspace.recordAudit(actor: 'unknown', action: 'tool_denied', outcome: 'denied', detail: 'Unverified caller for $tool');
       return (who: null, refusal: {'ok': false, 'error': 'This chat could not be verified, so no tool was run.'});
@@ -923,7 +933,9 @@ class CreatorBridgeServer {
         if (onDelegate == null) {
           return {'ok': false, 'error': 'Delegation runner is unavailable.'};
         }
-        if (!(p['team'] as List).contains(roleIdx)) {
+        if (roleIdx == 1 && assignmentItem != null && _usesAssignmentPolicy(p)
+            ? !researcherEnabledForProject(p)
+            : !(p['team'] as List).contains(roleIdx)) {
           return {'ok': false, 'error': 'That role is not assigned to this workspace.'};
         }
         return onDelegate!(

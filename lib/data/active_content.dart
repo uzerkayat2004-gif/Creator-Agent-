@@ -15,7 +15,7 @@ extension ActiveContent on Workspace {
   }
 
   ContentItem? itemForThread(String thread) {
-    if (!thread.endsWith('/0')) return null;
+    if (!thread.endsWith('/0') && !thread.endsWith('/1')) return null;
     final project = find(thread.substring(0, thread.length - 2));
     if (project == null) return null;
     final record = workingRecord(project);

@@ -80,6 +80,44 @@ else:
     expect(b['id'], isNotNull);
     expect(items, hasLength(2));
   });
+  test('Optional researcher on a manager-only roster is limited to public research', () async {
+    final pid = project['id'] as String;
+    expect(project['team'], [0]);
+    final research = ws.sessionKeyFor('$pid/1');
+    final bridge = ctrl.bridge!;
+    final before = bridge.capabilityGrant(research, 'researcher')!;
+    expect(before.tools, contains('ca_web_search'));
+    expect(
+      before.tools.intersection({
+        'ca_browser_open',
+        'ca_get_metrics',
+        'ca_sign_in_request',
+        'ca_record_draft',
+        'ca_video_edit',
+      }),
+      isEmpty,
+    );
+    final brief = ws.startBrief(project, 'Roads');
+    final current = bridge.capabilityGrant(research, 'researcher')!;
+    expect(current.itemId, brief.id);
+    expect(current.stamp, isNot(before.stamp));
+    final result = await bridge.dispatch(
+      'ca_youtube_search',
+      {'query': 'Roman roads'},
+      {'sessionKey': research, 'agentId': 'researcher'},
+      grant: current,
+    );
+    expect(result['ok'], true, reason: '$result');
+    project['policy']['optionalResearchEnabled'] = false;
+    expect(bridge.capabilityGrant(research, 'researcher'), isNull);
+    final after = await bridge.dispatch(
+      'ca_youtube_search',
+      {'query': 'Roman roads'},
+      {'sessionKey': research, 'agentId': 'researcher'},
+      grant: current,
+    );
+    expect(after['ok'], false);
+  });
   test('Default controller exposes a workspace account broker after initialization', () {
     expect(ctrl.bridge, isNotNull);
     expect(ctrl.bridge!.accountBroker, isNotNull);
@@ -166,10 +204,23 @@ else:
       expect(ws.contentItem(b.id)!.sourceRefs, isEmpty);
       await say('Review local metrics');
       expect(ws.messages('$pid/0').last.toString(), contains('803'));
+      ws.recordMetric(
+        channel: 'X',
+        on: DateTime.now(),
+        count: 197,
+        source: 'manual',
+      );
+      await say('Allow local metrics for X');
+      await say('Review local metrics');
+      expect(ws.messages('$pid/0').last.toString(), contains('197'));
+      expect(ws.messages('$pid/0').last.toString(), isNot(contains('803')));
       await say('Revoke local metrics');
       restart();
       await say('Review local metrics');
-      expect(ws.messages('$pid/0').last.toString(), isNot(contains('803')));
+      expect(
+        ws.messages('$pid/0').last.toString(),
+        contains('Choose a saved channel'),
+      );
     },
   );
   test(

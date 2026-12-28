@@ -92,6 +92,12 @@ final class AccountBroker {
 
   void disconnectWorkspace(String connectionId, String workspaceId) {
     _bindings.removeWhere((key, _) => key.$1 == connectionId && key.$2 == workspaceId);
+    // A local connection is a per-workspace selection. After disconnect,
+    // the same workspace can select a different provider without restarting.
+    // Keep real connector identities and their revocation generations intact.
+    if (localRecordsOnly && !_bindings.keys.any((key) => key.$1 == connectionId)) {
+      _connections.remove(connectionId);
+    }
     if (_selectedConnections[workspaceId] == connectionId) {
       _selectedConnections.remove(workspaceId);
       _channels.remove(workspaceId);
