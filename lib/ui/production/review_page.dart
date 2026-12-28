@@ -46,7 +46,13 @@ class _ReviewPageState extends State<ReviewPage> {
     try {
       final status = widget.store.status();
       final old = _status;
-      setState(() => _status = status);
+      setState(() {
+        _status = status;
+        if (old?.phase != status.phase || old?.revision != status.revision) {
+          _question = '';
+          if (!force) _message = '';
+        }
+      });
       if (force ||
           old?.phase != status.phase ||
           old?.revision != status.revision) {

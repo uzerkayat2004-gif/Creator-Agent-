@@ -219,9 +219,7 @@ String reviewTime(int ms) {
 // Job failures can contain paths, command names or provider diagnostics.
 // Never pass a raw exception to a review surface.
 final _technical = RegExp(
-  r'\\|(?:^|\s|[("'
-  "'"
-  r'])/(?:\S+)|\b\w+_\w+\b|\b(?:ffmpeg|ffprobe|exception|traceback)\b|\b[A-Z]\d{3,}\b|\b[a-f\d]{32,}\b',
+  r'''\\|(?:^|\s|[("'=])/(?:\S+)|\b(?:production|items|outputs)/|\b[A-Z]:/|\b\w+_\w+\b|\b(?:ffmpeg|ffprobe|exception|traceback)\b|\b[A-Z]\d{3,}\b|\b[a-f\d]{32,}\b''',
   caseSensitive: false,
 );
 String plain(Object? value, [String fallback = '']) {

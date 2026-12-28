@@ -13,13 +13,25 @@ import 'review.dart';
 ReviewStore productionReviewStore(AgentController ctrl, ReviewScope scope) =>
     WorkspaceReviewStore(ctrl, scope);
 
+/// Supply these two functions from the production service. The reader maps
+/// TimelineStore.load(itemId, version).toJson() through ReviewTimeline.fromJson
+/// and advertises only supported operations per deliverable. The writer must
+/// recheck permissions and version atomically before committing an operation.
+typedef ReviewEdits = ({
+  Future<List<ReviewVariant>> Function(ReviewScope scope) variants,
+  Future<ReviewResult> Function(ReviewCommand command) write,
+});
+
 ReviewScope? reviewScope(Data job) {
   final project = job['workspaceId'] ?? job['projectId'];
   final item = job['itemId'];
   final id = job['id'];
   if (project is! String ||
+      project.isEmpty ||
       item is! String ||
+      item.isEmpty ||
       id is! String ||
+      id.isEmpty ||
       job['replaced'] == true ||
       job['work'] != true ||
       (job['projectId'] != null && job['projectId'] != project) ||
@@ -30,10 +42,11 @@ ReviewScope? reviewScope(Data job) {
 }
 
 class WorkspaceReviewStore implements ReviewStore {
-  WorkspaceReviewStore(this.ctrl, this.scope);
+  WorkspaceReviewStore(this.ctrl, this.scope, {this.edits});
 
   final AgentController ctrl;
   final ReviewScope scope;
+  final ReviewEdits? edits;
   Workspace get ws => ctrl.workspace;
   Directory get root =>
       (ctrl.bridge?.toolkit ?? CreatorToolkit(dataDir: ctrl.dataDir))
@@ -52,7 +65,13 @@ class WorkspaceReviewStore implements ReviewStore {
     return item;
   }
 
-  Data get job => ctrl.work.jobs.firstWhere((j) => reviewScope(j) == scope);
+  Data get job {
+    final latest = ctrl.work.jobs.firstWhere(
+      (j) => j['itemId'] == scope.itemId && j['replaced'] != true,
+    );
+    if (reviewScope(latest) != scope) throw StateError('Job changed');
+    return latest;
+  }
 
   @override
   ReviewStatus status() {
@@ -85,7 +104,18 @@ class WorkspaceReviewStore implements ReviewStore {
                 data['question'] ??
                 (waiting ? data['reason'] : null),
           );
-    final detail = plain(progress['message'] ?? data['detail']);
+    final detail = plain(
+      progress['message'] ?? data['detail'],
+      question.isNotEmpty || cancelled || paused
+          ? ''
+          : switch (phase) {
+              ReviewPhase.footage =>
+                'Add the requested footage in chat to continue.',
+              ReviewPhase.blocked => 'Check the missing inputs in chat.',
+              ReviewPhase.failed => 'This attempt stopped before it finished.',
+              _ => '',
+            },
+    );
     final current = item;
     return ReviewStatus(
       scope: scope,
@@ -104,8 +134,8 @@ class WorkspaceReviewStore implements ReviewStore {
       steps: [
         for (final step in steps)
           if (plain(step['title']).isNotEmpty &&
-              step['title'] != question &&
-              step['title'] != detail)
+              plain(step['title']) != question &&
+              plain(step['title']) != detail)
             (title: plain(step['title']), done: step['status'] == 'done'),
       ],
       controls: {
@@ -121,7 +151,44 @@ class WorkspaceReviewStore implements ReviewStore {
 
   @override
   Future<ReviewResult> apply(ReviewCommand command) async {
-    if (command.scope != scope || !status().controls.contains(command.action)) {
+    if (command.scope != scope) throw StateError('Wrong item');
+    final statusNow = status();
+    final requested = command.variant;
+    if (requested != null && edits != null) {
+      final variants = await load();
+      final latest = variants.where((v) => v.id == requested.id).singleOrNull;
+      if (latest == null ||
+          latest.accountRef != requested.accountRef ||
+          latest.destination != requested.destination ||
+          latest.current.id != requested.current.id ||
+          latest.current.number != requested.current.number ||
+          !latest.actions.contains(command.action)) {
+        throw StateError('Refresh this version');
+      }
+      if (latest.current.missingMedia &&
+          const {
+            ReviewAction.approve,
+            ReviewAction.export,
+            ReviewAction.cover,
+            ReviewAction.revise,
+          }.contains(command.action)) {
+        throw StateError('Missing media');
+      }
+      if (command.action == ReviewAction.cover &&
+          (command.cover == null ||
+              command.cover! < 0 ||
+              command.cover! >= latest.current.covers.length)) {
+        throw StateError('Unknown cover');
+      }
+      if (command.slide case final index?) {
+        if (index < 0 || index >= latest.current.slides.length) {
+          throw StateError('Unknown slide');
+        }
+      }
+      status();
+      return edits!.write(command);
+    }
+    if (requested != null || !statusNow.controls.contains(command.action)) {
       throw StateError('Refresh this review');
     }
     switch (command.action) {
@@ -145,6 +212,11 @@ class WorkspaceReviewStore implements ReviewStore {
 
   @override
   Future<List<ReviewVariant>> load() async {
+    if (edits case final service?) {
+      // Resolve the original item and job again after every controller update.
+      status();
+      return service.variants(scope);
+    }
     final variants = <ReviewVariant>[];
     for (final entry in item.activeVariantIds.entries) {
       final variant = ws.contentVariant(entry.value);
@@ -252,6 +324,8 @@ class WorkspaceReviewStore implements ReviewStore {
             ? covers
             : slides;
         images.add((path: path, alt: plain(row['alt'])));
+      } else {
+        missingMedia = true;
       }
     }
     ReviewTimeline? timeline;
@@ -270,6 +344,8 @@ class WorkspaceReviewStore implements ReviewStore {
           throw StateError('Timeline mismatch');
         }
         timeline = ReviewTimeline.fromJson(json);
+      } else {
+        missingMedia = true;
       }
     }
     return ReviewVersion(

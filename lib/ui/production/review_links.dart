@@ -27,12 +27,16 @@ void openProductionReview(
 /// The newest job for an item owns the decision. Never reopen a question
 /// from an earlier attempt, or a project job in a different chat.
 Iterable<ReviewScope> _items(AgentController ctrl, String projectId) sync* {
+  final project = ctrl.workspace.find(projectId);
+  if (project == null || project['closed'] == true) return;
   final seen = <String>{};
   for (final job in ctrl.work.jobs) {
+    final itemId = job['itemId'];
+    if (job['replaced'] == true || itemId is! String || !seen.add(itemId)) {
+      continue;
+    }
     final scope = reviewScope(job);
-    if (scope == null ||
-        scope.projectId != projectId ||
-        !seen.add(scope.itemId)) {
+    if (scope == null || scope.projectId != projectId) {
       continue;
     }
     final item = ctrl.workspace.contentItem(scope.itemId);
@@ -86,6 +90,18 @@ Widget? productionLink(
 Widget? productionStrip(AgentController ctrl, String projectId) {
   final items = _items(ctrl, projectId).toList();
   if (items.isEmpty) return null;
+  // A completed review must not replace controls for active legacy work.
+  if (HomeWork.isHome(projectId)) {
+    final active = ctrl.work.jobs
+        .where(
+          (j) =>
+              HomeWork.isHome(j['workspaceId']) &&
+              j['status'] != 'cancelled' &&
+              (ctrl.work.canStop(j) || ctrl.work.canContinue(j)),
+        )
+        .firstOrNull;
+    if (active != null && reviewScope(active) == null) return null;
+  }
   final working = ctrl.workspace.find(projectId)?['workingItemId'];
   final scope =
       items.where((i) => i.itemId == working).firstOrNull ?? items.first;

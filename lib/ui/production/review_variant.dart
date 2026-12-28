@@ -29,6 +29,8 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
   final _player = GlobalKey<ReviewPlayerState>();
   final _input = TextEditingController();
   final _details = ScrollController();
+  final _panelKey = GlobalKey();
+  int? _lastPosition;
   bool _before = false;
   int _slide = 0;
 
@@ -46,6 +48,10 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
   @override
   void didUpdateWidget(ReviewVariantView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (variant.current.id != oldWidget.variant.current.id) {
+      _lastPosition = null;
+      _input.clear();
+    }
     if (variant.current.id != oldWidget.variant.current.id ||
         variant.before == null) {
       _before = false;
@@ -68,7 +74,7 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
           text: text,
           slide: version.slides.isEmpty ? null : _slide,
           cover: cover,
-          positionMs: _player.currentState?.positionMs,
+          positionMs: _player.currentState?.positionMs ?? _lastPosition,
         ),
       );
       if (!mounted) return;
@@ -153,53 +159,61 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
     );
   }
 
-  Widget _versionBar() => Row(
-    children: [
-      if (variant.before != null)
-        Container(
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            color: studioCard,
-            borderRadius: BorderRadius.circular(22),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final previous in [true, false])
-                TextButton(
-                  style: TextButton.styleFrom(
-                    backgroundColor: _before == previous
-                        ? studioRaised
-                        : Colors.transparent,
-                    foregroundColor: _before == previous ? ink : muted,
-                    minimumSize: const Size(0, 35),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  onPressed: widget.busy
-                      ? null
-                      : () => setState(() {
-                          _before = previous;
-                          if (_slide >= version.slides.length) _slide = 0;
-                        }),
-                  child: Text(previous ? 'Before' : 'After'),
+  Widget _versionBar() => LayoutBuilder(
+    builder: (context, box) => Row(
+      children: [
+        if (variant.before != null)
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: box.maxWidth * .5),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: studioCard,
+                  borderRadius: BorderRadius.circular(22),
                 ),
-            ],
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final previous in [true, false])
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          backgroundColor: _before == previous
+                              ? studioRaised
+                              : Colors.transparent,
+                          foregroundColor: _before == previous ? ink : muted,
+                          minimumSize: const Size(0, 35),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: widget.busy
+                            ? null
+                            : () => setState(() {
+                                _before = previous;
+                                if (_slide >= version.slides.length) _slide = 0;
+                              }),
+                        child: Text(previous ? 'Before' : 'After'),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            'Version ${version.number}',
+            style: small,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
         ),
-      const SizedBox(width: 10),
-      Expanded(
-        child: Text(
-          'Version ${version.number}',
-          style: small,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
-      if (has(ReviewAction.undo))
-        action(Icons.undo_rounded, 'Undo', _submit(ReviewAction.undo)),
-      if (has(ReviewAction.redo))
-        action(Icons.redo_rounded, 'Redo', _submit(ReviewAction.redo)),
-    ],
+        if (has(ReviewAction.undo))
+          action(Icons.undo_rounded, 'Undo', _submit(ReviewAction.undo)),
+        if (has(ReviewAction.redo))
+          action(Icons.redo_rounded, 'Redo', _submit(ReviewAction.redo)),
+      ],
+    ),
   );
 
   Widget _navigation(String title, List<ReviewCue> cues) => ExpansionTile(
@@ -420,16 +434,24 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       final media = version.video != null || version.slides.isNotEmpty;
-      final wide = box.maxWidth >= 820 && box.maxHeight >= 280;
+      final landscape = box.maxWidth >= 680 && box.maxHeight < 355;
+      final wide = (box.maxWidth >= 820 || landscape) && box.maxHeight >= 210;
       final inline = !wide && (!media || box.maxHeight < 355);
-      final panel = _panel(inline: inline, media: media);
+      if (inline && _player.currentState != null) {
+        // Preserve the playhead when the phone keyboard hides the stage.
+        _lastPosition = _player.currentState!.positionMs;
+      }
+      final panel = KeyedSubtree(
+        key: _panelKey,
+        child: _panel(inline: inline, media: media),
+      );
       if (inline) return panel;
       final stage = ColoredBox(
         color: studioRail,
         child: Padding(
           padding: EdgeInsets.symmetric(
-            horizontal: wide ? 22 : 10,
-            vertical: wide ? 16 : 4,
+            horizontal: wide && !landscape ? 22 : 10,
+            vertical: wide && !landscape ? 16 : 4,
           ),
           child: Column(
             children: [
@@ -444,7 +466,10 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
         return Row(
           children: [
             Expanded(child: stage),
-            SizedBox(width: (box.maxWidth * .37).clamp(360, 450), child: panel),
+            SizedBox(
+              width: (box.maxWidth * .37).clamp(landscape ? 310 : 360, 450),
+              child: panel,
+            ),
           ],
         );
       }
