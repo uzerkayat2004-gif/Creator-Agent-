@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -203,8 +204,23 @@ def read_captions(file, duration):
     return cues, issues
 
 
-def analyze_asset(path, transcript_path=None, *, ffmpeg="ffmpeg", ffprobe="ffprobe", stop=None):
+def resolve_media_tools(ffmpeg=None, ffprobe=None):
+    ffmpeg = ffmpeg or os.environ.get("CREATOR_AGENT_FFMPEG") or "ffmpeg"
+    ffmpeg = shutil.which(ffmpeg) or ffmpeg
+    ffprobe = ffprobe or os.environ.get("CREATOR_AGENT_FFPROBE")
+    if not ffprobe:
+        ffprobe = shutil.which("ffprobe")
+        if not ffprobe and Path(ffmpeg).is_file():
+            suffix = ".exe" if os.name == "nt" or Path(ffmpeg).suffix.lower() == ".exe" else ""
+            sibling = Path(ffmpeg).absolute().with_name(f"ffprobe{suffix}")
+            if sibling.is_file():
+                ffprobe = str(sibling)
+    return ffmpeg, ffprobe or "ffprobe"
+
+
+def analyze_asset(path, transcript_path=None, *, ffmpeg=None, ffprobe=None, stop=None):
     stop = stop if stop is not None else threading.Event()
+    ffmpeg, ffprobe = resolve_media_tools(ffmpeg, ffprobe)
     file = local_file(path)
     digest = content_hash(file, stop)
     stdout, _ = measure(
@@ -300,8 +316,8 @@ def analyze_asset(path, transcript_path=None, *, ffmpeg="ffmpeg", ffprobe="ffpro
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json-file", type=Path)
-    parser.add_argument("--ffmpeg", default="ffmpeg")
-    parser.add_argument("--ffprobe", default="ffprobe")
+    parser.add_argument("--ffmpeg")
+    parser.add_argument("--ffprobe")
     parser.add_argument("--stop-on-eof", action="store_true")
     args = parser.parse_args()
     stop = threading.Event()

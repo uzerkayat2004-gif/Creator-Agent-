@@ -1013,6 +1013,8 @@ class FootageAnalysisService {
       throw StateError('Local footage analyzer was not found.');
     }
     token.throwIfCancelled();
+    final ffmpeg = ffmpegExecutable ?? RuntimePaths.engine('ffmpeg');
+    final ffprobe = ffprobeExecutable ?? RuntimePaths.engine('ffprobe');
     final process = await Process.start(
       pythonExecutable ?? RuntimePaths.pythonExe() ?? 'python',
       [
@@ -1021,10 +1023,8 @@ class FootageAnalysisService {
         'utf8',
         File(script).absolute.path,
         '--stop-on-eof',
-        '--ffmpeg',
-        ffmpegExecutable ?? RuntimePaths.engine('ffmpeg') ?? 'ffmpeg',
-        '--ffprobe',
-        ffprobeExecutable ?? RuntimePaths.engine('ffprobe') ?? 'ffprobe',
+        if (ffmpeg != null) ...['--ffmpeg', ffmpeg],
+        if (ffprobe != null) ...['--ffprobe', ffprobe],
       ],
       runInShell: false,
     );

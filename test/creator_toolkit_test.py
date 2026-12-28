@@ -14,12 +14,33 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolkit"))
 import creator_toolkit as kit
+from footage_analyzer import resolve_media_tools
 
 
 def captions(shots):
     page, total = kit._build_hyperframes_html("Bridge", shots)
     found = re.search(r"\[\{\"index\".*?\}\]", page, re.S)
     return json.loads(found[0]), total
+
+
+class FootageMediaTools(unittest.TestCase):
+    def test_probe_resolves_beside_ffmpeg_without_path(self):
+        for suffix in ((".exe",) if os.name == "nt" else ("", ".exe")):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as tmp:
+                ffmpeg = Path(tmp) / f"ffmpeg{suffix}"
+                ffprobe = Path(tmp) / f"ffprobe{suffix}"
+                ffmpeg.touch()
+                with patch.dict(os.environ, {
+                    "CREATOR_AGENT_FFMPEG": str(ffmpeg),
+                    "PATH": str(Path(tmp) / "missing"),
+                }, clear=True):
+                    self.assertEqual(resolve_media_tools(), (str(ffmpeg), "ffprobe"))
+                    ffprobe.touch()
+                    self.assertEqual(resolve_media_tools(), (str(ffmpeg), str(ffprobe)))
+                    self.assertEqual(
+                        resolve_media_tools(str(ffmpeg), "custom-probe"),
+                        (str(ffmpeg), "custom-probe"),
+                    )
 
 
 class Revision(unittest.TestCase):
