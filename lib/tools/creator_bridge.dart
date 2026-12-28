@@ -1227,7 +1227,7 @@ class CreatorBridgeServer {
 
       case 'ca_revise_draft':
         final channel = FounderDrafts.draftLabel('${args['channel']}');
-        final text = args['text'].toString().trim();
+        final text = '${args['text'] ?? ''}'.trim();
         final post = workspace
             .rows('posts')
             .where((p) => p['id'] == args['postId'])
@@ -1237,6 +1237,8 @@ class CreatorBridgeServer {
           return {'ok': false, 'error': 'Draft not found.'};
         }
         if (archived(post['projectId']) case final no?) return no;
+        final noted = workspace.noteOnDraft(post, channel, args, callerThread);
+        if (noted['ok'] == false || text.isEmpty && noted.isNotEmpty) return noted;
         if (text.isEmpty || channel == 'X' && text.length > 1000) {
           return {
             'ok': false,

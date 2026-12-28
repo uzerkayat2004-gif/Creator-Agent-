@@ -161,6 +161,32 @@ extension _Studio on _DeskState {
   /// - Independent revision saving (editing X leaves LinkedIn untouched)
   /// - One-channel AI revision buttons
   /// - Optional "Why did you edit?" saved straight into Memory as an active lesson!
+  Future<String?> _correctStoryDialog(BuildContext context, String story) {
+    var text = story;
+    return showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Correct the story'),
+        content: SizedBox(
+          width: 460,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Your drafts keep their words. Any that no longer match are marked for you to check.', style: small),
+              gap,
+              field('What happened', (s) => text = s, initial: story, lines: 5),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, text.trim().isEmpty ? null : text), child: const Text('Save story')),
+        ],
+      ),
+    );
+  }
+
   Future<void> editPost(Data post) async {
     final open = FounderDrafts.draftChannels(post);
     if (open.isEmpty) return;
@@ -456,6 +482,49 @@ extension _Studio on _DeskState {
                                         },
                                   icon: const Icon(Icons.folder_zip_outlined, size: 16),
                                   label: const Text('Export all'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: changed
+                                      ? null
+                                      : () async {
+                                          final text = await _correctStoryDialog(ctx, '${post['source']}');
+                                          if (text == null || !ctx.mounted) return;
+                                          if (ctrl.isBlockedContent(text)) return tell('That contains a private word or possible credential.');
+                                          ws.correctStory(post, text);
+                                          refresh();
+                                          u(() {});
+                                        },
+                                  icon: const Icon(Icons.edit_note, size: 16),
+                                  label: const Text('Correct the story'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: changed
+                                      ? null
+                                      : () async {
+                                          final from = DateTime.now();
+                                          final d = await showDatePicker(context: ctx, firstDate: from, lastDate: from.add(const Duration(days: 365)), initialDate: from.add(const Duration(days: 1)));
+                                          if (d == null || !ctx.mounted) return;
+                                          final t = await chooseTime(9 * 60);
+                                          if (t == null || !ctx.mounted) return;
+                                          final at = DateTime(d.year, d.month, d.day, t ~/ 60, t % 60);
+                                          if (!at.isAfter(DateTime.now())) return tell('Choose a time that is still ahead.');
+                                          ws.remindDraft(post, platform, at);
+                                          refresh();
+                                          u(() {});
+                                        },
+                                  icon: const Icon(Icons.notifications_none, size: 16),
+                                  label: const Text('Remind me'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: changed
+                                      ? null
+                                      : () {
+                                          ws.markDraftPostedByCreator(post, platform);
+                                          refresh();
+                                          u(() {});
+                                        },
+                                  icon: const Icon(Icons.done_all, size: 16),
+                                  label: const Text('I posted this'),
                                 ),
                               ],
                             ),

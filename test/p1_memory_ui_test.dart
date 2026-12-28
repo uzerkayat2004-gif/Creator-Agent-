@@ -52,6 +52,13 @@ void main() {
       expect(ws.draftReview(p, 'LinkedIn'), 'approved');
       expect(find.textContaining('Kept · not posted'), findsOneWidget);
       expect(ws.approvals, isEmpty);
+      await press(t, find.text('Correct the story'));
+      await t.enterText(find.byType(TextFormField).last, 'I cut setup to four steps.');
+      await press(t, find.text('Save story'));
+      expect(p['source'], 'I cut setup to four steps.');
+      await press(t, find.text('I posted this'));
+      expect(find.text('You said you posted this'), findsOneWidget);
+      expect(ws.rows('publications'), isEmpty);
       await close(t);
     });
   }

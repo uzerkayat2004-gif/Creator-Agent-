@@ -484,4 +484,70 @@ extension DraftRequests on Workspace {
         'usefulParts': {for (final c in channels) c: deliverableGuide(c, format: post['format']?.toString()).parts},
     };
   }
+
+  /// What a draft call asks for besides new words. Empty when it asks for
+  /// nothing else. None of it publishes.
+  Data noteOnDraft(Data post, String channel, Data args, String key) {
+    String said(String k) => '${args[k] ?? ''}'.trim();
+    final out = <String, dynamic>{};
+    Data no(String why) => {'ok': false, 'error': why};
+    try {
+      if (said('correctedSource').isNotEmpty) {
+        final own = messages(key).where((m) => m['me'] == true && m['automated'] != true).toList().reversed.take(6).map((m) => '${m['body']}').join('\n');
+        final made = textProblems('${post['source']}\n$own', said('correctedSource')).where((p) => p.contains('you did not give')).toList();
+        if (made.isNotEmpty) return no('The creator did not say that. ${made.join(' ')}');
+        correctStory(post, said('correctedSource'));
+        out['checkAgainstCorrection'] = [for (final c in FounderDrafts.draftChannels(post)) if (_draftRow(post, c)['checkFacts'] == true) c];
+      }
+      if (said('clip').isNotEmpty) {
+        // Only a file the creator attached here or in no particular project.
+        final want = said('clip').split(RegExp(r'[\\/]')).last.toLowerCase();
+        final file = rows('attachments').where((a) =>
+            (a['projectId'] == null || a['projectId'] == post['projectId']) &&
+            (a['path'] == said('clip') || '${a['name']}'.toLowerCase() == want || '${a['path']}'.split(RegExp(r'[\\/]')).last.toLowerCase() == want)).firstOrNull;
+        if (file == null) return no('The creator has not attached that file.');
+        if (channel == 'Shot list') {
+          final scene = attachScene(post, '${file['path']}', scene: (args['scene'] as num?)?.toInt());
+          out
+            ..['scene'] = scene
+            ..['nextScene'] = nextScene(post);
+        } else {
+          out['file'] = attachDraftFile(post, channel, '${file['path']}');
+        }
+      }
+      if (said('remindAt').isNotEmpty) {
+        final at = DateTime.tryParse(said('remindAt'));
+        if (at == null || !at.isAfter(readClock())) return no('Give a future date and time for the reminder.');
+        remindDraft(post, channel, at);
+        out['reminder'] = at.toIso8601String();
+      }
+      if (said('wantedAccount').isNotEmpty || said('wantedAt').isNotEmpty) {
+        out['wanted'] = wantDraftPosted(post, channel, account: said('wantedAccount').isEmpty ? null : said('wantedAccount'), when: DateTime.tryParse(said('wantedAt')));
+      }
+    } on ArgumentError catch (e) {
+      return no('${e.message}');
+    }
+    if (out.isEmpty) return out;
+    save();
+    return {'ok': true, 'postId': post['id'], 'channel': channel, ...out, 'status': draftStatus(post, channel), 'publishing': 'off_private_draft_only'};
+  }
+
+  /// Tells the creator once that a version they asked about is due.
+  bool remindDraftsDue(DateTime time) {
+    var told = false;
+    for (final p in rows('posts')) {
+      for (final c in FounderDrafts.draftChannels(p)) {
+        final row = (p['versions'] as Map?)?[c] as Map?;
+        final at = DateTime.tryParse('${row?['remindAt'] ?? ''}');
+        if (at == null || at.isAfter(time)) continue;
+        row!.remove('remindAt');
+        if (row['postedByCreator'] != null) continue;
+        row['remindedAt'] = time.toIso8601String();
+        add('home', 'You asked me to remind you about your $c draft: “${clip('${p['source']}', 80)}”. It has not been posted.', source: 'Creator manager', origin: 'local', state: 'local', post: '${p['id']}')['at'] = time.toIso8601String();
+        told = true;
+      }
+    }
+    if (told) save();
+    return told;
+  }
 }

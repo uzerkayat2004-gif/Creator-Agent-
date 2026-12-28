@@ -525,7 +525,8 @@ extension CreatorSchedule on AgentController {
         final idea =
             workspace.heldReason('evening', time) == null &&
             (workspace.checkInIfDue(time) || workspace.draftAfterSilence(time));
-        if (alert || idea) _scheduleChanged();
+        final due = workspace.heldReason('alerts', time) == null && workspace.remindDraftsDue(time);
+        if (alert || idea || due) _scheduleChanged();
       }
       await runRoutines(time);
       if (_disposed || allPaused) return;

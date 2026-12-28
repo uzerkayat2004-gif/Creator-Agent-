@@ -119,10 +119,10 @@ const toolCatalog = <String, ToolSpec>{
   'ca_revise_draft': ToolSpec(
     id: 'ca_revise_draft',
     label: 'Revise one draft',
-    description: 'Add a new version of one channel of a private draft. Every other channel and all older versions stay unchanged. Read the draft first and pass the version number you edited. Never publishes. Pass baseVersion 0 to add a channel this story does not have yet.',
+    description: 'Add a new version of one channel of a private draft. Every other channel and all older versions stay unchanged. Read the draft first and pass the version number you edited. Never publishes. Pass baseVersion 0 to add a channel this story does not have yet. Leave text out to only record a corrected story, a clip for a shot list scene, or where and when the creator wants it posted. That stays a wish: nothing is posted.',
     effect: ToolEffect.write,
     roles: ['creator-manager', 'project-manager', 'social-manager'],
-    input: {'type': 'object', 'additionalProperties': false, 'required': ['postId', 'channel', 'text', 'baseVersion'], 'properties': {'postId': {'type': 'string', 'minLength': 1, 'maxLength': 200}, 'channel': {'type': 'string', 'minLength': 1, 'maxLength': 60}, 'text': {'type': 'string', 'minLength': 1, 'maxLength': 12000}, 'baseVersion': {'type': 'integer', 'minimum': 0, 'maximum': 10000}, 'reason': {'type': 'string', 'maxLength': 500}}},
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['postId', 'channel'], 'properties': {'postId': {'type': 'string', 'minLength': 1, 'maxLength': 200}, 'channel': {'type': 'string', 'minLength': 1, 'maxLength': 60}, 'text': {'type': 'string', 'minLength': 1, 'maxLength': 12000}, 'baseVersion': {'type': 'integer', 'minimum': 0, 'maximum': 10000}, 'reason': {'type': 'string', 'maxLength': 500}, 'correctedSource': {'type': 'string', 'minLength': 1, 'maxLength': 12000}, 'wantedAccount': {'type': 'string', 'maxLength': 120}, 'wantedAt': {'type': 'string', 'maxLength': 40}, 'remindAt': {'type': 'string', 'maxLength': 40}, 'clip': {'type': 'string', 'maxLength': 400}, 'scene': {'type': 'integer', 'minimum': 1, 'maximum': 100}}},
   ),
   'ca_list_recent_drafts': ToolSpec(
     id: 'ca_list_recent_drafts',

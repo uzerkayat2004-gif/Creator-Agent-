@@ -139,6 +139,7 @@ class _Resolver {
 
     final out = [...current];
     String? question;
+    final undecided = <String>{};
     final adding = RegExp(r'\b(?:also|as well|too|in addition|plus)\b', caseSensitive: false).hasMatch(text);
     final slots = <String, List<_Rule>>{};
     for (final r in rules) {
@@ -151,7 +152,10 @@ class _Resolver {
       if (spoken && !(adding && many)) continue;
       final (lead, asks) = _choose(e.value);
       question ??= asks;
-      if (asks != null) continue;
+      if (asks != null) {
+        undecided.add(dimension);
+        continue;
+      }
       for (final r in lead) {
         if (r.pick.exclude) {
           refused.add(r.pick);
@@ -171,6 +175,7 @@ class _Resolver {
     out.removeWhere((c) => c.source != ChoiceSource.currentRequest && refused.any((p) => p.dimension == c.dimension && '${p.value}' == '${c.value}'));
     out.addAll(notes);
     if (project != null) _projectDefaults(project, out);
+    out.removeWhere((c) => c.source == ChoiceSource.projectDefault && undecided.contains(c.dimension));
     final choices = _tidy(out);
     if (project != null && choices.any((c) => c.dimension == 'format' && (isVideoFormat(c.value) || c.value == 'image' || c.value == 'carousel'))) {
       choices.addAll(_assets(project).take(_limit - choices.length));

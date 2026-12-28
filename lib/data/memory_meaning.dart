@@ -130,7 +130,7 @@ final _formats = <String, RegExp>{
   'text': _r(
     r'\b(?:text[- ]only|only text|just (?:the )?text|text posts?|written posts?|text versions?|tweets?)\b',
   ),
-  'thread': _r(r'\bthread\b'),
+  'thread': _r(r'\bthreads?\b'),
   'long_video': _r(
     r'\b(?:long[- ]?form(?: videos?)?|long (?:youtube )?videos?|documentar(?:y|ies)|full[- ]length videos?|\d{1,2}[- ]minute (?:\w+ )?(?:videos?|documentar(?:y|ies)))\b',
   ),

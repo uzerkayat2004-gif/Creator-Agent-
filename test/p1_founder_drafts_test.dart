@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:creator_agent/data/memory_brief.dart';
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/phase1_contracts.dart';
+import 'package:creator_agent/engine/turn_policy.dart';
 import 'package:creator_agent/tools/creator_bridge.dart';
 import 'package:creator_agent/tools/creator_toolkit.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -168,6 +169,52 @@ void main() {
     expect(ws.nextScene(again)!['scene'], '2');
     expect(ws.attachScene(again, file('two.mp4').path)['rights'], 'not confirmed');
     expect(ws.nextScene(again), isNull);
+  });
+
+  test('chat corrects the story, places a clip, keeps a posting wish and reminds once', () async {
+    var at = DateTime(2026, 3, 2, 9);
+    ws.readClock = () => at;
+    say('It took two days to find a build error. Make a tweet.');
+    final r = await save({'source': 'It took two days to find a build error.', 'xText': 'Two days for one line.', 'drafts': [
+      {'channel': 'Shot list', 'text': 'One scene.', 'parts': [{'scene': '1', 'framing': 'Desk', 'seconds': 5}]},
+    ]});
+    final id = r['postId'];
+    Future<Data> note(String channel, Map<String, dynamic> more) async {
+      final args = {'postId': id, 'channel': channel, ...more};
+      final out = await bridge.dispatch('ca_revise_draft', args, home);
+      if (out['ok'] != true) return out;
+      return verifySaved('ca_revise_draft', args, out, posts: ws.rows('posts'), sources: (_) => const [], probe: (_) async => const {});
+    }
+
+    final made = await note('X', {'correctedSource': 'It took nine days to find a build error.'});
+    expect(made['ok'], isFalse, reason: 'Nobody said nine');
+    say('Sorry, it was three days.');
+    final fixed = await note('X', {'correctedSource': 'It took three days to find a build error.'});
+    expect(fixed['ok'], isTrue, reason: '$fixed');
+    expect(fixed['checkAgainstCorrection'], ['X']);
+
+    final clip = file('desk.mp4');
+    expect((await note('Shot list', {'clip': clip.path}))['ok'], isFalse, reason: 'Not attached by the creator');
+    ws.recordAttachment(name: 'desk.mp4', path: clip.path);
+    final placed = await note('Shot list', {'clip': 'desk.mp4', 'scene': 1});
+    expect(placed['scene']['rights'], 'not confirmed');
+    expect(placed['nextScene'], isNull);
+
+    final wanted = await note('X', {'wantedAccount': 'my company', 'wantedAt': '2026-03-03T10:00:00'});
+    expect(wanted['wanted']['status'], 'not_posted');
+    expect(wanted['status'], startsWith('Not posted'));
+    expect((await note('X', {'remindAt': '2026-03-01T10:00:00'}))['ok'], isFalse);
+    expect((await note('X', {'remindAt': '2026-03-03T09:00:00'}))['ok'], isTrue);
+    expect(ws.remindDraftsDue(at), isFalse);
+    reopen();
+    at = DateTime(2026, 3, 3, 9, 1);
+    ws.readClock = () => at;
+    expect(ws.remindDraftsDue(at), isTrue);
+    expect(ws.messages('home').last['body'], contains('It has not been posted'));
+    expect(ws.remindDraftsDue(at), isFalse, reason: 'Once');
+    expect(ws.rows('publications'), isEmpty);
+    expect(ws.approvals, isEmpty);
+    expect(post(r)['X'], hasLength(1), reason: 'No words changed');
   });
 
   test('S5 the day-39 brief reaches private work; posting stays undone', () async {
