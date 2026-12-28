@@ -130,6 +130,18 @@ void main() {
     expect(p.ws.rows('publications'), isEmpty);
   });
 
+  test('the Researcher reads first when the project has one, else the manager', () async {
+    p.ws.setResearcherEnabled(project, true);
+    await toPlan();
+    expect((p.job['evidence'] as List).map((e) => e['by']).toSet(), {'Researcher'});
+    expect(p.job['researchState'], 'completed');
+    expect(p.toolkit.count('web_fetch'), 2);
+    p.ws.setResearcherEnabled(project, false);
+    await p.say('Make a 30-second Short about Roman roads and Roman arches', project: project);
+    await p.settle();
+    expect((p.job['evidence'] as List).map((e) => e['by']).toSet(), {'Project manager'});
+  });
+
   test('checking sources in the Sources panel carries the job on', () async {
     final job = await toPlan();
     for (final s in p.ws.projectSources(project)) {
