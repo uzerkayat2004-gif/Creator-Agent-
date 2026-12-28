@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'creator_toolkit.dart';
 import '../engine/account_broker.dart';
+import '../engine/account_profile_storage.dart';
 import '../platform/runtime_paths.dart';
 import '../platform/windows_job.dart';
 
@@ -201,14 +202,30 @@ class BrowserServiceClient {
     }
   }
 
-  Map<String, dynamic> browserRequest(Map<String, dynamic> payload) {
+  Map<String, dynamic> browserRequest(
+    Map<String, dynamic> payload, {
+    BrowserProfileStorageSpec? profileStorage,
+  }) {
     final anonymous = AccountBroker.anonymousBrowser(
       fromAgent: payload['fromAgent'] == true && payload['action'] != 'signed_in',
       role: '${payload['actor_role'] ?? payload['role'] ?? ''}',
-      requested: payload['anonymous'] == true || payload['isolated'] == true ||
+      requested:
+          payload['anonymous'] == true ||
+          payload['isolated'] == true ||
           '${payload['role']}'.toLowerCase() == 'researcher',
     );
-    return {...payload, 'shared': !anonymous && _shared, 'anonymous': anonymous};
+    if (!anonymous && profileStorage != null && !profileStorage.isAnonymous) {
+      return {
+        ...payload,
+        ...profileStorage.toBrowserPayloadFields(),
+        'anonymous': false,
+      };
+    }
+    return {
+      ...payload,
+      'shared': !anonymous && _shared,
+      'anonymous': anonymous,
+    };
   }
 
   Future<Map<String, dynamic>> _send(

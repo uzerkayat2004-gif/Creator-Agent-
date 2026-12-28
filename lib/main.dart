@@ -48,6 +48,7 @@ import 'ui/rich_text.dart';
 import 'data/secret_vault.dart';
 import 'data/shared_folder.dart';
 import 'engine/role_capabilities.dart';
+import 'ui/accounts_panel.dart';
 import 'ui/shorts_panel.dart';
 import 'ui/tools_panel.dart';
 import 'platform/component_update.dart';
