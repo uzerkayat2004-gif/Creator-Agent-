@@ -61,7 +61,8 @@ void main() {
 
   setUp(() async {
     b = await boot();
-    p = b.ws.create('Alpha launch', 'Video', 0);
+    p = b.ws.create('Alpha launch', 'Video', 0)
+        ..remove('policy'); // Historical specialist roster before migration.
     p['team'] = [0, 1, 2, 3, 4, 5, 6];
   });
 
@@ -114,7 +115,7 @@ void main() {
 
   test('a draft in another project is never a candidate', () async {
     await draft('Launch day story');
-    final other = b.ws.create('Beta recap', 'Short', 0);
+    final other = b.ws.create('Beta recap', 'Short', 0)..remove('policy');
     b.ws.post('Private beta numbers', 'x', 'l', 'social-manager', '${other['id']}/3', projectId: '${other['id']}');
     expect((await say('Make that post shorter', role: 3)).outcome, SendOutcome.sentToAi);
     expect(prompt(), isNot(contains('Private beta numbers')));

@@ -114,6 +114,7 @@ extension _Studio on _DeskState {
         roleIdx: agent,
         forceAi: true,
         isPairDraft: true,
+        review: ws.chatMode==chatModeReview ? (payload)=>_confirmSend(payload) : null,
       );
       if (res.message != null) tell(res.message!);
       refresh();

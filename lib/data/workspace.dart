@@ -1089,6 +1089,10 @@ class Workspace {
     String? postId,
     String? summary,
   }) {
+    final project=find(projectId);
+    final itemId=postId!=null
+        ? (rows('posts').where((p)=>p['id']==postId).firstOrNull?['itemId'])
+        : (project==null ? null : workingRecord(project)?['id']);
     final existingCount = artifacts
         .where((a) => a['projectId'] == projectId && a['kind'] == kind)
         .length;
@@ -1101,6 +1105,7 @@ class Workspace {
       'path': ?path,
       'postId': ?postId,
       'summary': ?summary,
+      if(itemId!=null) 'itemId':itemId,
       'version': existingCount + 1,
       'createdAt': now(),
     };
@@ -1142,8 +1147,14 @@ class Workspace {
 
   List<Data> projectSources(Data p) => activeInputs(p, 'sourceRefs', 'sources');
   List<Data> projectShots(Data p) => activeInputs(p, 'shots', 'shots');
-  List<Data> projectCovers(Data p) =>
-      ((p['covers'] ??= <Data>[]) as List).cast<Data>();
+  List<Data> projectCovers(Data p) {
+    final key=workingRecord(p)?['id'];
+    if(key==null)return ((p['covers'] ??= <Data>[]) as List).cast<Data>();
+    return itemCovers(p,key as String);
+  }
+
+  List<Data> itemCovers(Data p,String key) =>
+      ((((p['itemCovers']??=<String,dynamic>{}) as Map)[key]??=<Data>[]) as List).cast<Data>();
 
   Data addProjectSource(
     Data p, {

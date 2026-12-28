@@ -30,35 +30,81 @@ Future<Data> _runWorkspaceGoal(
       'reason': 'Enter a topic without protected details.',
     };
   }
-  if(ctrl.allPaused || ws.carriesForgotten(topic)) {
-    return {'status':'needs_input','reason':'Work is paused or this topic contains removed details.'};
+  if (ctrl.allPaused || ws.carriesForgotten(topic)) {
+    return {
+      'status': 'needs_input',
+      'reason': 'Work is paused or this topic contains removed details.',
+    };
   }
   final key = requestKey ?? id();
-  final earlier=ws.goals.where((g)=>g['workspaceId']==pid && g['requestKey']==key && (itemId==null ? g['implicitBrief']==true : g['itemId']==itemId)).firstOrNull;
-  if(earlier!=null){
-    if(earlier['title']!=topic || itemId!=null && itemId!=earlier['itemId']) {
-      return {'status':'needs_input','reason':'The request belongs to different work.'};
+  final earlier = ws.goals
+      .where(
+        (g) =>
+            g['workspaceId'] == pid &&
+            g['requestKey'] == key &&
+            (itemId == null
+                ? g['implicitBrief'] == true
+                : g['itemId'] == itemId),
+      )
+      .firstOrNull;
+  if (earlier != null) {
+    if (earlier['title'] != topic ||
+        itemId != null && itemId != earlier['itemId']) {
+      return {
+        'status': 'needs_input',
+        'reason': 'The request belongs to different work.',
+      };
     }
     return earlier;
   }
-  final mode=itemId==null?project['deliverableMode'] as String? ?? 'full_cut':'full_cut';
-  final stopPoint=mode=='research' || RegExp(r'\bresearch[- ]only\b|\bonly research\b',caseSensitive:false).hasMatch(topic)
-      ?'research_only':mode=='outline'?'outline_only':'private_review';
-  var item=itemId==null?null:ws.contentItem(itemId);
-  if(itemId!=null && (item==null || item.workspaceId!=pid || item.archived)) {
-    return {'status':'needs_input','reason':'Choose an active item in this workspace.'};
+  final mode = itemId == null
+      ? project['deliverableMode'] as String? ?? 'full_cut'
+      : 'full_cut';
+  final stopPoint =
+      mode == 'research' ||
+          RegExp(
+            r'\bresearch[- ]only\b|\bonly research\b',
+            caseSensitive: false,
+          ).hasMatch(topic)
+      ? 'research_only'
+      : mode == 'outline'
+      ? 'outline_only'
+      : 'private_review';
+  var item = itemId == null ? null : ws.contentItem(itemId);
+  if (itemId != null &&
+      (item == null || item.workspaceId != pid || item.archived)) {
+    return {
+      'status': 'needs_input',
+      'reason': 'Choose an active item in this workspace.',
+    };
   }
-  if(itemId==null){
+  if (itemId == null) {
     // Continue a blocked run of the same brief. Never infer revision from a
     // second request key or reuse sources from an unrelated earlier topic.
-    final selected=ws.itemForThread('$pid/0');
-    if(requestKey==null && selected?.objective==topic && selected?.stopPoint==stopPoint &&
-       ws.goals.any((g)=>g['itemId']==selected!.id && ['running','needs_input','failed','awaiting_review'].contains(g['status']))) {
-      item=selected;
+    final selected = ws.itemForThread('$pid/0');
+    if (requestKey == null &&
+        selected?.objective == topic &&
+        selected?.stopPoint == stopPoint &&
+        ws.goals.any(
+          (g) =>
+              g['itemId'] == selected!.id &&
+              [
+                'running',
+                'needs_input',
+                'failed',
+                'awaiting_review',
+              ].contains(g['status']),
+        )) {
+      item = selected;
     }
-    item??=ws.startBrief(project,topic,stop:stopPoint,takeLegacyInputs:true);
+    item ??= ws.startBrief(
+      project,
+      topic,
+      stop: stopPoint,
+      takeLegacyInputs: true,
+    );
   }
-  var current=item!;
+  var current = item!;
   // Version checks now use the item's own inputs, including jobs started
   // without an explicit selection. Switching the visible item is harmless.
   if (ws.goals.any(
@@ -198,7 +244,9 @@ Future<Data> _runWorkspaceGoal(
   }
 
   void checkCurrent() {
-    if (ctrl.allPaused || ctrl._disposed || ctrl.background.epoch != workEpoch) {
+    if (ctrl.allPaused ||
+        ctrl._disposed ||
+        ctrl.background.epoch != workEpoch) {
       throw const _GoalBlocked(
         'Work is paused or closed. Resume before retrying.',
       );
@@ -251,18 +299,22 @@ Future<Data> _runWorkspaceGoal(
           job['workerProcesses'] = workers.length;
           persist();
         },
-        () => server.toolkit.withWorkPriority(true, () => server.dispatch(name, args, {
-          'agentId': actor,
-          'sessionKey': ws.sessionKeyFor(thread),
-          'goalJob': jobId,
-        }, grant: grant), isCurrent: () {
-          try {
-            checkCurrent();
-            return true;
-          } on _GoalBlocked {
-            return false;
-          }
-        }),
+        () => server.toolkit.withWorkPriority(
+          true,
+          () => server.dispatch(name, args, {
+            'agentId': actor,
+            'sessionKey': ws.sessionKeyFor(thread),
+            'goalJob': jobId,
+          }, grant: grant),
+          isCurrent: () {
+            try {
+              checkCurrent();
+              return true;
+            } on _GoalBlocked {
+              return false;
+            }
+          },
+        ),
       );
       checkCurrent();
       call['status'] = result['ok'] == true ? 'ok' : 'failed';
@@ -288,8 +340,9 @@ Future<Data> _runWorkspaceGoal(
         path is! String ||
         !extensions.any(path.toLowerCase().endsWith) ||
         !WorkspaceContractCompat.isCanonicalItemPath(root, current.id, path) ||
-        !outputPathKey(File(path).absolute.path)
-            .startsWith('${outputPathKey(output.path)}${Platform.pathSeparator}') ||
+        !outputPathKey(File(path).absolute.path).startsWith(
+          '${outputPathKey(output.path)}${Platform.pathSeparator}',
+        ) ||
         !File(path).existsSync() ||
         File(path).lengthSync() == 0) {
       return null;
@@ -303,26 +356,43 @@ Future<Data> _runWorkspaceGoal(
       return stop('The workspace manager is unavailable.');
     }
     checkCurrent();
-    if (independentResearch != null && independentResearch.itemId == current.id &&
+    if (independentResearch != null &&
+        independentResearch.itemId == current.id &&
         independentResearch.workspaceId == pid) {
       final checkpoint = await ctrl.runIndependentResearch(
-        independentResearch, independent: true, justification: researchJustification,
-        alreadyAnswered: current.sourceRefs.any((s) =>
-          s['status'] == 'verified' && s['reviewedByOwner'] == true),
+        independentResearch,
+        independent: true,
+        justification: researchJustification,
+        alreadyAnswered: current.sourceRefs.any(
+          (s) => s['status'] == 'verified' && s['reviewedByOwner'] == true,
+        ),
       );
       checkCurrent();
       if (checkpoint != null) {
         job['researchAssignmentId'] = checkpoint['assignmentId'];
         job['researchState'] = checkpoint['state'];
         if (checkpoint['state'] == ResearchState.completed.name) {
-          final result=checkpoint['handoff'] as Map;
-          post(['Independent research · unverified. No changes to the cut.',
-            for(final (i,entry) in (checkpoint['observations'] as List).indexed)
-              '${i+1}. ${entry["text"]}\n${entry["url"]}',
-            result['uncertainty'], ...result['conflictingEvidence'],result['recommendation']].join('\n'));
-        } else if ({ResearchState.budgetStopped.name, ResearchState.failed.name}.contains(checkpoint['state'])) {
-          ctrl.requestResearchDecision(independentResearch, 'unavailable-evidence',
-              'Supply another approved public source for this research.');
+          final result = checkpoint['handoff'] as Map;
+          post(
+            [
+              'Independent research · unverified. No changes to the cut.',
+              for (final (i, entry)
+                  in (checkpoint['observations'] as List).indexed)
+                '${i + 1}. ${entry["text"]}\n${entry["url"]}',
+              result['uncertainty'],
+              ...result['conflictingEvidence'],
+              result['recommendation'],
+            ].join('\n'),
+          );
+        } else if ({
+          ResearchState.budgetStopped.name,
+          ResearchState.failed.name,
+        }.contains(checkpoint['state'])) {
+          ctrl.requestResearchDecision(
+            independentResearch,
+            'unavailable-evidence',
+            'Supply another approved public source for this research.',
+          );
         }
         persist();
       }
@@ -462,10 +532,19 @@ Future<Data> _runWorkspaceGoal(
       if (!assembled ||
           !const ['.wav', '.mp3'].any(audio.toLowerCase().endsWith) ||
           !captions.toLowerCase().endsWith('.srt') ||
-          [audio, captions].any((path) =>
-            !WorkspaceContractCompat.isCanonicalItemPath(root, current.id, path) ||
-            !File(path).existsSync() || File(path).lengthSync() == 0)) {
-        return stop('Prepared narration and captions require existing WAV or MP3 and SRT files and approved visuals in this item.');
+          [audio, captions].any(
+            (path) =>
+                !WorkspaceContractCompat.isCanonicalItemPath(
+                  root,
+                  current.id,
+                  path,
+                ) ||
+                !File(path).existsSync() ||
+                File(path).lengthSync() == 0,
+          )) {
+        return stop(
+          'Prepared narration and captions require existing WAV or MP3 and SRT files and approved visuals in this item.',
+        );
       }
       preparedPaths.addAll([audio, captions]);
     }
@@ -475,7 +554,8 @@ Future<Data> _runWorkspaceGoal(
       render,
       if (preparedNarration == null) ...[
         'ca_tts_generate',
-        if (ctrl.vault.read('elevenlabs-api-key') == null) 'ca_transcribe_audio',
+        if (ctrl.vault.read('elevenlabs-api-key') == null)
+          'ca_transcribe_audio',
       ],
       'ca_generate_cover',
     ]) {
@@ -498,11 +578,14 @@ Future<Data> _runWorkspaceGoal(
     final canonicalCaptions = tts == null
         ? null
         : fileFrom(tts, {'.srt'}, field: 'captionsPath');
-    final captions = preparedNarration?.captions ?? canonicalCaptions ?? fileFrom(
-      await tool('ca_transcribe_audio', {'projectId': pid, 'path': audio}),
-      {'.srt'},
-      field: 'srtPath',
-    );
+    final captions =
+        preparedNarration?.captions ??
+        canonicalCaptions ??
+        fileFrom(
+          await tool('ca_transcribe_audio', {'projectId': pid, 'path': audio}),
+          {'.srt'},
+          field: 'srtPath',
+        );
     if (captions == null) {
       return stop(
         'Timed captions could not be produced. Check transcription capability and retry.',
@@ -563,8 +646,11 @@ Future<Data> _runWorkspaceGoal(
     steps[index++]['status'] = 'done';
     stage('review');
     checkCurrent();
-    if (preparedNarration != null && ws.mediaVersion(preparedPaths) != preparedVersion) {
-      return stop('Prepared narration or captions changed during production. Start a new job.');
+    if (preparedNarration != null &&
+        ws.mediaVersion(preparedPaths) != preparedVersion) {
+      return stop(
+        'Prepared narration or captions changed during production. Start a new job.',
+      );
     }
     final quality = QualityGate.evaluateShort(
       width: (cut['width'] as num?)?.toInt(),
@@ -580,13 +666,23 @@ Future<Data> _runWorkspaceGoal(
         'Quality gate: ${(quality['issues'] as List).join(' ')} Verify the cut duration and media.',
       );
     }
-    String snapshot(String input, String name) => File(input).copySync(
-      '${output.path}${Platform.pathSeparator}$name',
-    ).path;
+    String snapshot(String input, String name) =>
+        File(input)
+            .copySync('${output.path}${Platform.pathSeparator}$name')
+            .path;
     final files = [
-      video, firstCover,
-      if (preparedNarration == null) ...[audio, captions] else ...[
-        snapshot(audio, audio.toLowerCase().endsWith('.wav') ? 'narration.wav' : 'narration.mp3'),
+      video,
+      firstCover,
+      if (preparedNarration == null) ...[
+        audio,
+        captions,
+      ] else ...[
+        snapshot(
+          audio,
+          audio.toLowerCase().endsWith('.wav')
+              ? 'narration.wav'
+              : 'narration.mp3',
+        ),
         snapshot(captions, 'captions.srt'),
       ],
       altCover,
@@ -642,8 +738,9 @@ Future<Data> _runWorkspaceGoal(
         ..['itemId'] = current.id
         ..['revisionId'] = revision.id;
     }
-    if (ws.workingRecord(project)?['id']==current.id) {
-      final covers = ws.projectCovers(project);
+    {
+      final covers = ws.itemCovers(project, current.id);
+      for(final cover in covers){cover['selected']=false;}
       for (final (path, hook) in [
         (firstCover, clip(topic, 65)),
         (altCover, 'Alternate hook'),
@@ -653,15 +750,15 @@ Future<Data> _runWorkspaceGoal(
           'path': path,
           'title': current.title,
           'hook': hook,
-          'selected': covers.isEmpty,
+          'selected': path == firstCover,
           'at': now(),
           'itemId': current.id,
           'revisionId': revision.id,
         });
       }
-      project
-        ..remove('cutReady')
-        ..remove('unreadyReason');
+      if (ws.workingRecord(project)?['id'] == current.id) {
+        project..remove('cutReady')..remove('unreadyReason');
+      }
     }
     final approval = ws.createApproval(
       action: 'review_cut',

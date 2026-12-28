@@ -173,6 +173,11 @@ extension WorkspaceItems on Workspace {
     _unlinkItemFromAssets(itemId);
     _variants.removeWhere((variant) => variant['itemId'] == itemId);
     _revisions.removeWhere((revision) => revision['itemId'] == itemId);
+    final project=find(contentItem(itemId)!.workspaceId);
+    (project?['itemCovers'] as Map?)?.remove(itemId);
+    if(project?['workingItemId']==itemId)project?.remove('workingItemId');
+    rows('researchRecords').removeWhere((r)=>r['itemId']==itemId);
+    rows('researchAssignments').removeWhere((r)=>r['itemId']==itemId);
     _items.removeWhere((item) => item['id'] == itemId);
     save();
   }

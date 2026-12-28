@@ -68,7 +68,9 @@ void main() {
   });
 
   test('waiting for a specialist ends after its own limit', () async {
-    final p = b.ws.create('Alpha launch', 'Video', 0)..['team'] = [0, 1];
+    final p = b.ws.create('Alpha launch', 'Video', 0)
+        ..remove('policy') // Historical specialist roster before migration.
+        ..['team'] = [0, 1];
     final handed = b.model('ca_delegate_to_role', {'projectId': p['id'], 'role': 'Researcher', 'instruction': 'Find one report', 'waitForReply': true});
     await tick();
     // The specialist never answers. Its own wait ends first.

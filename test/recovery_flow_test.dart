@@ -56,8 +56,13 @@ void main() {
   const task = {'text': 'Film the intro'};
   const note = {'category': 'decision', 'text': 'Captions stay under two lines'};
 
+  // Replay receipts from the pre-policy host. Current workspaces reject
+  // legacy direct writes and specialist threads (see repair_workflow_test).
+  Data legacyProject(Workspace ws) => ws.create('Rome','Short',0)..remove('policy');
+
   Future<(Workspace, AgentController, FakeLink)> open() async {
     final ws = Workspace(sqlite3.open('${dir.path}/creator.sqlite'));
+    for(final p in ws.projects){p.remove('policy');}
     ws.data['activeOpenClawModel'] = 'openai/default';
     final link = FakeLink();
     final bot = AgentController(workspace: ws, dataDir: dir.path, engine: buildFakeEngine(link), autoStart: false);
@@ -245,7 +250,7 @@ void main() {
       Workspace ws,
       AgentController bot,
     ) async {
-      final project = ws.create('Rome', 'Short', 0);
+      final project = legacyProject(ws);
       expect(SharedFolder(ws, dataDir: dir.path).share(project, source.path), isNull);
       ws.save();
       return {'projectId': project['id'], 'file': 'notes.md'};
@@ -330,7 +335,7 @@ void main() {
         beforeEffect: true,
         prepare: (ws, _) async {
           final social = roles.indexOf('Social manager');
-          final project = ws.create('Rome', 'Short', 0)..['team'] = [0, social];
+          final project = legacyProject(ws)..['team'] = [0, social];
           ws.save();
           return {
             'projectId': project['id'],
@@ -394,7 +399,7 @@ void main() {
   test('A tool that answers after its reply was stopped is recorded on that reply', () async {
     final (ws, bot, link) = await open();
     final social = roles.indexOf('Social manager');
-    final project = ws.create('Rome', 'Short', 0)..['team'] = [0, social];
+    final project = legacyProject(ws)..['team'] = [0, social];
     final thread = '${project['id']}/$social';
     final first = await ask(bot);
     final session = ws.sessionKeyFor('home');
@@ -462,7 +467,7 @@ void main() {
   test('An interrupted specialist change needs creator confirmation before retry', () async {
     final (ws, bot, _) = await open();
     final social = roles.indexOf('Social manager');
-    final project = ws.create('Rome', 'Short', 0)..['team'] = [0, social];
+    final project = legacyProject(ws)..['team'] = [0, social];
     final thread = '${project['id']}/$social';
     final parent = await ask(bot);
     final parentMessage = askedId(ws);
@@ -524,7 +529,7 @@ void main() {
   test('A completed specialist hand-off is recovered without sending it twice', () async {
     final (ws, bot, link) = await open();
     final social = roles.indexOf('Social manager');
-    final project = ws.create('Rome', 'Short', 0)..['team'] = [0, social];
+    final project = legacyProject(ws)..['team'] = [0, social];
     final thread = '${project['id']}/$social';
     final parent = await ask(bot);
     final parentMessage = askedId(ws);
@@ -682,7 +687,7 @@ void main() {
       const {},
       beforeEffect: true,
       prepare: (ws, _) async {
-        final project = ws.create('Rome', 'Short', 0);
+        final project = legacyProject(ws);
         expect(SharedFolder(ws, dataDir: dir.path).share(project, source.path), isNull);
         return {'projectId': project['id'], 'file': 'notes.md'};
       },
@@ -714,6 +719,7 @@ void main() {
   test('A retry sends to the creator-selected current model', () async {
     final (ws, bot, link) = await open();
     const text = 'Suggest one harmless idea for a short video.';
+    for(final p in ws.projects){p.remove('policy');}
     ws.data['activeOpenClawModel'] = 'openai/model-A';
     link.onFrame = (frame) {
       if (frame['method'] == 'chat.send') {
@@ -735,6 +741,7 @@ void main() {
     final firstSend = link.sent.singleWhere((frame) => frame['method'] == 'chat.send');
     expect((firstSend['params'] as Map)['model'], 'openai/model-A');
 
+    for(final p in ws.projects){p.remove('policy');}
     ws.data['activeOpenClawModel'] = 'openai/model-B';
     link.onFrame = (frame) {
       if (frame['method'] == 'chat.send') {
@@ -877,7 +884,7 @@ void main() {
   test('A saved result for generated media is reused only while its file exists', () async {
     final (ws, bot, _) = await open();
     final editor = roles.indexOf('Editor');
-    final project = ws.create('Rome', 'Short', 0)..['team'] = [0, editor];
+    final project = legacyProject(ws)..['team'] = [0, editor];
     final thread = '${project['id']}/$editor';
     Future<String> askEditor({String? retry}) async {
       final sent = await bot.sendMessage(
@@ -919,7 +926,7 @@ void main() {
 
   test('A retry checks the project again instead of trusting the first attempt', () async {
     final (ws, bot, _) = await open();
-    final project = ws.create('Rome', 'Short', 0);
+    final project = legacyProject(ws);
     final args = {'projectId': project['id'], 'title': 'Publish the short'};
     final first = await ask(bot);
     // The first attempt was cut off before the change, then the project was archived.

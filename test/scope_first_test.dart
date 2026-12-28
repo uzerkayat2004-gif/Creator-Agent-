@@ -427,6 +427,8 @@ void main() {
     test(
       'record-draft returns only a generic warning for an outside duplicate',
       () async {
+        // Simulate an older social-manager workspace before retirement.
+        world.projectA.remove('policy');
         world.projectA['team'] = [...world.projectA['team'] as List, 3];
         world.workspace.sessionKeyFor('${world.projectA['id']}/3');
         final outside = world.workspace.post(

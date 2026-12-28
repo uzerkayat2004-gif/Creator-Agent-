@@ -222,7 +222,8 @@ class CreatorBridgeServer {
 
   bool _usesAssignmentPolicy(Data project) =>
       project['workspacePolicy'] != null ||
-      (assignmentItem != null && project['policy'] != null);
+      (assignmentItem != null && (project['policy'] != null ||
+          (workspace.data['migrationState'] as Map?)?['status']=='completed'));
 
   CapabilityGrant _workspaceGrant(String roleId, Data project, ContentItem? item) {
     try {

@@ -62,70 +62,142 @@ else:
     root.deleteSync(recursive: true);
   });
 
-
   test('Two distinct Start Goal requests from an empty workspace can become two Shorts', () async {
     final pid = project['id'] as String;
     expect(ws.itemsForWorkspace(pid), isEmpty);
-    final a = await ctrl.runProjectGoal(project:project,objective:'Research only: make a new Short on Roman bridges', requestKey:'bridges');
-    final b = await ctrl.runProjectGoal(project:project,objective:'Research only: make a different new Short on Egyptian ships',requestKey:'ships');
-    final items=ws.itemsForWorkspace(pid);
-    expect(a['id'],isNotNull);
-    expect(b['id'],isNotNull);
-    expect(items,hasLength(2));
+    final a = await ctrl.runProjectGoal(
+      project: project,
+      objective: 'Research only: make a new Short on Roman bridges',
+      requestKey: 'bridges',
+    );
+    final b = await ctrl.runProjectGoal(
+      project: project,
+      objective: 'Research only: make a different new Short on Egyptian ships',
+      requestKey: 'ships',
+    );
+    final items = ws.itemsForWorkspace(pid);
+    expect(a['id'], isNotNull);
+    expect(b['id'], isNotNull);
+    expect(items, hasLength(2));
   });
   test('Default controller exposes a workspace account broker after initialization', () {
-    expect(ctrl.bridge,isNotNull);
-    expect(ctrl.bridge!.accountBroker,isNotNull);
+    expect(ctrl.bridge, isNotNull);
+    expect(ctrl.bridge!.accountBroker, isNotNull);
   });
 
-  test('Production defaults use a workspace policy even before selecting an item', () {
-    final pid=project['id'] as String;
-    expect(project['policy'],isNotNull);
-    final grant=ctrl.bridge!.capabilityGrant(ws.sessionKeyFor('$pid/0'),'project-manager')!;
-    expect(grant.profile,isNotNull);
-    expect(grant.stage,isNotNull);
-    expect(grant.tools, isNot(contains('ca_video_edit')));
-  });
+  test(
+    'Production defaults use a workspace policy even before selecting an item',
+    () {
+      final pid = project['id'] as String;
+      expect(project['policy'], isNotNull);
+      final grant = ctrl.bridge!.capabilityGrant(
+        ws.sessionKeyFor('$pid/0'),
+        'project-manager',
+      )!;
+      expect(grant.profile, isNotNull);
+      expect(grant.stage, isNotNull);
+      expect(grant.tools, isNot(contains('ca_video_edit')));
+    },
+  );
 
   test('Founder posts use the same library with independent destinations', () {
-    final p=ws.create('Founder','Founder writing',1);
-    final row=ws.post('Eight steps became three','Eight to three','We shortened onboarding','local','home',projectId:p['id']);
-    final item=ws.itemsForWorkspace(p['id']).single;
-    ws.reviseDraftChannel(row,'X','8 to 3');
-    expect(ws.revisionsForVariant(item.activeVariantIds['x']!).length,2);
-    expect(ws.revisionsForVariant(item.activeVariantIds['linkedin']!).single.content['text'],'We shortened onboarding');
+    final p = ws.create('Founder', 'Founder writing', 1);
+    final row = ws.post(
+      'Eight steps became three',
+      'Eight to three',
+      'We shortened onboarding',
+      'local',
+      'home',
+      projectId: p['id'],
+    );
+    final item = ws.itemsForWorkspace(p['id']).single;
+    ws.reviseDraftChannel(row, 'X', '8 to 3');
+    expect(ws.revisionsForVariant(item.activeVariantIds['x']!).length, 2);
+    expect(
+      ws
+          .revisionsForVariant(item.activeVariantIds['linkedin']!)
+          .single
+          .content['text'],
+      'We shortened onboarding',
+    );
   });
-  test('Saved grants and focused work survive restart, and revocation is durable',()async{
-    final pid=project['id'] as String;
-    Future<void> say(String text)async{
-      final result=await ctrl.sendMessage(rawText:text,threadKey:'$pid/0',project:project);
-      expect(result.outcome,SendOutcome.handledLocally);
-    }
-    void restart(){
-      ctrl.dispose();
-      ws.dispose();
-      ws=Workspace(sqlite3.open('${root.path}/owner.sqlite'));
-      ctrl=AgentController(workspace:ws,dataDir:root.absolute.path,autoStart:false);
-      project=ws.find(pid)!;
-    }
-    ws.recordMetric(channel:'YouTube',on:DateTime.now(),count:803,source:'manual');
-    await say('New short: Roman bridges');
-    final a=ws.itemForThread('$pid/0')!;
-    ws.addProjectSource(project,title:'Arches');
-    await say('New short: Ships');
-    final b=ws.itemForThread('$pid/0')!;
-    expect(b.sourceRefs,isEmpty);
-    await say('Revise item: Roman bridges');
-    expect(ws.itemForThread('$pid/0')!.id,a.id);
-    await say('Allow local metrics for YouTube');
-    restart();
-    expect(ws.projectSources(project).single['title'],'Arches');
-    expect(ws.contentItem(b.id)!.sourceRefs,isEmpty);
-    await say('Review local metrics');
-    expect(ws.messages('$pid/0').last.toString(),contains('803'));
-    await say('Revoke local metrics');
-    restart();
-    await say('Review local metrics');
-    expect(ws.messages('$pid/0').last.toString(),isNot(contains('803')));
-  });
+  test(
+    'Saved grants and focused work survive restart, and revocation is durable',
+    () async {
+      final pid = project['id'] as String;
+      Future<void> say(String text) async {
+        final result = await ctrl.sendMessage(
+          rawText: text,
+          threadKey: '$pid/0',
+          project: project,
+        );
+        expect(result.outcome, SendOutcome.handledLocally);
+      }
+
+      void restart() {
+        ctrl.dispose();
+        ws.dispose();
+        ws = Workspace(sqlite3.open('${root.path}/owner.sqlite'));
+        ctrl = AgentController(
+          workspace: ws,
+          dataDir: root.absolute.path,
+          autoStart: false,
+        );
+        project = ws.find(pid)!;
+      }
+
+      ws.recordMetric(
+        channel: 'YouTube',
+        on: DateTime.now(),
+        count: 803,
+        source: 'manual',
+      );
+      await say('New short: Roman bridges');
+      final a = ws.itemForThread('$pid/0')!;
+      ws.addProjectSource(project, title: 'Arches');
+      await say('New short: Ships');
+      final b = ws.itemForThread('$pid/0')!;
+      expect(b.sourceRefs, isEmpty);
+      await say('Revise item: Roman bridges');
+      expect(ws.itemForThread('$pid/0')!.id, a.id);
+      await say('Allow local metrics for YouTube');
+      restart();
+      expect(ws.projectSources(project).single['title'], 'Arches');
+      expect(ws.contentItem(b.id)!.sourceRefs, isEmpty);
+      await say('Review local metrics');
+      expect(ws.messages('$pid/0').last.toString(), contains('803'));
+      await say('Revoke local metrics');
+      restart();
+      await say('Review local metrics');
+      expect(ws.messages('$pid/0').last.toString(), isNot(contains('803')));
+    },
+  );
+  test(
+    'Current policy blocks retired specialists and stale assignments',
+    () async {
+      final pid = project['id'] as String;
+      project['team'] = [0, 3];
+      final bridge = ctrl.bridge!;
+      final denied = await bridge.dispatch(
+        'ca_record_draft',
+        {'source': 'Example', 'xText': 'X', 'linkedInText': 'LinkedIn'},
+        {'sessionKey': ws.sessionKeyFor('$pid/3'), 'agentId': 'social-manager'},
+      );
+      expect(denied['ok'], false);
+      expect(ws.rows('posts'), isEmpty);
+      ws.startBrief(project, 'Roads');
+      final session = ws.sessionKeyFor('$pid/0');
+      final before = bridge.capabilityGrant(session, 'project-manager')!;
+      expect(before.tools, contains('ca_add_source'));
+      ws.startBrief(project, 'Bridges');
+      final late = await bridge.dispatch(
+        'ca_add_source',
+        {'title': 'Road source'},
+        {'sessionKey': session, 'agentId': 'project-manager'},
+        grant: before,
+      );
+      expect(late['ok'], false);
+      expect(ws.projectSources(project), isEmpty);
+    },
+  );
 }

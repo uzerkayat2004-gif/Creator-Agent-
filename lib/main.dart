@@ -1316,13 +1316,7 @@ class _DeskState extends State<Desk> {
         tell('Finish or stop the current reply in this thread first.');
         return;
       }
-      // Honor owner's review requirement until they opt into direct Enter sending.
-      if (ws.chatMode == chatModeReview) {
-        final preview=ctrl.buildScopedPrompt(s,currentProject,currentRole);
-        if(ctrl.isBlockedContent(preview)){tell('A privacy rule blocked the current context.');return;}
-        final approved = await _confirmSend(preview, model);
-        if (!approved || !mounted) return;
-      }
+
     }
 
     if (given == null) {
@@ -1350,6 +1344,10 @@ class _DeskState extends State<Desk> {
       roleIdx: currentRole,
       forceAi: forceAi,
       retryUserMessageId: retryId,
+      // Review the final payload, including any conversation replay, once.
+      review: ws.chatMode == chatModeReview
+          ? (payload) => mounted && thread == k ? _confirmSend(payload, model) : false
+          : null,
       model: model,
     );
 

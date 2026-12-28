@@ -37,7 +37,9 @@ void main() {
 
   setUp(() async {
     b = await boot();
-    p = b.ws.create('Alpha launch', 'Video', 0)..['team'] = [0, 1, 2, 3, 4, 5, 6];
+    p = b.ws.create('Alpha launch', 'Video', 0)
+        ..remove('policy') // Historical specialist roster before migration.
+        ..['team'] = [0, 1, 2, 3, 4, 5, 6];
   });
 
   test('the specialist can do its own work when no limit was stated', () async {

@@ -403,7 +403,7 @@ const _claims = <(String what, String said, Set<String> tools)>[
   ('a source was saved', r'\b(?:saved|added|recorded|logged)\b[^.!?\n]{0,40}\bsources?\b', {'ca_add_source'}),
   (
     'a video, voice-over or image was made',
-    r'\b(?:rendered|exported|generated|produced|assembled|created|made)\b[^.!?\n]{0,40}\b(?:videos?|shorts?|cut|mp4|webm|mov)\b',
+    r'\b(?:rendered|exported|generated|produced|assembled|created|made)\b[^!?\n]{0,60}\b(?:videos?|shorts?|cut|mp4|webm|mov)\b(?!\s+(?:thumbnail|cover|script|idea|caption|outline|plan|description|title|voiceover)s?\b)',
     {'proof:video'},
   ),
   ('audio was made', r'\b(?:rendered|exported|generated|produced|created|made|recorded)\b[^.!?\n]{0,40}\b(?:voice.?over|narration|audio|mp3|wav)\b', {'proof:audio'}),
@@ -424,6 +424,7 @@ List<String> unprovenClaims(String reply, Set<String> worked) {
       final s = raw.toLowerCase();
       if (!RegExp(said).hasMatch(s) || s.trim().endsWith('?')) return false;
       if (RegExp(r"\b(?:not|never|n't|cannot|can't|couldn't|unable|failed|will|would|could|can|should|shall|want|once|after you|if you|to be|need|let me|ready to)\b").hasMatch(s)) return false;
+      if(RegExp(r'\b(?:video|cut|post|short|draft|image|cover|file|voiceover|it) (?:was|is|has been) (?:successfully |just )?(?:rendered|exported|made|saved|posted|published|uploaded|generated|sent)\b').hasMatch(s))return true;
       return RegExp(r"\b(?:i|i've|i have|we|we've)\b|\b(?:has|have|is|are|was|were) (?:now |been |already )|^\s*(?:done|all set|finished|complete)\b").hasMatch(s);
     });
     if (hit) out.add(what);
