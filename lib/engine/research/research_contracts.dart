@@ -314,6 +314,12 @@ final class ResearchCancellation {
 abstract interface class ResearchGrant {
   String get connectionId;
   String get externalAccountId;
+
+  /// The channel, profile or page. One login can hold several.
+  String get destinationId;
+
+  /// Changes when access is revoked, so older answers are not reused.
+  int get revocationGeneration;
   String get workspaceId;
   ResearchPlatform get platform;
 }
@@ -412,6 +418,7 @@ final class ResearchRequest {
     this.projectId,
     this.itemId,
     this.revisionId,
+    this.destinationId,
     this.maxAge = defaultMaxAge,
     this.budget = const ResearchBudget(),
     this.restrictions = const ResearchRestrictions(),
@@ -433,6 +440,9 @@ final class ResearchRequest {
   final String? projectId;
   final String? itemId;
   final String? revisionId;
+
+  /// The channel or page a private read is about. Its grant must match.
+  final String? destinationId;
   final Duration maxAge;
   final ResearchBudget budget;
   final ResearchRestrictions restrictions;
@@ -461,6 +471,8 @@ final class ResearchRequest {
             caller.roleId,
             grant?.connectionId,
             grant?.externalAccountId,
+            destinationId ?? grant?.destinationId,
+            grant?.revocationGeneration,
           ]),
         ),
       )

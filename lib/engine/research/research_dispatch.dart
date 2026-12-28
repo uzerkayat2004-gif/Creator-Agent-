@@ -343,7 +343,10 @@ final class ResearchGate {
       );
     }
     if (grant.workspaceId != request.projectId ||
-        grant.platform != request.platform) {
+        grant.platform != request.platform ||
+        grant.destinationId.trim().isEmpty ||
+        request.destinationId != null &&
+            request.destinationId != grant.destinationId) {
       return const ResearchRefusal(
         ResearchStatus.denied,
         'That account is not linked for this project and network.',

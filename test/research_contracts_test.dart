@@ -73,7 +73,16 @@ ResearchResponse _reply(
 );
 
 class _Grant implements ResearchGrant {
-  const _Grant(this.workspaceId, this.platform);
+  const _Grant(
+    this.workspaceId,
+    this.platform, {
+    this.destinationId = 'channel-a',
+    this.revocationGeneration = 0,
+  });
+  @override
+  final String destinationId;
+  @override
+  final int revocationGeneration;
   @override
   final String workspaceId;
   @override
@@ -138,6 +147,7 @@ void main() {
     ResearchOrigin origin = ResearchOrigin.manual,
     ResearchCancellation? cancellation,
     ResearchGrant? grant,
+    String? destination,
     Duration maxAge = ResearchRequest.defaultMaxAge,
     Duration timeout = const Duration(seconds: 5),
   }) => ResearchRequest(
@@ -157,6 +167,7 @@ void main() {
           : ResearchResource.parse(platform, resource),
     ),
     projectId: project,
+    destinationId: destination,
     restrictions: restrictions,
     origin: origin,
     cancellation: cancellation,
@@ -349,6 +360,46 @@ void main() {
     final allowed = await dispatcher.dispatch(read('project-manager', grant));
     expect(allowed.provider, ResearchProvider.ownerRecords);
     expect(allowed.status, ResearchStatus.ok);
+  });
+
+  test('channels under one login never share a result', () async {
+    ResearchRequest read(
+      String id,
+      String channel, {
+      int generation = 0,
+      String? destination,
+    }) => request(
+      id: id,
+      role: 'project-manager',
+      project: projectId,
+      operation: ResearchOperation.accountMetrics,
+      query: null,
+      destination: destination,
+      grant: _Grant(
+        projectId,
+        ResearchPlatform.youtube,
+        destinationId: channel,
+        revocationGeneration: generation,
+      ),
+    );
+    expect({
+      read('op', 'channel-a').fingerprint,
+      read('op', 'channel-b').fingerprint,
+      read('op', 'channel-a', generation: 1).fingerprint,
+    }, hasLength(3));
+    Future<ResearchStatus> status(ResearchRequest r) async =>
+        (await dispatcher.dispatch(r)).status;
+    expect(await status(read('a', 'channel-a')), ResearchStatus.ok);
+    expect(await status(read('a', 'channel-b')), ResearchStatus.denied);
+    expect(await status(read('b', 'channel-b')), ResearchStatus.ok);
+    expect(
+      await status(read('c', 'channel-a', destination: 'channel-b')),
+      ResearchStatus.denied,
+    );
+    expect(calls.map((r) => r.grant!.destinationId), [
+      'channel-a',
+      'channel-b',
+    ]);
   });
 
   test('a grant revoked while reading suppresses the result', () async {
