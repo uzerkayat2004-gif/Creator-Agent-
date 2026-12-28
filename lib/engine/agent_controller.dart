@@ -46,6 +46,7 @@ import '../data/memory_brief.dart' as memory show resolveBrief;
 import '../data/memory_meaning.dart' show SegmentKind, destinationId, destinationLabel, pickLabel, picksIn, segmentsOf;
 import '../data/memory_chat.dart';
 import 'phase1_contracts.dart';
+import 'production/direction.dart';
 import 'project_brief.dart';
 import 'read_intent.dart';
 import 'turn_evidence.dart';
@@ -1693,7 +1694,7 @@ class AgentController extends ChangeNotifier {
         }
         _hear(text, threadKey, messageId);
         if (isNew) {
-          final read = readIntent(workspace, asked, threadKey: threadKey);
+          final read = directionIntent(workspace, asked, threadKey);
           _begin(
             text: asked,
             threadKey: threadKey,
@@ -1938,6 +1939,11 @@ class AgentController extends ChangeNotifier {
       // An offline-only request is answered from this device or kept. It never
       // reaches an AI provider, whichever button sent it.
       if (TurnLimits.parse(text).offlineOnly) {
+        if (rehearsalRequest(creatorRequest(text)) && asked?.act == _Act.work &&
+            roleIdx == 0 && !phoneLink.isReader && !deviceOnly) {
+          final handled = await _enter(text, threadKey, project, messageId);
+          if (handled != null) return handled;
+        }
         return _answerOffline(text, threadKey, messageId);
       }
       if (!deviceOnly &&
@@ -2321,7 +2327,7 @@ class AgentController extends ChangeNotifier {
     run.toolsDisabled = run.limits.noTools || run.limits.offlineOnly;
     if (!automated && parentRun == null && !isPairDraft) {
       run.asked = text;
-      run.intent = readIntent(workspace, text, threadKey: threadKey);
+      run.intent = directionIntent(workspace, text, threadKey);
       run.evidence = EvidenceLedger(
         _evidenceFor(text, run.intent!, route.agentId, threadKey, project, run.limits),
         clock: timeNow,
