@@ -202,7 +202,8 @@ extension TopicWatches on AgentController {
   void _haltMonitor(Data monitor, String status, {String? reason, String? by}) {
     monitor
       ..['enabled'] = false
-      ..['status'] = status;
+      ..['status'] = status
+      ..remove('nextAction');
     if (reason != null) monitor['reason'] = reason;
     if (by == null) {
       monitor.remove('pausedBy');
@@ -250,6 +251,7 @@ extension TopicWatches on AgentController {
       ..['nextRun'] = _nextMonitorRun(monitor, time).toIso8601String()
       ..remove('pausedBy')
       ..remove('reason')
+      ..remove('nextAction')
       ..remove('run');
   }
 
@@ -644,7 +646,8 @@ extension TopicWatches on AgentController {
     monitor
       ..['run'] = run
       ..['status'] = 'Checking'
-      ..['lastAttemptAt'] = time.toIso8601String();
+      ..['lastAttemptAt'] = time.toIso8601String()
+      ..remove('nextAction');
     workspace.save();
 
     final topic = '${monitor['topic'] ?? ''}'.trim();
@@ -684,10 +687,13 @@ extension TopicWatches on AgentController {
         for (final viaMonid in [true, if (youtube) false]) {
           if (youtube && viaMonid && !(monid.scheduledEnabled && monid.ready)) {
             if (monidOnly) {
-              result = const VideoLookup(
+              result = VideoLookup(
                 LookupStatus.denied,
                 VideoLookup.monidProvider,
                 reason: 'This watch may only use Monid, which is not connected for scheduled research.',
+                nextAction: !monid.ready
+                    ? 'Check Monid in Settings.'
+                    : 'Turn on scheduled checks for Monid in Settings.',
               );
               break;
             }
@@ -906,6 +912,12 @@ extension TopicWatches on AgentController {
     Data run,
   ) {
     final history = (monitor['history'] ??= <dynamic>[]) as List;
+    final nextAction = problems.firstOrNull?.nextAction;
+    if (nextAction == null) {
+      monitor.remove('nextAction');
+    } else {
+      monitor['nextAction'] = nextAction;
+    }
     history.insert(0, {
       'runKey': runKey,
       'attempt': attempt,
@@ -917,6 +929,7 @@ extension TopicWatches on AgentController {
       if (_watchUnidentifiedCount(run) case final count when count > 0)
         'unidentified': count,
       if (problems.isNotEmpty) 'reason': problems.first.reason,
+      'nextAction': ?nextAction,
     });
     if (history.length > 20) history.removeRange(20, history.length);
     workspace.logAutomation(

@@ -66,6 +66,7 @@ class VideoLookup {
     this.researchRows = const [],
     this.unidentifiedCount = 0,
     this.reason,
+    this.nextAction,
     this.retryAfter,
     this.retrievedAt,
     this.allowFallback = true,
@@ -77,6 +78,7 @@ class VideoLookup {
   final List<Map<String, dynamic>> researchRows;
   final int unidentifiedCount;
   final String? reason;
+  final String? nextAction;
   final Duration? retryAfter;
   final DateTime? retrievedAt;
   final bool allowFallback;
@@ -223,6 +225,7 @@ class VideoLookup {
             : const [],
         unidentifiedCount: result.unidentified.length,
         reason: result.reason,
+        nextAction: result.nextAction,
         retryAfter: result.retryAfter,
         retrievedAt: result.retrievedAt,
         allowFallback: false,
@@ -251,6 +254,7 @@ class VideoLookup {
       monidProvider,
       videos: videos,
       reason: reason,
+      nextAction: result.nextAction,
       retryAfter: result.retryAfter,
       retrievedAt: result.retrievedAt,
       allowFallback: allowFallback,

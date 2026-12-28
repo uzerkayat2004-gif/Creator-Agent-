@@ -7,8 +7,11 @@ import 'package:creator_agent/engine/monid_client.dart';
 import 'package:creator_agent/engine/research/research_contracts.dart';
 import 'package:creator_agent/engine/research/treg_client.dart';
 import 'package:creator_agent/engine/watch_results.dart';
+import 'package:creator_agent/main.dart';
 import 'package:creator_agent/tools/creator_toolkit.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'fake_engine.dart';
@@ -594,6 +597,65 @@ void main() {
       app.treg.connect('treg_fixture_watch');
     });
 
+    testWidgets('Run now refreshes a disconnected watch in the open Calendar', (
+      t,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      t.view.physicalSize = const Size(1280, 720);
+      t.view.devicePixelRatio = 1;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      app.treg.remove();
+      final monitor = watch(platform: ResearchPlatform.x, budget: 1);
+      await (app.engine as FakeEngine).connect();
+      await t.pumpWidget(CreatorApp(ws, controller: app));
+
+      Future<void> tap(Finder target) async {
+        await t.ensureVisible(target);
+        await t.tap(target);
+        await t.pumpAndSettle();
+      }
+
+      await t.pumpAndSettle();
+      await tap(find.widgetWithText(TextButton, 'Projects'));
+      await tap(find.text('History studio').first);
+      final sidebar = find.byKey(const ValueKey('workspace-sidebar'));
+      await tap(find.descendant(of: sidebar, matching: find.text('Schedule')));
+      final card = find.ancestor(
+        of: find.text('Monitor · Roman bridges'),
+        matching: find.byType(Card),
+      );
+      Finder statusText(String text) =>
+          find.descendant(of: card, matching: find.textContaining(text));
+      final runNow = find.descendant(of: card, matching: find.text('Run now'));
+      const nextAction = 'Connect Treg Free in Settings.';
+
+      expect(statusText('Status: Scheduled'), findsOneWidget);
+      expect(statusText(nextAction), findsNothing);
+      await tap(runNow);
+      expect(
+        statusText('Status: Not checked · Treg Free is not connected.'),
+        findsOneWidget,
+      );
+      expect(statusText(nextAction), findsOneWidget);
+      expect(monitor['lastOutcome'], 'denied');
+      expect(monitor['nextAction'], nextAction);
+      expect((monitor['history'] as List).single['nextAction'], nextAction);
+      expect(queries, isEmpty);
+
+      app.treg.connect('treg_fixture_watch');
+      clock = clock.add(const Duration(seconds: 1));
+      await tap(runNow);
+      expect(statusText('Status: Checked'), findsOneWidget);
+      expect(statusText(nextAction), findsNothing);
+      expect(monitor['lastOutcome'], 'empty');
+      expect(monitor['nextAction'], isNull);
+      expect(queries, hasLength(1));
+      expect(tools.calls, isEmpty);
+      await t.pumpWidget(const SizedBox.shrink());
+    });
+
     test('an X watch respects consent and delivers typed results only once', () async {
       final monitor = watch(platform: ResearchPlatform.x, budget: 1);
       await at(DateTime(2026, 12, 1, 3));
@@ -824,6 +886,7 @@ void main() {
       await at(DateTime(2026, 12, 2, 3));
       expect(tools.calls, isEmpty);
       expect(monitor['lastOutcome'], 'denied');
+      expect(monitor['nextAction'], 'Check Monid in Settings.');
     });
   });
 }
