@@ -488,9 +488,9 @@ void main() {
   tearDown(() => root.deleteSync(recursive: true));
 
   test(
-    'The contract has 67 tools and 8 roles, and each has sample arguments',
+    'The contract has 68 tools and 8 roles, and each has sample arguments',
     () {
-      expect(contract.length, 67);
+      expect(contract.length, 68);
       final w = _World(root);
       for (final tool in contract.keys) {
         expect(() => _args(tool, w.own), returnsNormally, reason: tool);
@@ -505,7 +505,7 @@ void main() {
   for (final agent in _agents) {
     final manager = agent == 'creator-manager';
     test(
-      '$agent: 67 tools x own, foreign, global, missing, archived and revoked targets',
+      '$agent: 68 tools x own, foreign, global, missing, archived and revoked targets',
       () async {
         var ran = 0, allowed = 0, refused = 0;
         final sameAnswer = <String, Map<String, String>>{};
