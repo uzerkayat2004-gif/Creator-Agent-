@@ -913,6 +913,8 @@ Widget goalProgressCard({
   required VoidCallback? onRun,
   required VoidCallback? onOpen,
   String openLabel = 'Open',
+  VoidCallback? onStop,
+  VoidCallback? onContinue,
 }) {
   final steps = ((goal['steps'] as List?) ?? const []).cast<Data>();
   final done = steps.where((s) => s['status'] == 'done').length;
@@ -991,7 +993,10 @@ Widget goalProgressCard({
             padding: const EdgeInsets.only(top: 8),
             child: Text(goal['reason'], style: small.copyWith(color: amber)),
           ),
-        if (onRun != null || onOpen != null) ...[
+        if (onRun != null ||
+            onOpen != null ||
+            onStop != null ||
+            onContinue != null) ...[
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
@@ -1001,6 +1006,18 @@ Widget goalProgressCard({
                   onPressed: onRun,
                   icon: const Icon(Icons.play_arrow_rounded, size: 16),
                   label: const Text('Run goal'),
+                ),
+              if (onStop != null)
+                TextButton.icon(
+                  onPressed: onStop,
+                  icon: const Icon(Icons.stop_rounded, size: 16),
+                  label: const Text('Stop'),
+                ),
+              if (onContinue != null)
+                TextButton.icon(
+                  onPressed: onContinue,
+                  icon: const Icon(Icons.play_arrow_rounded, size: 16),
+                  label: Text(goal['status'] == 'failed' ? 'Retry' : 'Continue'),
                 ),
               if (onOpen != null)
                 TextButton(

@@ -78,7 +78,7 @@ class CapabilityGrant {
   }) => CapabilityGrant(
     roleId: roleId,
     workspaceId: policy.workspaceId,
-    profile: CapabilityPolicy.profileFor(policy),
+    profile: CapabilityPolicy.profileFor(policy, item),
     stage: archived || item != null && item.workspaceId != policy.workspaceId
         ? WorkflowStage.archived
         : CapabilityPolicy.stageFor(item),
@@ -90,8 +90,12 @@ class CapabilityGrant {
 }
 
 abstract final class CapabilityPolicy {
-  static WorkspaceProfile profileFor(WorkspacePolicy policy) =>
+  /// A video item in a founder project needs the video tools of its own
+  /// format; written items there keep the writing profile.
+  static WorkspaceProfile profileFor(WorkspacePolicy policy, [ContentItem? item]) =>
       switch (policy.kind) {
+        'Founder story' when item?.format == 'YouTube Short' =>
+          WorkspaceProfile.general,
         'YouTube Short' => WorkspaceProfile.historyShorts,
         'Founder story' => WorkspaceProfile.founderPresence,
         'Channel review' => WorkspaceProfile.researchReview,

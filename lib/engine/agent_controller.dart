@@ -41,6 +41,7 @@ import 'run_store.dart';
 import 'research_assignment.dart';
 import 'monid_client.dart';
 import 'watch_results.dart';
+import 'phase1_contracts.dart';
 import 'public_links.dart';
 import 'background_scheduler.dart';
 import '../tools/skill.dart';
@@ -52,6 +53,7 @@ import '../tools/change_evidence.dart';
 part 'creator_schedule.dart';
 part 'topic_watches.dart';
 part 'watch_chat.dart';
+part 'private_work.dart';
 part 'workspace_goal.dart';
 part 'manager_access.dart';
 part 'workspace_research.dart';
@@ -151,6 +153,8 @@ class AgentController extends ChangeNotifier {
     this.elevenLabsBaseUrl,
     this.elevenLabsTransport,
     MonidTransport? monidTransport,
+    this.readIntent,
+    this.resolveBrief,
   }) : clock = clock ?? DateTime.now, // Saved keys were always kept in this folder, so it stays their home.
        vault = SecretVault('$dataDir${Platform.pathSeparator}vault')
          ..importFrom(SecretVault('$dataDir${Platform.pathSeparator}openclaw')),
@@ -200,6 +204,7 @@ class AgentController extends ChangeNotifier {
     _recoverRuns();
     _interruptResearch(ResearchState.interrupted);
     reconcileSchedules();
+    work.recover();
     bridge = CreatorBridgeServer(
       runs: runs,
       workspace: workspace,
@@ -228,6 +233,12 @@ class AgentController extends ChangeNotifier {
   final String dataDir;
   final SecretVault vault;
   late final MonidClient monid;
+  final ReadIntent? readIntent;
+  final ResolveBrief? resolveBrief;
+  late final PrivateWork work = PrivateWork(this);
+
+  /// Starts or resumes private work once per request. It never publishes.
+  late final StartPrivateWork startPrivateWork = work.start;
   final String? elevenLabsBaseUrl;
   final ElevenLabsTransport? elevenLabsTransport;
   final CreatorEngine engine;
@@ -1365,6 +1376,7 @@ class AgentController extends ChangeNotifier {
     if (project != null && _projectCommand.hasMatch(text.trim())) {
       return 'project';
     }
+    if (work.takes(text.trim(), threadKey, project)) return 'work';
     if (TurnLimits.parse(text).offlineOnly) return 'offline';
     if (_unclear.containsKey(threadKey)) {
       return asksRepeatTomorrow(_unclear[threadKey]!.text) ? 'repeat' : null;
@@ -1578,14 +1590,7 @@ class AgentController extends ChangeNotifier {
           );
         }
         final reply = isNew
-            ? () {
-                final item = workspace.startBrief(
-                  pendingProject,
-                  pendingIntake['title']?.toString() ?? '',
-                  targetDurationSec: pendingIntake['targetDurationSec'] as int?,
-                );
-                return 'Started “${item.title}” as a separate private item. Tell me what to research or plan first.';
-              }()
+            ? await work.makeSeparate(pendingIntake, pendingProject, threadKey)
             : _managerCommand(
                 this,
                 pendingProject,
@@ -1601,6 +1606,40 @@ class AgentController extends ChangeNotifier {
           origin: 'local',
           state: 'complete',
         );
+        workspace.save();
+        notifyListeners();
+        return const SendResult(SendOutcome.handledLocally);
+      }
+    }
+    if (!automated &&
+        !isPairDraft &&
+        parentRun == null &&
+        retryUserMessageId == null &&
+        roleIdx == 0 &&
+        !phoneLink.isReader &&
+        !isBlockedContent(text) &&
+        !workspace.carriesForgotten(text)) {
+      final reply =
+          _watchReply(text, threadKey, project) ??
+          (isBusy(threadKey) || project?['closed'] == true
+              ? null
+              : await work.reply(
+                  text,
+                  threadKey,
+                  project,
+                  messageId: messageId,
+                  review: review,
+                ));
+      if (reply != null) {
+        workspace.add(threadKey, text, me: true, origin: 'local');
+        workspace.add(
+          threadKey,
+          reply,
+          source: 'Creator manager',
+          origin: 'local',
+          state: 'complete',
+        );
+        _maybeFirstMessageBrief(threadKey: threadKey, automated: automated);
         workspace.save();
         notifyListeners();
         return const SendResult(SendOutcome.handledLocally);
@@ -1658,29 +1697,6 @@ class AgentController extends ChangeNotifier {
         );
       }
       workspace.allowAgain(text);
-    }
-    if (!automated &&
-        !isPairDraft &&
-        parentRun == null &&
-        retryUserMessageId == null &&
-        roleIdx == 0 &&
-        !phoneLink.isReader &&
-        !isBlockedContent(text)) {
-      final reply = _watchReply(text, threadKey, project);
-      if (reply != null) {
-        workspace.add(threadKey, text, me: true, origin: 'local');
-        workspace.add(
-          threadKey,
-          reply,
-          source: 'Creator manager',
-          origin: 'local',
-          state: 'complete',
-        );
-        _maybeFirstMessageBrief(threadKey: threadKey, automated: automated);
-        workspace.save();
-        notifyListeners();
-        return const SendResult(SendOutcome.handledLocally);
-      }
     }
     if (threadKey == 'home' &&
         project == null &&

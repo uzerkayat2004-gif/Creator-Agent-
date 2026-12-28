@@ -171,6 +171,7 @@ extension CreatorSchedule on AgentController {
             _ideaPromptIfDue(time);
         if (alert || idea) _scheduleChanged();
       }
+      work.advance();
       await runRoutines(time);
       if (_disposed || allPaused) return;
       if (isConnected &&
@@ -631,6 +632,7 @@ extension CreatorSchedule on AgentController {
       outcome: 'ok',
     );
     workspace.save();
+    work.advance();
     _scheduleChanged();
   }
 

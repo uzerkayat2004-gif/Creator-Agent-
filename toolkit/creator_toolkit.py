@@ -1413,6 +1413,91 @@ def tts_generate(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     return {"ok": False, "error": "No TTS backend succeeded (install typing_extensions for edge-tts or ensure ffmpeg is on PATH)."}
 
 
+def _audio_peak(ffmpeg: str, path: Path) -> float | None:
+    """The loudest point in dB, or None when it cannot be read."""
+    r = subprocess.run(
+        [ffmpeg, "-nostdin", "-hide_banner", "-i", str(path), "-vn", "-af", "volumedetect", "-f", "null", "-"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=60,
+    )
+    found = re.search(r"max_volume:\s*(-?[\d.]+|-inf) dB", r.stderr or "")
+    return float(found.group(1)) if r.returncode == 0 and found else None
+
+
+def _scale_srt(src: Path, dest: Path, factor: float) -> None:
+    def moved(match: re.Match[str]) -> str:
+        h, m, sec, ms = (int(x) for x in match.groups())
+        total = max(0, round((((h * 60 + m) * 60 + sec) * 1000 + ms) * factor))
+        rest, ms = divmod(total, 1000)
+        return f"{rest // 3600:02d}:{rest // 60 % 60:02d}:{rest % 60:02d},{ms:03d}"
+
+    text = src.read_text(encoding="utf-8", errors="replace")
+    dest.write_text(re.sub(r"(\d{2}):(\d{2}):(\d{2})[,.](\d{3})", moved, text), encoding="utf-8")
+
+
+def fit_narration(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
+    """Make spoken audio last exactly targetSec: slightly faster if needed, then padded with quiet."""
+    ffmpeg = find_bin("ffmpeg")
+    src = Path(str(args.get("path") or ""))
+    target = float(args.get("targetSec") or 0)
+    if not ffmpeg or not src.is_file() or not 1 <= target <= 600:
+        return {"ok": False, "error": "The narration could not be timed."}
+    spoken = float((_ffmpeg_probe(src).get("format") or {}).get("duration") or 0)
+    peak = _audio_peak(ffmpeg, src)
+    if spoken <= 0 or peak is None or peak < -50:
+        return {"ok": False, "silent": True, "error": "The narration file has no audible speech."}
+    speed = max(1.0, spoken / max(1.0, target - 0.2))
+    if speed > 1.3:
+        return {"ok": False, "tooLong": True, "spokenSec": round(spoken, 2), "error": f"The narration takes {spoken:.0f} seconds, too long for {target:.0f}."}
+    out_path = out_dir / f"narration-{time.time_ns()}.wav"
+    r = subprocess.run(
+        [ffmpeg, "-nostdin", "-y", "-v", "error", "-i", str(src), "-vn", "-af", f"atempo={speed:.5f},apad", "-t", f"{target:.3f}", "-ar", "44100", "-c:a", "pcm_s16le", str(out_path)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120,
+    )
+    if r.returncode != 0 or not out_path.is_file():
+        out_path.unlink(missing_ok=True)
+        return {"ok": False, "error": "The narration could not be timed."}
+    result: dict[str, Any] = {"ok": True, "path": str(out_path), "durationSec": round(target, 2), "spokenSec": round(spoken / speed, 2), "speed": round(speed, 3), "peakDb": peak}
+    srt = Path(str(args.get("srtPath") or ""))
+    if srt.is_file():
+        captions = out_path.with_suffix(".srt")
+        _scale_srt(srt, captions, 1 / speed)
+        result["captionsPath"] = str(captions)
+    return result
+
+
+def clip_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
+    """The sound of the creator's own recordings, joined in scene order."""
+    ffmpeg = find_bin("ffmpeg")
+    scenes = args.get("scenes") if isinstance(args.get("scenes"), list) else []
+    if not ffmpeg or not scenes:
+        return {"ok": False, "error": "There are no recordings to read."}
+    cmd = [ffmpeg, "-nostdin", "-y", "-v", "error"]
+    chain, total = [], 0.0
+    for i, scene in enumerate(scenes[:12]):
+        src = Path(str(scene.get("path") or ""))
+        if not src.is_file():
+            return {"ok": False, "error": f"The recording for scene {i + 1} is missing."}
+        if not _ffmpeg_probe(src).get("hasAudio") and not any(
+            t.get("codec_type") == "audio" for t in _ffmpeg_probe(src).get("streams") or []
+        ):
+            return {"ok": False, "silent": True, "error": f"The recording for scene {i + 1} has no sound."}
+        dur = max(1.0, min(float(scene.get("durationSec") or 4.0), 20.0))
+        total += dur
+        cmd += ["-i", str(src)]
+        chain.append(f"[{i}:a:0]aresample=44100,aformat=channel_layouts=stereo,apad,atrim=0:{dur:.3f},asetpts=PTS-STARTPTS[a{i}]")
+    labels = "".join(f"[a{i}]" for i in range(len(chain)))
+    out_path = out_dir / f"recorded-{time.time_ns()}.wav"
+    cmd += ["-filter_complex", ";".join(chain) + f";{labels}concat=n={len(chain)}:v=0:a=1[out]", "-map", "[out]", "-c:a", "pcm_s16le", str(out_path)]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120)
+    if r.returncode != 0 or not out_path.is_file():
+        out_path.unlink(missing_ok=True)
+        return {"ok": False, "error": "The sound of the recordings could not be read."}
+    peak = _audio_peak(ffmpeg, out_path)
+    if peak is None or peak < -50:
+        return {"ok": False, "silent": True, "error": "The recordings have no audible speech."}
+    return {"ok": True, "path": str(out_path), "durationSec": round(total, 2), "peakDb": peak}
+
+
 def transcribe_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     media_path = Path(str(args.get("path") or ""))
     if not media_path.is_file():
@@ -1693,13 +1778,13 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
     <span class="pill" id="badge">SCENE 1 / {len(normalized)}</span>
   </div>
   <main class="stage" id="stage">
-    <div class="kicker" id="kicker">SCENE 1</div>
+    <div class="kicker" id="kicker"></div>
     <h1 class="headline" id="headline"></h1>
     <div class="narration" id="narration"></div>
     <div class="visual-tag" id="visual"></div>
   </main>
   <div class="progress-wrap"><div class="progress-bar" id="bar"></div></div>
-  <div class="brand"><span>CREATOR AGENT · HYPERFRAMES</span><span id="timer">0.0s / {total:.1f}s</span></div>
+  <div class="brand"><span></span><span id="timer">0.0s / {total:.1f}s</span></div>
 <script>
   const SCENES = {scenes_json};
   const TOTAL = {total:.3f};
@@ -1718,11 +1803,11 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
     stage.style.opacity = opacity.toFixed(3);
     stage.style.transform = `translateY(${{lift.toFixed(1)}}px)`;
     document.getElementById('badge').textContent = `SCENE ${{sc.index}} / ${{SCENES.length}}`;
-    document.getElementById('kicker').textContent = `BEAT 0${{sc.index}} · ${{sc.duration.toFixed(0)}}S`;
+    document.getElementById('kicker').textContent = '';
     document.getElementById('headline').textContent = sc.caption;
     document.getElementById('narration').textContent = sc.narration || sc.visual;
     document.getElementById('narration').style.display = (sc.narration || sc.visual) ? 'block' : 'none';
-    document.getElementById('visual').textContent = sc.visual ? `Visual note: ${{sc.visual}}` : '';
+    document.getElementById('visual').textContent = '';
     document.getElementById('bar').style.width = `${{((clamped / Math.max(0.1, TOTAL)) * 100).toFixed(2)}}%`;
     document.getElementById('timer').textContent = `${{clamped.toFixed(1)}}s / ${{TOTAL.toFixed(1)}}s`;
     document.getElementById('orb1').style.transform = `translate(${{Math.sin(clamped * 0.6) * 45}}px, ${{Math.cos(clamped * 0.4) * 35}}px)`;
@@ -2367,6 +2452,8 @@ DISPATCH = {
     "write_project_file": write_project_file,
     "tts_generate": tts_generate,
     "transcribe_audio": transcribe_audio,
+    "fit_narration": fit_narration,
+    "clip_audio": clip_audio,
     "video_edit": video_edit,
     "media_probe": media_probe,
     "media_check": media_check,
