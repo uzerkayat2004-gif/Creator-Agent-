@@ -46,7 +46,7 @@ void main() {
       expect(checkClaims(text, rules([loaf, thread], on: ['youtube', 'reddit'])).body, text);
     });
     test('comments said in other words', () {
-      final facts = [for (final t in ["I can't hear you over the mixer", 'what flour is this?', 'please slow down at the folding part']) ClaimFact(names: const [''], url: t)];
+      final facts = [for (final t in ["I can't hear you over the mixer", 'what flour is this?', 'please slow down at the folding part']) ClaimFact(names: const [''], url: 'https://www.youtube.com/watch?v=c&lc=${t.length}', text: t)];
       final r = ClaimRules(checked: true, platforms: const ['youtube'], confirmed: const {'youtube'}, comments: true, facts: facts, names: const ["I can't hear you over the mixer", 'what flour is this?', 'please slow down at the folding part']);
       const text = 'I read 3 comments. People ask for clearer audio. Some want the flour named, and one viewer wants a slower pace.';
       expect(checkClaims(text, r).body, text);

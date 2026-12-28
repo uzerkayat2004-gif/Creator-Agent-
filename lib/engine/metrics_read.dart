@@ -4,7 +4,7 @@ import 'claim_figures.dart';
 /// totals for Main Chat, or anonymized item rows for a project's approved
 /// account. Anything that is not a well-formed record is counted, not trusted.
 class MetricsRead {
-  const MetricsRead._(this.totals, this.items, {required this.unreadable, required this.missing, required this.stale, required this.windowDays, this.latest, this.wider});
+  const MetricsRead._(this.totals, this.items, {required this.unreadable, required this.missing, required this.stale, required this.windowDays, this.latest, this.wider, this.unknown = const []});
 
   /// Channel name to its total. Zero is a result; an absent total is not here.
   final Map<String, ({num total, String unit, num recordedDays, num missingDays, String? lastDay, num? prior})> totals;
@@ -17,6 +17,9 @@ class MetricsRead {
 
   /// Days covered by a channel total that spans more than was asked.
   final int? wider;
+
+  /// Items that came back without a number.
+  final List<String> unknown;
 
   bool get recorded => totals.isNotEmpty || items.isNotEmpty;
   Set<String> get units => {for (final t in totals.values) t.unit, for (final i in items) i.unit};
@@ -31,6 +34,8 @@ class MetricsRead {
     for (final e in totals.entries)
       ClaimFact(names: [e.key], measures: {e.value.unit: [e.value.total, ?e.value.prior, if (e.value.recordedDays > 0) e.value.total / e.value.recordedDays]}),
     for (final i in items) ClaimFact(names: [i.item], measures: {i.unit: [i.metric]}),
+    for (final name in unknown)
+      if (!items.any((i) => i.item == name)) ClaimFact(names: [name]),
   ];
 
   static num? _number(Object? v) => v is num && v.isFinite && v >= 0 ? v : null;
@@ -47,6 +52,7 @@ class MetricsRead {
     final totals = <String, ({num total, String unit, num recordedDays, num missingDays, String? lastDay, num? prior})>{};
     final items = <({String item, String format, num metric, String unit, DateTime observedAt})>[];
     final missing = <String>[];
+    final unknown = <String>[];
     var unreadable = 0, stale = 0, window = days;
     DateTime? latest;
 
@@ -102,6 +108,7 @@ class MetricsRead {
         final value = row['metric'] ?? row['value'] ?? row['count'];
         if (row['missingData'] == true || value == null) {
           absent++;
+          if (row['item'] != null) unknown.add('${row['item']}');
           continue;
         }
         final metric = _number(value);
@@ -123,7 +130,7 @@ class MetricsRead {
       }
       if (absent > 0) missing.add('$absent item${absent == 1 ? '' : 's'}');
     }
-    return MetricsRead._(totals, items, unreadable: unreadable, missing: missing, stale: stale, windowDays: window, latest: latest, wider: totals.isEmpty ? null : wider);
+    return MetricsRead._(totals, items, unreadable: unreadable, missing: missing, stale: stale, windowDays: window, latest: latest, wider: totals.isEmpty ? null : wider, unknown: unknown);
   }
 
   /// What the creator should know about these figures, in plain words.

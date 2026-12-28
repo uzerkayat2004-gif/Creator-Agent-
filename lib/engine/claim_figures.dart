@@ -64,17 +64,17 @@ class Figure {
   }
 }
 
-const _small = {
+const smallNumbers = {
   'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10, 'eleven': 11, 'twelve': 12, 'thirteen': 13,
   'fourteen': 14, 'fifteen': 15, 'sixteen': 16, 'seventeen': 17, 'eighteen': 18, 'nineteen': 19, 'twenty': 20, 'thirty': 30, 'forty': 40, 'fifty': 50,
   'sixty': 60, 'seventy': 70, 'eighty': 80, 'ninety': 90,
 };
 const _large = {'hundred': 1e2, 'thousand': 1e3, 'lakh': 1e5, 'million': 1e6, 'crore': 1e7, 'billion': 1e9};
-final _w = '(?:${_small.keys.join('|')})', _l = '(?:${_large.keys.join('|')})';
+final _w = '(?:${smallNumbers.keys.join('|')})', _l = '(?:${_large.keys.join('|')})';
 final _written = RegExp('\\b(?:half an? |an? |$_w(?:[ -]$_w)*[ -])$_l(?:(?: and |[ -])(?:$_w|$_l))*\\b', caseSensitive: false);
 final _timesWord = RegExp('\\b(?:(twice|double|triple)(?= (?:as|the|its|that|what))|($_w) times(?= (?:as|more|the|higher|bigger)))\\b', caseSensitive: false);
 final _digits = RegExp(
-  r'(?<![\w.$€£₹])(\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?![\d,.]\d)|\d{1,3}(?:\.\d{3}){2,}|\d[\d,]*(?:\.\d+)?)\s*(k|m|b|bn|mn|thousand|million|millones|millionen|millions|billion|lakhs?|crores?)?(?:(\s?%|\s?percent\b|\s?x\b|\s?×)|(?!\w))',
+  r'(?<![\w.$€£₹])(?<![A-Za-z]-)(\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?![\d,.]\d)|\d{1,3}(?:\.\d{3}){2,}|\d[\d,]*(?:\.\d+)?)\s*(k|m|b|bn|mn|thousand|million|millones|millionen|millions|billion|lakhs?|crores?)?(?:(\s?%|\s?percent\b|\s?x\b|\s?×)|(?!\w))',
   caseSensitive: false,
 );
 final _notCount = RegExp(r'^[\s-]*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|am|pm|px|fps|:\d)', caseSensitive: false);
@@ -86,7 +86,7 @@ final _date = RegExp(
 double _writtenValue(String s) {
   var total = 0.0, part = 0.0;
   for (final w in s.toLowerCase().split(RegExp(r'[ -]+'))) {
-    if (_small[w] case final n?) {
+    if (smallNumbers[w] case final n?) {
       part += n;
     } else if (w == 'a' || w == 'an') {
       part = part == 0.5 ? part : 1;
@@ -131,7 +131,7 @@ List<Figure> performanceFigures(String text, {String? column, bool bare = false}
       if (_writtenValue(m[0]!) case final v)
         (start: m.start, end: m.end, value: v, digits: v.truncate().toString().replaceFirst(RegExp(r'0+$'), '').length, decimals: 0, scaled: true, derived: '', loose: RegExp(r'^(?:half|an?) ', caseSensitive: false).hasMatch(m[0]!), grouped: false),
     for (final m in _timesWord.allMatches(clean))
-      (start: m.start, end: m.end, value: (switch (m[1]?.toLowerCase()) { 'triple' => 3, null => _small[m[2]!.toLowerCase()]!, _ => 2 }).toDouble(), digits: 1, decimals: 0, scaled: false, derived: 'times', loose: false, grouped: false),
+      (start: m.start, end: m.end, value: (switch (m[1]?.toLowerCase()) { 'triple' => 3, null => smallNumbers[m[2]!.toLowerCase()]!, _ => 2 }).toDouble(), digits: 1, decimals: 0, scaled: false, derived: 'times', loose: false, grouped: false),
     for (final m in _digits.allMatches(clean))
       if (m[1]!.replaceAll(RegExp(r'[, \u00a0\u202f]'), '') case final s)
         if (double.tryParse(RegExp(r'^\d{1,3}(?:\.\d{3}){2,}$').hasMatch(s) ? s.replaceAll('.', '') : s) case final n?)
@@ -162,7 +162,7 @@ List<Figure> performanceFigures(String text, {String? column, bool bare = false}
       out.add(figure(r.derived));
       continue;
     }
-    final next = RegExp('^[+\\s-]*(?:(?!and\\b|or\\b|on\\b|in\\b|from\\b|to\\b|with\\b)\\w+ ){0,2}?($unitWords)\\b', caseSensitive: false).firstMatch(after);
+    final next = RegExp('^[+\\s-]*(?:(?!and\\b|or\\b|on\\b|in\\b|of\\b|from\\b|to\\b|with\\b)\\w+ ){0,2}?($unitWords)\\b', caseSensitive: false).firstMatch(after);
     final prior = RegExp('\\b($unitWords)\\s*(?:count|total)?\\s*(?:[:=]|of|at|was|were|is|are|hit|reached|passed|about|over|around)?\\s*(?:about|over|around|roughly|nearly|~|≈)?\\s*\$', caseSensitive: false).firstMatch(before);
     // "Up from 700 to 1,400 views" and "81,000–86,000 views" share one unit.
     final shared = RegExp('^\\s*(?:-|–|—|to|and|or)\\s*\\d[\\d,.]*\\s*(?:k|m|b|thousand|million|billion)?\\s*($unitWords)\\b', caseSensitive: false).firstMatch(after);
@@ -177,11 +177,14 @@ List<Figure> performanceFigures(String text, {String? column, bool bare = false}
 
 /// One post, channel or saved record and what its source reported.
 class ClaimFact {
-  const ClaimFact({this.names = const [], this.url = '', this.group = '', this.measures = const {}, this.confirmed = true});
+  const ClaimFact({this.text = '', this.names = const [], this.url = '', this.group = '', this.measures = const {}, this.confirmed = true});
 
   /// How a reply may call it: its title and its maker.
   final List<String> names;
   final String url, group;
+
+  /// What was written, for a comment.
+  final String text;
   final Map<String, List<num>> measures;
   final bool confirmed;
 
@@ -205,6 +208,19 @@ List<({ClaimFact fact, int at})> namedFacts(String text, List<ClaimFact> facts, 
     for (final n in f.names) {
       if (n.trim().length > 3) found(low.indexOf(n.trim().toLowerCase()));
     }
+    // Part of a title is enough when no other title has it.
+    if (at < 0) {
+      final words = [for (final m in _word.allMatches((f.names.firstOrNull ?? '').toLowerCase())) m[0]!];
+      for (var n = words.length - 1; n >= 2 && at < 0; n--) {
+        for (var k = 0; k + n <= words.length; k++) {
+          final run = words.sublist(k, k + n);
+          if (n < 3 && run.any((w) => w.length < 4) || run.every((w) => w.length < 4)) continue;
+          final part = RegExp('(?<![\\p{L}\\p{N}])${run.map(RegExp.escape).join(r'[^\p{L}\p{N}]+')}(?![\\p{L}\\p{N}])', unicode: true);
+          final where = low.indexOf(part);
+          if (where >= 0 && facts.where((x) => part.hasMatch((x.names.firstOrNull ?? '').toLowerCase())).length == 1) found(where);
+        }
+      }
+    }
     if (at < 0 && loosely) {
       // A word only this title has.
       for (final w in titles[i]) {
@@ -216,11 +232,15 @@ List<({ClaimFact fact, int at})> namedFacts(String text, List<ClaimFact> facts, 
   return out..sort((a, b) => a.at.compareTo(b.at));
 }
 
+final _word = RegExp(r'[\p{L}\p{N}]+', unicode: true);
+
 Set<String> _titleWords(String s) => {
-  for (final m in RegExp(r'[\p{L}\p{N}]+', unicode: true).allMatches(s.toLowerCase()))
+  for (final m in _word.allMatches(s.toLowerCase()))
     if (m[0]!.length > 3) m[0]!,
 };
 
+final _change = RegExp(r'\b(?:more|increase\w*|r[io]se|up|grew|growth|gain\w*|added|drop\w*|fell|down|decrease\w*|decline\w*|fewer|less|lost|difference|change\w*)\b', caseSensitive: false);
+final _fewer = RegExp(r'\b(?:fewer|less|lower|behind|trail\w*|smaller|below|half|quarter|third)\b', caseSensitive: false);
 final _together = RegExp(r'\b(?:total\w*|combined|together|altogether|in all|average\w*|averaging|avg|mean|sum|per (?:video|post|clip|item|day)|between them|collectively)\b', caseSensitive: false);
 
 /// Whether [f], as said in [text], is what the sources reported or follows
@@ -228,17 +248,31 @@ final _together = RegExp(r'\b(?:total\w*|combined|together|altogether|in all|ave
 bool figureBacked(Figure f, String text, List<ClaimFact> facts) {
   final named = namedFacts(text, facts), about = named.isNotEmpty || !f.derived ? named : namedFacts(text, facts, loosely: true);
   // "24,000 views for A and 12,000 for B" puts each name after its number.
-  final leads = named.isNotEmpty && (performanceFigures(text, bare: true).firstOrNull?.at ?? text.length) < named.first.at;
-  final after = [for (final n in named) if (leads && n.at > f.at) n];
+  final spots = [for (final x in performanceFigures(text, bare: true)) x.at];
+  final leads = named.isNotEmpty && (spots.firstOrNull ?? text.length) < named.first.at;
+  final next = spots.where((x) => x > f.at).firstOrNull ?? text.length;
+  final after = [for (final n in named) if (leads && n.at > f.at && n.at < next) n];
   final before = [for (final n in named) if (leads ? after.isNotEmpty && n.at == after.first.at : n.at < f.at) n.fact];
-  if (f.derived) return _derived(f, text, [for (final n in about) n.fact], [for (final n in about) if (n.at < f.at) n.fact], facts);
+  if (f.derived) return _derived(f, text, [for (final n in about) n.fact], named.isEmpty ? [for (final n in about) if (n.at < f.at) n.fact] : before, facts);
   if (f.loose && named.isEmpty) return true;
   // A number belongs to the post named just before it.
+  if (RegExp(r'\brespectively\b', caseSensitive: false).hasMatch(text) && named.length > 1) {
+    final each = [for (final x in performanceFigures(text, bare: true)) if (!x.derived) x.at], i = each.indexOf(f.at);
+    if (each.length == named.length && i >= 0) return named[i].fact.of(f.kind).any(f.fits);
+  }
   final last = named.where((n) => n.at < f.at).lastOrNull?.at;
   final nearest = leads ? before : [for (final n in named) if (n.at == last) n.fact];
   final subjects = named.isEmpty ? facts : nearest.isEmpty ? [for (final n in named) n.fact] : nearest;
   if (subjects.any((x) => x.of(f.kind).any(f.fits))) return true;
-  final adding = _together.hasMatch(text);
+  // How much one record changed between two periods.
+  if (_change.hasMatch(text)) {
+    for (final x in subjects) {
+      for (final v in x.measures.entries) {
+        if (sameMeasure(f.kind, v.key) && v.value.any((a) => v.value.any((b) => a > b && f.fits(a - b)))) return true;
+      }
+    }
+  }
+  final adding = _together.hasMatch(text) || RegExp(r'\bof (?:the |all |our |their )?$', caseSensitive: false).hasMatch(text.substring(0, f.at));
   if (named.length == 1 && !adding) return false;
   final pool = named.length > 1 ? [for (final n in named) n.fact] : facts;
   for (final group in {for (final x in pool) x.group}) {
@@ -282,10 +316,14 @@ bool _derived(Figure f, String text, List<ClaimFact> about, List<ClaimFact> befo
       final sum = ranked.fold<num>(0, (t, r) => t + r.value);
       // With nothing named, only the leaders can be meant.
       final mine = about.isEmpty ? ranked.take(2).toList() : [for (final r in ranked) if (about.contains(r.fact)) r];
-      final others = about.isEmpty ? mine : about.length > 1 ? mine : ranked;
-      for (final a in mine) {
+      final others = about.length > 1 || about.isEmpty ? mine : ranked;
+      // "A drew twice the views of B" is about A, the last one named before it.
+      final by = RegExp(r'\bby (?:\w+ )?$', caseSensitive: false).hasMatch(text.substring(0, f.at));
+      final lead = before.isEmpty || by ? mine : [for (final m in mine) if (m.fact == before.last) m];
+      final either = about.isEmpty || _fewer.hasMatch(text);
+      for (final a in lead) {
         if (percent && ranked.length > 1 && sum > 0 && f.fits(a.value / sum * 100)) return true;
-        if (others.any((b) => b.fact != a.fact && (ratio(a.value, b.value) || ratio(b.value, a.value)))) return true;
+        if (others.any((b) => b.fact != a.fact && (ratio(a.value, b.value) || either && ratio(b.value, a.value)))) return true;
       }
     }
   }
