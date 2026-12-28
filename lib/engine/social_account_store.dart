@@ -337,24 +337,6 @@ final class SocialAccountStore {
       _clearProviderDefaults(workspaceId, connection.provider);
     }
 
-    final hasAnyDefault = _bindings.values.any(
-      (b) =>
-          b.workspaceId == workspaceId &&
-          b.provider == connection.provider &&
-          b.active &&
-          b.isDefaultForProvider &&
-          b.id != bindingId,
-    );
-    final otherActiveCount = _bindings.values
-        .where(
-          (b) =>
-              b.workspaceId == workspaceId &&
-              b.provider == connection.provider &&
-              b.active &&
-              b.id != bindingId,
-        )
-        .length;
-
     final binding = ProjectDestinationBinding(
       id: bindingId,
       workspaceId: workspaceId,
@@ -365,8 +347,7 @@ final class SocialAccountStore {
       destinationType: destination.destinationType,
       purpose: purpose,
       permittedOperations: effectiveOps,
-      isDefaultForProvider:
-          setAsDefault || (!hasAnyDefault && otherActiveCount == 0),
+      isDefaultForProvider: setAsDefault,
       policyVersion: policyVersion,
       revocationGeneration: connection.revocationGeneration,
       expiresAt: expiresAt,
