@@ -19,7 +19,7 @@ class _QuietBackend extends AccountBackend {
 }
 
 void main() {
-  testWidgets('Models dialog keeps providers and hides the local engine until Advanced', (
+  testWidgets('AI accounts keeps providers and sending preference without diagnostics', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1120, 930);
@@ -52,18 +52,13 @@ void main() {
       expect(find.text('1 · OpenClaw Gateway'), findsNothing);
       expect(find.text('ChatGPT / Codex'), findsOneWidget);
       expect(find.text('Google Antigravity'), findsOneWidget);
-      expect(find.text('Model'), findsOneWidget);
+      expect(find.text('Model'), findsNothing);
+      expect(find.text('Advanced / Diagnostics'), findsNothing);
+      expect(find.text('Review every message'), findsOneWidget);
+      expect(find.text('Send directly on Enter'), findsOneWidget);
       expect(find.text('Built-in engine'), findsNothing);
       expect(find.text('Restart'), findsNothing);
       expect(find.text('Copy logs'), findsNothing);
-
-      await tester.ensureVisible(find.text('Advanced / Diagnostics'));
-      await tester.tap(find.text('Advanced / Diagnostics'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Built-in engine'), findsOneWidget);
-      expect(find.text('Restart'), findsOneWidget);
-      expect(find.text('Copy logs'), findsOneWidget);
       expect(tester.takeException(), isNull);
     } finally {
       await tester.pumpWidget(const SizedBox());

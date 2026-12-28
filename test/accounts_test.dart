@@ -61,7 +61,7 @@ void main() {
   });
 
   testWidgets(
-    'ModelPanel clearly separates Gateway, auth, model availability, and last request',
+    'ModelPanel keeps account status and sending preference without a default model picker',
     (tester) async {
       tester.view.physicalSize = const Size(1120, 930);
       tester.view.devicePixelRatio = 1;
@@ -75,6 +75,7 @@ void main() {
         dataDir: dir.path,
         autoStart: false,
       );
+      final activeModel = ctrl.activeModel;
 
       try {
         await tester.pumpWidget(
@@ -92,25 +93,17 @@ void main() {
 
         expect(find.text('1 · OpenClaw Gateway'), findsNothing);
         expect(find.text('Models & OpenClaw Gateway'), findsNothing);
-        expect(find.text('Advanced / Diagnostics'), findsOneWidget);
+        expect(find.text('Advanced / Diagnostics'), findsNothing);
         expect(find.text('ChatGPT / Codex'), findsOneWidget);
-        expect(find.text('Model'), findsOneWidget);
+        expect(find.text('Model'), findsNothing);
         expect(find.text('Last reply'), findsOneWidget);
         expect(find.text('Review every message'), findsOneWidget);
         expect(find.text('Send directly on Enter'), findsOneWidget);
         expect(find.text('Google Antigravity'), findsOneWidget);
-        final picker = find.byType(DropdownButtonFormField<String>);
-        await tester.ensureVisible(picker);
-        await tester.tap(picker);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('gemini-helium-low').last);
-        await tester.pumpAndSettle();
-        expect(ctrl.activeModel, 'antigravity-cli/gemini-helium-low');
-        final off = find.text('Stop using Google');
-        await tester.ensureVisible(off);
-        await tester.tap(off);
-        await tester.pumpAndSettle();
-        expect(ctrl.activeModel, isEmpty);
+        expect(find.text('Antigravity model'), findsNothing);
+        expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+        expect(find.text('Use ChatGPT'), findsNothing);
+        expect(ctrl.activeModel, activeModel);
         expect(tester.takeException(), isNull);
       } finally {
         await tester.pumpWidget(const SizedBox());

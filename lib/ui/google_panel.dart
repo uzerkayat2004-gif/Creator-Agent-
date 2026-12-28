@@ -14,11 +14,13 @@ class GooglePanel extends StatefulWidget {
     required this.select,
     required this.locked,
     this.accountChanged,
+    this.showModels = true,
   });
   final AccountBackend backend;
   final String active;
   final bool locked;
   final ValueChanged<String> select;
+  final bool showModels;
 
   /// Called after a sign-in or sign-out, so other screens list the new models.
   final VoidCallback? accountChanged;
@@ -63,7 +65,7 @@ class _GooglePanelState extends State<GooglePanel> {
     if (!mounted || tick != t) return;
     setState(() {
       status = value;
-      loading = value == Connection.signedIn;
+      loading = value == Connection.signedIn && widget.showModels;
     });
     if (loading) {
       final list = await widget.backend.googleModels();
@@ -80,7 +82,11 @@ class _GooglePanelState extends State<GooglePanel> {
     code.clear();
     setState(() {
       task = null;
-      note = success ? 'Google confirmed. Choose a model below.' : null;
+      note = success
+          ? widget.showModels
+                ? 'Google confirmed. Choose a model below.'
+                : 'Google sign-in confirmed.'
+          : null;
     });
     unawaited(refresh());
     widget.accountChanged?.call();
@@ -263,7 +269,7 @@ class _GooglePanelState extends State<GooglePanel> {
               child: const Text('Get Antigravity CLI'),
             ),
           ] else if (status != Connection.checking) ...[
-            if (signed) ...[
+            if (signed && widget.showModels) ...[
               Text(
                 'Uses the official Google program with Creator Agent tools. Choose a Low model for the fastest everyday replies. Google plan limits apply.',
                 style: caption,
@@ -325,7 +331,7 @@ class _GooglePanelState extends State<GooglePanel> {
                     onPressed: widget.locked ? null : signIn,
                     child: const Text('Connect Antigravity'),
                   ),
-                if (selected)
+                if (selected && widget.showModels)
                   TextButton(
                     onPressed: widget.locked
                         ? null

@@ -341,6 +341,12 @@ class ElevenCall extends ChangeNotifier implements CallSession {
     notifyListeners();
   }
 
+  Future<void> _finishCleanup(Future<void> Function() cleanup) async {
+    try {
+      await cleanup().timeout(const Duration(seconds: 2));
+    } catch (_) {}
+  }
+
   @override
   Future<void> toggleMute() async {
     _muted = !_muted;
@@ -363,12 +369,20 @@ class ElevenCall extends ChangeNotifier implements CallSession {
 
   @override
   Future<void> end() async {
-    if (_closed) return;
+    if (_closed) {
+      phase = CallPhase.ended;
+      notifyListeners();
+      return;
+    }
     _closed = true;
     _timeout?.cancel();
-    await _messages?.cancel();
-    await audio.close();
-    await _socket?.close();
+    final messages = _messages;
+    final socket = _socket;
+    await Future.wait([
+      if (messages != null) _finishCleanup(messages.cancel),
+      _finishCleanup(audio.close),
+      if (socket != null) _finishCleanup(socket.close),
+    ]);
     phase = CallPhase.ended;
     notifyListeners();
   }

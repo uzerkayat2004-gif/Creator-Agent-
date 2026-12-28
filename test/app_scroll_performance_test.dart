@@ -30,7 +30,7 @@ class _PendingBrowser extends BrowserServiceClient {
 
 void main() {
   testWidgets(
-    'Projects stay lazy, historical search leaves manager scroll intact, and Activity remains reachable',
+    'Projects stay lazy and Activity routes back to Chat',
     (t) async {
       t.view.physicalSize = const Size(1440, 880);
       t.view.devicePixelRatio = 1;
@@ -79,25 +79,27 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Content'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Previous work'));
-      await t.pumpAndSettle();
-      await t.tap(find.text('Researcher'));
-      await t.pumpAndSettle();
-      await t.enterText(find.widgetWithText(TextFormField, 'Search this history'), 'Research note 42.');
-      await t.pumpAndSettle();
-      expect(find.text('Research note 42. Keep this evidence in the Researcher thread.'), findsOneWidget);
-      expect(find.text('Research note 41. Keep this evidence in the Researcher thread.'), findsNothing);
       await t.tap(find.byTooltip('Close').last);
       await t.pumpAndSettle();
+      final sidebarOpen = find.byKey(const ValueKey('workspace-sidebar-open-button'));
+      if (sidebarOpen.evaluate().isNotEmpty) {
+        await t.tap(sidebarOpen);
+        await t.pumpAndSettle();
+      }
+      await t.tap(
+        find.byKey(ValueKey('workspace-thread-${manager.split('/').first}-1')),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Research note 54. Keep this evidence in the Researcher thread.'), findsWidgets);
+      await t.tap(
+        find.byKey(ValueKey('workspace-thread-${manager.split('/').first}-0')),
+      );
+      await t.pumpAndSettle();
       expect(managerList().offset, closeTo(500, 1));
-      await t.tap(find.byTooltip('Workspace views'));
+      await t.tap(find.text('Main chat'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Main chat').first);
-      await t.pumpAndSettle();
-      await t.tap(find.widgetWithText(TextButton, 'Activity'));
-      await t.pumpAndSettle();
-      expect(find.text('Live activity'), findsOneWidget);
-      expect(find.text('Running now'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Activity'), findsNothing);
+      expect(find.widgetWithText(TextButton, 'Chat'), findsOneWidget);
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox.shrink());
       ws.dispose();

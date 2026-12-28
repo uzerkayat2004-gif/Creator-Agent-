@@ -1,110 +1,6 @@
 part of '../main.dart';
 
-const _provenance = {
-  'creator-confirmed': 'Confirmed',
-  'imported': 'Imported',
-  'inferred': 'Inferred',
-};
-
 extension _Round2Ui on _DeskState {
-  Future<void> profileEditor() async {
-    await panel<void>(
-      'Creator profile',
-      (c, u) => [
-        Text(
-          'Your manager uses these when it plans and writes. Each channel keeps its own voice.',
-          style: small,
-        ),
-        gap,
-        for (final field in Round2.profileFields)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '${field.$2}${field.$3.isEmpty || field.$2.contains(field.$3) ? "" : " · ${field.$3}"}',
-                        style: label.copyWith(fontSize: 13.5),
-                      ),
-                    ),
-                    PopupMenuButton<String>(
-                      tooltip: 'Where this came from',
-                      onSelected: (kind) {
-                        ws.setProfileField(
-                          field.$1,
-                          ws.profile[field.$1]?.toString() ?? '',
-                          provenanceKind: kind,
-                        );
-                        ws.save();
-                        u(() {});
-                      },
-                      itemBuilder: (_) => [
-                        for (final kind in _provenance.entries)
-                          PopupMenuItem(value: kind.key, child: Text(kind.value)),
-                      ],
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _provenance[ws.profileProvenance(field.$1)] ?? 'Inferred',
-                              style: caption,
-                            ),
-                            Icon(Icons.expand_more_rounded, size: 16, color: dim),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                TextFormField(
-                  key: ValueKey('profile-${field.$1}'),
-                  initialValue: ws.profile[field.$1]?.toString() ?? '',
-                  minLines: 1,
-                  maxLines: 3,
-                  decoration: const InputDecoration(hintText: 'Not set'),
-                  onChanged: (value) {
-                    ws.setProfileField(field.$1, value, provenanceKind: 'creator-confirmed');
-                    ws.save();
-                  },
-                ),
-              ],
-            ),
-          ),
-        TextButton(
-          onPressed: () {
-            Navigator.pop(c);
-            unawaited(profile());
-          },
-          child: const Text('Review the working interview'),
-        ),
-      ],
-    );
-    refresh();
-  }
-
-  void laterWorkflows() {
-    panel<void>(
-      'Studio workflows',
-      (c, u) => [
-        Text(
-          'Everything here stays on this device. Nothing is sent to anyone.',
-          style: small,
-        ),
-        gap,
-        choose(c, 'Streaming', 'Plan streams, log problems, get a report', Icons.videocam_outlined, streamingDialog),
-        choose(c, 'Sponsors', 'Shortlist, outreach previews, deliverables', Icons.handshake_outlined, sponsorsDialog),
-        choose(c, 'Collaborators', 'Who helps on which project, for 14 days', Icons.group_outlined, collaboratorsDialog),
-        choose(c, 'External connectors', 'Scoped workspace access with revoke', Icons.hub_outlined, connectorsDialog),
-        choose(c, 'Live test notes', 'Record how the app worked in real use', Icons.fact_check_outlined, acceptanceDialog),
-      ],
-    );
-  }
-
   /// Asks for a few lines of text. The first field is required.
   Future<List<String>?> _form(String title, List<String> labels, String save) async {
     final values = List.filled(labels.length, '');
@@ -146,6 +42,7 @@ extension _Round2Ui on _DeskState {
     );
   }
 
+  // ignore: unused_element
   void streamingDialog() {
     panel<void>(
       'Streaming',
@@ -210,6 +107,7 @@ extension _Round2Ui on _DeskState {
     );
   }
 
+  // ignore: unused_element
   void sponsorsDialog() {
     panel<void>(
       'Sponsors',
@@ -261,6 +159,7 @@ extension _Round2Ui on _DeskState {
     );
   }
 
+  // ignore: unused_element
   void collaboratorsDialog() {
     panel<void>(
       'Collaborators',
@@ -307,6 +206,7 @@ extension _Round2Ui on _DeskState {
     );
   }
 
+  // ignore: unused_element
   void connectorsDialog() {
     panel<void>(
       'External connectors',
@@ -347,6 +247,7 @@ extension _Round2Ui on _DeskState {
     );
   }
 
+  // ignore: unused_element
   void acceptanceDialog() {
     panel<void>(
       'Live test notes',
@@ -485,7 +386,7 @@ extension _Round2Ui on _DeskState {
   Future<void> openDeepLink(String raw) async {
     final link = raw.trim();
     if (link == 'chat' || link == 'activity') {
-      go(link == 'chat' ? Scene.chat : Scene.activity);
+      go(Scene.chat);
       return;
     }
     if (link == 'tasks') {

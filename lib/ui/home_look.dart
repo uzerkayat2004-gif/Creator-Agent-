@@ -2,9 +2,19 @@ part of '../main.dart';
 
 /// Main-screen cards, header and day/night handling.
 extension _HomeLook on _DeskState {
-  Widget innerTile({required Widget child, VoidCallback? onTap, EdgeInsets? padding}) => Material(
-    color: glassTile,
-    borderRadius: BorderRadius.circular(15),
+  Widget innerTile({
+    required Widget child,
+    VoidCallback? onTap,
+    EdgeInsets? padding,
+    bool selected = false,
+  }) => Material(
+    color: selected ? tone(0x183C70B8, 0x404B78C0) : glassTile,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(15),
+      side: selected
+          ? BorderSide(color: iris.withValues(alpha: .55))
+          : BorderSide.none,
+    ),
     clipBehavior: Clip.antiAlias,
     child: InkWell(
       onTap: onTap,
@@ -38,29 +48,6 @@ extension _HomeLook on _DeskState {
             ),
           ),
           ?trailing,
-        ],
-      ),
-    ),
-  );
-
-  Widget linkTile(String title, String detail, IconData icon, VoidCallback? onTap) => Padding(
-    padding: const EdgeInsets.only(top: 6),
-    child: innerTile(
-      onTap: onTap,
-      child: Row(
-        children: [
-          Icon(icon, size: 20, color: iris),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: label.copyWith(fontSize: 14.5, fontWeight: FontWeight.w500)),
-                Text(detail, style: caption, maxLines: 1, overflow: TextOverflow.ellipsis),
-              ],
-            ),
-          ),
-          if (onTap != null) Icon(Icons.chevron_right_rounded, size: 18, color: dim),
         ],
       ),
     ),

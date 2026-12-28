@@ -137,7 +137,7 @@ void main() {
     );
   });
   test(
-    'Sunday check-in runs once, catches up after restart and is local',
+    'runChecks leaves the first-message brief to the creator',
     () async {
       final t = DateTime(2026, 6, 7, 10);
       ws.data['offerDailyBrief'] = false;
@@ -147,10 +147,12 @@ void main() {
       await ctrl.runChecks(t.subtract(const Duration(hours: 2)));
       expect(ws.messages('home'), isEmpty);
       await ctrl.runChecks(t);
-      expect(ws.messages('home').single['origin'], 'local');
-      expect(Workspace(ws.db).checkIn(t), isFalse);
+      expect(ws.messages('home'), isEmpty);
+      expect(ws.checkIn(t, onFirstMessage: true), isTrue);
+      expect(ws.messages('home').single['source'], 'Morning brief');
+      expect(Workspace(ws.db).checkIn(t, onFirstMessage: true), isFalse);
       await ctrl.runChecks(t.add(const Duration(days: 1)));
-      expect(ws.messages('home'), hasLength(2));
+      expect(ws.messages('home'), hasLength(1));
     },
   );
   test(
@@ -239,7 +241,7 @@ void main() {
     expect(ws.messages('home'), hasLength(1));
   });
   for (final width in [390.0, 1200.0]) {
-    testWidgets('Recall and check-in controls work at $width', (tester) async {
+    testWidgets('Memory and check-in controls remain accessible at $width', (tester) async {
       tester.view.physicalSize = Size(width, 820);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -247,13 +249,10 @@ void main() {
       turn('home', 'My series is Star trail');
       await tester.pumpWidget(CreatorApp(ws, controller: ctrl));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Create or quick actions'));
+      await tester.enterText(find.byType(TextField).last, '/memory');
+      await tester.tap(find.byTooltip('Send message'));
       await tester.pumpAndSettle();
-      final memory = find.textContaining('What I remember');
-      await tester.ensureVisible(memory.first);
-      await tester.tap(memory.first);
-      await tester.pumpAndSettle();
-      expect(find.text('Manage memory'), findsOneWidget);
+      expect(find.text('Conversation recall'), findsOneWidget);
       await tester.tap(find.text('Check-ins'));
       await tester.pumpAndSettle();
       expect(find.text('Daily brief in Main Chat'), findsOneWidget);

@@ -1,6 +1,26 @@
 part of '../main.dart';
 
 extension _AppDialogs on _DeskState {
+  String _voiceCredits(Map? data, {bool hidden = false}) {
+    if (hidden) return "Credits aren't shown for this key.";
+    final used = data?['used'];
+    final limit = data?['limit'];
+    if (used is! num || limit is! num) {
+      return "Credits aren't shown for this key.";
+    }
+    final difference = (limit - used).toInt();
+    final remaining = difference < 0 ? 0 : difference;
+    final formatted = remaining.toString().replaceAllMapped(
+      RegExp(r'\B(?=(\d{3})+(?!\d))'),
+      (_) => ',',
+    );
+    return '$formatted characters left this month';
+  }
+
+  bool _missingUserRead(String message) =>
+      message.toLowerCase().contains('user_read') ||
+      message.toLowerCase().contains('user read access');
+
   Future<T?> panel<T>(
     String title,
     List<Widget> Function(BuildContext, StateSetter) body,
@@ -111,17 +131,7 @@ extension _AppDialogs on _DeskState {
         choose(c, 'New task', 'Add a deadline', Icons.add_task, () => addTask(project)),
         choose(c, 'Quick capture', 'Save a private note from typing or dictation', Icons.edit_note_outlined, () => unawaited(quickCapture())),
         choose(c, 'Draft a post', 'One story for X and LinkedIn', Icons.edit_note, studio),
-        choose(c, 'Ideas', 'Accept, adapt, save or dismiss suggestions', Icons.lightbulb_outline, ideasDialog),
-        choose(c, 'Daily brief', 'Show today’s factual summary', Icons.wb_twilight, () {
-          unawaited(send('/brief'));
-        }),
-        choose(c, 'Memory & routines', 'Preferences, decisions, and schedules', Icons.auto_awesome_motion_outlined, memoryAndRoutines),
-        choose(c, 'What I remember', 'Notes and messages used for your next reply', Icons.psychology_alt_outlined, contextPanel),
-        if (input.text.trim().isNotEmpty)
-          choose(c, 'Send straight to the AI', 'Skips local commands', Icons.bolt_outlined, () => unawaited(send(null, true))),
         choose(c, 'Approvals', '${ws.pendingApprovals.length} pending human decisions', Icons.shield_outlined, approvalsDialog),
-        choose(c, 'Posting rules', 'Which routine posts may go out without asking', Icons.rule_rounded, postingRulesDialog),
-        choose(c, 'Commands & help', 'See local shortcuts and commands', Icons.help_outline, () => unawaited(send('/help'))),
       ],
     );
   }
@@ -138,15 +148,8 @@ extension _AppDialogs on _DeskState {
             Icons.shield_outlined,
             approvalsDialog,
           ),
-        choose(c, 'Daily brief', 'Show today’s summary', Icons.wb_twilight, () {
-          go(Scene.chat);
-          unawaited(send('/brief'));
-        }),
         choose(c, 'Tasks', 'Review deadlines', Icons.checklist, tasksDialog),
-        choose(c, 'Channel review', 'Comparable windows & manual entries', Icons.insights, metrics),
-        choose(c, 'Ideas', 'Accept, adapt, save or dismiss suggestions', Icons.lightbulb_outline, ideasDialog),
         choose(c, 'Private drafts', 'Review saved versions', Icons.edit_note, draftLibrary),
-        choose(c, 'Memory & routines', 'Inspect preferences & schedules', Icons.schedule, memoryAndRoutines),
         for (final p in ws.active)
           choose(c, p['name'], Workspace.status(p), Icons.folder_outlined, () => enter(p)),
       ],
@@ -851,14 +854,20 @@ extension _AppDialogs on _DeskState {
       ctrl.vault,
       baseUrl: ctrl.elevenLabsBaseUrl,
       workspaceData: ws.data,
+      transport: ctrl.elevenLabsTransport,
     );
     var account = <String, dynamic>{};
     var voices = <Data>[];
     var error = '';
+    var creditsHidden = false;
     if (api.configured) {
       account = await api.account();
       if (account['ok'] != true) {
         error = '${account['error'] ?? ''}';
+        if (_missingUserRead(error)) {
+          creditsHidden = true;
+          error = '';
+        }
       }
       try {
         voices = await api.voices();
@@ -882,6 +891,17 @@ extension _AppDialogs on _DeskState {
         ? ws.data['voice'] as Map
         : <String, dynamic>{};
     ws.data['voice'] = voice;
+    if (creditsHidden) {
+      voice['account'] = null;
+      ws.save();
+    }
+    String creditCaption() => _voiceCredits(
+      account['ok'] == true ? account : null,
+      hidden:
+          creditsHidden ||
+          _missingUserRead('${account['error'] ?? ''}') ||
+          _missingUserRead(error),
+    );
     if (account['ok'] == true) {
       voice['account'] = {
         'tier': account['tier'],
@@ -898,24 +918,86 @@ extension _AppDialogs on _DeskState {
       'Voice',
       (c, u) => [
         Text(
-          api.configured
-              ? 'ElevenLabs · ${account['tier'] ?? 'account'} · ${account['used'] ?? 0}/${account['limit'] ?? '—'} characters'
-              : 'Not set up',
+          api.configured ? 'ElevenLabs connected' : 'Not set up',
           style: label,
         ),
+        if (api.configured) Text(creditCaption(), style: caption),
         if (error.isNotEmpty) Text(error, style: caption),
-        const SizedBox(height: 8),
-        if (api.configured && voices.isNotEmpty)
+        if (api.configured && voices.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Text('Voice', style: label.copyWith(fontSize: 14)),
+          const SizedBox(height: 6),
           DropdownButtonFormField<String>(
+            key: const ValueKey('elevenlabs-voice-picker'),
             initialValue: voices.any((v) => v['id'] == voice['voiceId'])
                 ? '${voice['voiceId']}'
                 : '${voices.first['id']}',
-            decoration: const InputDecoration(labelText: 'Voice'),
+            isExpanded: true,
+            itemHeight: null,
+            menuMaxHeight: 360,
+            borderRadius: BorderRadius.circular(14),
+            dropdownColor: studioCard,
+            decoration: InputDecoration(
+              filled: true,
+              fillColor: studioCard,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 12,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: studioLine),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: iris),
+              ),
+            ),
+            selectedItemBuilder: (_) => [
+              for (final v in voices)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '${v['name'] ?? ''}'.split(' - ').first.trim(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
             items: [
               for (final v in voices)
                 DropdownMenuItem(
                   value: '${v['id']}',
-                  child: Text('${v['name']}${v['accent'] == null ? '' : ' · ${v['accent']}'}'),
+                  child: Builder(
+                    builder: (_) {
+                      final name = '${v['name'] ?? ''}';
+                      final parts = name.split(' - ');
+                      final description = [
+                        if (parts.length > 1) parts.skip(1).join(' - ').trim(),
+                        if ('${v['accent'] ?? ''}'.trim().isNotEmpty)
+                          '${v['accent']}'.trim(),
+                      ].where((part) => part.isNotEmpty).join(' · ');
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            parts.first.trim(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: label.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          if (description.isNotEmpty)
+                            Text(
+                              description,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: caption,
+                            ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
             ],
             onChanged: (value) {
@@ -929,8 +1011,13 @@ extension _AppDialogs on _DeskState {
               u(() {});
             },
           ),
-        if (api.configured)
+          const SizedBox(height: 16),
+        ],
+        if (api.configured) ...[
+          Text('Voiceover quality', style: label.copyWith(fontSize: 14)),
+          const SizedBox(height: 6),
           DropdownButtonFormField<String>(
+            key: const ValueKey('elevenlabs-quality-picker'),
             initialValue: const [
               'eleven_multilingual_v2',
               'eleven_v3',
@@ -938,11 +1025,39 @@ extension _AppDialogs on _DeskState {
             ].contains(voice['model'])
                 ? '${voice['model']}'
                 : 'eleven_multilingual_v2',
-            decoration: const InputDecoration(labelText: 'Voiceover model'),
+            isExpanded: true,
+            menuMaxHeight: 360,
+            borderRadius: BorderRadius.circular(14),
+            dropdownColor: studioCard,
+            decoration: InputDecoration(
+              filled: true,
+              fillColor: studioCard,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 12,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: studioLine),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: iris),
+              ),
+            ),
             items: const [
-              DropdownMenuItem(value: 'eleven_multilingual_v2', child: Text('Eleven Multilingual v2')),
-              DropdownMenuItem(value: 'eleven_v3', child: Text('Eleven v3')),
-              DropdownMenuItem(value: 'eleven_flash_v2_5', child: Text('Eleven Flash v2.5')),
+              DropdownMenuItem(
+                value: 'eleven_multilingual_v2',
+                child: Text('Natural — Multilingual v2'),
+              ),
+              DropdownMenuItem(
+                value: 'eleven_v3',
+                child: Text('Most expressive — v3'),
+              ),
+              DropdownMenuItem(
+                value: 'eleven_flash_v2_5',
+                child: Text('Fastest — Flash v2.5'),
+              ),
             ],
             onChanged: (value) {
               if (value == null) {
@@ -953,7 +1068,8 @@ extension _AppDialogs on _DeskState {
               u(() {});
             },
           ),
-        const SizedBox(height: 8),
+        ],
+        const SizedBox(height: 14),
         if (!api.configured)
           FilledButton(
             onPressed: () async {
@@ -997,7 +1113,9 @@ extension _AppDialogs on _DeskState {
                       .whereType<Map>()
                       .map((voice) => Map<String, dynamic>.from(voice))
                       .toList();
-                  error = '${validation['note'] ?? ''}';
+                  final note = '${validation['note'] ?? ''}';
+                  creditsHidden = _missingUserRead(note);
+                  error = creditsHidden ? '' : note;
                   final data = ws.data['voice'] as Map? ?? <String, dynamic>{};
                   data['account'] = account.isEmpty
                       ? null
@@ -1044,7 +1162,10 @@ extension _AppDialogs on _DeskState {
             child: const Text('Remove key'),
           ),
         const SizedBox(height: 8),
-        Text('Voice changes take effect on the next call.', style: caption),
+        Text(
+          'Voice changes apply to new voiceovers and the next call.',
+          style: caption,
+        ),
       ],
     );
   }
@@ -1084,156 +1205,51 @@ extension _AppDialogs on _DeskState {
     panel<void>(
       'Settings',
       (c, u) => [
-        Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 4),
-          child: Text(
-            'Account & engine'.toUpperCase(),
-            style: caption.copyWith(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.7,
-              color: dim,
-            ),
-          ),
-        ),
+        groupLabel('Accounts'),
         groupCard([
-          choose(c, 'Creator profile', 'Review or retake the working interview', Icons.person_outline, () => unawaited(profile())),
-          choose(c, 'Profile fields', 'Every field, channel, and provenance', Icons.badge_outlined, () => unawaited(profileEditor())),
+          choose(c, 'AI accounts', 'ChatGPT and Google', Icons.hub_outlined, modelSettings),
+          choose(c, 'Social accounts', 'YouTube, X, LinkedIn, Instagram', Icons.manage_accounts_outlined, accountsDialog),
           choose(
             c,
-            'Models & usage',
-            ctrl.canConverse
-                ? 'Connected · ${ctrl.activeModel.isEmpty ? "ChatGPT default" : ctrl.activeModel.split("/").last}'
-                : '${_engineLabel()} · connect Google or ChatGPT',
-            Icons.hub_outlined,
-            modelSettings,
-          ),
-          choose(c, 'Accounts', 'YouTube, LinkedIn, X · read is not publish', Icons.manage_accounts_outlined, accountsDialog),
-          choose(c, 'Built-in tools', 'Local engines and role scopes', Icons.extension_outlined, tools),
-        ]),
-        groupLabel('Voice'),
-        groupCard([
-          choose(
-            c,
-            'ElevenLabs',
+            'Voice',
             !ElevenLabs(ctrl.vault, workspaceData: ws.data).configured
                 ? 'Not set up'
                 : (() {
                     final data = ws.data['voice'] as Map? ?? const {};
                     final account = data['account'] as Map? ?? const {};
-                    return account['tier'] == null
-                        ? 'Check account and choose a voice'
-                        : 'ElevenLabs · ${account['tier']} · ${account['used'] ?? 0}/${account['limit'] ?? '—'} characters';
+                    return _voiceCredits(
+                      account,
+                      hidden: account['used'] == null || account['limit'] == null,
+                    );
                   })(),
             Icons.graphic_eq_outlined,
             () => unawaited(voiceSettings()),
           ),
         ]),
-        groupLabel('Preferences'),
-        Material(
-          color: studioCard,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: BorderSide(color: studioLine),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Chat send', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ink)),
-              const SizedBox(height: 3),
-              Text('Publishing, deletes, and spend always ask separately.', style: caption),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final mode in const [
-                    (chatModeDirect, 'Direct send'),
-                    (chatModeReview, 'Review first'),
-                  ])
-                    ChoiceChip(
-                      visualDensity: VisualDensity.compact,
-                      selected: ws.chatMode == mode.$1,
-                      label: Text(mode.$2),
-                      onSelected: (_) {
-                        ws.chatMode = mode.$1;
-                        refresh();
-                        u(() {});
-                      },
-                    ),
-                ],
-              ),
-              Divider(height: 22, color: studioLine),
-              if (Platform.isWindows)
-                Material(
-                  type: MaterialType.transparency,
-                  child: SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Start with Windows'),
-                    subtitle: Text('Off by default. Opens minimized to the tray so the 9 AM brief can still run.', style: caption),
-                    value: ws.data['startWithWindows'] == true,
-                    onChanged: (v) async {
-                      ws.data['startWithWindows'] = v;
-                      ws.save();
-                      await DesktopShell.setStartsWithWindows(v);
-                      u(() {});
-                    },
-                  ),
-                ),
-              Divider(height: 22, color: studioLine),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('Sky appearance', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ink)),
-                  ),
-                  Text(
-                    ws.skyMode == 'auto' ? 'Now: ${ws.resolveSkyPhase()}' : 'Pinned',
-                    style: caption,
-                  ),
-                ],
-              ),
-              tile(
-                ws.place == null ? 'Set your city' : ws.place!['name'],
-                'Real sunrise, sunset and weather for the sky',
-                Icons.location_on_outlined,
-                () => unawaited(chooseCity()),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final phase in const [
-                    ('auto', 'Auto'),
-                    ('dawn', 'Dawn'),
-                    ('morning', 'Morning'),
-                    ('afternoon', 'Afternoon'),
-                    ('dusk', 'Dusk'),
-                    ('night', 'Night'),
-                  ])
-                    ChoiceChip(
-                      visualDensity: VisualDensity.compact,
-                      selected: ws.skyMode == phase.$1,
-                      label: Text(phase.$2),
-                      onSelected: (_) {
-                        ws.skyMode = phase.$1;
-                        applySky();
-                        u(() {});
-                      },
-                    ),
-                ],
-              ),
-            ],
-          ),
-          ),
-        ),
-        groupLabel('Memory, data & updates'),
+        groupLabel('Phone'),
         groupCard([
-          choose(c, 'Daily check-ins', 'Morning brief and idea prompt', Icons.psychology_outlined, memoryDialog),
-          choose(c, 'Export & erase', 'Export without secrets · erase a project or everything', Icons.folder_zip_outlined, dataDialog),
+          choose(c, 'Connect a phone', 'Pair your phone with this workspace', Icons.phonelink, () => unawaited(pairPhone())),
+        ]),
+        groupLabel('Safety'),
+        groupCard([
+          choose(c, 'Approvals', 'Publishing, spend, and deletes wait here', Icons.lock_outline, permissions),
+          SwitchListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            title: const Text('Pause all work'),
+            subtitle: Text(ctrl.allPaused ? 'All work is paused.' : 'Background work can run.', style: caption),
+            value: ctrl.allPaused,
+            onChanged: (paused) async {
+              if (paused) {
+                await ctrl.pauseAll();
+              } else {
+                ctrl.resumeAll();
+              }
+              u(() {});
+            },
+          ),
+        ]),
+        groupLabel('App'),
+        groupCard([
           choose(
             c,
             ctrl.updates.updateAvailable ? 'Update available' : 'Updates',
@@ -1241,13 +1257,7 @@ extension _AppDialogs on _DeskState {
             Icons.system_update_alt,
             () => unawaited(updatesDialog(manual: true)),
           ),
-          choose(c, 'Help', 'Open the local docs folder', Icons.help_outline, () => unawaited(DesktopShell.openHelp())),
-          choose(c, 'Studio workflows', 'Streaming, sponsors, collaborators, connectors', Icons.workspaces_outlined, laterWorkflows),
-          choose(c, 'Connect a phone', 'Your gateway, pairing code and PC-off brief', Icons.phonelink, () => unawaited(pairPhone())),
-        ]),
-        groupLabel('Safety & system'),
-        groupCard([
-          choose(c, 'Approvals', 'Publishing, spend, and deletes wait here', Icons.lock_outline, permissions),
+          choose(c, 'Export & erase', 'Export without secrets · erase a project or everything', Icons.folder_zip_outlined, dataDialog),
         ]),
         const SizedBox(height: 14),
         Wrap(
@@ -1258,17 +1268,48 @@ extension _AppDialogs on _DeskState {
           children: [
             Text('Creator Agent $creatorAgentVersion', style: caption),
             TextButton.icon(
-              onPressed: () async {
-                await Clipboard.setData(
-                  ClipboardData(text: const JsonEncoder.withIndent('  ').convert(ctrl.diagnostics())),
-                );
-                tell('Sanitized diagnostics copied.');
-              },
+              onPressed: troubleshootingDialog,
               style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-              icon: const Icon(Icons.copy_rounded, size: 14),
-              label: const Text('Copy diagnostics'),
+              icon: const Icon(Icons.build_outlined, size: 14),
+              label: const Text('Troubleshooting'),
             ),
           ],
+        ),
+      ],
+    );
+  }
+
+  void troubleshootingDialog() {
+    panel<void>(
+      'Troubleshooting',
+      (c, u) => [
+        choose(
+          c,
+          'Restart',
+          'Restart the local engine',
+          Icons.restart_alt,
+          () => unawaited(ctrl.restartEngine()),
+        ),
+        choose(
+          c,
+          'Copy logs',
+          'Copy recent engine logs',
+          Icons.copy_rounded,
+          () {
+            unawaited(Clipboard.setData(ClipboardData(text: ctrl.engineLogs())));
+            tell('Engine logs copied.');
+          },
+        ),
+        choose(
+          c,
+          'Copy sanitized diagnostics',
+          'Copy app and engine status without private chat text',
+          Icons.bug_report_outlined,
+          () {
+            final diag = const JsonEncoder.withIndent('  ').convert(ctrl.diagnostics());
+            unawaited(Clipboard.setData(ClipboardData(text: diag)));
+            tell('Sanitized diagnostics copied.');
+          },
         ),
       ],
     );
@@ -1533,83 +1574,197 @@ extension _AppDialogs on _DeskState {
   }
 
   void accountsDialog() {
-    const names = {'youtube': 'YouTube', 'linkedin': 'LinkedIn', 'x': 'X'};
+    const names = {
+      'youtube': 'YouTube',
+      'x': 'X',
+      'linkedin': 'LinkedIn',
+      'instagram': 'Instagram',
+      'tiktok': 'TikTok',
+      'threads': 'Threads',
+      'facebook': 'Facebook',
+    };
+    const icons = {
+      'youtube': Icons.play_circle_outline,
+      'x': Icons.alternate_email,
+      'linkedin': Icons.work_outline,
+      'instagram': Icons.camera_alt_outlined,
+      'tiktok': Icons.music_note_outlined,
+      'threads': Icons.forum_outlined,
+      'facebook': Icons.people_alt_outlined,
+    };
+    const browserUrls = {
+      'instagram': 'https://www.instagram.com/accounts/login/',
+      'tiktok': 'https://www.tiktok.com/login',
+      'threads': 'https://www.threads.net/login/',
+      'facebook': 'https://www.facebook.com/login',
+    };
     final waiting = <String>{};
+    final browserStatus = <String, bool>{};
+    final browserChecks = <String>{};
     panel<void>(
       'Accounts',
-      (c, u) => [
-        Text(
-          'Connect a channel to read its results. The app cannot post for you yet. Drafting works without an account.',
-          style: small,
-        ),
-        gapLg,
-        if (!ctrl.gateway.configured && !ctrl.publishing.simulate) ...[
-          pane(
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Set up your gateway first', style: label),
-                const SizedBox(height: 4),
-                Text(
-                  'Sign-in runs through your own gateway, which keeps the developer app keys off this device.',
-                  style: small,
-                ),
-                gap,
-                OutlinedButton(
-                  onPressed: () {
-                    Navigator.pop(c);
-                    unawaited(pairPhone());
-                  },
-                  child: const Text('Add gateway address'),
-                ),
-              ],
+      (c, u) {
+        final client = ctrl.bridge?.browser;
+        final projectId = project?['id']?.toString() ?? 'home';
+        final role = roleAgentIds[agent.clamp(0, roleAgentIds.length - 1)];
+        final gateways = PublishingService.providers.toSet();
+
+        Widget gatewayRow(String provider) {
+          final account = ctrl.publishing.accountFor(provider);
+          final connected = account['status'] == 'connected';
+          final name = names[provider]!;
+          final identity = account['identity']?.toString() ?? '';
+          return tile(
+            name,
+            waiting.contains(provider)
+                ? 'Finish signing in in your browser…'
+                : connected
+                ? '${identity.isEmpty ? "Connected" : identity} · ${account["canPublish"] == true ? "can publish with approval" : "read only"}'
+                : 'Not connected',
+            icons[provider]!,
+            null,
+            trailing: OutlinedButton(
+              onPressed: waiting.contains(provider)
+                  ? null
+                  : () async {
+                      if (connected) {
+                        final yes = await confirm(
+                          'Disconnect $name?',
+                          'Scheduled posts for $name will pause until you connect it again.',
+                          'Disconnect',
+                        );
+                        if (!yes) return;
+                        await ctrl.publishing.revoke(provider);
+                        tell('$name is disconnected.');
+                      } else {
+                        u(() => waiting.add(provider));
+                        await _connectAccount(provider, name);
+                        waiting.remove(provider);
+                      }
+                      if (c.mounted) u(() {});
+                    },
+              child: Text(connected ? 'Disconnect' : 'Connect'),
             ),
-            color: studioCard,
+          );
+        }
+
+        Widget browserRow(String provider) {
+          final name = names[provider]!;
+          final icon = icons[provider]!;
+          final ask = {
+            'projectId': projectId,
+            'role': role,
+            'site': provider,
+          };
+          final key = client == null ? null : _signInKey(client, ask);
+          final saved = key != null && (ws.data['signIns'] as Map?)?[key] == true;
+          if (client != null && browserChecks.add(provider)) {
+            unawaited(
+              client
+                  .call(
+                    {
+                      'projectId': projectId,
+                      'role': role,
+                      'action': 'signed_in',
+                      'site': provider,
+                    },
+                    allowLazyStart: false,
+                  )
+                  .then((status) {
+                    if (c.mounted) {
+                      u(() => browserStatus[provider] = status['signedIn'] == true);
+                    }
+                  }),
+            );
+          }
+          final signedIn = browserStatus[provider] ?? saved;
+          return tile(
+            name,
+            signedIn ? 'Signed in through this browser' : 'Not signed in',
+            icon,
+            null,
+            trailing: OutlinedButton(
+              onPressed: () {
+                Navigator.pop(c);
+                _showBrowser(url: browserUrls[provider]);
+              },
+              child: Text(signedIn ? 'Open browser' : 'Sign in through the browser'),
+            ),
+          );
+        }
+
+        Widget gatewayNotice() => pane(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Set up your gateway first', style: label),
+              const SizedBox(height: 4),
+              Text(
+                'Connect your gateway before signing in to providers that use it.',
+                style: small,
+              ),
+              gap,
+              OutlinedButton(
+                onPressed: () {
+                  Navigator.pop(c);
+                  unawaited(pairPhone());
+                },
+                child: const Text('Add gateway address'),
+              ),
+            ],
           ),
+          color: studioCard,
+        );
+
+        List<Widget> accountRows(List<String> providers) => [
+          for (final provider in providers)
+            if (gateways.contains(provider))
+              gatewayRow(provider)
+            else
+              browserRow(provider),
+        ];
+
+        return [
+          const Text(
+            'Agents use these accounts only to post and reply as you, after your approval, and to read your own channel results. Research never uses your personal accounts.',
+          ),
+          gapLg,
+          if (!ctrl.gateway.configured && !ctrl.publishing.simulate) ...[
+            gatewayNotice(),
+            gap,
+          ],
+          ...accountRows(const ['youtube', 'x', 'linkedin', 'instagram']),
           gap,
-        ],
-        for (final provider in PublishingService.providers)
-          Builder(
-            builder: (_) {
-              final account = ctrl.publishing.accountFor(provider);
-              final connected = account['status'] == 'connected';
-              final name = names[provider] ?? provider;
-              final identity = account['identity']?.toString() ?? '';
-              return tile(
-                name,
-                waiting.contains(provider)
-                    ? 'Finish signing in in your browser…'
-                    : connected
-                    ? '${identity.isEmpty ? "Connected" : identity} · ${account["canPublish"] == true ? "can publish with approval" : "read only"}'
-                    : 'Not connected',
-                Icons.link_rounded,
-                null,
-                trailing: OutlinedButton(
-                  onPressed: waiting.contains(provider)
-                      ? null
-                      : () async {
-                          if (connected) {
-                            final yes = await confirm(
-                              'Disconnect $name?',
-                              'Scheduled posts for $name will pause until you connect it again.',
-                              'Disconnect',
-                            );
-                            if (!yes) return;
-                            await ctrl.publishing.revoke(provider);
-                            tell('$name is disconnected.');
-                          } else {
-                            u(() => waiting.add(provider));
-                            await _connectAccount(provider, name);
-                            waiting.remove(provider);
-                          }
-                          if (c.mounted) u(() {});
-                        },
-                  child: Text(connected ? 'Disconnect' : 'Connect'),
-                ),
-              );
-            },
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 6),
+            child: Text('More apps', style: label),
           ),
-      ],
+          ...accountRows(const ['tiktok', 'threads', 'facebook']),
+          gapLg,
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.pop(c);
+                  metrics();
+                },
+                icon: const Icon(Icons.insights_outlined, size: 16),
+                label: const Text('Your channel results'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.pop(c);
+                  postingRulesDialog();
+                },
+                icon: const Icon(Icons.rule_rounded, size: 16),
+                label: const Text('Posting rules'),
+              ),
+            ],
+          ),
+        ];
+      },
     );
   }
 
@@ -1638,38 +1793,6 @@ extension _AppDialogs on _DeskState {
       done['ok'] == true
           ? '$name is connected.'
           : (done['error']?.toString() ?? '$name sign-in is not finished yet.'),
-    );
-  }
-
-  void memoryDialog() {
-    panel<void>(
-      'Daily check-ins',
-      (c, u) => [
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Daily brief'),
-          subtitle: Text('Arrives at ${ws.dailyTime} while this app is open or in the tray. Last run: ${ws.data["lastBriefAt"] ?? "not yet"}.'),
-          value: ws.dailyEnabled,
-          onChanged: (v) {
-            ws.data['offerDailyBrief'] = v;
-            ws.save();
-            u(() {});
-          },
-        ),
-        ...reviewDayControls(u),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Daily idea prompt'),
-          subtitle: const Text('Off unless you turn it on. Around 17:00, asks for one real moment from your day. Nothing is drafted or posted.'),
-          value: ws.data['ideaPrompt'] == true,
-          onChanged: (v) {
-            ws.data['ideaPrompt'] = v;
-            ws.save();
-            u(() {});
-          },
-        ),
-        Text('Say “casual tone today” to save a today-only preference.', style: small),
-      ],
     );
   }
 

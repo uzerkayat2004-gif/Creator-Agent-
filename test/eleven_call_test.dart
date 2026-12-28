@@ -60,6 +60,7 @@ void main() {
   var managerCalls = 0;
   var metadataSent = false;
   var contextBeforeMetadata = false;
+  var failAgentCreation = false;
 
   Future<void> until(bool Function() ready, String reason) async {
     for (var i = 0; i < 200 && !ready(); i++) {
@@ -91,6 +92,7 @@ void main() {
     managerCalls = 0;
     metadataSent = false;
     contextBeforeMetadata = false;
+    failAgentCreation = false;
     clientMessages.clear();
     toolResults.clear();
     requestPaths.clear();
@@ -198,7 +200,19 @@ void main() {
       if (request.uri.path == '/v1/convai/tools') {
         request.response.write(jsonEncode({'tool_id': 'tool-test'}));
       } else if (request.uri.path == '/v1/convai/agents/create') {
-        request.response.write(jsonEncode({'agent_id': 'agent-test'}));
+        if (failAgentCreation) {
+          request.response.statusCode = HttpStatus.forbidden;
+          request.response.write(
+            jsonEncode({
+              'detail': {
+                'status': 'missing_permissions',
+                'message': 'missing the permission convai_write',
+              },
+            }),
+          );
+        } else {
+          request.response.write(jsonEncode({'agent_id': 'agent-test'}));
+        }
       } else {
         request.response.statusCode = HttpStatus.notFound;
         request.response.write('{}');
@@ -251,6 +265,17 @@ void main() {
     );
     final socket = await api.connectConversation(agentId);
     await socket.close();
+  });
+
+  test('ending a call after a permission failure sets the phase to ended', () async {
+    failAgentCreation = true;
+    await call.start();
+    expect(call.phase, CallPhase.unavailable);
+    expect(call.note, contains('convai_write'));
+
+    await call.end();
+
+    expect(call.phase, CallPhase.ended);
   });
 
   test('call sends fresh briefings and enforces approval and audio protocol', () async {

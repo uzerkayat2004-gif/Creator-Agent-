@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 
 import 'engine/upgrade_backup.dart';
 import 'engine/accounts.dart';
-import 'ui/activity_panel.dart';
 import 'engine/agent_controller.dart';
 import 'engine/research_assignment.dart';
 import 'data/workspace_contracts.dart'
@@ -243,6 +242,7 @@ class _DeskState extends State<Desk> {
   final focus = FocusNode();
   final Map<String, ScrollController> _scrolls = {};
   final _messageMarkdownCache = MainChatMarkdownCache();
+  final _expandedVoiceCallCards = <String>{};
   Future<List<ProjectOutputFile>>? _projectFiles;
   String? _projectFilesDir;
   Future<ProjectVisualOutputs>? _visualOutputs;
@@ -347,8 +347,6 @@ class _DeskState extends State<Desk> {
         if (!mounted) return;
         if (ws.profile.isEmpty && ws.data['interview'] == null) {
           unawaited(profile());
-        } else if (ws.data['interview'] != null) {
-          unawaited(profile());
         }
         ws.refreshIdeas();
         ws.save();
@@ -422,6 +420,7 @@ class _DeskState extends State<Desk> {
   }
 
   void go(Scene where, {Data? item, int role = 0, bool direct = false}) {
+    if (where == Scene.activity) where = Scene.chat;
     focus.unfocus();
     _projectHover?.cancel();
     final sameProject = scene == Scene.project &&
@@ -1264,7 +1263,9 @@ class _DeskState extends State<Desk> {
       if (mentioned.isNotEmpty && target != null && rest.isNotEmpty) {
         final pid = target['id'].toString();
         if (mentioned.any((role) =>
-            !(target['team'] as List).contains(role) ||
+            (role == 1
+                ? !researcherEnabledForProject(target)
+                : !(target['team'] as List).contains(role)) ||
             ((ws.data['migrationState'] as Map?)?['status'] == 'completed' &&
                 isHistoricalSpecialistThread(ws, '$pid/$role')))) {
           tell('That role is not assigned to this workspace. Ask the workspace manager instead.');
@@ -1463,6 +1464,15 @@ class _DeskState extends State<Desk> {
         if (!popped) back();
       },
       child: Scaffold(
+        drawer: scene == Scene.project &&
+                project != null &&
+                MediaQuery.sizeOf(context).width < 1000
+            ? Drawer(
+                key: const ValueKey('workspace-sidebar-drawer'),
+                width: 272,
+                child: _workspaceSidebar(project!, drawer: true),
+              )
+            : null,
         body: CallbackShortcuts(
           bindings: {
             const SingleActivator(LogicalKeyboardKey.keyM, control: true):
@@ -1495,7 +1505,7 @@ class _DeskState extends State<Desk> {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        for (final s in [Scene.chat, Scene.list, Scene.activity])
+        for (final s in [Scene.chat, Scene.list])
           TextButton(
             onPressed: () => go(s),
             style: TextButton.styleFrom(
@@ -1513,7 +1523,7 @@ class _DeskState extends State<Desk> {
                   switch (s) {
                     Scene.chat => 'Chat',
                     Scene.list => 'Projects',
-                    _ => 'Activity',
+                    _ => 'Chat',
                   },
                   style: const TextStyle(
                     fontWeight: FontWeight.w500,
@@ -1521,24 +1531,6 @@ class _DeskState extends State<Desk> {
                     letterSpacing: -.3,
                   ),
                 ),
-                if (s == Scene.activity && ctrl.activeRunCount > 0) ...[
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0A7F5A),
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: Text(
-                      '${ctrl.activeRunCount}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
@@ -1548,17 +1540,19 @@ class _DeskState extends State<Desk> {
 
   Widget _avatar() => IconButton(
     onPressed: settings,
-    tooltip: 'Settings (Ctrl+,)',
+    tooltip: 'Settings',
     padding: EdgeInsets.zero,
     constraints: const BoxConstraints.tightFor(width: 44, height: 44),
     icon: CircleAvatar(
-      radius: 21,
-      backgroundColor: const Color(0xFFE9690B),
-      child: Text(
-        (ws.profile['name'] as String? ?? '').trim().isEmpty
-            ? 'U'
-            : ws.profile['name'].toString().characters.first.toUpperCase(),
-        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500, fontSize: 18),
+      radius: 18,
+      backgroundColor: Colors.transparent,
+      child: ClipOval(
+        child: Image.asset(
+          'assets/app_icon.png',
+          width: 36,
+          height: 36,
+          fit: BoxFit.cover,
+        ),
       ),
     ),
   );
@@ -1571,14 +1565,12 @@ class _DeskState extends State<Desk> {
         children: [
           Row(
             children: [
-              roundButton(Icons.search_rounded, 'Search', search, size: 42),
-              const SizedBox(width: 6),
               Expanded(
                 child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: _switcher())),
               ),
               const SizedBox(width: 6),
               if (isHome && Platform.isWindows)
-                roundButton(Icons.language_rounded, 'Open browser', () => _showBrowser(), size: 38),
+                roundButton(Icons.web_rounded, 'Open browser', () => _showBrowser(), size: 38),
               _avatar(),
             ],
           ),
@@ -1640,7 +1632,7 @@ class _DeskState extends State<Desk> {
           const SizedBox(width: 8),
         ],
         if (isHome && Platform.isWindows && !_browserOpen) ...[
-          roundButton(Icons.language_rounded, 'Open browser', () => _showBrowser()),
+          roundButton(Icons.web_rounded, 'Open browser', () => _showBrowser()),
           const SizedBox(width: 8),
         ],
         roundButton(
@@ -1652,8 +1644,6 @@ class _DeskState extends State<Desk> {
           'Sky: ${ws.skyMode == "auto" ? "Auto ($_lastSkyPhase)" : _lastSkyPhase} — click to change',
           cycleSky,
         ),
-        const SizedBox(width: 8),
-        roundButton(Icons.search_rounded, 'Search (Ctrl+K)', search),
         const SizedBox(width: 8),
         _avatar(),
       ],
@@ -1696,22 +1686,7 @@ class _DeskState extends State<Desk> {
         ? conversation()
         : Padding(
             padding: EdgeInsets.only(top: compact ? 58 : 66),
-            child: scene == Scene.activity
-                ? EdgeFade(
-                    top: 16,
-                    child: ActivityPanel(
-                      workspace: ws,
-                      controller: ctrl,
-                      onOpenThread: _openThreadKey,
-                      onOpenItem: _openWorkspaceItem,
-                      onOpenLink: openDeepLink,
-                      onOpenTools: tools,
-                      onOpenModels: modelSettings,
-                      onOpenApprovals: approvalsDialog,
-                      onChanged: refresh,
-                    ),
-                  )
-                : compact
+            child: compact
                 ? projectList(listedProjects)
                 : overview(listedProjects),
           );
@@ -1736,7 +1711,7 @@ class _DeskState extends State<Desk> {
                       children: [
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: isHome || scene == Scene.activity
+                          child: isHome
                               ? EdgeFade(top: 58, topInset: 18, bottom: 26, child: today())
                               : Padding(
                                   padding: const EdgeInsets.only(top: 78, bottom: 16),
@@ -1786,24 +1761,12 @@ class _DeskState extends State<Desk> {
     );
   }
 
-  String get _routineSummary {
-    final saved = ws.memoryItems.where((m) => m['status'] == 'active').length;
-    final on = ws.routines.where((r) => r['enabled'] == true).length +
-        ctrl.schedules.where((r) => r['enabled'] == true).length +
-        (ws.dailyEnabled ? 1 : 0);
-    return '$saved saved · $on ${on == 1 ? "routine" : "routines"}';
-  }
-
   Widget today() {
     final open = ws.tasks.where((t) => t['done'] != true).toList()
       ..sort(
         (a, b) => (a['due'] ?? '9999').toString().compareTo(b['due'] ?? '9999'),
       );
     final waiting = ws.pendingApprovals;
-    final reviews = ws.dueChecks(DateTime.now()).length;
-    final posts = ws.releases.length;
-    final entries = ws.rows('metrics').length;
-    final stories = ws.rows('posts').length;
     return SmoothScroll(builder: (scroll) => ListView(controller: scroll,
       padding: const EdgeInsets.only(top: 78, bottom: 22),
       children: [
@@ -1844,20 +1807,14 @@ class _DeskState extends State<Desk> {
               padding: const EdgeInsets.only(bottom: 6),
               child: innerTile(padding: const EdgeInsets.symmetric(horizontal: 6), child: checkTask(t)),
             ),
-          managerCard(),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(child: _wideButton('Tasks (${open.length})', tasksDialog)),
-              const SizedBox(width: 6),
-              Expanded(
-                child: _wideButton('My brief', () {
-                  go(Scene.chat);
-                  unawaited(send('/brief'));
-                }),
+          if (open.length > 3)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: tasksDialog,
+                child: Text('All tasks (${open.length})'),
               ),
-            ],
-          ),
+            ),
         ]),
         gap,
         railCard([
@@ -1901,44 +1858,6 @@ class _DeskState extends State<Desk> {
               ),
             ),
           _wideButton('View projects', () => go(Scene.list)),
-        ]),
-        gap,
-        railCard([
-          cardTitle(Icons.auto_awesome_outlined, 'Your work'),
-          linkTile(
-            'Channel review',
-            reviews > 0
-                ? '$reviews post ${reviews == 1 ? "review" : "reviews"} due'
-                : '$posts ${posts == 1 ? "post" : "posts"} · $entries daily ${entries == 1 ? "entry" : "entries"}',
-            Icons.insights_rounded,
-            metrics,
-          ),
-          linkTile(
-            'Private drafts',
-            '$stories ${stories == 1 ? "story" : "stories"}',
-            Icons.edit_note_rounded,
-            draftLibrary,
-          ),
-          linkTile(
-            'Memory & routines',
-            _routineSummary,
-            Icons.auto_awesome_motion_outlined,
-            memoryAndRoutines,
-          ),
-          if (Platform.isWindows)
-            linkTile(
-              'Local video',
-              cut == null ? 'Assemble a Short' : 'Rendering…',
-              Icons.movie_creation_outlined,
-              cuts,
-            ),
-          if (ctrl.activeRunCount > 0)
-            linkTile(
-              '${ctrl.activeRunCount} active ${ctrl.activeRunCount == 1 ? "reply" : "replies"}',
-              'Working now',
-              Icons.hourglass_top_rounded,
-              null,
-            ),
         ]),
       ],
     ));
@@ -2169,129 +2088,116 @@ class _DeskState extends State<Desk> {
 
   Widget workspace() {
     final p = project!;
-    final talk = ColoredBox(
-      color: studioBg,
-      child: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-            decoration: BoxDecoration(
-              color: studioRaised,
-              border: Border(bottom: BorderSide(color: studioLine)),
-            ),
-            child: Row(
-              children: [
-                action(Icons.chevron_left, 'Back to projects', back),
-                symbol(agent, size: 34),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: InkWell(
-                    onTap: projectSettings,
-                    borderRadius: BorderRadius.circular(12),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            recipient,
-                            style: label.copyWith(letterSpacing: -0.3),
-                          ),
-                          Tooltip(
-                            message: ctrl.isBusy(thread) ? 'Working' : _engineLabel(),
-                            child: Text(
-                              p['name'] as String,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: caption,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                if (!compact && MediaQuery.sizeOf(context).width >= 980) ...[
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 184),
-                    child: InkWell(
-                      onTap: modelSettings,
-                      borderRadius: BorderRadius.circular(99),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: studioCard,
-                          borderRadius: BorderRadius.circular(99),
-                          border: Border.all(color: studioLine),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.bolt_rounded, size: 14, color: _engineColor()),
-                            const SizedBox(width: 4),
-                            Flexible(
-                              child: Text(
-                                _engineLabel(),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: caption.copyWith(color: ink, fontWeight: FontWeight.w500),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                action(
-                  Icons.language_rounded,
-                  '$recipient browser',
-                  () => _browserOpen ? _hideBrowser() : _showBrowser(),
-                  color: _browserOpen ? iris : dim,
-                ),
-                action(
-                  Icons.desktop_windows_outlined,
-                  'Work details',
-                  () {
-                    if (_browserOpen) {
-                      _hideBrowser();
-                      setState(()=>details=true);
-                    } else {
-                      setState(()=>details = !details);
-                    }
-                  },
-                  color: details ? ink : dim,
-                ),
-              ],
-            ),
-          ),
-          _workspaceNavigation(p),
-          Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                RepaintBoundary(child: CustomPaint(painter: LiveSkyPainter(), isComplex: true)),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 20),
-                  child: conversation(),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-
-    return ColoredBox(
-      color: studioBg,
-      child: SafeArea(
-        child: Row(
-          children: [
-            Expanded(child: !_browserOpen && !wide && details ? inspection() : talk),
-            if (!_browserOpen && wide && details) SizedBox(width: 316, child: inspection()),
-          ],
+    final viewWidth = MediaQuery.sizeOf(context).width;
+    final talk = Stack(
+      key: const ValueKey('workspace-chat-column'),
+      fit: StackFit.expand,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 20),
+          child: conversation(),
         ),
+        Positioned(
+          top: 8,
+          right: 8,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              roundButton(
+                Icons.web_rounded,
+                '$recipient browser',
+                () => _browserOpen ? _hideBrowser() : _showBrowser(),
+                size: 40,
+              ),
+              const SizedBox(width: 8),
+              roundButton(
+                Icons.desktop_windows_outlined,
+                'Work details',
+                () {
+                  if (_browserOpen) {
+                    _hideBrowser();
+                    setState(() => details = true);
+                  } else {
+                    setState(() => details = !details);
+                  }
+                },
+                size: 40,
+              ),
+            ],
+          ),
+        ),
+        if (viewWidth < 1000)
+          Positioned(
+            top: 8,
+            left: 8,
+            child: KeyedSubtree(
+              key: const ValueKey('workspace-sidebar-open-button'),
+              child: Builder(
+                builder: (buttonContext) => roundButton(
+                  Icons.menu_rounded,
+                  'Open project chats',
+                  () => Scaffold.of(buttonContext).openDrawer(),
+                  size: 40,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        RepaintBoundary(
+          child: CustomPaint(painter: LiveSkyPainter(), isComplex: true),
+        ),
+        SafeArea(
+          child: Row(
+            children: [
+              if (MediaQuery.sizeOf(context).width >= 1000)
+                SizedBox(width: 272, child: _workspaceSidebar(p)),
+              Expanded(child: !_browserOpen && !wide && details ? inspection() : talk),
+              if (!_browserOpen && wide && details) SizedBox(width: 316, child: inspection()),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAgentRow(String pid, int i, {VoidCallback? afterTap}) {
+    final threadKey = '$pid/$i';
+    final last = ws.messages(threadKey).lastOrNull;
+    final busy = ctrl.isBusy(threadKey);
+    final hasPendingApproval = ws.pendingApprovals.any(
+      (approval) => approval['projectId'] == pid && approval['role'] == i,
+    );
+    final stateLabel = busy
+        ? 'Working'
+        : hasPendingApproval
+        ? 'Needs review'
+        : last?['state'] == 'error'
+        ? 'Error'
+        : null;
+    final stateColor = busy
+        ? mint
+        : hasPendingApproval
+        ? amber
+        : coral;
+    return KeyedSubtree(
+      key: ValueKey('workspace-thread-$pid-$i'),
+      child: AgentBadge(
+        index: i,
+        preview: last?['body']?.toString().isNotEmpty == true
+            ? stripMarkdown(last!['body'].toString())
+            : duties[i],
+        time: last != null ? clock(last['at'].toString()) : null,
+        stateLabel: stateLabel,
+        stateColor: stateColor,
+        active: agent == i,
+        tap: () {
+          enter(project!, role: i);
+          afterTap?.call();
+        },
       ),
     );
   }
@@ -2725,7 +2631,7 @@ class _DeskState extends State<Desk> {
                         onPressed: () => unawaited(_triggerQuickRoleAction(p, agent)),
                         icon: const Icon(Icons.bolt_rounded, size: 16),
                         label: Text(switch (agent) {
-                          0 => 'Plan milestones & delegate',
+                          0 => 'Plan the steps',
                           1 => 'Research live trends',
                           2 => 'Open channel review',
                           3 => 'Draft X & LinkedIn',
@@ -2747,7 +2653,7 @@ class _DeskState extends State<Desk> {
                       OutlinedButton.icon(
                         onPressed: () => unawaited(startGoalPrompt(p)),
                         icon: Icon(Icons.flag_outlined, size: 16, color: mint),
-                        label: const Text('Run full Goal pipeline'),
+                        label: const Text('Do the whole project'),
                       ),
                     ],
                   ],
@@ -2790,7 +2696,7 @@ class _DeskState extends State<Desk> {
                       onPressed: () => unawaited(_triggerQuickRoleAction(p, agent)),
                       icon: const Icon(Icons.bolt_rounded, size: 16),
                       label: Text(switch (agent) {
-                        0 => 'Plan milestones & delegate',
+                        0 => 'Plan the steps',
                         1 => 'Research live trends',
                         2 => 'Open channel review',
                         3 => 'Draft X & LinkedIn',
@@ -2979,12 +2885,144 @@ class _DeskState extends State<Desk> {
     );
   }
 
+  String _voiceCallId(List<Data> messages) =>
+      messages.first['id']?.toString() ??
+      messages.first['at']?.toString() ??
+      'voice-call';
+
+  bool _hasCallActions(Data message) =>
+      message['approvalId'] != null ||
+      message['post'] != null ||
+      message['specialistThread'] != null ||
+      message['actionSummary']?.toString().isNotEmpty == true ||
+      message['changeNote']?.toString().isNotEmpty == true ||
+      message['artifactPath']?.toString().isNotEmpty == true ||
+      (message['steps'] is List && (message['steps'] as List).isNotEmpty) ||
+      (message['sourceCards'] is List &&
+          (message['sourceCards'] as List).isNotEmpty) ||
+      (message['signIns'] is List && (message['signIns'] as List).isNotEmpty) ||
+      _liveBrowsers.containsKey(message['id']?.toString());
+
+  Widget _voiceCallRow(List<Data> messages) {
+    final id = _voiceCallId(messages);
+    final expanded = _expandedVoiceCallCards.contains(id);
+    final questionCount = messages.where((message) => message['me'] == true).length;
+    final time = clock(messages.last['at'].toString());
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Material(
+            color: tone(0xFCFFFFFF, 0xF02A2F3A),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: BorderSide(color: glassEdge),
+            ),
+            child: Column(
+              children: [
+                InkWell(
+                  key: ValueKey('voice-call-card-$id'),
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: () => setState(() {
+                    expanded
+                        ? _expandedVoiceCallCards.remove(id)
+                        : _expandedVoiceCallCards.add(id);
+                  }),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.call_outlined, size: 18, color: iris),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: Text(
+                            'Voice call · $questionCount questions',
+                            style: label.copyWith(fontSize: 14),
+                          ),
+                        ),
+                        Text(time, style: caption.copyWith(fontSize: 11)),
+                        const SizedBox(width: 8),
+                        Icon(
+                          expanded
+                              ? Icons.expand_less_rounded
+                              : Icons.expand_more_rounded,
+                          size: 19,
+                          color: muted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (expanded) ...[
+                  Divider(height: 1, color: glassEdge),
+                  for (final message in messages)
+                    if (message['body']?.toString().trim().isNotEmpty == true)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    message['me'] == true
+                                        ? 'You'
+                                        : (message['source'] ??
+                                                  'Project manager')
+                                              .toString(),
+                                    style: caption.copyWith(color: dim),
+                                  ),
+                                ),
+                                Text(
+                                  clock(message['at'].toString()),
+                                  style: caption.copyWith(fontSize: 11),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            RichMessageBody(
+                              message['body'].toString(),
+                              color: ink,
+                              fontSize: compact ? 14 : 15,
+                              parseCache: _messageMarkdownCache,
+                              onOpenUrl: openUrl,
+                            ),
+                          ],
+                        ),
+                      ),
+                ],
+              ],
+            ),
+          ),
+          for (final message in messages.where(_hasCallActions))
+            bubble(message, showMessageText: false),
+        ],
+      ),
+    );
+  }
+
   Widget conversation() {
     final k = thread;
     final m = ws.messages(k);
     final busy = ctrl.isBusy(k);
     final sc = _scrollFor(k);
     final surroundingScroll = ScrollConfiguration.of(context);
+    final displayRows = <({int start, int end})>[];
+    for (var i = 0; i < m.length;) {
+      var end = i + 1;
+      if (m[i]['via'] == 'call') {
+        while (end < m.length && m[end]['via'] == 'call') {
+          end++;
+        }
+      }
+      displayRows.add((start: i, end: end));
+      i = end;
+    }
     // Hide conversation chrome without changing scroll physics or nesting.
     final history = ScrollConfiguration(
       behavior: surroundingScroll.copyWith(scrollbars: false),
@@ -2993,16 +3031,28 @@ class _DeskState extends State<Desk> {
         controller: sc,
         padding: EdgeInsets.only(top: isHome ? _headerSpace : 12, bottom: 14),
         reverse: true,
-        itemCount: m.length,
+        itemCount: displayRows.length,
         itemBuilder: (ctx, index) {
-          final i = m.length - 1 - index;
-          final before = i == 0 ? null : m[i - 1];
-          final at = DateTime.tryParse(m[i]['at'].toString());
+          final rowIndex = displayRows.length - 1 - index;
+          final displayRow = displayRows[rowIndex];
+          final firstMessage = m[displayRow.start];
+          final before = displayRow.start == 0
+              ? null
+              : m[displayRow.start - 1];
+          final at = DateTime.tryParse(firstMessage['at'].toString());
           final last = DateTime.tryParse(before?['at']?.toString() ?? '');
           final newDay = at != null && (last == null || day(at) != day(last));
-          final row = bubble(m[i], before: newDay ? null : before);
+          final callMessages = m.sublist(displayRow.start, displayRow.end);
+          final isCall = firstMessage['via'] == 'call';
+          final row = isCall
+              ? _voiceCallRow(callMessages)
+              : bubble(firstMessage, before: newDay ? null : before);
           return ScrollConfiguration(
-            key: ValueKey(m[i]['id'] ?? i),
+            key: ValueKey(
+              isCall
+                  ? 'voice-call-${_voiceCallId(callMessages)}'
+                  : firstMessage['id'] ?? displayRow.start,
+            ),
             behavior: surroundingScroll,
             child: newDay
                 ? Column(
@@ -3257,7 +3307,6 @@ class _DeskState extends State<Desk> {
               runSpacing: 8,
               children: [
                 if (isHome) ...[
-                  chip(Icons.wb_twilight, 'My brief', () => unawaited(send('/brief'))),
                   chip(Icons.lightbulb_outline, 'Ideas', ideasDialog),
                   chip(Icons.create_new_folder_outlined, 'New project', newProject),
                   chip(Icons.hub_outlined, 'Models', modelSettings),
@@ -3312,8 +3361,10 @@ class _DeskState extends State<Desk> {
   String _draftText(Data post) =>
       '### X\n\n${(post["X"] as List).last}\n\n### LinkedIn\n\n${(post["LinkedIn"] as List).last}';
 
-  Widget bubble(Data m, {Data? before}) {
-    if (!isHome && m['source'] == 'Project log') return _logLine(m);
+  Widget bubble(Data m, {Data? before, bool showMessageText = true}) {
+    if (showMessageText && !isHome && m['source'] == 'Project log') {
+      return _logLine(m);
+    }
     final me = m['me'] == true;
     final p = ws.find(m['project']);
     final post = ws.rows('posts').where((x) => x['id'] == m['post']).firstOrNull;
@@ -3328,7 +3379,7 @@ class _DeskState extends State<Desk> {
     final actionSummary = m['actionSummary']?.toString();
     final state = m['state']?.toString();
     final errDetail = m['errorDetail']?.toString();
-    final bodyText = m['body']?.toString() ?? '';
+    final bodyText = showMessageText ? (m['body']?.toString() ?? '') : '';
     final isPlainBubble = state != 'error' && appr == null;
     final steps = m['steps'] is List ? (m['steps'] as List).cast<Data>() : const <Data>[];
     final live = _liveBrowsers[m['id']?.toString()];
@@ -3359,7 +3410,11 @@ class _DeskState extends State<Desk> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: me ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       children: [
-            if (!isHome && !me && state != 'error' && !sameSender)
+            if (showMessageText &&
+                !isHome &&
+                !me &&
+                state != 'error' &&
+                !sameSender)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8, left: 2),
                 child: Row(
@@ -3378,7 +3433,11 @@ class _DeskState extends State<Desk> {
                   ],
                 ),
               )
-            else if (isHome && sender != null && sender != recipient && !sameSender)
+            else if (showMessageText &&
+                isHome &&
+                sender != null &&
+                sender != recipient &&
+                !sameSender)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8, left: 10),
                 child: Container(
@@ -3444,7 +3503,10 @@ class _DeskState extends State<Desk> {
                     ws.save();
                   }),
                 ),
-            Container(
+            if (showMessageText ||
+                (appr != null && appr['status'] == 'pending') ||
+                m['changeNote']?.toString().isNotEmpty == true)
+              Container(
               padding: splitBubbles
                   ? EdgeInsets.zero
                   : const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
@@ -3512,7 +3574,7 @@ class _DeskState extends State<Desk> {
                       startedAt: isLiveMsg ? activeRun.startedAt : null,
                       onStop: isLiveMsg ? () => unawaited(ctrl.cancelRun(thread)) : null,
                     ),
-                  if (errDetail != null && errDetail.isNotEmpty) ...[
+                  if (showMessageText && errDetail != null && errDetail.isNotEmpty) ...[
                     const SizedBox(height: 6),
                     SelectableText(
                       errDetail,
@@ -3527,7 +3589,9 @@ class _DeskState extends State<Desk> {
                       style: small.copyWith(color: m['changeState'] == 'done' || m['changeState'] == 'notDone' ? muted : coral),
                     ),
                   ],
-                  if (!me && (state == 'error' || state == 'aborted'))
+                  if (showMessageText &&
+                      !me &&
+                      (state == 'error' || state == 'aborted'))
                     Builder(builder: (_) {
                       final threadList = ws.messages(thread);
                       final idx = threadList.indexWhere(
@@ -3623,7 +3687,7 @@ class _DeskState extends State<Desk> {
                 ],
               ),
             ),
-            if (metaTag != null && bodyText.isNotEmpty)
+            if (showMessageText && metaTag != null && bodyText.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 5, 8, 0),
                 child: Text(
@@ -3650,7 +3714,7 @@ class _DeskState extends State<Desk> {
                 onTap: () => enter(specProject, role: specRole),
                 lightSurface: true,
               ),
-            if (p != null && specProject == null)
+            if (showMessageText && p != null && specProject == null)
               inlineActionCard(
                 icon: Icons.folder_outlined,
                 title: p['name'].toString(),
@@ -3704,14 +3768,14 @@ class _DeskState extends State<Desk> {
         time: clock(m['at'].toString()),
         showTime: compact && !sameSender,
         enter: sentAt != null && DateTime.now().difference(sentAt).inSeconds < 2,
-        onCopy: me || bodyText.isEmpty
+        onCopy: !showMessageText || me || bodyText.isEmpty
             ? null
             : () async {
                 await Clipboard.setData(ClipboardData(text: bodyText));
                 tell('Copied reply.');
               },
         reviewTip: 'Ask ${ctrl.otherModel?.name} to check this reply. Only this text is sent.',
-        onReview: me || m['id'] == null || state != 'complete' || m['reviewOf'] != null ||
+        onReview: !showMessageText || me || m['id'] == null || state != 'complete' || m['reviewOf'] != null ||
                 ctrl.otherModel == null || ctrl.isReviewing('${m["id"]}')
             ? null
             : () async {

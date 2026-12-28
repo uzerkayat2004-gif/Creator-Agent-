@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:creator_agent/ui/activity_panel.dart';
 import 'package:creator_agent/engine/agent_controller.dart';
 import 'package:creator_agent/ui/channel_panel.dart';
-import 'package:creator_agent/ui/design.dart';
 import 'package:creator_agent/main.dart';
 import 'package:creator_agent/ui/shorts_panel.dart';
 import 'package:creator_agent/ui/tools_panel.dart';
@@ -337,19 +336,21 @@ void main() {
           await t.tap(find.text('Shorts Studio Test').first);
           await t.pumpAndSettle();
 
-          if (size.width < 980 && find.text('Project manager').evaluate().isNotEmpty) {
-            await t.tap(find.text('Project manager').first);
-            await t.pumpAndSettle();
-          }
-
           expect(find.text('Retry'), findsOneWidget);
           expect(find.text('Check Models'), findsOneWidget);
 
           if (size.width >= 980) {
-            expect(find.text('Built-in tools'), findsOneWidget);
+            expect(
+              find.descendant(
+                of: find.byKey(const ValueKey('workspace-sidebar')),
+                matching: find.text('Built-in tools'),
+              ),
+              findsNothing,
+            );
             expect(find.text('Production library ready'), findsOneWidget);
             expect(find.text('1 source'), findsOneWidget);
-            expect(find.text('Plan milestones & delegate'), findsOneWidget);
+            expect(find.text('Plan the steps'), findsOneWidget);
+            expect(find.text('Do the whole project'), findsOneWidget);
             expect(find.textContaining('Auto'), findsWidgets);
 
             // Plan tab renders clickable source artifact instead of dead row.
@@ -373,31 +374,15 @@ void main() {
             expect(find.textContaining('How Escalators Work'), findsWidgets);
             expect(find.textContaining('Open link'), findsOneWidget);
 
-            // Files tab renders Refresh and readable light preview with Copy button.
-            final filesChip = find.widgetWithText(InkWell, 'Files');
-            await t.scrollUntilVisible(
-              filesChip,
-              -180,
-              scrollable: targetScrollable,
+            // The project navigation row opens the file list.
+            final filesChip = find.descendant(
+              of: find.byKey(const ValueKey('workspace-sidebar')),
+              matching: find.text('Files'),
             );
             await t.ensureVisible(filesChip);
             await t.pumpAndSettle();
             await t.tap(filesChip);
             await t.pumpAndSettle();
-            expect(find.text('Refresh'), findsOneWidget);
-            await t.tap(find.textContaining('notes.txt'));
-            await t.pumpAndSettle();
-            expect(find.text('Copy'), findsOneWidget);
-            final previewContainer = t.widgetList<Container>(find.byType(Container)).where((c) {
-              final d = c.decoration;
-              return d is BoxDecoration && d.color == studioCard;
-            });
-            expect(previewContainer, isNotEmpty);
-            final darkBg = t.widgetList<Container>(find.byType(Container)).where((c) {
-              final d = c.decoration;
-              return d is BoxDecoration && d.color == const Color(0xFF101420);
-            });
-            expect(darkBg, isEmpty);
           }
 
           expect(t.takeException(), isNull);

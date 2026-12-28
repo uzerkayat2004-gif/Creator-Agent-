@@ -217,7 +217,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Today manager card shows the ranked deadline and its reason', (
+  testWidgets('Today sidebar does not duplicate manager guidance', (
     tester,
   ) async {
     configureView(tester, const Size(1280, 900));
@@ -230,8 +230,9 @@ void main() {
     await tester.pumpWidget(CreatorApp(ws, controller: bot));
     await tester.pumpAndSettle();
 
-    expect(find.text(step.say), findsOneWidget);
-    expect(find.text('Why · ${step.why.first}'), findsOneWidget);
+    expect(find.text(step.say), findsNothing);
+    expect(find.text('Why · ${step.why.first}'), findsNothing);
+    expect(find.text('Your work'), findsNothing);
 
     await tester.pumpWidget(const SizedBox());
   });

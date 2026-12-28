@@ -258,6 +258,7 @@ void main() {
 
   test('A reply cut off by closing the app becomes retryable', () async {
     final ws = Workspace(sqlite3.openInMemory());
+    ws.data['dailyBriefShownDate'] = DateTime.now().toIso8601String().substring(0, 10);
     addTearDown(ws.dispose);
     final dir = Directory.systemTemp.createTempSync('recover-');
     addTearDown(() => dir.deleteSync(recursive: true));

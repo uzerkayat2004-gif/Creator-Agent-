@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.2+29
+
+- Simpler interface: the Activity page, search button, "Your work" card and brief buttons are gone; the app logo opens Settings; a clearer browser icon.
+- The morning brief now arrives with your first message of the day instead of at a set time.
+- Projects have a left sidebar listing their items, and a one-line header.
+- Settings are grouped into Accounts, Phone, Safety and App; technical tools moved to Troubleshooting.
+
 ## 0.16.1+28
 
 - Adding an ElevenLabs key now says exactly why a key fails (key ID instead of key, missing key permissions, rejected key, no connection). The key is checked before it is saved, and a saved key is no longer removed when ElevenLabs is briefly unreachable.

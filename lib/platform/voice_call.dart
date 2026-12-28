@@ -110,6 +110,14 @@ class CallManager {
           .skip(from)
           .where((m) => m['me'] != true && '${m['body']}'.trim().isNotEmpty)
           .toList();
+      var tagged = false;
+      for (final message in replies) {
+        if (message['via'] != 'call') {
+          message['via'] = 'call';
+          tagged = true;
+        }
+      }
+      if (tagged) ws.save();
       final reply = replies.where((m) => m['state'] == 'complete').lastOrNull ??
           replies.lastOrNull;
       if (!result.isCompleted &&
@@ -337,7 +345,16 @@ class VoiceCall extends ChangeNotifier implements CallSession {
     final replies = _ws
         .messages(thread)
         .skip(current['from'] as int)
-        .where((m) => m['me'] != true && '${m["body"]}'.trim().isNotEmpty);
+        .where((m) => m['me'] != true && '${m["body"]}'.trim().isNotEmpty)
+        .toList();
+    var tagged = false;
+    for (final message in replies) {
+      if (message['via'] != 'call') {
+        message['via'] = 'call';
+        tagged = true;
+      }
+    }
+    if (tagged) _ws.save();
     // Cards for saved work can follow the reply itself.
     final reply = replies.where((m) => m['state'] == 'complete').lastOrNull ?? replies.lastOrNull;
     _ws.data.remove('voiceCall');

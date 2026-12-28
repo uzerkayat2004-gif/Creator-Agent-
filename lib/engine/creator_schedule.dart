@@ -107,11 +107,9 @@ extension CreatorSchedule on AgentController {
       // What was due stays listed and is settled when the creator resumes.
       if (allPaused) return;
       if (!isBusy('home')) {
-        // A linked phone gets its brief from the PC's records instead.
-        final brief = !phoneLink.isReader && workspace.heldReason('morning', time) == null && _morning(instant, time);
         final alert = workspace.heldReason('alerts', time) == null && workspace.alertIfDue(time);
         final idea = workspace.heldReason('evening', time) == null && _ideaPromptIfDue(time);
-        if (brief || alert || idea) _scheduleChanged();
+        if (alert || idea) _scheduleChanged();
       }
       await runRoutines(time);
       if (_disposed || allPaused) return;
@@ -228,19 +226,6 @@ extension CreatorSchedule on AgentController {
       owner: owner,
       outcome: outcome,
     );
-  }
-
-  /// [instant] is the moment itself; check-in reads it in the creator's zone.
-  bool _morning(DateTime instant, DateTime time) {
-    if (!workspace.checkIn(instant)) return false;
-    final step = workspace.rankedSteps(time).firstOrNull;
-    workspace.logAutomation('morning', occurrence: day(time), at: time,
-        trigger: 'The first check after ${workspace.dailyTime} today.',
-        checked: 'Saved channel numbers, tasks, approvals and blockers. Nothing was fetched.',
-        changed: 'Added one report to Main chat.',
-        remains: step?.say ?? '',
-        owner: step == null ? '' : step.why.join(' '));
-    return true;
   }
 
   /// After a restart: a scheduled turn marked as started whose request was
@@ -372,8 +357,8 @@ extension CreatorSchedule on AgentController {
     _scheduleChanged();
   }
 
-  /// Work that came due during the pause is skipped, not run late. Briefs and
-  /// prompts whose time passed are not sent on resume either.
+  /// Scheduled turns and prompts that came due during the pause are skipped,
+  /// not run late. A brief waits for the next eligible home message.
   void resumeAll([DateTime? at]) {
     final time = workspace.creatorLocal(at ?? timeNow());
     bool missed(Data j) =>
@@ -385,8 +370,6 @@ extension CreatorSchedule on AgentController {
       setScheduledStatus(job, 'Skipped while paused');
       _record(job, 'schedule', time, 'skipped', changed: 'Nothing was sent. Its time passed while all work was paused.');
     }
-    final minutes = time.hour * 60 + time.minute;
-    if (workspace.dailyEnabled && minutes >= workspace.dailyMinute) workspace.data['dailyBriefShownDate'] = day(time);
     if (time.hour >= 17) workspace.data['ideaPromptShownDate'] = day(time);
     for (final thread in Map.of(_waitingRetries).keys) {
       final wait = _waitingRetries[thread] as Map;

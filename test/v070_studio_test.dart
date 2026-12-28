@@ -129,7 +129,7 @@ void main() {
   }, timeout: const Timeout(Duration(seconds: 90)));
 
   for (final size in [const Size(1280, 720), const Size(360, 760)]) {
-    testWidgets('0.10.0 Activity tab, Tools & MCP Hub, and tabbed Studio pane render cleanly at $size', (t) async {
+    testWidgets('0.10.0 Chat and Projects, Tools & MCP Hub, and Studio pane render cleanly at $size', (t) async {
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = size;
       t.platformDispatcher.textScaleFactorTestValue = 1.25;
@@ -165,24 +165,15 @@ void main() {
         await t.pumpWidget(CreatorApp(ws, controller: ctrl));
         await t.pumpAndSettle();
 
-        // Top bar has Chat | Projects | Activity cleanly with no overflow.
+        // The scene switcher exposes Chat and Projects only.
         expect(find.widgetWithText(TextButton, 'Chat'), findsOneWidget);
         expect(find.widgetWithText(TextButton, 'Projects'), findsOneWidget);
-        expect(find.widgetWithText(TextButton, 'Activity'), findsOneWidget);
-        await t.tap(find.widgetWithText(TextButton, 'Activity'));
-        await t.pumpAndSettle();
-        expect(find.byType(ActivityPanel), findsOneWidget);
-        expect(find.text('Live activity'), findsOneWidget);
-        expect(t.takeException(), isNull);
-        await t.scrollUntilVisible(
-          find.text('Waiting for your decision'),
-          240,
-          scrollable: find.byType(Scrollable).last,
-        );
-        expect(find.text('Waiting for your decision'), findsOneWidget);
+        expect(find.widgetWithText(TextButton, 'Activity'), findsNothing);
+        expect(find.byType(ActivityPanel), findsNothing);
+        expect(find.widgetWithText(TextButton, 'Chat'), findsOneWidget);
         expect(t.takeException(), isNull);
 
-        // Open project via Projects list and verify tabbed Preview | Steps | Files | Plan pane.
+        // Open a project and verify its compact navigation row.
         await t.tap(find.widgetWithText(TextButton, 'Projects'));
         await t.pumpAndSettle();
         await t.tap(find.text('Creator Short').first);
@@ -192,14 +183,7 @@ void main() {
           await t.tap(find.byTooltip('Work details'));
           await t.pumpAndSettle();
         }
-        for (final tabName in const ['Preview', 'Steps', 'Files', 'Plan']) {
-          final chipFinder = find.widgetWithText(InkWell, tabName);
-          await t.ensureVisible(chipFinder);
-          await t.pumpAndSettle();
-          await t.tap(chipFinder);
-          await t.pumpAndSettle();
-          expect(t.takeException(), isNull, reason: 'Overflow in right-pane tab $tabName at $size');
-        }
+        expect(t.takeException(), isNull, reason: 'Overflow in project view at $size');
 
         // Open 3-tab Tools & MCP Hub directly and switch tabs.
         // Use the isolated workspace for script discovery. A widget test

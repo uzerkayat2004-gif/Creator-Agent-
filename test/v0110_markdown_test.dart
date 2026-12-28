@@ -236,21 +236,25 @@ Yes — **3D animation explainers** are strong **evergreen** formats.
       final ws = Workspace(sqlite3.openInMemory());
       await t.pumpWidget(CreatorApp(ws));
       await t.pumpAndSettle();
-      await t.tap(find.byTooltip('Settings (Ctrl+,)'));
+      await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
 
-      expect(find.text('ACCOUNT & ENGINE'), findsOneWidget);
-      expect(find.text('PREFERENCES'), findsOneWidget);
-      expect(find.text('SAFETY & SYSTEM'), findsOneWidget);
-      expect(find.text('Models & usage'), findsOneWidget);
-      expect(find.text('Built-in tools'), findsOneWidget);
-      expect(find.text('Accounts'), findsOneWidget);
-      expect(find.descendant(of: find.byType(Dialog), matching: find.text('Daily check-ins')), findsOneWidget);
-      // Verify removed duplicate content entries are no longer cluttering Settings!
-      expect(find.descendant(of: find.byType(Dialog), matching: find.text('Private drafts')), findsNothing);
-      expect(find.descendant(of: find.byType(Dialog), matching: find.text('Channel review')), findsNothing);
-      // Verify inline preference toggles work cleanly.
-      // Thinking is picked next to the model in the message box, not here.
+      expect(find.text('ACCOUNTS'), findsOneWidget);
+      expect(find.text('PHONE'), findsOneWidget);
+      expect(find.text('SAFETY'), findsOneWidget);
+      expect(find.text('APP'), findsOneWidget);
+      expect(find.text('AI accounts'), findsOneWidget);
+      expect(find.text('Social accounts'), findsOneWidget);
+      expect(find.text('Connect a phone'), findsOneWidget);
+      expect(find.text('Approvals'), findsOneWidget);
+      expect(find.text('Pause all work'), findsOneWidget);
+      expect(find.text('Updates'), findsOneWidget);
+      expect(find.text('Export & erase'), findsOneWidget);
+      expect(find.text('Creator profile'), findsNothing);
+      expect(find.text('Built-in tools'), findsNothing);
+      expect(find.text('Daily check-ins'), findsNothing);
+      expect(find.text('Help'), findsNothing);
+      expect(find.text('Studio workflows'), findsNothing);
       expect(find.text('Thinking speed'), findsNothing);
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());

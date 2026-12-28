@@ -200,27 +200,47 @@ void main() {
         }
 
         Future<void> close() => tap(find.byTooltip('Close').last);
-        Future<void> view(String label) async {
-          expect(
-            find.byType(Dialog),
-            findsNothing,
-            reason: 'Before opening $label',
-          );
-          await tap(find.byTooltip('Workspace views'));
-          await tap(find.text(label).last);
-        }
-
         await settle();
         expect(find.widgetWithText(TextButton, 'Chat'), findsOneWidget);
         await tap(find.widgetWithText(TextButton, 'Projects'));
         await tap(find.text('History studio').first);
         expect(find.byKey(PageStorageKey(thread)), findsOneWidget);
+        if (!desktop) {
+          await tap(
+            find.byKey(const ValueKey('workspace-sidebar-open-button')),
+          );
+        }
+        expect(find.byKey(const ValueKey('workspace-chat-column')), findsOneWidget);
+        expect(find.byKey(const ValueKey('workspace-chat-header')), findsNothing);
+        expect(find.byKey(const ValueKey('workspace-model-chip')), findsNothing);
+        expect(find.text('Chats'), findsOneWidget);
+        expect(find.byKey(ValueKey('workspace-thread-$pid-0')), findsOneWidget);
+        expect(find.byKey(ValueKey('workspace-thread-$pid-1')), findsOneWidget);
+        for (final role in [2, 3, 4, 5, 6]) {
+          expect(find.byKey(ValueKey('workspace-thread-$pid-$role')), findsNothing);
+        }
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('workspace-chats')),
+            matching: find.text('Project manager'),
+          ),
+          findsOneWidget,
+        );
         expect(
           MediaQuery.textScalerOf(t.element(find.byKey(PageStorageKey(thread))))
               .scale(20),
           desktop ? 20 : 25,
         );
-        expect(find.text('Editor'), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('workspace-chat-column')),
+            matching: find.text('Editor'),
+          ),
+          findsNothing,
+        );
+        if (!desktop) {
+          await tap(find.byKey(ValueKey('workspace-thread-$pid-0')));
+        }
         await t.enterText(find.byType(TextField).last, 'hello');
         await tap(find.byTooltip('Send message'));
         expect(find.text('Send to your AI?'), findsOneWidget);
@@ -236,16 +256,26 @@ void main() {
           expect(link.sent.where((f) => f['method'] == 'chat.send'), isEmpty);
         }
 
-        await tap(find.text('Content'));
+        if (!desktop) {
+          await tap(
+            find.byKey(const ValueKey('workspace-sidebar-open-button')),
+          );
+        }
+        final sidebar = find.byKey(const ValueKey('workspace-sidebar'));
+        await tap(
+          find.descendant(of: sidebar, matching: find.text('Content')),
+        );
         expect(find.textContaining('Deadline: 2026-07-30'), findsOneWidget);
         if (desktop) {
           await tap(find.text('Previous work'));
           expect(find.text('Old cover concept'), findsOneWidget);
-          await tap(find.text('Editor'));
-          expect(find.text('Original editor notes'), findsOneWidget);
+          await tap(find.text('Editor').last);
+          expect(find.text('Original editor notes'), findsWidgets);
           await tap(find.text('Continue with manager'));
           expect(ws.messages(thread).last['fromHistory'], '$pid/5');
-          await tap(find.text('Research & Insights'));
+          await tap(
+            find.descendant(of: sidebar, matching: find.text('Research')),
+          );
           await tap(find.text('Which era built the arches?'));
           expect(find.text('Two written sources agree.'), findsOneWidget);
           await t.enterText(
@@ -254,17 +284,18 @@ void main() {
           );
           await tap(find.text('Draft in manager chat'));
           expect(find.text('What dates are supported?'), findsOneWidget);
-          for (final entry in {
-            'Calendar': 'Deadline · 2026-07-30',
-            'Files': 'Reusable workspace assets',
-            'Settings': 'Project settings',
-          }.entries) {
-            await view(entry.key);
-            expect(find.text(entry.value), findsOneWidget);
-            await close();
-          }
-          await view('Models');
-          expect(find.byTooltip('Close'), findsWidgets);
+          await tap(
+            find.descendant(of: sidebar, matching: find.text('Calendar')),
+          );
+          expect(find.text('Deadline · 2026-07-30'), findsOneWidget);
+          await close();
+          await tap(
+            find.descendant(of: sidebar, matching: find.text('Files')),
+          );
+          expect(find.text('Reusable workspace assets'), findsOneWidget);
+          await close();
+          await tap(find.byTooltip('Project settings'));
+          expect(find.text('Project settings'), findsOneWidget);
           await close();
           await tap(find.byTooltip('Project manager browser'));
           expect(find.byKey(const ValueKey('browser-side')), findsOneWidget);
@@ -274,9 +305,11 @@ void main() {
           );
           await tap(find.byTooltip('Close browser'));
           expect(find.byKey(const ValueKey('browser-side')), findsNothing);
-          await tap(find.text('Content'));
+          await tap(
+            find.descendant(of: sidebar, matching: find.text('Content')),
+          );
         }
-        await tap(find.text('Aqueduct cut'));
+        await tap(find.text('Aqueduct cut').last);
         expect(find.text('Versions & previews'), findsOneWidget);
         await tap(find.text('Version 1 · Current'));
         expect(find.text('Checked source boundaries'), findsOneWidget);
@@ -286,28 +319,11 @@ void main() {
         expect(review.hitTestable(), findsOneWidget);
         expect(find.text('Private review · v1 · private'), findsOneWidget);
         await close();
-        expect(
-          find.byKey(const ValueKey('active-workspace-item')),
-          findsOneWidget,
-        );
-        await view('Activity');
-        expect(find.text('Live activity'), findsOneWidget);
-        final scroll = find.descendant(
-          of: find.byKey(const ValueKey('activity-list')),
-          matching: find.byType(Scrollable),
-        );
-        await t.scrollUntilVisible(
-          find.text('Pause all work'),
-          230,
-          scrollable: scroll,
-        );
-        await tap(find.text('Pause all work'));
-        expect(ctrl.allPaused, isTrue);
-        final blocker = find.text('Select an approved image for scene 2.');
-        await t.scrollUntilVisible(blocker.first, 180, scrollable: scroll);
-        await tap(blocker.first);
-        expect(find.text('Versions & previews'), findsOneWidget);
-        await close();
+        if (!desktop) {
+          await tap(
+            find.byKey(const ValueKey('workspace-sidebar-open-button')),
+          );
+        }
         expect(
           find.byKey(const ValueKey('active-workspace-item')),
           findsOneWidget,

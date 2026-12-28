@@ -90,16 +90,17 @@ void main() {
       await check(manager);
       await t.tap(find.text('Content'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Previous work'));
+      await t.tap(find.byTooltip('Close').last);
       await t.pumpAndSettle();
-      await t.tap(find.text('Researcher'));
+      final sidebarOpen = find.byKey(const ValueKey('workspace-sidebar-open-button'));
+      if (sidebarOpen.evaluate().isNotEmpty) {
+        await t.tap(sidebarOpen);
+        await t.pumpAndSettle();
+      }
+      await t.tap(
+        find.byKey(ValueKey('workspace-thread-${manager.split('/').first}-1')),
+      );
       await t.pumpAndSettle();
-      final history = find.byType(Dialog);
-      final scroll = find.descendant(of: history, matching: find.byType(SingleChildScrollView));
-      final query = find.widgetWithText(TextFormField, 'Search this history');
-      await t.drag(scroll, const Offset(0, -500));
-      await t.pumpAndSettle();
-      expect(t.getTopLeft(query).dy, lessThan(t.getTopLeft(history).dy));
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox.shrink());
       ws.dispose();
