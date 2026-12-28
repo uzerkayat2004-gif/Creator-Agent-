@@ -40,6 +40,7 @@ import '../data/workspace_contracts.dart';
 import 'run_store.dart';
 import 'research_assignment.dart';
 import 'monid_client.dart';
+import 'watch_results.dart';
 import 'public_links.dart';
 import 'background_scheduler.dart';
 import '../tools/skill.dart';
@@ -49,6 +50,7 @@ import '../tools/retry_policy.dart';
 import '../tools/change_evidence.dart';
 
 part 'creator_schedule.dart';
+part 'topic_watches.dart';
 part 'workspace_goal.dart';
 part 'manager_access.dart';
 part 'workspace_research.dart';
@@ -158,8 +160,10 @@ class AgentController extends ChangeNotifier {
       workspace: workspace,
       dataDir: dataDir,
       transport: monidTransport,
+      clock: () => timeNow(),
     );
-    unawaited(
+    // A preview or test never reads saved keys elsewhere or resumes lookups.
+    if (autoStart) unawaited(
       MonidKeyImporter().run(
         appVault: vault,
         workspace: workspace,
@@ -174,7 +178,7 @@ class AgentController extends ChangeNotifier {
             MonidOutcome.ok,
       ),
     );
-    unawaited(monid.resumePending());
+    if (autoStart) unawaited(monid.resumePending());
     this.engine.modelListDue = () => unawaited(refreshStatus());
     phoneLink = PhoneLink(workspace: workspace, vault: vault, gateway: gateway);
     this.toolkit = toolkit ?? CreatorToolkit(dataDir: dataDir);

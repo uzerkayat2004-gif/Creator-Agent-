@@ -5,371 +5,6 @@ part of 'agent_controller.dart';
 extension CreatorSchedule on AgentController {
   List<Data> get schedules => workspace.rows('creatorSchedules');
 
-  Data createMonitor({
-    required String projectId,
-    required String topic,
-    required List<String> channels,
-    required String cadence,
-    required int minute,
-    String? itemId,
-    int callBudget = 4,
-    int quietStart = 22 * 60,
-    int quietEnd = 7 * 60,
-    String delivery = 'brief',
-  }) {
-    final project = workspace.find(projectId);
-    if (project == null ||
-        project['closed'] == true ||
-        !effectiveProjectRoles(workspace, project).activeRoles.contains(1)) {
-      throw const FormatException(
-        'Enable the Researcher before monitoring a topic.',
-      );
-    }
-    final safeChannels = channels
-        .map((channel) => clean(channel).trim())
-        .where((channel) => channel.isNotEmpty)
-        .toList(growable: false);
-    if ((topic.trim().isEmpty && safeChannels.isEmpty) ||
-        topic.length > 300 ||
-        workspace.containsProtectedContent(topic) ||
-        workspace.carriesForgotten(topic) ||
-        isBlockedContent(topic) ||
-        safeChannels.length > 8 ||
-        safeChannels.any(
-          (channel) =>
-              channel.length > 200 ||
-              workspace.containsProtectedContent(channel) ||
-              workspace.carriesForgotten(channel) ||
-              isBlockedContent(channel),
-        ) ||
-        !['daily', 'weekly'].contains(cadence) ||
-        minute < 0 ||
-        minute >= 1440 ||
-        callBudget < 1 ||
-        callBudget > 8 ||
-        quietStart < 0 ||
-        quietStart >= 1440 ||
-        quietEnd < 0 ||
-        quietEnd >= 1440 ||
-        !['brief', 'notify'].contains(delivery)) {
-      throw const FormatException(
-        'Check the public topic and monitor schedule.',
-      );
-    }
-    final item = itemId == null ? null : workspace.contentItem(itemId);
-    if (itemId != null &&
-        (item == null || item.workspaceId != projectId || item.archived)) {
-      throw const FormatException('Choose an active item in this project.');
-    }
-    final row = <String, dynamic>{
-      'id': id(),
-      'kind': 'monitor',
-      'projectId': projectId,
-      'itemId': item?.id,
-      'topic': clean(topic),
-      'channels': safeChannels,
-      'cadence': cadence,
-      'weekday': workspace.creatorLocal(timeNow()).weekday,
-      'minute': minute,
-      'callBudget': callBudget,
-      'quietStart': quietStart,
-      'quietEnd': quietEnd,
-      'delivery': delivery,
-      'policyGeneration': WorkspacePolicy.fromLegacyProject(project)
-          .policyVersion,
-      'enabled': true,
-      'status': 'Scheduled',
-      'createdAt': timeNow().toIso8601String(),
-    };
-    row['nextRun'] = _nextMonitorRun(
-      row,
-      workspace.creatorLocal(timeNow()),
-    ).toIso8601String();
-    schedules.insert(0, row);
-    workspace.save();
-    _scheduleChanged();
-    return row;
-  }
-
-  void stopMonitor(Data monitor) {
-    monitor
-      ..['enabled'] = false
-      ..['status'] = 'Stopped';
-    workspace.save();
-    _scheduleChanged();
-  }
-
-  void stopProjectMonitors(
-    String projectId, {
-    String reason = 'Researcher permission changed.',
-  }) {
-    for (final monitor in schedules.where(
-      (row) =>
-          row['kind'] == 'monitor' &&
-          row['projectId'] == projectId &&
-          row['enabled'] == true,
-    )) {
-      monitor
-        ..['enabled'] = false
-        ..['status'] = 'Stopped'
-        ..['reason'] = reason;
-    }
-    workspace.save();
-    _scheduleChanged();
-  }
-
-  void deleteMonitor(Data monitor) {
-    if (monitor['kind'] != 'monitor') return;
-    monitor['enabled'] = false;
-    schedules.remove(monitor);
-    workspace.save();
-    _scheduleChanged();
-  }
-
-  Future<void> runMonitorNow(Data monitor) async {
-    if (monitor['kind'] != 'monitor' || monitor['enabled'] != true) return;
-    await _runTopicMonitor(
-      monitor,
-      workspace.creatorLocal(timeNow()),
-      manual: true,
-    );
-  }
-
-  Future<void> _runTopicMonitors(DateTime time) async {
-    for (final monitor
-        in schedules.where((row) => row['kind'] == 'monitor').toList()) {
-      if (_disposed || allPaused) return;
-      final project = workspace.find('${monitor['projectId']}');
-      if (project == null ||
-          project['closed'] == true ||
-          !effectiveProjectRoles(workspace, project).activeRoles.contains(1) ||
-          monitor['policyGeneration'] !=
-              WorkspacePolicy.fromLegacyProject(project).policyVersion) {
-        stopMonitor(monitor);
-        continue;
-      }
-      if (monitor['enabled'] != true ||
-          !_monitorDue(monitor, time) ||
-          _isMonitorQuiet(monitor, time)) {
-        continue;
-      }
-      await _runTopicMonitor(monitor, time);
-    }
-  }
-
-  bool _monitorDue(Data monitor, DateTime time) {
-    final currentMinute = time.hour * 60 + time.minute;
-    if (currentMinute < (monitor['minute'] as num? ?? 0).toInt()) return false;
-    if (monitor['cadence'] == 'daily') {
-      return monitor['lastRunDay'] != day(time);
-    }
-    final plannedWeekday = (monitor['weekday'] as num? ?? DateTime.monday)
-        .toInt();
-    return time.weekday >= plannedWeekday &&
-        monitor['lastRunWeek'] != _monitorWeekKey(time);
-  }
-
-  int _monitorWeekKey(DateTime time) {
-    final firstDay = DateTime(time.year, 1, 1);
-    return time.year * 100 + (time.difference(firstDay).inDays ~/ 7);
-  }
-
-  DateTime _nextMonitorRun(Data monitor, DateTime from) {
-    final minute = (monitor['minute'] as num? ?? 0).toInt();
-    var next = DateTime(
-      from.year,
-      from.month,
-      from.day,
-      minute ~/ 60,
-      minute % 60,
-    );
-    if (monitor['cadence'] == 'weekly') {
-      final weekday = (monitor['weekday'] as num? ?? from.weekday).toInt();
-      next = next.add(Duration(days: (weekday - next.weekday + 7) % 7));
-      if (!next.isAfter(from)) next = next.add(const Duration(days: 7));
-    } else if (!next.isAfter(from)) {
-      next = next.add(const Duration(days: 1));
-    }
-    return next;
-  }
-
-  bool _isMonitorQuiet(Data monitor, DateTime time) {
-    final start = (monitor['quietStart'] as num?)?.toInt() ?? 22 * 60;
-    final end = (monitor['quietEnd'] as num?)?.toInt() ?? 7 * 60;
-    final current = time.hour * 60 + time.minute;
-    return start <= end
-        ? current >= start && current < end
-        : current >= start || current < end;
-  }
-
-  Future<void> _runTopicMonitor(
-    Data monitor,
-    DateTime time, {
-    bool manual = false,
-  }) async {
-    final projectId = '${monitor['projectId']}';
-    final runKey = 'monitor-${monitor['id']}-${day(time)}';
-    monitor
-      ..['status'] = 'Checking'
-      ..['lastRunDay'] = day(time)
-      ..['lastCheckAt'] = time.toIso8601String();
-    if (monitor['cadence'] == 'weekly') {
-      monitor['lastRunWeek'] = _monitorWeekKey(time);
-    }
-    workspace.save();
-    try {
-      final seeds = <String>[
-        if ('${monitor['topic'] ?? ''}'.trim().isNotEmpty)
-          '${monitor['topic']}'.trim(),
-        ...((monitor['channels'] as List? ?? const []).map(
-          (channel) => '${monitor['topic'] ?? ''} $channel'.trim(),
-        )),
-      ].take((monitor['callBudget'] as num? ?? 4).toInt()).toList();
-      final results = <Object?>[];
-      for (var index = 0; index < seeds.length; index++) {
-        if (_disposed || allPaused || monitor['enabled'] != true) return;
-        final result = await background.run(DeviceWork.research, () async {
-          if (monid.scheduledEnabled) {
-            return monid.lookup(
-              '/free/youtube/search',
-              {'query': seeds[index], 'limit': 10},
-              requestId: '$runKey-$index',
-              background: !manual,
-              allowScheduled: monid.scheduledEnabled,
-              workspaceId: projectId,
-              itemId: monitor['itemId']?.toString(),
-            );
-          }
-          return toolkit.invoke(
-            'youtube_search',
-            {'query': seeds[index], 'maxResults': 10},
-            projectId: projectId,
-            timeout: const Duration(seconds: 45),
-          );
-        }, interactive: manual);
-        if (result is MonidResult &&
-            !const {
-              MonidOutcome.ok,
-              MonidOutcome.empty,
-            }.contains(result.outcome)) {
-          throw StateError(
-            result.reason ?? 'Monid check ${result.outcome.name}.',
-          );
-        }
-        if (result is Map && result['ok'] == false) {
-          throw StateError('${result['error'] ?? 'YouTube search failed.'}');
-        }
-        results.add(result);
-      }
-      final rows = <Map<String, dynamic>>[];
-      for (final result in results) {
-        final value = result is MonidResult
-            ? result.data
-            : result is Map
-            ? result['results']
-            : null;
-        final list = value is Map ? value['untrustedData'] : value;
-        if (list is List) {
-          rows.addAll(
-            list.whereType<Map>().map((row) => Map<String, dynamic>.from(row)),
-          );
-        }
-      }
-      final prior = (monitor['lastSeenIds'] as List? ?? const [])
-          .map((value) => '$value')
-          .toSet();
-      final seen = <String>{};
-      final newIds = <String>[];
-      final newRows = <Map<String, dynamic>>[];
-      for (final row in rows) {
-        final resultId =
-            '${row['platformId'] ?? row['videoId'] ?? row['id'] ?? row['canonicalUrl'] ?? row['url'] ?? ''}'
-                .trim();
-        if (resultId.isNotEmpty &&
-            seen.add(resultId) &&
-            !prior.contains(resultId)) {
-          newIds.add(resultId);
-          newRows.add(row);
-        }
-      }
-      final allSeen = {...prior, ...seen}.toList();
-      monitor
-        ..['status'] = 'Checked'
-        ..['lastSuccessfulCheck'] = time.toIso8601String()
-        ..['coverage'] = monid.scheduledEnabled
-            ? 'Monid free YouTube search'
-            : 'Direct YouTube search'
-        ..['lastResultCount'] = rows.length
-        ..['newResultCount'] = newIds.length
-        ..['lastSeenIds'] = allSeen.length > 300
-            ? allSeen.sublist(allSeen.length - 300)
-            : allSeen
-        ..['nextRun'] = _nextMonitorRun(monitor, time).toIso8601String();
-      if (newIds.isNotEmpty) {
-        final topic = [
-          '${monitor['topic'] ?? ''}'.trim(),
-          ...((monitor['channels'] as List? ?? const []).map(
-            (channel) => '$channel',
-          )),
-        ].where((value) => value.isNotEmpty).join(' · ');
-        final summary =
-            'Monitor “$topic” found ${newIds.length} new public result${newIds.length == 1 ? '' : 's'}.';
-        if (monitor['delivery'] == 'notify') {
-          final recent = newRows.any((row) {
-            final rawDate =
-                row['publishedAt'] ??
-                row['published_at'] ??
-                row['postedAt'] ??
-                row['createdAt'];
-            final published = rawDate is String
-                ? DateTime.tryParse(rawDate)
-                : null;
-            return published != null &&
-                !published.isAfter(time.add(const Duration(minutes: 5))) &&
-                published.isAfter(time.subtract(const Duration(hours: 24)));
-          });
-          if (recent && monitor['lastNotificationId'] != runKey) {
-            workspace.add(
-              'home',
-              '$summary Review the evidence in ${workspace.find(projectId)?['name'] ?? 'the project'}.',
-              source: 'Topic monitor',
-              origin: 'automation',
-              state: 'complete',
-            );
-            monitor['lastNotificationId'] = runKey;
-          }
-        } else {
-          final pending = workspace.data['pendingMonitorBriefs'] as List? ?? [];
-          if (!pending.any(
-            (row) =>
-                row is Map &&
-                row['monitorId'] == monitor['id'] &&
-                row['runKey'] == runKey,
-          )) {
-            pending.add({
-              'monitorId': monitor['id'],
-              'runKey': runKey,
-              'projectId': projectId,
-              'itemId': monitor['itemId'],
-              'summary': summary,
-              'createdAt': time.toIso8601String(),
-            });
-          }
-          workspace.data['pendingMonitorBriefs'] = pending;
-        }
-      }
-    } catch (error) {
-      if (monitor['enabled'] != true || allPaused || _disposed) {
-        monitor['status'] = 'Stopped';
-      } else {
-        monitor
-          ..['status'] = SecretVault.redact('$error')
-          ..['nextRun'] = _nextMonitorRun(monitor, time).toIso8601String();
-      }
-    }
-    workspace.save();
-  }
-
   Data scheduleTurn({
     required String title,
     required String prompt,
@@ -455,8 +90,20 @@ extension CreatorSchedule on AgentController {
     return scheduled;
   }
 
+  /// Rows of this list are of different kinds. Only a scheduled chat turn has
+  /// a thread, a prompt and a model.
+  static bool isTurn(Data job) => job['kind'] == null || job['kind'] == 'turn';
+
+  static bool _wellFormed(Data job) =>
+      job['thread'] is String &&
+      job['prompt'] is String &&
+      job['minute'] is num &&
+      job['cadence'] is String;
+
   bool dueTurn(Data job, DateTime time) {
-    if (job['status'] == 'paused_migration' ||
+    if (!isTurn(job) ||
+        !_wellFormed(job) ||
+        job['status'] == 'paused_migration' ||
         job['enabled'] != true ||
         // Travelling west can bring back a day that already ran.
         (job['lastDay']?.toString() ?? '').compareTo(day(time)) >= 0 ||
@@ -512,10 +159,7 @@ extension CreatorSchedule on AgentController {
       // Pause All holds briefs, alerts, ideas, routines and retries alike.
       // What was due stays listed and is settled when the creator resumes.
       if (allPaused) {
-        for (final monitor
-            in schedules.where((row) => row['kind'] == 'monitor').toList()) {
-          stopMonitor(monitor);
-        }
+        _holdMonitors();
         return;
       }
       if (!isBusy('home')) {
@@ -529,114 +173,130 @@ extension CreatorSchedule on AgentController {
       }
       await runRoutines(time);
       if (_disposed || allPaused) return;
-      await _runTopicMonitors(time);
-      if (_disposed || allPaused) return;
       if (isConnected &&
           workspace.heldReason('retry', time, quiet: false) == null) {
         await runWaitingRetries(instant);
       }
-      for (final job in schedules.toList()) {
+      for (final job in schedules.where(isTurn).toList()) {
         if (_disposed || allPaused) return;
         if (!schedules.contains(job) || job['status'] == 'paused_migration') {
           continue;
         }
-        final key = job['thread'] as String;
-        final p = key == 'home' ? null : workspace.find(key.split('/').first);
-        if (key != 'home' && (p == null || p['closed'] == true)) {
+        if (!_wellFormed(job)) {
+          // Nothing says where it belongs, so it is never guessed.
           job['enabled'] = false;
-          setScheduledStatus(job, 'Paused · project closed');
+          setScheduledStatus(job, 'Paused · this schedule is incomplete');
           continue;
         }
-        if (p != null) {
-          final role = int.tryParse(key.split('/').last);
-          if (role == null ||
-              !effectiveProjectRoles(workspace, p).activeRoles.contains(role)) {
-            job['enabled'] = false;
-            setScheduledStatus(job, 'Paused · role disabled');
-            continue;
-          }
+        try {
+          await _runScheduledTurn(job, time);
+        } catch (_) {
+          setScheduledStatus(job, 'Interrupted · check chat before retrying');
         }
-        if (job['replyId'] != null) {
-          final reply = workspace.findMessageById(key, job['replyId']);
-          final state = reply?['state'];
-          if (isBusy(key) && ['sending', 'streaming'].contains(state)) continue;
-          job.remove('replyId');
-          final done = ['complete', 'recovered'].contains(state);
-          setScheduledStatus(
-            job,
-            done ? 'Completed · see chat' : 'Interrupted · check chat',
-          );
-          // Recorded under the day it was sent, not the day it was noticed.
-          _record(
-            job,
-            'schedule',
-            DateTime.tryParse('${job["lastAt"]}') ?? time,
-            done ? 'done' : 'interrupted',
-            changed: done
-                ? 'One AI turn finished in the chat.'
-                : 'The turn stopped before it finished.',
-            owner: done ? '' : 'Check the chat before running it again.',
-          );
-        }
-        if (!dueTurn(job, time)) continue;
-        final mark = engine.accountMark(activeModel);
-        if (activeModel != job['model'] ||
-            isBlockedContent(job['prompt']) ||
-            (job['account'] ??= mark) != mark) {
-          job['enabled'] = false;
-          if (!isBlockedContent(job['prompt'])) job['decision'] = 'account';
-          setScheduledStatus(
-            job,
-            activeModel != job['model'] || isBlockedContent(job['prompt'])
-                ? 'Paused · model or privacy changed'
-                : 'Paused · account changed',
-          );
-          _record(
-            job,
-            'schedule',
-            time,
-            'paused',
-            changed: 'Nothing was sent. The schedule is paused.',
-            owner: 'It was approved for another model, account or privacy setting.',
-          );
-          continue;
-        }
-        final late = Duration(
-          minutes:
-              time.hour * 60 + time.minute - (job['minute'] as num).toInt(),
-        );
-        if (late > Automations.lateLimit ||
-            '${job["firstDay"]}'.compareTo(day(time)) < 0 &&
-                job['cadence'] == 'Once') {
-          // Too late to be what the creator asked for: it waits for a decision.
-          job['lastDay'] = day(time);
-          job['missedDay'] = day(time);
-          job['decision'] = 'missed';
-          if (job['cadence'] == 'Once') job['enabled'] = false;
-          setScheduledStatus(job, 'Missed · run now or skip');
-          _record(
-            job,
-            'schedule',
-            time,
-            'missed',
-            changed: 'Nothing was sent.',
-            remains: 'The turn was not run.',
-            owner: 'Running it late needs your say.',
-          );
-          continue;
-        }
-        if (!isConnected || isBusy(key)) {
-          setScheduledStatus(
-            job,
-            isConnected ? 'Waiting for this chat' : 'Waiting for your AI',
-          );
-          continue;
-        }
-        await _dispatch(job, time);
       }
     } finally {
       _checking = false;
     }
+    // Public lookups can take minutes, so they never hold up a reminder or a
+    // scheduled turn that comes due meanwhile.
+    if (_disposed || allPaused) return;
+    await _runTopicMonitors(workspace.creatorLocal(at ?? timeNow()));
+  }
+
+  Future<void> _runScheduledTurn(Data job, DateTime time) async {
+    final key = job['thread'] as String;
+    final p = key == 'home' ? null : workspace.find(key.split('/').first);
+    if (key != 'home' && (p == null || p['closed'] == true)) {
+      job['enabled'] = false;
+      setScheduledStatus(job, 'Paused · project closed');
+      return;
+    }
+    if (p != null) {
+      final role = int.tryParse(key.split('/').last);
+      if (role == null ||
+          !effectiveProjectRoles(workspace, p).activeRoles.contains(role)) {
+        job['enabled'] = false;
+        setScheduledStatus(job, 'Paused · role disabled');
+        return;
+      }
+    }
+    if (job['replyId'] != null) {
+      final reply = workspace.findMessageById(key, job['replyId']);
+      final state = reply?['state'];
+      if (isBusy(key) && ['sending', 'streaming'].contains(state)) return;
+      job.remove('replyId');
+      final done = ['complete', 'recovered'].contains(state);
+      setScheduledStatus(
+        job,
+        done ? 'Completed · see chat' : 'Interrupted · check chat',
+      );
+      // Recorded under the day it was sent, not the day it was noticed.
+      _record(
+        job,
+        'schedule',
+        DateTime.tryParse('${job["lastAt"]}') ?? time,
+        done ? 'done' : 'interrupted',
+        changed: done
+            ? 'One AI turn finished in the chat.'
+            : 'The turn stopped before it finished.',
+        owner: done ? '' : 'Check the chat before running it again.',
+      );
+    }
+    if (!dueTurn(job, time)) return;
+    final mark = engine.accountMark(activeModel);
+    if (activeModel != job['model'] ||
+        isBlockedContent(job['prompt']) ||
+        (job['account'] ??= mark) != mark) {
+      job['enabled'] = false;
+      if (!isBlockedContent(job['prompt'])) job['decision'] = 'account';
+      setScheduledStatus(
+        job,
+        activeModel != job['model'] || isBlockedContent(job['prompt'])
+            ? 'Paused · model or privacy changed'
+            : 'Paused · account changed',
+      );
+      _record(
+        job,
+        'schedule',
+        time,
+        'paused',
+        changed: 'Nothing was sent. The schedule is paused.',
+        owner: 'It was approved for another model, account or privacy setting.',
+      );
+      return;
+    }
+    final late = Duration(
+      minutes:
+          time.hour * 60 + time.minute - (job['minute'] as num).toInt(),
+    );
+    if (late > Automations.lateLimit ||
+        '${job["firstDay"]}'.compareTo(day(time)) < 0 &&
+            job['cadence'] == 'Once') {
+      // Too late to be what the creator asked for: it waits for a decision.
+      job['lastDay'] = day(time);
+      job['missedDay'] = day(time);
+      job['decision'] = 'missed';
+      if (job['cadence'] == 'Once') job['enabled'] = false;
+      setScheduledStatus(job, 'Missed · run now or skip');
+      _record(
+        job,
+        'schedule',
+        time,
+        'missed',
+        changed: 'Nothing was sent.',
+        remains: 'The turn was not run.',
+        owner: 'Running it late needs your say.',
+      );
+      return;
+    }
+    if (!isConnected || isBusy(key)) {
+      setScheduledStatus(
+        job,
+        isConnected ? 'Waiting for this chat' : 'Waiting for your AI',
+      );
+      return;
+    }
+    await _dispatch(job, time);
   }
 
   /// Sends one occurrence of a schedule, once.
@@ -742,7 +402,8 @@ extension CreatorSchedule on AgentController {
   /// After a restart: a scheduled turn marked as started whose request was
   /// never saved did not happen, so it becomes due again instead of being lost.
   void reconcileSchedules() {
-    for (final job in schedules) {
+    _reconcileMonitors();
+    for (final job in schedules.where(isTurn)) {
       final occurrence = job['occurrence']?.toString();
       if (job['status'] != 'Dispatching' || occurrence == null) continue;
       final made =
@@ -812,7 +473,9 @@ extension CreatorSchedule on AgentController {
         break;
       }
     }
-    for (final job in schedules.where((j) => j['enabled'] == true)) {
+    for (final job in schedules.where(
+      (j) => isTurn(j) && _wellFormed(j) && j['enabled'] == true,
+    )) {
       if (job['model'] == activeModel && (job['account'] ?? mark) == mark) {
         continue;
       }
@@ -913,10 +576,7 @@ extension CreatorSchedule on AgentController {
   /// Stops running replies and holds everything scheduled. Finished work stays.
   Future<void> pauseAll() async {
     workspace.data['allPaused'] = true;
-    for (final monitor
-        in schedules.where((row) => row['kind'] == 'monitor').toList()) {
-      stopMonitor(monitor);
-    }
+    _holdMonitors();
     background.invalidate();
     _interruptResearch(ResearchState.paused);
     workspace.recordAudit(
@@ -936,9 +596,11 @@ extension CreatorSchedule on AgentController {
   /// not run late. A brief waits for the next eligible home message.
   void resumeAll([DateTime? at]) {
     final time = workspace.creatorLocal(at ?? timeNow());
+    _releaseMonitors(time);
     bool missed(Data j) =>
         dueTurn(j, time) ||
-        j['enabled'] == true &&
+        isTurn(j) &&
+            j['enabled'] == true &&
             j['cadence'] == 'Once' &&
             '${j["firstDay"]}'.compareTo(day(time)) < 0;
     for (final job in schedules.where(missed).toList()) {
