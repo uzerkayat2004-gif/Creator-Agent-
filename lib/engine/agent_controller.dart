@@ -161,6 +161,8 @@ class ActiveThreadRun {
   String? lastArtifactPath;
   bool cancelled = false;
   bool automated = false;
+  // A live delegation is automated, but shares the originating turn's consent.
+  bool scheduledResearch = false;
   DateTime startedAt = DateTime.now();
 }
 
@@ -922,6 +924,7 @@ class AgentController extends ChangeNotifier {
     bool forcePair = false,
     bool isFollowUp = false,
     TurnLimits? inherited,
+    bool scheduledResearch = false,
   }) {
     final agentId = project == null
         ? 'creator-manager'
@@ -963,7 +966,8 @@ class AgentController extends ChangeNotifier {
       text,
       agentId,
       followUp: isFollowUp,
-      monidReady: monid.ready,
+      monidReady: monid.ready && (!scheduledResearch || monid.scheduledEnabled),
+      tregReady: treg.ready && (!scheduledResearch || treg.scheduledEnabled),
     );
     final wantsTools = plan.needsTools || _needsToolGuidance(text);
     if (!forcePair && plan.guidance.isNotEmpty) ctx.add(plan.guidance);
@@ -1516,6 +1520,7 @@ class AgentController extends ChangeNotifier {
         'sessionKey': workspace.sessionKeyFor(threadKey),
         'agentId': route.agentId,
         'run': saved.id,
+        if (source == 'brief') 'automated': true,
       });
     } finally {
       runs.move(
@@ -2084,16 +2089,18 @@ class AgentController extends ChangeNotifier {
       classifyTurnEffort(text, isPairDraft: isPairDraft),
     );
 
+    final parent = _activeRuns.values
+        .where((r) => parentRun != null && r.record == parentRun)
+        .firstOrNull;
+    final scheduledResearch = parent?.scheduledResearch ?? automated;
     final scopedPrompt = buildScopedPrompt(
       text,
       project,
       roleIdx,
       forcePair: isPairDraft,
       isFollowUp: isFollowUp,
-      inherited: _activeRuns.values
-          .where((r) => parentRun != null && r.record == parentRun)
-          .firstOrNull
-          ?.limits,
+      inherited: parent?.limits,
+      scheduledResearch: scheduledResearch,
     );
     final earlier = isFollowUp || isPairDraft ? '' : _recentMessages(threadKey);
     if (isBlockedContent(text) ||
@@ -2307,7 +2314,8 @@ class AgentController extends ChangeNotifier {
                     : workspace.itemForThread(threadKey)?.currentRevisionId),
           )
           ..budget = TurnBudget(clock: clock)
-          ..automated = automated;
+          ..automated = automated
+          ..scheduledResearch = scheduledResearch;
     if (isPairDraft && modelRef.startsWith(googlePrefix)) {
       run.story = text.split('\n\nLesson:').first.replaceFirst('Story:\n', '');
       run.projectId = project?['id']?.toString();
@@ -2316,26 +2324,24 @@ class AgentController extends ChangeNotifier {
       text,
       route.agentId,
       followUp: isFollowUp,
-      monidReady: monid.ready,
+      monidReady: monid.ready && (!scheduledResearch || monid.scheduledEnabled),
+      tregReady: treg.ready && (!scheduledResearch || treg.scheduledEnabled),
     );
     // A handed-on task keeps the limits of the reply that handed it on.
-    run.limits = plan.limits.and(
-      _activeRuns.values
-          .where((r) => parentRun != null && r.record == parentRun)
-          .firstOrNull
-          ?.limits,
-    );
+    run.limits = plan.limits.and(parent?.limits);
     run.toolsDisabled = run.limits.noTools || run.limits.offlineOnly;
-    if (!automated && parentRun == null && !isPairDraft) {
-      run.asked = text;
-      run.intent = readIntent(workspace, text, threadKey: threadKey);
+    final delegated = parentRun != null && route.agentId == 'researcher';
+    if ((!automated && parentRun == null && !isPairDraft) || delegated) {
+      final task = delegated
+          ? assignments.forChildRun(threadKey, clientMsgId)?.record['instruction'] as String?
+          : null;
+      run.asked = task ?? text;
+      run.intent = readIntent(workspace, run.asked, threadKey: threadKey);
       run.evidence = EvidenceLedger(
-        _evidenceFor(text, run.intent!, route.agentId, threadKey, project, run.limits),
+        _evidenceFor(run.asked, run.intent!, route.agentId, threadKey, project, run.limits, scheduled: scheduledResearch),
         clock: timeNow,
         toLocal: workspace.creatorLocal,
       );
-    } else if (parentRun != null && route.agentId == 'researcher') {
-      run.evidence = _assignedEvidence(text, route.agentId, threadKey, project, run.limits);
     }
     run.accountActor = deviceOnly
         ? AccountActor.phone
@@ -2824,27 +2830,25 @@ class AgentController extends ChangeNotifier {
       _applyChatEvent(event);
       if (active != null &&
           event.state == 'final' &&
+          _activeRuns[active.threadKey] != active &&
           (active.runId == null || active.runId == event.runId)) {
-        final request = assignments.forChildRun(
-          active.threadKey,
-          active.userMessageId,
-        );
-        if (request != null) {
-          final reply = workspace.findMessageById(
-            active.threadKey,
-            active.assistantMessageId,
-          );
-          assignments.complete(
-            request,
-            success: reply?['state'] == 'complete',
-            childRunId: active.runId ?? event.runId,
-            reply: reply,
-          );
-        }
+        _finishAssignment(active);
       }
     } finally {
       if (active != null) _settle(active);
     }
+  }
+
+  void _finishAssignment(ActiveThreadRun run) {
+    final request = assignments.forChildRun(run.threadKey, run.userMessageId);
+    if (request == null) return;
+    final reply = workspace.findMessageById(run.threadKey, run.assistantMessageId);
+    assignments.complete(
+      request,
+      success: reply?['state'] == 'complete',
+      childRunId: run.finishedRunIds.firstOrNull ?? run.runId,
+      reply: reply,
+    );
   }
 
   void _applyChatEvent(EngineChatEvent event) {
@@ -3526,6 +3530,7 @@ class AgentController extends ChangeNotifier {
           'agentId': run.agentId,
           'run': ?run.record,
           'assignmentId': ?assignment?.id,
+          'automated': run.scheduledResearch,
         }, grant: grant),
         isCurrent: () =>
             !_disposed && !run.cancelled && _activeRuns[run.threadKey] == run,

@@ -13,8 +13,9 @@ extension TurnProof on AgentController {
     String agent,
     String threadKey,
     Data? project,
-    TurnLimits limits,
-  ) {
+    TurnLimits limits, {
+    required bool scheduled,
+  }) {
     var asked = text, read = intent, followUp = false;
     // "And on TikTok?" keeps the question that came before it.
     final words = text.trim().split(RegExp(r'\s+'));
@@ -68,7 +69,14 @@ extension TurnProof on AgentController {
       asked,
       read,
       agent,
-      monidReady: monid.ready,
+      monidReady: monid.ready && (!scheduled || monid.scheduledEnabled),
+      monidPaused: monid.disabled,
+      tregReady: treg.ready && (!scheduled || treg.scheduledEnabled),
+      tregPaused: treg.paused != null,
+      scheduledOff: {
+        if (scheduled && monid.ready && !monid.scheduledEnabled) ResearchProvider.monidFree,
+        if (scheduled && treg.ready && !treg.scheduledEnabled) ResearchProvider.tregFree,
+      },
       projectTopic: brief.topicForSearch,
       projectNetworks: brief.platforms,
       shown: shown,
@@ -78,13 +86,6 @@ extension TurnProof on AgentController {
       toLocal: workspace.creatorLocal,
     );
   }
-
-  /// What a task handed to a Researcher has to rest on.
-  EvidenceLedger _assignedEvidence(String text, String agent, String threadKey, Data? project, TurnLimits limits) => EvidenceLedger(
-    _evidenceFor(text, readIntent(workspace, text, threadKey: threadKey), agent, threadKey, project, limits),
-    clock: timeNow,
-    toLocal: workspace.creatorLocal,
-  );
 
   /// Why this step is not warranted by the creator's message, or null.
   String? _unwarranted(
@@ -186,7 +187,7 @@ extension TurnProof on AgentController {
         run.cancelled ||
         run.story != null ||
         run.record == null ||
-        assignments.forChildRun(run.threadKey, run.userMessageId) != null) {
+        run.liveSteps.isNotEmpty && assignments.forChildRun(run.threadKey, run.userMessageId) != null) {
       return false;
     }
     proof.corrected = true;
@@ -265,6 +266,7 @@ extension TurnProof on AgentController {
   void _acceptReply(ActiveThreadRun run, Data msg, String reply, {bool failed = false}) {
     _finishReply(run, msg, reply, unchecked: failed);
     _removeActiveRun(run.threadKey);
+    _finishAssignment(run);
     workspace.save();
     _settle(run);
     _goalChanged();
@@ -340,8 +342,9 @@ extension TurnProof on AgentController {
       ClaimRules(
         checked: checked,
         platforms: plan?.networks ?? const [],
-        confirmed: at(Sufficiency.enough),
-        partly: at(Sufficiency.partial),
+        // A profile or a web example cannot establish a LinkedIn-wide rank.
+        confirmed: at(Sufficiency.enough).difference(const {'linkedin'}),
+        partly: {...at(Sufficiency.partial), if (at(Sufficiency.enough).contains('linkedin')) 'linkedin'},
         facts: facts,
         saved: [
           if (run.threadKey == 'home')

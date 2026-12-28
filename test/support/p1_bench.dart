@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/agent_controller.dart';
 import 'package:creator_agent/engine/monid_client.dart';
+import 'package:creator_agent/engine/research/treg_client.dart';
 import 'package:creator_agent/tools/browser_service.dart';
 import 'package:creator_agent/tools/creator_toolkit.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -66,6 +67,7 @@ class Bench {
   Object? Function(String endpoint, Map input) monidRows = (_, _) => const [];
   int monidStatus = 200;
   String? monidRaw;
+  FutureOr<TregReply> Function(Uri url) tregReply = (_) => const TregReply(200, '{}', {'x-treg-result-state': 'empty', 'x-treg-cost-micro': '0'});
 
   List<Map<String, dynamic>> get sends => [for (final f in link.sent) if (f['method'] == 'chat.send') f];
   List<String> get calls => [for (final (c, _) in log) c];
@@ -129,6 +131,10 @@ class Bench {
       browser: browser,
       clock: () => now,
       monidTransport: _monid,
+      tregTransport: (method, url, headers, body, {required followRedirects}) async {
+        log.add(('treg:${url.path}', body is Map ? Map<String, dynamic>.from(body) : url.queryParameters));
+        return tregReply(url);
+      },
       autoStart: false,
     );
     ctrl.timeNow = () => now;

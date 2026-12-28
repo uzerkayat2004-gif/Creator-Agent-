@@ -209,10 +209,10 @@ final class ResearchResource {
             ? null
             : made(ResourceKind.account, channel, clean);
       case ResearchPlatform.linkedin:
-        final member = after('in');
-        if (member != null) return made(ResourceKind.member, member, clean);
-        final company = after('company');
-        if (company != null) return made(ResourceKind.company, company, clean);
+        if (parts.length == 2 && RegExp(r'^[\w.-]+$').hasMatch(parts.last)) {
+          if (parts.first == 'in') return made(ResourceKind.member, parts.last, clean);
+          if (parts.first == 'company') return made(ResourceKind.company, parts.last, clean);
+        }
         return parts.first == 'posts' || parts.first == 'feed'
             ? made(ResourceKind.content, parts.last, clean)
             : null;

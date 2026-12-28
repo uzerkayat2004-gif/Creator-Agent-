@@ -66,7 +66,7 @@ extension FirstBrief on AgentController {
     _briefing = today;
     final wanted = limits.noWeb || limits.noTools || limits.offlineOnly || limits.privateTalk || limits.saveOnly
         ? const <BriefCheck>[]
-        : _briefChecks(instant);
+        : _briefChecks(instant, limits);
     final all = _briefProjects();
     final notes = <String>[];
     void write({required bool done}) {
@@ -93,7 +93,7 @@ extension FirstBrief on AgentController {
         // Closed, switched off or changed while the others were checked.
         final p = _briefProjects().where((p) => p['id'] == c.project).firstOrNull;
         if (p == null || !ProjectBrief.of(p).platforms.contains(c.platform)) continue;
-        notes.add(await _publicUpdate(p, c.platform, instant));
+        notes.add(await _publicUpdate(p, c.platform, instant, limits));
       }
     } on Object {
       notes.add('- Some public sources could not be checked.');
@@ -146,7 +146,7 @@ extension FirstBrief on AgentController {
   /// longest goes first, so each gets its turn and one that keeps failing
   /// cannot hold up the rest. The choice is saved with the brief, so an
   /// interrupted one goes on with it and does not start more.
-  List<BriefCheck> _briefChecks(DateTime instant) {
+  List<BriefCheck> _briefChecks(DateTime instant, TurnLimits limits) {
     final projects = _briefProjects();
     final delivery = workspace.data['briefDelivery'];
     if (delivery is Map && delivery['checks'] is List) {
@@ -159,6 +159,7 @@ extension FirstBrief on AgentController {
     if (kept is Map) kept.removeWhere((pid, _) => workspace.find('$pid') == null);
     DateTime? at(Data p, String platform, String field) {
       final seen = _briefPlatform('${p['id']}', platform);
+      if (field == 'at' && !_sameAccess(seen, platform, limits)) return null;
       return seen['topic'] == ProjectBrief.of(p).topicForSearch ? _pastCheck(seen[field], instant) : null;
     }
 
@@ -217,11 +218,27 @@ extension FirstBrief on AgentController {
     return '- Not checked today, because I look up $_briefProjectsADay projects a morning in turn: ${rest.take(6).join(', ')}${more > 0 ? ' and $more more' : ''}.';
   }
 
-  Future<String> _publicUpdate(Data project, String platform, DateTime time) async {
+  String _briefAccess(String platform, TurnLimits limits) => jsonEncode([
+      if (const {'youtube', 'reddit', 'tiktok'}.contains(platform))
+        ...[monid.ready && monid.scheduledEnabled, monid.disabled]
+      else
+        ...[treg.generation, treg.ready && treg.scheduledEnabled, treg.paused != null],
+      limits.onlySources.toList()..sort(),
+      limits.excludedProviders.toList()..sort(),
+    ]);
+
+  bool _sameAccess(Data last, String platform, TurnLimits limits) =>
+      last['access'] == _briefAccess(platform, limits) ||
+      // Phase 1 stored public examples without a provider generation.
+      last['access'] == null && platform == 'youtube' && !monid.disabled &&
+          limits.onlySources.isEmpty && limits.excludedProviders.isEmpty;
+
+  Future<String> _publicUpdate(Data project, String platform, DateTime time, TurnLimits limits) async {
     final pid = '${project['id']}', name = clip('${project['name']}', 50);
     final brief = ProjectBrief.of(project), topic = brief.topicForSearch;
     final last = _briefPlatform(pid, platform), where = platformNames[platform] ?? platform;
-    final same = last['topic'] == topic;
+    final access = _briefAccess(platform, limits);
+    final same = last['topic'] == topic && _sameAccess(last, platform, limits);
     final lastAt = same ? _pastCheck(last['at'], time) : null;
     String line(List rows, DateTime at, String gap) {
       final top = [
@@ -241,17 +258,27 @@ extension FirstBrief on AgentController {
     if (!same) last.clear();
     last
       ..['topic'] = topic
+      ..['access'] = access
       ..['tried'] = time.toUtc().toIso8601String();
     workspace.save();
     const answered = {'empty', 'stale', 'unrelated', 'duplicate', 'wrong_format'};
     final wide = brief['format'].toLowerCase().contains('long') && platform == 'youtube' ? 'long videos' : 'posts';
     final ask = 'What $wide about $topic are working on $where in the last seven days?';
+    final thread = '$pid/0';
     final ledger = EvidenceLedger(
       planEvidence(
         ask,
-        readIntent(workspace, ask, threadKey: 'home'),
-        'creator-manager',
-        monidReady: monid.ready,
+        readIntent(workspace, ask, threadKey: thread),
+        routeForThread(thread).agentId,
+        monidReady: monid.ready && monid.scheduledEnabled,
+        monidPaused: monid.disabled,
+        tregReady: treg.ready && treg.scheduledEnabled,
+        tregPaused: treg.paused != null,
+        scheduledOff: {
+          if (monid.ready && !monid.scheduledEnabled) ResearchProvider.monidFree,
+          if (treg.ready && !treg.scheduledEnabled) ResearchProvider.tregFree,
+        },
+        limits: limits,
         projectNetworks: [platform],
         now: time,
         toLocal: workspace.creatorLocal,
@@ -264,9 +291,15 @@ extension FirstBrief on AgentController {
       if (step == null || _disposed || allPaused) break;
       Map<String, dynamic> res;
       try {
-        res = await _runSaved('home', step.tool, step.args, 'brief').timeout(const Duration(seconds: 60));
+        res = await _runSaved(thread, step.tool, step.args, 'brief').timeout(const Duration(seconds: 60));
       } on Object {
         res = {'ok': false, 'error': 'No answer in time.'};
+      }
+      if (_disposed || allPaused || !_briefProjects().contains(project) ||
+          ProjectBrief.of(project).topicForSearch != topic ||
+          !ProjectBrief.of(project).platforms.contains(platform) ||
+          access != _briefAccess(platform, limits)) {
+        return '- **$name** · $where was not refreshed because the project or source access changed.';
       }
       ledger.record(step.tool, step.args, res);
     }
@@ -284,11 +317,12 @@ extension FirstBrief on AgentController {
       return line(rows, time, gap);
     }
     final older = lastAt != null ? ' The last check that worked was ${day(workspace.creatorLocal(lastAt))}.' : '';
-    return switch (ledger.lastReason) {
+    final status = switch (ledger.lastReason) {
       final why when answered.contains(why) => '- **$name** · checked $where and found nothing new and relevant.$older',
       'rate_limited' => '- **$name** · the public source is limiting requests, so this was not refreshed.$older',
       _ => '- **$name** · public sources could not be reached, so this was not refreshed.$older',
     };
+    return '$status ${ledger.sourceNotice}'.trimRight();
   }
 
   String _briefBody(DateTime at, DateTime? since, List<String> public, String reviews) {
