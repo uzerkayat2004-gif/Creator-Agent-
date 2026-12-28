@@ -90,7 +90,10 @@ Future<Map<String, dynamic>> _runCli(
         if (transcript != null) 'transcriptPath': transcript.path,
       }),
     );
-    final result = await Process.run('python3', [
+    final python =
+        Platform.environment['CREATOR_AGENT_PYTHON'] ??
+        (Platform.isWindows ? 'python' : 'python3');
+    final result = await Process.run(python, [
       'toolkit/footage_analyzer.py',
       '--json-file',
       payload.path,
