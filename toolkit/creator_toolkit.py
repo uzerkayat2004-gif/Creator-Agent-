@@ -772,6 +772,27 @@ def web_fetch(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
 # 4. YouTube research via yt-dlp (zero API key!)
 # ---------------------------------------------------------------------------
 
+def _published_ago(stamp: Any) -> str | None:
+    """yt-dlp only knows a list entry's age as YouTube words it ("2 weeks
+    ago") and turns that into an exact-looking time. Say the age again, so a
+    rough date is never taken for a precise one."""
+    try:
+        age = max(0, int(time.time() - float(stamp)))
+    except (TypeError, ValueError):
+        return None
+    days = age // 86400
+    for size, unit in ((365, "year"), (30, "month"), (7, "week"), (1, "day")):
+        if days >= size and not (unit == "week" and days < 14):
+            count = days // size
+            return f"{count} {unit}{'' if count == 1 else 's'} ago"
+    hours = age // 3600
+    return f"{hours} hour{'' if hours == 1 else 's'} ago"
+
+
+# Asks yt-dlp for the age shown beside each entry, with no extra request.
+_YOUTUBE_AGES = ("--extractor-args", "youtubetab:approximate_date")
+
+
 def youtube_search(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
     hosted = _gateway_call("youtube_search", args)
     if hosted and hosted.get("ok") is True and hosted.get("videos"):
@@ -800,7 +821,7 @@ def youtube_search(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
 
     try:
         proc = subprocess.run(
-            [ytdlp, "--dump-json", "--flat-playlist", "--no-warnings", f"ytsearch{limit}:{search_q}"],
+            [ytdlp, "--dump-json", "--flat-playlist", "--no-warnings", *_YOUTUBE_AGES, f"ytsearch{limit}:{search_q}"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=35,
         )
         if proc.returncode != 0:
@@ -821,7 +842,7 @@ def youtube_search(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
                 "viewCount": d.get("view_count"),
                 "durationSec": d.get("duration"),
                 "url": d.get("url") or (f"https://www.youtube.com/watch?v={vid}" if vid else ""),
-                "uploadDate": d.get("upload_date"),
+                "published": _published_ago(d.get("timestamp")),
             })
         return {
             "ok": True,
@@ -848,7 +869,7 @@ def youtube_channel(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
     limit = max(1, min(int(args.get("maxResults") or 10), 20))
     try:
         proc = subprocess.run(
-            [ytdlp, "--dump-json", "--flat-playlist", "--no-warnings", "--playlist-end", str(limit), target],
+            [ytdlp, "--dump-json", "--flat-playlist", "--no-warnings", *_YOUTUBE_AGES, "--playlist-end", str(limit), target],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=40,
         )
         videos = []
@@ -867,6 +888,7 @@ def youtube_channel(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
                 "viewCount": d.get("view_count"),
                 "durationSec": d.get("duration"),
                 "url": d.get("url") or (f"https://www.youtube.com/watch?v={vid}" if vid else ""),
+                "published": _published_ago(d.get("timestamp")),
             })
         if not videos and proc.returncode != 0:
             return {"ok": False, "error": (proc.stderr or "Channel fetch failed.").strip()[:300]}

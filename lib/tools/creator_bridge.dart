@@ -1202,6 +1202,7 @@ class CreatorBridgeServer {
               : {
                   'ok': true,
                   'review': summary,
+                  if (summary.isNotEmpty) 'windowDays': days,
                   if (broker.localRecordsOnly) 'source': 'Saved channel totals on this device, not live platform analytics.',
                 };
         }

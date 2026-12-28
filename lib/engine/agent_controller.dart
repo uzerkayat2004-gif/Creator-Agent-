@@ -15,6 +15,8 @@ import 'accounts.dart';
 import 'account_broker.dart';
 import 'assignment_service.dart';
 import 'capability_policy.dart';
+import 'claim_check.dart';
+import 'evidence_rows.dart' hide evidenceRows, rowSeconds;
 import 'desktop_request.dart';
 import '../platform/gateway_client.dart';
 import 'provider.dart';
@@ -120,6 +122,16 @@ class ActiveThreadRun {
   String asked = '';
   CreatorIntent? intent;
   EvidenceLedger? evidence;
+
+  bool privateFigure = false;
+
+  /// What the tools of this reply returned, for checking the figures in it.
+  String get seen => '$_seen';
+  final _seen = StringBuffer();
+  void sawResult(String tool, Map<String, dynamic> result) {
+    if (result['ok'] == true && _seen.length < 200000) _seen.write('\n${clip(jsonEncode(result), 40000)}');
+  }
+
   final Set<String> finishedRunIds = {};
   final List<({String tool, double seconds})> lengths = [];
   List<Skill> skills = const [];
@@ -2275,8 +2287,11 @@ class AgentController extends ChangeNotifier {
       run.intent = readIntent(workspace, text, threadKey: threadKey);
       run.evidence = EvidenceLedger(
         _evidenceFor(text, run.intent!, route.agentId, threadKey, project, run.limits),
-        clock: clock,
+        clock: timeNow,
+        toLocal: workspace.creatorLocal,
       );
+    } else if (parentRun != null && route.agentId == 'researcher') {
+      run.evidence = _assignedEvidence(text, route.agentId, threadKey, project, run.limits);
     }
     run.accountActor = deviceOnly
         ? AccountActor.phone

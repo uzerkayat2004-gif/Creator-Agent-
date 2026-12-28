@@ -2,6 +2,7 @@ import '../data/workspace.dart' show FounderDrafts;
 import 'dart:convert';
 import 'dart:io';
 
+import 'metrics_read.dart';
 import '../tools/tool_catalog.g.dart';
 import '../tools/tool_spec.dart';
 import 'read_intent.dart' show marksPrivate;
@@ -643,17 +644,22 @@ String offlineAnswer(String tool, Map<String, dynamic> result) {
   if (result['ok'] != true) return '$head\n\nThe saved lookup did not work: ${result['error'] ?? 'unknown error'}';
   final out = <String>[];
   if (tool == 'ca_get_metrics') {
-    final review = (result['review'] as Map?) ?? const {};
-    for (final e in review.entries) {
-      final r = e.value as Map;
+    final read = MetricsRead.parse(result, now: DateTime.now());
+    for (final e in read.totals.entries) {
+      final r = e.value;
       out.add(
-        r['total'] == null
-            ? '- ${e.key}: no saved numbers for the last ${r['windowDays']} days. That is missing data, not zero.'
-            : '- ${e.key}: ${r['total']} ${r['unit']} over ${r['recordedDays']} of ${r['windowDays']} days'
-                  '${(r['missingDays'] as num? ?? 0) > 0 ? ' (${r['missingDays']} days missing)' : ''}'
-                  '${r['lastRecordedDay'] != null ? ', last saved ${r['lastRecordedDay']}' : ''}.',
+        '- ${e.key}: ${r.total} ${r.unit} over ${r.recordedDays} of ${read.windowDays} days'
+        '${r.missingDays > 0 ? ' (${r.missingDays} days missing)' : ''}${r.lastDay != null ? ', last saved ${r.lastDay}' : ''}.',
       );
     }
+    for (final i in read.items.reversed.take(8)) {
+      out.add('- ${i.item}: ${i.metric} ${i.unit}, recorded ${i.observedAt.toIso8601String().substring(0, 10)}.');
+    }
+    for (final m in read.missing) {
+      out.add('- $m: no saved numbers for the last ${read.windowDays} days. That is missing data, not zero.');
+    }
+    if (read.stale > 0) out.add('- Older figures are saved, but none count for the last ${read.windowDays} days.');
+    if (read.unreadable > 0) out.add('- ${read.unreadable} saved record${read.unreadable == 1 ? '' : 's'} could not be read and ${read.unreadable == 1 ? 'was' : 'were'} left out.');
     if (out.isEmpty) out.add('No analytics are saved on this device yet.');
     out.add('These are saved figures and may be out of date. Go online to refresh them.');
   } else if (tool == 'ca_get_brief') {

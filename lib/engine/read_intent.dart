@@ -367,6 +367,49 @@ String? referencedItem(Workspace ws, String text, String? projectId) {
   return null;
 }
 
+const _performed = {
+  'successful', 'popular', 'viral', 'trending', 'winning', 'winner', 'winners', 'won', 'leading', 'outperform', 'outperforming', 'performing', 'performers',
+  'viewed', 'watched', 'liked', 'hottest', 'hit', 'hits', 'exploding', 'dominating', 'crushing', 'beating', 'topping', 'traction', 'engagement', 'buzzing',
+};
+const _judged = {'best', 'better', 'top', 'biggest', 'strongest', 'highest', 'hot', 'big', 'growing', 'working', 'doing', 'ahead', 'performance', 'views', 'reach', 'worse', 'worst'};
+const _publicPlural = {
+  'videos', 'vids', 'shorts', 'reels', 'posts', 'clips', 'creators', 'channels', 'accounts', 'carousels', 'threads', 'formats', 'hooks', 'trends', 'topics', 'uploads', 'platform',
+  'platforms', 'documentaries', 'podcasts', 'tiktoks', 'hashtags', 'sounds', 'songs', 'memes', 'competitors', 'niches',
+};
+const _tellVerbs = {'compare', 'rank', 'list', 'give', 'show', 'tell', 'find', 'name', 'pull', 'check', 'get', 'see', 'look', 'summarize', 'summarise', 'share', 'break', 'explain', 'review', 'analyze', 'analyse', 'report'};
+
+/// Whether a sentence asks how public posts are really doing: which are the
+/// most watched, what wins this week, how platforms compare right now. How-to
+/// questions, wishes, ideas and the creator's own pieces are not that.
+bool asksPublicResults(String text) {
+  for (final m in RegExp(r'[^.!?;\n]+[.!?;\n]*').allMatches(unquoted(normalizeCreatorText(text)))) {
+    final c = _Clause(m[0]!.trim(), m[0]!.contains('?'), false);
+    final w = [for (final x in c.words) x.replaceFirst(RegExp(r"'s$"), '')], low = w.join(' ');
+    while (w.isNotEmpty && _lead.contains(w.first) && w.length > 1) {
+      w.removeAt(0);
+    }
+    if (w.isEmpty) continue;
+    bool any(Set<String> family) => w.any((x) => _in(x, family));
+    final places = {...namedDestinations(m[0]!), if (w.contains('reddit')) 'reddit'};
+    final many = any(_publicPlural), subject = places.isNotEmpty || many || any(const {'niche', 'market', 'algorithm', 'audience'});
+    if (!subject) continue;
+    final asks = c.asks || RegExp(r'^(?:what|which|who|where|how)\b').hasMatch(w.join(' ')) || _in(w.first, _tellVerbs) || _in(w.first, _researchVerbs) ||
+        RegExp(r"\b(?:can|could|would|will) you\b|\b(?:i|we) (?:want|need|would like|'d like|wonder|am wondering)\b|\b(?:curious|wondering|roundup|rundown|breakdown|comparison|leaderboard|ranking) \b|\bversus\b|\bvs\b|\b(?:let's|lets|let us|please) (?:compare|rank|see|look|check)\b").hasMatch(low);
+    if (!asks) continue;
+    if (RegExp(r"\bhow (?:do|can|should|could|would|to) (?:i|we|you|one|to|a|an)?\b(?! .{0,40}\b(?:compare|comparing|stack up|doing)\b)|\bwhat makes\b|\bwhy (?:do|does|are|is) .{0,40}\b(?:go|get|become)\b|\b(?:tips|advice|ideas?|suggestions?|brainstorm\w*|explain (?:how|why|what))\b|\b(?:would|might|could) (?!you\b)|\bwill (?!you\b)|\b(?:should|shall) (?:i|we)\b").hasMatch(low)) continue;
+    if (RegExp(r"\b(?:my|our|mine|ours|these|those|the two|both|her|his|their) (?:\w+ ){0,3}(?:videos?|posts?|drafts?|shorts?|reels?|clips?|titles?|hooks?|thumbnails?|versions?|captions?|ideas?|scripts?|covers?|intros?)\b").hasMatch(low)) continue;
+    final timed = any(_freshWords) || RegExp(r'\b(?:so far|yesterday|tonight|still|anymore|this (?:year|season|quarter|morning)|last (?:year|quarter)|past (?:year|day)|hours)\b|\b20[2-9]\d\b').hasMatch(low);
+    final measured = any(_performed) || RegExp(r'\bmost (?:views|likes|shared|shares|comments|followers|talked about|successful)\b').hasMatch(low);
+    final several = places.length > 1 && RegExp(r'\b(?:compare\w*|comparison|versus|vs|against|or|stack up|side by side|rank\w*|which)\b').hasMatch(low);
+    if (measured && !RegExp(r'\bpopular (?:opinion|culture|belief)\b').hasMatch(low)) return true;
+    // "Best" and "working" are about now only with a time and more than one
+    // public thing; "today's video" is the creator's own.
+    final single = RegExp(r"\b(?:this|today|tomorrow|the|a|an|next|another) (?:\w+ ){0,2}(?:video|post|short|reel|clip|episode|script|draft|title|hook|caption)\b").hasMatch(low);
+    if (timed && !single && (any(_judged) && (many || places.isNotEmpty) || several)) return true;
+  }
+  return false;
+}
+
 /// Reads one creator-authored message. See [ReadIntent].
 CreatorIntent readIntent(Workspace workspace, String text, {required String threadKey}) {
   final plain = normalizeCreatorText(text);
@@ -524,7 +567,7 @@ CreatorIntent readIntent(Workspace workspace, String text, {required String thre
     make = false;
     refusedMake = true;
   }
-  if (truth) fresh = true;
+  if (truth || !private && asksPublicResults(own)) fresh = true;
   if (stopAt == 'research' && !refusedMake) research = true;
   final onlySave = said(r'\bsav(?:e|ing) only\b|\bonly save\b|\bjust save\b');
   if (onlySave) save = true;

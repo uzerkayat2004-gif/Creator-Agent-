@@ -169,8 +169,13 @@ String _managerCommand(AgentController ctrl, Data project, String text) {
     );
     if (grant == null)
       return 'Choose a saved channel first. Say “Allow local metrics for YouTube”, X or LinkedIn.';
-    final rows = broker.projectMetricsForResearch(grant, days: 7);
-    if (rows == null || rows.isEmpty)
+    final rows = [
+      for (final row
+          in broker.projectMetricsForResearch(grant, days: 7) ??
+              const <Map<String, Object?>>[])
+        if (row['metric'] is num) row,
+    ];
+    if (rows.isEmpty)
       return 'No saved counts available for the last seven days. Check the grant or add a daily total.';
     final binding = ConnectionBinding.fromJson(
       jsonDecode(ctrl.vault.read(key)!) as Data,
