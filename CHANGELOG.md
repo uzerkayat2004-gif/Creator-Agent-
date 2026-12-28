@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.16.6+33 · Windows local build
+
+- Includes the 0.16.5 project sidebar, optional Researcher, first-message morning brief and voice call changes.
+- In a project's manager chat, try “New short: Roman bridges” or “New item: Launch notes”. To resume an item, select it in the sidebar or type “Revise item: Roman bridges”. Start Goal also distinguishes new content from a revision. A new item has its own scenes, references, covers and versions.
+- Project X and LinkedIn drafts keep separate revision histories. Existing unassigned Main Chat posts stay in their original library.
+- The optional Researcher can use public search tools. A comparison of approved links records excerpts, source links and potentially conflicting numbers for review. It never marks an excerpt as a verified fact.
+- To let a project manager use saved counts on this device, say “Allow local metrics for YouTube”, “Allow local metrics for X” or “Allow local metrics for LinkedIn”. One channel per project for up to 30 days. “Review local metrics” checks recent saved observations. “Revoke local metrics” ends that access. This does not grant live access to social accounts.
+- Review mode covers the outgoing chat payload. Pausing scheduled work leaves manual chat available. Stopped replies and forgotten details are checked before saving. A browser action cannot establish publication, and a voice track cannot establish a video render.
+
 ## 0.16.2+29
 
 - Simpler interface: the Activity page, search button, "Your work" card and brief buttons are gone; the app logo opens Settings; a clearer browser icon.
