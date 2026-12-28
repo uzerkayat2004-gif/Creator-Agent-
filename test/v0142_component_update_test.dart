@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:creator_agent/platform/app_version.dart';
 import 'package:creator_agent/platform/component_update.dart';
+import 'package:creator_agent/platform/runtime_paths.dart';
 import 'package:creator_agent/platform/update_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -222,6 +223,7 @@ void main() {
     final label = '$creatorAgentVersion+$creatorAgentBuild';
     final fileVersion = '$creatorAgentVersion.$creatorAgentBuild';
     expect(creatorAgentVersionLabel, label);
+    expect(RuntimePaths.engineEnvironment()['CREATOR_AGENT_VERSION'], label);
     expect(File('pubspec.yaml').readAsLinesSync(), contains('version: $label'));
     for (final name in ['WindowsHost', 'StableLauncher', 'WindowsSetup', 'WindowsUpdate']) {
       final source = File('tool/$name.cs').readAsStringSync();
