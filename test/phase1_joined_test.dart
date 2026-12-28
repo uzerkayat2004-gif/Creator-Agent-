@@ -162,6 +162,26 @@ void main() {
     expect(p.job['gate'], isNot('recheck'));
   });
 
+  test('a finished piece whose preference is forgotten is marked for a look, files kept', () async {
+    await month();
+    await p.say('$told Turn it into content.', messageId: 'finished-1');
+    await p.settle();
+    await p.say('that is right');
+    await p.settle();
+    expect(p.job['status'], 'awaiting_review', reason: '${p.job['reason']}');
+    final item = p.ws.contentItem('${p.job['itemId']}')!;
+    final before = item.currentRevisionId;
+    for (final c in (p.job['choices'] as List).whereType<Map>()) {
+      if (c['value'] == 'faceless') p.ws.forgetMemory('${c['recordId']}');
+    }
+    p.app.work.advance();
+    await p.settle();
+    expect(p.job['status'], 'awaiting_review');
+    expect('${p.job['reason']}', contains('needs a look'));
+    expect(p.ws.contentItem(item.id)!.currentRevisionId, before);
+    expect(before, isNotEmpty);
+  });
+
   test('a story kind only the model recognized never starts the package', () async {
     await month();
     await p.say('Whenever I share a founder setback here, prepare my usual private package.');

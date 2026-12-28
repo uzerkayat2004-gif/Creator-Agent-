@@ -80,7 +80,13 @@ void main() {
       } finally {
         await t.pumpWidget(const SizedBox());
         await t.runAsync(() async => p.close());
-        p.root.deleteSync(recursive: true);
+        // One-shot timers of the closed window may still be waiting.
+        await t.pump(const Duration(seconds: 21));
+        try {
+          p.root.deleteSync(recursive: true);
+        } on FileSystemException {
+          // Windows can hold a just-closed file for a moment.
+        }
       }
     });
   }
