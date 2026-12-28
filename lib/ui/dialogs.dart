@@ -457,7 +457,7 @@ extension _AppDialogs on _DeskState {
                     children: [
                       Expanded(
                         child: Text(
-                          '${a["action"]} · ${a["destination"]}',
+                          approvalTitle(a),
                           style: label.copyWith(fontSize: 14.5),
                         ),
                       ),
@@ -471,11 +471,6 @@ extension _AppDialogs on _DeskState {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Version ${a["contentVersion"]} · Hash ${clip(a["contentHash"].toString(), 10)}',
-                    style: caption,
-                  ),
                   const SizedBox(height: 6),
                   SelectableText(a['preview'].toString(), style: small),
                   if (a['status'] == 'pending') ...[
@@ -485,8 +480,7 @@ extension _AppDialogs on _DeskState {
                       children: [
                         Semantics(
                           button: true,
-                          label:
-                              'Approve ${a["action"]} for ${a["destination"]}',
+                          label: 'Approve: ${approvalTitle(a)}',
                           child: FilledButton(
                             onPressed: () {
                               ws.resolveApproval(
@@ -501,7 +495,7 @@ extension _AppDialogs on _DeskState {
                         ),
                         Semantics(
                           button: true,
-                          label: 'Deny ${a["action"]} for ${a["destination"]}',
+                          label: 'Deny: ${approvalTitle(a)}',
                           child: OutlinedButton(
                             onPressed: () {
                               ws.resolveApproval(

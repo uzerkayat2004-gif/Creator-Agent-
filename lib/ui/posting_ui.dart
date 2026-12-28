@@ -320,7 +320,7 @@ extension _PostingUi on _DeskState {
   Future<void> archiveProjectDialog(Data p) async {
     final waiting = ws.pendingApprovals.where((a) => a['projectId'] == p['id']).length;
     if (waiting > 0) {
-      tell('Decide the $waiting waiting approval${waiting == 1 ? '' : 's'} for this project in Activity first.');
+      tell('Decide the $waiting waiting approval${waiting == 1 ? '' : 's'} for this project in Approvals first.');
       return;
     }
     final posts = ws.rows('publications').where((j) =>

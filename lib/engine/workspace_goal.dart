@@ -1154,7 +1154,7 @@ Future<Data> _runWorkspaceGoal(
     return stop(blocked.reason, error: blocked.error);
   } catch (_) {
     return stop(
-      'The workspace manager could not finish ${steps[index]['id']}. Check the last tool result in Activity.',
+      'The workspace manager could not finish ${steps[index]['id']}. Try again, or tell me what to change.',
       error: true,
     );
   }

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/main.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -90,4 +91,10 @@ void main() {
       }
     });
   }
+
+  test('Approvals are named in plain words', () {
+    expect(approvalTitle({'action': 'review_cut', 'destination': 'Private review'}), 'Watch your private video');
+    expect(approvalTitle({'action': 'publish', 'destination': 'X'}), 'Publish · X');
+    expect(approvalTitle({'action': 'paid_run'}), 'Paid run');
+  });
 }
