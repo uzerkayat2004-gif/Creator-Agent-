@@ -849,7 +849,8 @@ class CreatorBridgeServer {
     String tool,
     Map<String, dynamic> args,
     Map<String, dynamic> caller,
-    ToolCaller who, {
+    ToolCaller who,
+    CapabilityGrant grant, {
     Future<Map<String, dynamic>> Function()? legacy,
   }) async {
     final service = research;
@@ -870,7 +871,7 @@ class CreatorBridgeServer {
     final request =
         caller['requestId'] ??
         '${DateTime.now().microsecondsSinceEpoch}-${_researchCalls++}';
-    return service.call(
+    final result = await service.call(
       tool,
       args,
       caller: ResearchCaller(
@@ -883,6 +884,9 @@ class CreatorBridgeServer {
       automated: caller['automated'] == true,
       legacy: legacy,
     );
+    // Asked again after the wait, like every other toolkit read.
+    final refused = _gate(tool, args, caller, grant: grant).refusal;
+    return refused == null ? result : {...refused, 'ok': false};
   }
 
   Future<Map<String, dynamic>> _run(
@@ -1649,7 +1653,7 @@ class CreatorBridgeServer {
             tool,
             args,
             caller,
-            who,
+            who, grant,
             legacy: () => toolkit.invoke(
               'youtube_search',
               args,
@@ -1667,7 +1671,7 @@ class CreatorBridgeServer {
             tool,
             args,
             caller,
-            who,
+            who, grant,
             legacy: () => toolkit.invoke(
               'youtube_channel',
               args,
@@ -1685,7 +1689,7 @@ class CreatorBridgeServer {
             tool,
             args,
             caller,
-            who,
+            who, grant,
             legacy: () => toolkit.invoke(
               'youtube_transcript',
               args,
@@ -1703,7 +1707,7 @@ class CreatorBridgeServer {
             tool,
             args,
             caller,
-            who,
+            who, grant,
             legacy: () => toolkit.invoke(
               'x_search',
               args,
@@ -1721,7 +1725,7 @@ class CreatorBridgeServer {
             tool,
             args,
             caller,
-            who,
+            who, grant,
             legacy: () => toolkit.invoke(
               'reddit_search',
               args,
@@ -1753,7 +1757,7 @@ class CreatorBridgeServer {
             inferredAgentId,
             scopedProjectId,
             tool,
-            await _researched(tool, args, caller, who),
+            await _researched(tool, args, caller, who, grant),
           );
         }
         final monidClient = monid;

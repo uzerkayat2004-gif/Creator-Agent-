@@ -439,7 +439,7 @@ void main() {
     final fallback = await tool('ca_youtube_search', {
       'query': 'a',
     }, helper: true);
-    expect(fallback['sourceSubstitution'], contains('not connected'));
+    expect(fallback['sourceSubstitution'], contains('free public helper'));
     expect(log, isEmpty);
   });
 
@@ -455,20 +455,20 @@ void main() {
       threadKey: 'p1/1',
       projectId: 'p1',
     );
-    Future<String> status(String id) async =>
+    Future<Object?> status(String id, {bool helper = false}) async =>
         (await service.call(
-              'ca_x_search',
-              {'query': 'a'},
-              caller: researcher,
-              operationId: id,
-              automated: true,
-              legacy: () async => {'status': 'helper'},
-            ))['status']
-            as String;
+          'ca_x_search',
+          {'query': 'a'},
+          caller: researcher,
+          operationId: id,
+          automated: true,
+          legacy: helper ? () async => {'status': 'helper'} : null,
+        ))['status'];
     expect(await status('1'), 'denied');
+    expect(await status('2', helper: true), 'helper');
     expect(log, isEmpty);
     treg.setScheduledEnabled(true);
-    expect(await status('2'), 'ok');
+    expect(await status('3'), 'ok');
   });
 
   test('empty and malformed payloads stay distinct', () async {

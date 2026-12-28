@@ -274,11 +274,14 @@ final class ResearchService {
       return combined.toToolJson();
     }
     final need = needFor(tool, args);
+    // A provider a scheduled run may not use is as good as not connected.
     final connected = need == null
         ? false
         : switch (providerFor(need.platform, need.operation)) {
-            ResearchProvider.monidFree => monid.ready,
-            ResearchProvider.tregFree => treg.connected,
+            ResearchProvider.monidFree =>
+              monid.ready && (!automated || monid.scheduledEnabled),
+            ResearchProvider.tregFree =>
+              treg.connected && (!automated || treg.scheduledEnabled),
             _ => true,
           };
     if (need == null || !connected) {
@@ -287,7 +290,7 @@ final class ResearchService {
           await legacy(),
           need == null
               ? 'This read is not covered by the approved source, so it came from the free public helper.'
-              : 'The research provider is not connected, so this came from the free public helper.',
+              : 'The research provider is not available for this read, so it came from the free public helper.',
         );
       }
       if (need == null) {
