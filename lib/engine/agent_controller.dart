@@ -222,7 +222,7 @@ class AgentController extends ChangeNotifier {
       vault: vault,
       workspace: workspace,
       transport: tregTransport,
-      clock: this.clock,
+      clock: () => timeNow(),
     );
     bridge!.research = ResearchService(
       workspace: workspace,
