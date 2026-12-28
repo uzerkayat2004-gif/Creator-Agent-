@@ -10,7 +10,7 @@ import 'package:creator_agent/tools/skill.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'private_work_support.dart';
-import 'phase1_joined_test.dart' show launchCopy, launchPlan;
+import 'phase1_joined_test.dart' as founder;
 
 void main() {
   late Directory root;
@@ -336,6 +336,37 @@ void main() {
     });
   }
 
+  for (final override in [
+    'Turn this into content. Text only today.',
+    'Turn this into a text post for X and LinkedIn. Text only this time, no video.',
+  ]) {
+    test('one-off after learning video preferences: $override', () async {
+      p.model.answers = ['{}'];
+      for (final story in [founder.first, founder.second, founder.third]) {
+        await p.say(story);
+        await p.settle();
+        await p.say('stop');
+        p.at = p.at.add(const Duration(days: 4));
+      }
+      p.restart();
+      final before = p.app.work.jobs.length;
+      p.model.copy = [founder.launchCopy()];
+      await p.say('${founder.told} $override');
+      await p.settle();
+      expect(p.app.work.jobs, hasLength(before + 1));
+      expect(p.job['status'], 'awaiting_review');
+      expect(p.job['direction']['format'], 'text');
+      expect(p.job['asked']['oneOff'], isTrue);
+      expect(p.job['destinations'], unorderedEquals(['x', 'linkedin']));
+      for (final leak in founder.leaks) {
+        expect(p.model.copyPrompts.join(' '), isNot(contains(leak)));
+      }
+      expect(p.toolkit.calls, isEmpty);
+      expect(p.ws.projects, isEmpty);
+      expect(p.ws.rows('publications'), isEmpty);
+    });
+  }
+
   test('personal history cannot trigger a web lookup', () async {
     await p.say(
       'Make a 30 second Short about my own childhood in Leeds. Script only.',
@@ -351,8 +382,8 @@ void main() {
   test(
     'Main Chat founder package survives restart and an X-only revision',
     () async {
-      p.model.answers = [launchPlan()];
-      p.model.copy = [launchCopy()];
+      p.model.answers = [founder.launchPlan()];
+      p.model.copy = [founder.launchCopy()];
       await p.say(
         'The launch ate my weekend because the signup emails never arrived. I lost two days. Make a 30-second faceless video with posts for X and LinkedIn.',
       );
