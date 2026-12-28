@@ -11,7 +11,9 @@ import 'package:creator_agent/engine/research/research_quota.dart';
 import 'package:creator_agent/engine/research/research_service.dart';
 import 'package:creator_agent/engine/research/research_synthesis.dart';
 import 'package:creator_agent/engine/research/treg_client.dart';
+import 'package:creator_agent/ui/treg_settings_card.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 const _token = 'treg_test_SYNTHETIC123';
@@ -653,6 +655,51 @@ void main() {
     expect(result.outliers.single.canonicalId, 'v3');
     expect(result.excluded.values.single, 'format not confirmed');
     expect(result.notes.last.kind, NoteKind.experiment);
+  });
+
+  testWidgets('the Treg card adds, tests and removes a masked token', (
+    tester,
+  ) async {
+    treg.remove();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: TregSettingsCard(client: treg)),
+        ),
+      ),
+    );
+    Future<void> press(String label) async {
+      await tester.ensureVisible(find.text(label));
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('Treg Free · Not connected'), findsOneWidget);
+    await press('Add Treg token');
+    final input = find.byKey(const ValueKey('treg-token-input'));
+    expect(
+      tester
+          .widget<EditableText>(
+            find.descendant(of: input, matching: find.byType(EditableText)),
+          )
+          .obscureText,
+      isTrue,
+    );
+    await tester.enterText(input, _token);
+    await tester.pump();
+    await press('Save Treg token');
+    expect(find.text('Treg Free · Saved, not verified'), findsOneWidget);
+    expect(find.textContaining(_token), findsNothing);
+    await press('Test Treg (uses one lookup)');
+    expect(find.text('Treg Free · Connected'), findsOneWidget);
+    expect(find.textContaining('349 lookups'), findsOneWidget);
+    expect(treg.scheduledEnabled, isFalse);
+    await press('Allow scheduled checks to use Treg');
+    expect(treg.scheduledEnabled, isTrue);
+    await press('Remove Treg token');
+    expect(find.text('Treg Free · Not connected'), findsOneWidget);
+    expect(treg.connected, isFalse);
+    expect(treg.scheduledEnabled, isFalse);
   });
 
   test('comments group by what the audience asks', () {
