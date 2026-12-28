@@ -777,7 +777,10 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       minimumSize: const Size(0, 34),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      textStyle: label.copyWith(fontSize: 12),
+      textStyle: label.copyWith(
+        fontFamily: Theme.of(context).textTheme.labelLarge?.fontFamily,
+        fontSize: 12,
+      ),
     ),
   );
 
@@ -1230,7 +1233,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
                 alignment: WrapAlignment.center,
                 children: [
                   _pill(
-                    'Resume agent',
+                    'Release control',
                     Icons.play_arrow_rounded,
                     _loading ? null : () => _run({'action': 'release_control'}),
                     primary: true,
@@ -1396,7 +1399,13 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
               ? box.maxHeight
               : MediaQuery.sizeOf(context).height - 32;
           final live = _live && _url.startsWith('http');
-          final status = _visible
+          final status = _authRedacted
+              ? 'Sign-in'
+              : _disconnected
+              ? 'Offline'
+              : _stale
+              ? 'Refresh needed'
+              : _visible
               ? 'In Chromium'
               : _paused
               ? 'Paused'
