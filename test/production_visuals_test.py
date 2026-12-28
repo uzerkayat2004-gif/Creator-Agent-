@@ -1,0 +1,265 @@
+"""Run with python -m unittest discover -s test -p production_visuals_test.py."""
+
+import copy
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+PROJECT = "studio"
+ITEM = "field-notes"
+SCOPE = dict(projectId=PROJECT, itemId=ITEM)
+BRIDGE = dict(
+    id="river",
+    title="Roman bridges",
+    concept="bridge",
+    altText="Three stone arches cross a river at sunset.",
+)
+ARCH = dict(
+    id="stone",
+    title="Inside a Roman arch",
+    concept="arch",
+    altText="A raised keystone between two rows of wedge-shaped blocks.",
+)
+SLIDES = [
+    dict(
+        id="delay",
+        title="Two days late",
+        body="I held the release when the sound slipped out of sync.",
+        concept="calendar",
+        altText="Two calendar sheets mark the length of the delay.",
+    ),
+    dict(
+        id="drift",
+        title="One clap was missing",
+        body="The opening matched. At the end, I heard the clap after the hands met.",
+        concept="signal",
+        altText="Two waveforms peak on opposite sides of a timing mark.",
+    ),
+    dict(
+        id="check",
+        title="Check both ends",
+        body="Now I watch the first and last clap before I call a cut done.",
+        concept="route",
+        altText="A line joins six checkpoints from the opening to the end.",
+    ),
+]
+
+
+def invoke(root, tool, **args):
+    worker = ROOT / "toolkit/creator_toolkit.py"
+    data = json.dumps(dict(outputDir=str(root), tool=tool, args={**SCOPE, **args}))
+    result = subprocess.run(
+        [sys.executable, "-X", "utf8", str(worker)],
+        input=data,
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=90,
+    )
+    return json.loads(result.stdout)
+
+
+def package(root, assets):
+    variant = dict(
+        destination="linkedin",
+        accountRef="demo",
+        format="document",
+        revision=2,
+        text="I lost two days to a sound check. Now I watch the last clap too.",
+        title="Two days late",
+        assets=assets,
+        rawChat="excluded",
+        memory="excluded",
+    )
+    return invoke(
+        root,
+        "package_build",
+        variants=[variant],
+        grants=[{**SCOPE, **asset, "allowExport": True} for asset in assets],
+    )
+
+
+class VisualTests(unittest.TestCase):
+    def setUp(self):
+        (ROOT / "build").mkdir(exist_ok=True)
+        temp = tempfile.TemporaryDirectory(
+            dir=ROOT / "build", prefix="production images "
+        )
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / PROJECT
+
+    def render(self, kind, pages, **kwargs):
+        result = invoke(self.root, "visual_render", kind=kind, pages=pages, **kwargs)
+        self.assertTrue(result["ok"], result)
+        for file, check in zip(result["files"], result["checks"]):
+            with Image.open(self.root / file) as image:
+                image.load()
+                self.assertEqual(image.size, (check["width"], check["height"]))
+                self.assertGreater(check["minContrast"], 4.5)
+                self.assertGreaterEqual(check["phoneTypePx"][0], 17)
+                self.assertGreater(len(image.getcolors(image.width * image.height)), 80)
+        return result
+
+    def test_covers_and_revise_one(self):
+        before = self.render("cover", [BRIDGE, ARCH])
+        self.assertNotEqual(*[asset["sha256"] for asset in before["assets"]])
+        layout = json.loads((self.root / before["layoutPath"]).read_text("utf-8"))
+        layout["pages"][0]["title"] = "Three stone arches"
+        after = invoke(self.root, "visual_render", **layout)
+        self.assertEqual(after["assets"][1], before["assets"][1])
+        self.assertNotEqual(after["assets"][0], before["assets"][0])
+        self.assertTrue(after["checks"][1]["reused"])
+        self.assertTrue((self.root / before["files"][0]).exists())
+
+    def test_ordered_document_revise_slide_and_caption(self):
+        first = self.render("document", SLIDES)
+        originals = {
+            p: p.read_bytes() for p in (self.root / first["pdfPath"]).parent.iterdir()
+        }
+        slides = copy.deepcopy(SLIDES)
+        slides[1].update(title="A late clap", caption="The opening alone fooled me.")
+        final = self.render("document", slides)
+        self.assertEqual([c["reused"] for c in final["checks"]], [True, False, True])
+        self.assertEqual(
+            [a["id"] for a in final["assets"]], ["delay", "drift", "check"]
+        )
+        self.assertNotEqual(first["pdfPath"], final["pdfPath"])
+        self.assertTrue(all(p.read_bytes() == b for p, b in originals.items()))
+        doc = (self.root / final["pdfPath"]).read_bytes()
+        self.assertEqual(doc.count(b"/Type /Page\n"), 3)
+        result = package(
+            self.root, [*final["assets"], final["pdfAsset"], final["layoutAsset"]]
+        )
+        self.assertTrue(result["ok"], result)
+        self.assertNotIn("excluded", json.dumps(result))
+        fresh = self.root.parent / "fresh" / PROJECT
+        fresh.mkdir(parents=True)
+        zip_bytes = (self.root / result["path"]).read_bytes()
+        self.assertNotIn(self.root.as_posix().encode(), zip_bytes)
+        (fresh / "import.zip").write_bytes(zip_bytes)
+        opened = invoke(fresh, "package_open", path="import.zip")
+        self.assertTrue(opened["ok"], opened)
+        self.assertEqual(opened["manifest"], result["manifest"])
+        for f in opened["manifest"]["files"]:
+            actual = (fresh / opened["path"] / f["path"]).read_bytes()
+            self.assertEqual(hashlib.sha256(actual).hexdigest(), f["sha256"])
+
+    def test_story_feed_and_approved_photo(self):
+        story = self.render("story", SLIDES[:2], format="jpeg")
+        with Image.open(self.root / story["files"][0]) as im:
+            self.assertEqual(im.size, (1080, 1920))
+            self.assertEqual(im.format, "JPEG")
+        still = self.render("still", [SLIDES[0]])
+        page = dict(
+            BRIDGE,
+            concept="photo",
+            image=still["assets"][0],
+            title="A timing lesson",
+            altText="Two calendar sheets on a square illustrated poster.",
+        )
+        self.render("feed", [page])
+        page["image"]["rightsStatus"] = "permittedReference"
+        result = invoke(self.root, "visual_render", kind="feed", pages=[page])
+        self.assertEqual(result["code"], "rights")
+
+    def test_missing_photo_and_overflow_are_not_finished_art(self):
+        for page in [
+            dict(BRIDGE, concept="photo"),
+            dict(BRIDGE, title="longword" * 18),
+        ]:
+            result = invoke(self.root, "visual_render", kind="cover", pages=[page])
+            self.assertFalse(result["ok"])
+
+    def test_scope_rights_and_tampering(self):
+        result = self.render("thumbnail", [BRIDGE, ARCH])
+        asset = result["assets"][0]
+        for change in [
+            dict(path="../other/p.png"),
+            dict(path="production/other/p.png"),
+            dict(rightsStatus="unknownReviewRequired"),
+            dict(sha256="0" * 64),
+        ]:
+            self.assertFalse(package(self.root, [dict(asset, **change)])["ok"])
+        row = dict(
+            destination="youtube",
+            accountRef="demo",
+            text="Test",
+            revision=1,
+            format="short",
+            assets=[asset],
+        )
+        for change in [
+            dict(allowExport=False),
+            dict(projectId="other"),
+            dict(itemId="other"),
+        ]:
+            grant = {**asset, **SCOPE, "allowExport": True, **change}
+            self.assertFalse(
+                invoke(self.root, "package_build", variants=[row], grants=[grant])["ok"]
+            )
+        for text in [r"C:\Users\sample\private", "/home/private/note", "api_key=fake"]:
+            self.assertFalse(
+                invoke(
+                    self.root,
+                    "package_build",
+                    variants=[dict(row, text=text, assets=[])],
+                )["ok"]
+            )
+        good = package(self.root, [asset])
+        with zipfile.ZipFile(self.root / good["path"], "a") as archive:
+            archive.writestr("../foreign", "outside")
+        self.assertFalse(invoke(self.root, "package_open", path=good["path"])["ok"])
+        self.assertFalse((self.root / "foreign").exists())
+
+    def test_timeline_relink_and_copy(self):
+        file = self.root / f"production/{ITEM}/timeline_v1.json"
+        file.parent.mkdir(parents=True)
+        edit = dict(
+            **SCOPE,
+            schema="creator-timeline",
+            schemaVersion=1,
+            version=1,
+            rate="30/1",
+            sampleRate=48000,
+            reason="excluded",
+            chat="excluded",
+            clips=[
+                dict(id="c", trackId="t", start=0, end=30, sourceIn="1/2", assetId="a")
+            ],
+            assets=[
+                dict(
+                    id="a",
+                    path="inputs/private-name.mp4",
+                    sha256="a" * 64,
+                    rightsStatus="creatorOwned",
+                    kind="video",
+                )
+            ],
+        )
+        file.write_text(json.dumps(edit), "utf-8")
+        asset = dict(
+            path=file.relative_to(self.root).as_posix(),
+            role="timeline",
+            sha256=hashlib.sha256(file.read_bytes()).hexdigest(),
+            rightsStatus="creatorOwned",
+        )
+        result = package(self.root, [asset])
+        self.assertTrue(result["ok"], result)
+        with zipfile.ZipFile(self.root / result["path"]) as archive:
+            timeline = archive.read("media/0001-timeline.json")
+            self.assertNotIn(b"private-name", timeline)
+            self.assertNotIn(b"excluded", timeline)
+            self.assertEqual(json.loads(timeline)["clips"][0]["sourceIn"], "1/2")
+            self.assertIn(b"relink/source-001", timeline)
+
+
+if __name__ == "__main__":
+    unittest.main()

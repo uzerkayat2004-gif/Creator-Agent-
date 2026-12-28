@@ -1,0 +1,583 @@
+"""Explicit, hash-bound private handoffs. No directory crawling or extraction by name."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import zipfile
+from pathlib import Path, PureWindowsPath
+
+from creator_toolkit import MediaStageError, find_bin
+
+
+def _require(
+    condition, code="rights", message="Check permission and project for each file."
+):
+    if not condition:
+        raise MediaStageError("private package", message, code)
+
+
+def identifier(value):
+    _require(
+        isinstance(value, str)
+        and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value)
+        and not PureWindowsPath(value).is_reserved()
+    )
+    return value
+
+
+def scoped(root, item, path):
+    _require(isinstance(path, str) and 0 < len(path) < 1024 and "\\" not in path)
+    parts = path.split("/")
+    if parts[0].lower() in ("production", "footage_analysis", "items"):
+        _require(len(parts) > 2 and parts[1] == item)
+    current = root
+    for part in parts:
+        _require(
+            part
+            and not part.endswith((" ", "."))
+            and not re.search(r'[:*?"<>|\x00-\x1f]', part)
+            and not PureWindowsPath(part).is_reserved()
+        )
+        current /= part
+        _require(not current.is_symlink() and current.resolve() == current)
+    return current
+
+
+def production_dir(args, root):
+    project = identifier(args["projectId"])
+    _require(project == root.name)
+    item = identifier(args["itemId"])
+    return scoped(root, item, f"production/{item}/state.json").parent
+
+
+def _folder(args, root):
+    production_dir(args, root)
+    item = args["itemId"]
+    folder = scoped(root, item, f"production/{item}/packages")
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def digest(file):
+    checksum = hashlib.sha256()
+    with file.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            checksum.update(block)
+    return checksum.hexdigest()
+
+
+def _rights(asset):
+    _require(
+        asset.get("rightsStatus") in ("creatorOwned", "ccLicensed", "publicDomain")
+    )
+    if asset["rightsStatus"] == "ccLicensed":
+        _require(asset.get("license") and asset.get("attribution"))
+
+
+def checked_file(root, item, asset):
+    _rights(asset)
+    _require(
+        asset.get("itemId", item) == item
+        and asset.get("projectId", root.name) == root.name
+    )
+    file = scoped(root, item, asset["path"])
+    _require(
+        file.is_file() and file.stat().st_size,
+        "missing_input",
+        "A selected file is missing.",
+    )
+    _require(
+        digest(file) == asset["sha256"],
+        "stale_source",
+        "A selected file changed. Review it again.",
+    )
+    return file
+
+
+_PRIVATE = re.compile(
+    r"(?i)(?:\b[a-z]:[\\/]|\\\\|file:/{1,3}|(?:^|[\s(=])(?:~/|\.\.[\\/]|/(?!/)[\w.-]+/)|"
+    r"(?:api[_ -]?key|access[_ -]?token|password|secret|cookie|authorization|credential|"
+    r"private[_ -]?key|refresh[_ -]?token)\s*[:=]|bearer\s+\S+|sk-[A-Za-z0-9_-]{12,}|"
+    r"-----BEGIN [A-Z ]*PRIVATE KEY|https?://[^/\s]+@|[?&](?:token|sig|key)=)"
+)
+
+
+def safe_text(value):
+    _require(
+        isinstance(value, str)
+        and value.strip()
+        and len(value) <= 200000
+        and not _PRIVATE.search(value)
+        and "\x00" not in value,
+        "privacy",
+        "Remove private paths or sensitive details before sharing.",
+    )
+    return value
+
+
+def _safe_tree(value):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            _require(
+                not re.search(
+                    r"(?i)chat|messages|memory|credential|password|secret|token|cookie|api.?key|transcript|prompt",
+                    key,
+                )
+            )
+            safe_text(key)
+            _safe_tree(child)
+    elif isinstance(value, list):
+        for child in value:
+            _safe_tree(child)
+    elif isinstance(value, str) and value:
+        safe_text(value)
+
+
+def _pick(record, keys):
+    return {key: record[key] for key in keys.split() if key in record}
+
+
+def _portable_edit(record, role, args, names):
+    """Preserve editable timing and layout while replacing *all* source paths."""
+    _require(
+        record["projectId"] == args["projectId"] and record["itemId"] == args["itemId"]
+    )
+    _require(record["schemaVersion"] == 1)
+    common = "schema schemaVersion projectId itemId "
+    if role == "timeline":
+        _require(record["schema"] == "creator-timeline")
+        result = _pick(
+            record,
+            common + "version basedOn planVersion rate sampleRate canvas variants",
+        )
+        for key, fields in {
+            "tracks": "id kind role order locked muted gainDb duck",
+            "clips": "id trackId start end startSample endSample assetId generator sourceIn hold syncGroup layout audio transitionIn",
+            "captions": "id trackId start end text speaker uncertain",
+            "chapters": "id title start end",
+            "markers": "id frame label",
+            "intents": "kind start end why",
+        }.items():
+            result[key] = [_pick(row, fields) for row in record.get(key, [])]
+        sources = record["assets"]
+        result["assets"] = []
+    else:
+        _require(record["schema"] == "creator-layout")
+        result = _pick(record, common + "kind width height format series")
+        result["pages"] = [
+            _pick(p, "id title body concept caption altText fit focus image")
+            for p in record["pages"]
+        ]
+        sources = [p["image"] for p in result["pages"] if "image" in p]
+    for index, source in enumerate(sources, 1):
+        _rights(source)
+        src = _pick(source, "id kind rightsStatus sha256 attribution license")
+        _require(re.fullmatch("[a-fA-F0-9]{64}", source["sha256"]))
+        key = (source["path"], source["sha256"])
+        src["path"] = names.get(key, f"relink/source-{index:03}")
+        if role == "timeline":
+            result["assets"].append(src)
+        else:
+            source.clear()
+            source.update(src)
+    _safe_tree(result)
+    return result
+
+
+_IMAGE = {".jpg", ".jpeg", ".png"}
+_VIDEO = {".mp4", ".mov", ".webm", ".mkv"}
+_AUDIO = {".wav", ".m4a", ".mp3", ".flac", ".aac", ".ogg"}
+_ROLES = {
+    **{
+        role: _IMAGE
+        for role in ("cover", "thumbnail", "slide", "feed", "story", "still", "image")
+    },
+    **{role: _VIDEO for role in ("video", "clean", "cut", "reel")},
+    "audio": _AUDIO,
+    "stem": _AUDIO,
+    "source": _VIDEO | _AUDIO | _IMAGE,
+    "captions": {".srt", ".vtt"},
+    "layout": {".json"},
+    "timeline": {".json"},
+    "document": {".pdf"},
+}
+
+
+def _check_media(file, role):
+    ext = file.suffix.lower()
+    _require(ext in _ROLES.get(role, ()))
+    if ext in _IMAGE:
+        from PIL import Image
+
+        with Image.open(file, formats=["JPEG", "PNG"]) as image:
+            image.verify()
+            _require(
+                not any(
+                    k
+                    not in (
+                        "dpi",
+                        "jfif",
+                        "jfif_version",
+                        "jfif_unit",
+                        "jfif_density",
+                        "gamma",
+                        "srgb",
+                        "chromaticity",
+                        "transparency",
+                        "progression",
+                        "progressive",
+                    )
+                    for k in image.info
+                ),
+                "privacy",
+                "Export a picture without personal metadata.",
+            )
+    elif ext in _AUDIO | _VIDEO:
+        probe = find_bin("ffprobe")
+        _require(probe, "missing_input", "The media checker is unavailable.")
+        result = subprocess.run(
+            [
+                probe,
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file",
+                "-show_entries",
+                "stream=codec_type:stream_tags:format_tags",
+                "-of",
+                "json",
+                str(file),
+            ],
+            capture_output=True,
+            timeout=60,
+        )
+        _require(
+            result.returncode == 0,
+            "missing_input",
+            "A selected recording could not be read.",
+        )
+        data = json.loads(result.stdout)
+        types = [stream.get("codec_type") for stream in data["streams"]]
+        _require(("video" if ext in _VIDEO else "audio") in types)
+        _safe_tree(data)
+    elif ext in (".vtt", ".srt"):
+        body = file.read_text("utf-8-sig")
+        safe_text(body)
+        _require(re.search(r"\d\d:\d\d[.,]\d{3} --> ", body))
+    elif ext == ".pdf":
+        # Only the image-only PDF generated by visual_render is eligible.
+        _require(
+            file.parent.name == "visuals" and file.with_suffix(".layout.json").is_file()
+        )
+        _require(file.stat().st_size < 128 * 1024 * 1024)
+        pdf = file.read_bytes()
+        _require(
+            pdf.startswith(b"%PDF-")
+            and b"%%EOF" in pdf[-64:]
+            and not re.search(
+                rb"/(?:EmbeddedFile|JavaScript|OpenAction|Launch|URI)", pdf
+            )
+        )
+
+
+def _variant(row):
+    result = _pick(
+        row,
+        "destination format profileVersion accountRef revision text title description "
+        "altText audience language visibility caption",
+    )
+    for field in ("destination", "format", "accountRef", "text"):
+        safe_text(result[field])
+    _require(type(result["revision"]) is int and result["revision"] > 0)
+    for value in result.values():
+        _require(type(value) in (str, int))
+    for key in (
+        "tags",
+        "titleAlternatives",
+        "credits",
+        "shotNotes",
+        "thread",
+        "sources",
+    ):
+        if key in row:
+            result[key] = [safe_text(s) for s in row[key]]
+    if "chapters" in row:
+        result["chapters"] = [
+            _pick(chapter, "title start end timestamp") for chapter in row["chapters"]
+        ]
+    if "crop" in row:
+        result["crop"] = _pick(row["crop"], "fit rect focus zoom")
+    _safe_tree(result)
+    return result
+
+
+def _written(row):
+    sections = []
+    if row.get("title"):
+        sections.append("# " + row["title"])
+    sections.append(row["text"])
+    if row.get("description"):
+        sections.append(row["description"])
+    if row.get("chapters"):
+        sections.append(
+            "## Chapters\n\n"
+            + "\n".join(
+                f"- {c.get('timestamp',c.get('start',''))}  {c['title']}"
+                for c in row["chapters"]
+            )
+        )
+    for key, title in (
+        ("thread", "Thread"),
+        ("credits", "Credits"),
+        ("shotNotes", "Shot notes"),
+        ("sources", "Sources"),
+        ("titleAlternatives", "Other titles"),
+    ):
+        if row.get(key):
+            sections.append(
+                "## " + title + "\n\n" + "\n".join("- " + s for s in row[key])
+            )
+    return "\n\n".join(sections) + "\n"
+
+
+def _json(record):
+    return json.dumps(record, indent=2, ensure_ascii=False, allow_nan=False).encode()
+
+
+def _manifest_entry(name, checksum, size):
+    return dict(path=name, sha256=checksum, bytes=size)
+
+
+def _add(zip_file, manifest, name, data):
+    blob = data.encode() if isinstance(data, str) else data
+    manifest["files"].append(
+        _manifest_entry(name, hashlib.sha256(blob).hexdigest(), len(blob))
+    )
+    zip_file.writestr(name, blob)
+
+
+def _inputs(args, root):
+    grants = {}
+    for g in args.get("grants", []):
+        _require(g["projectId"] == args["projectId"] and g["itemId"] == args["itemId"])
+        _require(g["path"] not in grants)
+        grants[g["path"]] = g
+    selected = {}
+    names = {}
+
+    def check(asset):
+        grant = grants.get(asset["path"], {})
+        _require(
+            grant.get("allowExport") is True
+            and all(asset.get(k) == grant.get(k) for k in ("sha256", "rightsStatus"))
+        )
+        return checked_file(root, args["itemId"], asset)
+
+    for row in args["variants"]:
+        for asset in row.get("assets", []):
+            path = asset["path"]
+            file = check(asset)
+            for dependency in asset.get("dependencies", []):
+                check(dependency)
+            role = asset["role"]
+            _check_media(file, role)
+            key = (path, asset["sha256"])
+            if key not in names:
+                names[key] = f"media/{len(names)+1:04}-{role}{file.suffix.lower()}"
+                selected[key] = (file, role)
+    return names, selected
+
+
+def package_build(args, out_dir):
+    folder = _folder(args, out_dir)
+    _require(args["variants"], "missing_input", "Select at least one version.")
+    names, selected = _inputs(args, out_dir)
+    total = sum(file.stat().st_size for file, _ in selected.values())
+    _require(
+        shutil.disk_usage(folder).free > total + 1024 * 1024,
+        "disk_space",
+        "Free space for the package.",
+    )
+    manifest = dict(
+        schema="creator-private",
+        schemaVersion=1,
+        projectId=args["projectId"],
+        itemId=args["itemId"],
+        variants=[],
+        files=[],
+    )
+    with tempfile.TemporaryDirectory(dir=folder) as scratch:
+        temp = Path(scratch) / "bundle.part"
+        with zipfile.ZipFile(temp, "w", allowZip64=True) as archive:
+            for key, (file, role) in selected.items():
+                if role in ("layout", "timeline"):
+                    record = json.loads(file.read_text("utf-8"))
+                    data = _json(_portable_edit(record, role, args, names))
+                    _add(archive, manifest, names[key], data)
+                else:
+                    # ZipInfo avoids carrying original names, timestamps or permissions.
+                    with file.open("rb") as src, archive.open(
+                        zipfile.ZipInfo(names[key]), "w", force_zip64=True
+                    ) as dest:
+                        checksum = hashlib.sha256()
+                        for block in iter(lambda: src.read(1024 * 1024), b""):
+                            checksum.update(block)
+                            dest.write(block)
+                    _require(
+                        checksum.hexdigest() == key[1],
+                        "stale_source",
+                        "A selected file changed.",
+                    )
+                    manifest["files"].append(
+                        _manifest_entry(
+                            names[key], key[1], archive.getinfo(names[key]).file_size
+                        )
+                    )
+            for i, row in enumerate(args["variants"], 1):
+                variant = _variant(row)
+                variant["assets"] = []
+                for asset in row.get("assets", []):
+                    record = _pick(
+                        asset, "role id altText rightsStatus attribution license"
+                    )
+                    record["credits"] = [
+                        _pick(dep, "rightsStatus attribution license")
+                        for dep in asset.get("dependencies", [])
+                    ]
+                    record["path"] = names[(asset["path"], asset["sha256"])]
+                    variant["assets"].append(record)
+                    if asset["role"] in ("cover", "thumbnail", "captions"):
+                        variant[asset["role"]] = record["path"]
+                for field in ("cover", "captions"):
+                    if row.get(field):
+                        candidate = next(
+                            (
+                                a
+                                for a in row["assets"]
+                                if a["path"] == row[field] and a["role"] == field
+                            ),
+                            None,
+                        )
+                        _require(candidate is not None)
+                        variant[field] = names[(candidate["path"], candidate["sha256"])]
+                variant["copyPath"] = f"copy/{i:04}.md"
+                _safe_tree(variant)
+                _add(archive, manifest, variant["copyPath"], _written(variant))
+                manifest["variants"].append(variant)
+            _add(
+                archive,
+                manifest,
+                "RELINK.txt",
+                "Open manifest.json for ordered variants, selected media and SHA-256 checksums.\n"
+                "Paths are relative to this folder. In a timeline or layout, relink/source-NNN "
+                "marks an original omitted from the package. Match its SHA-256 before relinking. "
+                "Confirm current permission before editing. Private review only.\n",
+            )
+            archive.writestr("manifest.json", _json(manifest))
+        for (path, checksum), (file, _) in selected.items():
+            _require(
+                scoped(out_dir, args["itemId"], path) == file
+                and digest(file) == checksum,
+                "stale_source",
+                "A selected file changed during export.",
+            )
+        # The workspace host can request a second, live grant check before
+        # promoting the completed file. Only that invocation owns this part.
+        target = folder / (
+            os.urandom(12).hex() + (".part" if args.get("stage") else ".zip")
+        )
+        temp.replace(target)
+        return dict(
+            ok=True, path=target.relative_to(out_dir).as_posix(), manifest=manifest
+        )
+
+
+def package_open(args, out_dir):
+    folder = _folder(args, out_dir)
+    file = scoped(out_dir, args["itemId"], args["path"])
+    _require(file.is_file() and file.suffix.lower() == ".zip")
+    with zipfile.ZipFile(file) as archive, tempfile.TemporaryDirectory(
+        dir=folder
+    ) as scratch:
+        entries = archive.infolist()
+        _require(
+            len(entries) <= 10000
+            and len({e.filename.lower() for e in entries}) == len(entries)
+        )
+        _require(archive.getinfo("manifest.json").file_size <= 4 * 1024 * 1024)
+        manifest = json.loads(archive.read("manifest.json"))
+        _require(
+            manifest["schema"] == "creator-private"
+            and manifest["schemaVersion"] == 1
+            and manifest["projectId"] == args["projectId"]
+            and manifest["itemId"] == args["itemId"]
+        )
+        _safe_tree(manifest)
+        expected = {f["path"]: f for f in manifest["files"]}
+        _require(len(expected) == len(manifest["files"]) == len(entries) - 1)
+        _require(
+            sum(e.file_size for e in entries) + 1024 * 1024
+            < shutil.disk_usage(folder).free,
+            "disk_space",
+            "Free space to reopen this package.",
+        )
+        for variant in manifest["variants"]:
+            _require(variant["copyPath"] in expected)
+            for asset in variant["assets"]:
+                _require(asset["path"] in expected)
+                _rights(asset)
+        directory = Path(scratch) / "files"
+        for entry in entries:
+            name = entry.filename
+            _require(
+                re.fullmatch(
+                    r"manifest\.json|RELINK\.txt|copy/\d{4}\.md|media/\d{4}-[a-z]+\.[a-z0-9]+",
+                    name,
+                )
+                and entry.compress_type == zipfile.ZIP_STORED
+                and not stat.S_ISLNK(entry.external_attr >> 16)
+            )
+            if name.startswith("media/"):
+                role = name.split("-")[1].split(".")[0]
+                _require(Path(name).suffix in _ROLES.get(role, ()))
+            dest = directory / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(entry) as src, dest.open("xb") as output:
+                shutil.copyfileobj(src, output, 1024 * 1024)
+            if name != "manifest.json":
+                _require(
+                    name in expected
+                    and expected[name]["bytes"] == entry.file_size
+                    and expected[name]["sha256"] == digest(dest),
+                    "stale_source",
+                    "Package verification failed.",
+                )
+            if dest.suffix == ".json" and name != "manifest.json":
+                edit = json.loads(dest.read_text("utf-8"))
+                _safe_tree(edit)
+                _require(
+                    edit["projectId"] == args["projectId"]
+                    and edit["itemId"] == args["itemId"]
+                )
+                sources = edit.get("assets", []) + [
+                    p["image"] for p in edit.get("pages", []) if "image" in p
+                ]
+                for asset in sources:
+                    path = asset["path"]
+                    _require(
+                        re.fullmatch(r"relink/source-\d+", path)
+                        or path in expected
+                        and expected[path]["sha256"] == asset["sha256"]
+                    )
+        target = folder / ("opened-" + os.urandom(8).hex())
+        directory.rename(target)
+        return dict(
+            ok=True, path=target.relative_to(out_dir).as_posix(), manifest=manifest
+        )
