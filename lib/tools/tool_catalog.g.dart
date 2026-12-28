@@ -1,7 +1,7 @@
 // Generated from contracts/tools/tools.json by tool/generate_tools.dart. Do not edit.
 import 'tool_spec.dart';
 
-const toolContractVersion = '0.15.0-tools.3';
+const toolContractVersion = '0.16.6-tools.4';
 
 const toolCatalog = <String, ToolSpec>{
   'ca_list_tools': ToolSpec(
@@ -475,6 +475,54 @@ const toolCatalog = <String, ToolSpec>{
     effect: ToolEffect.media,
     roles: ['project-manager', 'analyst', 'producer', 'designer'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['title', 'items'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'title': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'subtitle': {'type': 'string', 'maxLength': 4000}, 'format': {'type': 'string', 'enum': ['landscape', 'short']}, 'items': {'type': 'array', 'maxItems': 200, 'items': {'type': ['object', 'string']}}}},
+  ),
+  'ca_social_search': ToolSpec(
+    id: 'ca_social_search',
+    label: 'Monid public social search',
+    description: 'Search public YouTube, Reddit or TikTok through Monid\'s allowlisted free API. Use only when the creator asks for Monid or it clearly adds coverage; this never runs a paid provider.',
+    effect: ToolEffect.network,
+    roles: ['project-manager', 'researcher'],
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'query'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok']}, 'query': {'type': 'string', 'minLength': 1, 'maxLength': 300}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 25}, 'postedWithin': {'type': 'string', 'enum': ['yesterday', 'this-week', 'this-month', 'this-year', 'all-time']}, 'sort': {'type': 'string', 'enum': ['relevance', 'new', 'top', 'comments', 'most-liked', 'date-posted']}}},
+  ),
+  'ca_social_post': ToolSpec(
+    id: 'ca_social_post',
+    label: 'Monid public post details',
+    description: 'Read one public YouTube video, Reddit post or TikTok video through Monid\'s free API.',
+    effect: ToolEffect.network,
+    roles: ['project-manager', 'researcher'],
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'id'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok']}, 'id': {'type': 'string', 'minLength': 3, 'maxLength': 500}}},
+  ),
+  'ca_social_comments': ToolSpec(
+    id: 'ca_social_comments',
+    label: 'Monid public post comments',
+    description: 'Read comments from a public YouTube, Reddit or TikTok post through Monid\'s free API. Commenter names are discarded.',
+    effect: ToolEffect.network,
+    roles: ['project-manager', 'researcher'],
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'id'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok']}, 'id': {'type': 'string', 'minLength': 3, 'maxLength': 500}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 25}}},
+  ),
+  'ca_social_channel': ToolSpec(
+    id: 'ca_social_channel',
+    label: 'Monid public channel profile',
+    description: 'Read a public YouTube or TikTok creator channel, or a relevant public Reddit creator profile, through Monid\'s free API.',
+    effect: ToolEffect.network,
+    roles: ['project-manager', 'researcher'],
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'handle'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok']}, 'handle': {'type': 'string', 'minLength': 1, 'maxLength': 500}}},
+  ),
+  'ca_social_channel_posts': ToolSpec(
+    id: 'ca_social_channel_posts',
+    label: 'Monid public channel posts',
+    description: 'Read public YouTube channel videos, TikTok creator videos or subreddit posts through Monid\'s free API.',
+    effect: ToolEffect.network,
+    roles: ['project-manager', 'researcher'],
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'handle'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok']}, 'handle': {'type': 'string', 'minLength': 2, 'maxLength': 500}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 25}, 'postedWithin': {'type': 'string', 'enum': ['yesterday', 'this-week', 'this-month', 'this-year', 'all-time']}, 'sort': {'type': 'string', 'enum': ['hot', 'new', 'top']}}},
+  ),
+  'ca_social_transcript': ToolSpec(
+    id: 'ca_social_transcript',
+    label: 'Monid public transcript',
+    description: 'Read a public YouTube or TikTok transcript through Monid\'s free API.',
+    effect: ToolEffect.network,
+    roles: ['project-manager', 'researcher'],
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'id'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'tiktok']}, 'id': {'type': 'string', 'minLength': 11, 'maxLength': 500}, 'language': {'type': 'string', 'pattern': '^[A-Za-z]{2}\$'}}},
   ),
   'ca_github_activity': ToolSpec(
     id: 'ca_github_activity',

@@ -43,6 +43,12 @@ const Map<String, String> toolSummaries = {
   'ca_x_search': 'Public X/Twitter web index + tweet oEmbed',
   'ca_reddit_search': 'Public Reddit questions & community ideas',
   'ca_feed_fetch': 'RSS/Atom blog & news feed reader',
+  'ca_social_search': 'Search public YouTube, Reddit, and TikTok',
+  'ca_social_post': 'Read one public YouTube, Reddit, or TikTok post',
+  'ca_social_comments': 'Read public post comments without commenter names',
+  'ca_social_channel': 'Read a public channel or creator profile',
+  'ca_social_channel_posts': 'Read public posts from a channel or subreddit',
+  'ca_social_transcript': 'Read public YouTube or TikTok transcripts',
   'ca_add_source': 'Save a source for creator verification',
   'ca_propose_sources': 'Record public source candidates in the current assignment report as unverified',
   'ca_get_shots': 'Read project shot list',
@@ -52,20 +58,28 @@ const Map<String, String> toolSummaries = {
   'ca_transcribe_audio': 'Local Whisper speech-to-text -> SRT captions',
   'ca_media_probe': 'Probe duration, size & audio via FFmpeg',
   'ca_extract_frames': 'Extract review keyframes via FFmpeg',
-  'ca_generate_cover': 'Render 1080x1920 cover / 1280x720 thumbnail PNG (Pillow)',
-  'ca_render_hyperframes': 'Render animated HTML->9:16 1080x1920 MP4 (HyperFrames)',
+  'ca_generate_cover':
+      'Render 1080x1920 cover / 1280x720 thumbnail PNG (Pillow)',
+  'ca_render_hyperframes':
+      'Render animated HTML->9:16 1080x1920 MP4 (HyperFrames)',
   'ca_scaffold_remotion': 'Scaffold editable Remotion React video project',
-  'ca_assemble_timeline': 'Assemble 1080x1920 Short from scenes, narration, and captions',
+  'ca_assemble_timeline':
+      'Assemble 1080x1920 Short from scenes, narration, and captions',
   'ca_browser_open': 'Open a public URL in this agent\'s isolated browser',
-  'ca_browser_snapshot': 'Inspect page text, [eN] interactive refs, errors & PNG screenshot',
-  'ca_browser_act': 'Click/type/press/select/hover/scroll/wait/tabs in this agent\'s browser',
+  'ca_browser_snapshot':
+      'Inspect page text, [eN] interactive refs, errors & PNG screenshot',
+  'ca_browser_act':
+      'Click/type/press/select/hover/scroll/wait/tabs in this agent\'s browser',
   'ca_computer_observe': 'Review a supported Windows window with its owner',
   'ca_computer_act': 'Request one owner-approved Windows control action',
-  'ca_browser_tabs': 'List open tabs and status for this agent\'s isolated browser',
+  'ca_browser_tabs':
+      'List open tabs and status for this agent\'s isolated browser',
   'ca_sign_in_request': 'Put a Sign in button for X, LinkedIn, YouTube or another site in the chat',
-  'ca_media_search': 'Public-domain image search (Wikimedia Commons + Openverse)',
+  'ca_media_search':
+      'Public-domain image search (Wikimedia Commons + Openverse)',
   'ca_download_asset': 'Download public image/audio into project folder',
-  'ca_list_shared_folder': 'List the folder the creator shared with this project',
+  'ca_list_shared_folder':
+      'List the folder the creator shared with this project',
   'ca_copy_shared_file': 'Copy a shared file into the project to work on',
   'ca_list_project_files': 'List files inside sandboxed project folder',
   'ca_read_project_file': 'Read markdown/text/json/srt inside project folder',
@@ -138,13 +152,15 @@ bool canRoleUseTool(String agentId, String toolName) {
 const reviewerAgentId = 'reviewer';
 
 String roleBriefing(String agentId) {
-  if (agentId == reviewerAgentId) return 'You check one text for a creator. You have no tools and no other context.';
+  if (agentId == reviewerAgentId) {
+    return 'You check one text for a creator. You have no tools and no other context.';
+  }
   final index = roleAgentIds.indexOf(agentId);
   final name = index < 0 ? 'Creator manager' : roles[index];
   final duty = index < 0
       ? 'Global manager across projects and the primary brainstorming chat. Inspect all projects and threads, answer directly, and resolve the exact project and item before assigning project work with ca_delegate_to_role. Never fall back to the first active project. A request for @Researcher must go through that project’s manager.'
       : index == 0
-      ? 'Project manager for this workspace. Own its brief, story, sources, scenes, drafts and publishing decisions. Plan the steps with ca_add_milestone and use creative production tools directly. Delegate to the optional Researcher only when independent public research is justified, using ca_delegate_to_role with this exact projectId and itemId. Keep source proposals unverified and report back to the creator.'
+      ? 'Project manager for this workspace. Own its brief, story, sources, scenes, drafts and publishing decisions. Plan the steps with ca_add_milestone and use creative production tools directly. Delegate to the optional Researcher only when independent public research is justified, using ca_delegate_to_role with this exact projectId and itemId. Keep source proposals unverified and report back to the creator. For an opted-in Shorts series, you may suggest one daily public check and one weekly review, but never create a monitor without explicit approval. Base reviews only on recorded data, label imported or live measurements, and propose one measurable experiment without changing public content. If three projects are underway, suggest improving existing work rather than pitching a fourth.'
       : duties[index];
   return '''[Creator Agent · $name]
 $duty

@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart';
@@ -54,7 +53,10 @@ class SecretVault {
   /// Opens the Android vault folders before the app reads them, and seals any
   /// plain file an older version left. A secret that cannot be opened is left
   /// on disk and reads as missing, so the app asks to sign in again.
-  static Future<void> unlock(Iterable<String> dirs, {bool force = false}) async {
+  static Future<void> unlock(
+    Iterable<String> dirs, {
+    bool force = false,
+  }) async {
     if (!Platform.isAndroid && !force) return;
     _sealing = true;
     for (final dir in dirs) {
@@ -91,11 +93,16 @@ class SecretVault {
   }
 
   static Future<void> _seal(String dir, String name, String plain) async {
-    final cipher = await _keystore.invokeMethod<String>('protect', {'plain': plain});
-    if (cipher == null || cipher.isEmpty) throw StateError('Android credential protection failed.');
+    final cipher = await _keystore.invokeMethod<String>('protect', {
+      'plain': plain,
+    });
+    if (cipher == null || cipher.isEmpty) {
+      throw StateError('Android credential protection failed.');
+    }
     Directory(dir).createSync(recursive: true);
     final target = File('$dir${Platform.pathSeparator}$name.sealed');
-    final temp = File('${target.path}.tmp')..writeAsStringSync(cipher, flush: true);
+    final temp = File('${target.path}.tmp')
+      ..writeAsStringSync(cipher, flush: true);
     temp.renameSync(target.path);
   }
 
@@ -107,7 +114,9 @@ class SecretVault {
 
   static String generateToken([int bytes = 32]) {
     final rng = Random.secure();
-    final raw = Uint8List.fromList(List<int>.generate(bytes, (_) => rng.nextInt(256)));
+    final raw = Uint8List.fromList(
+      List<int>.generate(bytes, (_) => rng.nextInt(256)),
+    );
     return base64UrlEncode(raw).replaceAll('=', '');
   }
 
@@ -130,9 +139,14 @@ class SecretVault {
   /// Credentials that still have a use. Other files in an older folder, such as
   /// the retired gateway keys, are left behind.
   static final kept = [
-    'gateway-url', 'gateway-install-id', 'gateway-install-token',
+    'gateway-url',
+    'gateway-install-id',
+    'gateway-install-token',
     'elevenlabs-api-key',
-    for (final p in ['x', 'linkedin', 'youtube']) ...['$p-access-token', '$p-refresh-token'],
+    for (final p in ['x', 'linkedin', 'youtube']) ...[
+      '$p-access-token',
+      '$p-refresh-token',
+    ],
   ];
 
   /// Copies kept credentials from an older folder once. The old files stay for
@@ -237,8 +251,10 @@ class SecretVault {
     temp.renameSync(target.path);
   }
 
-  static Uint8List _protect(Uint8List bytes) => _transform(bytes, encrypt: true);
-  static Uint8List _unprotect(Uint8List bytes) => _transform(bytes, encrypt: false);
+  static Uint8List _protect(Uint8List bytes) =>
+      _transform(bytes, encrypt: true);
+  static Uint8List _unprotect(Uint8List bytes) =>
+      _transform(bytes, encrypt: false);
 
   static Uint8List _transform(Uint8List input, {required bool encrypt}) {
     final crypt32 = DynamicLibrary.open('crypt32.dll');
@@ -246,7 +262,9 @@ class SecretVault {
     final fn = crypt32.lookupFunction<_CryptProtectNative, _CryptProtectDart>(
       encrypt ? 'CryptProtectData' : 'CryptUnprotectData',
     );
-    final localFree = kernel32.lookupFunction<_LocalFreeNative, _LocalFreeDart>('LocalFree');
+    final localFree = kernel32.lookupFunction<_LocalFreeNative, _LocalFreeDart>(
+      'LocalFree',
+    );
     final inBuf = malloc<Uint8>(input.length);
     final inBlob = malloc<_DataBlob>();
     final outBlob = malloc<_DataBlob>();
@@ -287,7 +305,9 @@ class SecretVault {
   static String redact(String text) {
     var s = text;
     s = s.replaceAll(
-      RegExp(r'(?:sk[_-][A-Za-z0-9_-]{12,}|AIza[\w-]{16,}|gh[pousr]_[\w-]{20,}|xox[baprs]-[\w-]{12,})'),
+      RegExp(
+        r'(?:monid_(?:live|test)_[A-Za-z0-9_-]+|sk[_-][A-Za-z0-9_-]{12,}|AIza[\w-]{16,}|gh[pousr]_[\w-]{20,}|xox[baprs]-[\w-]{12,})',
+      ),
       '[REDACTED_KEY]',
     );
     s = s.replaceAll(
@@ -295,7 +315,9 @@ class SecretVault {
       'Bearer [REDACTED]',
     );
     s = s.replaceAll(
-      RegExp(r'([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})'),
+      RegExp(
+        r'([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})',
+      ),
       r'$1***@$2',
     );
     return s;

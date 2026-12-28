@@ -190,6 +190,12 @@ abstract final class CapabilityPolicy {
     'ca_x_search',
     'ca_reddit_search',
     'ca_feed_fetch',
+    'ca_social_search',
+    'ca_social_post',
+    'ca_social_comments',
+    'ca_social_channel',
+    'ca_social_channel_posts',
+    'ca_social_transcript',
     'ca_media_search',
     'ca_github_activity',
   };

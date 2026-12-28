@@ -109,7 +109,8 @@ final class AssignmentService {
     }
     final migrationStatus =
         (workspace.data['migrationState'] as Map?)?['status']?.toString();
-    final legacyProject = project['policy'] == null &&
+    final legacyProject =
+        project['policy'] == null &&
         project['workspacePolicy'] == null &&
         migrationStatus != 'completed';
     final allowedEdge = switch ((caller.thread, caller.role, targetRole)) {
@@ -151,7 +152,10 @@ final class AssignmentService {
         purpose != null &&
             (workspace.containsProtectedContent(purpose) ||
                 workspace.carriesForgotten(purpose))) {
-      return (request: null, error: 'The assignment purpose is private or removed.');
+      return (
+        request: null,
+        error: 'The assignment purpose is private or removed.',
+      );
     }
     final itemKey = itemId ?? workspace.itemForThread(caller.thread)?.id;
     final item = itemKey == null ? null : workspace.contentItem(itemKey);
@@ -162,7 +166,10 @@ final class AssignmentService {
       );
     }
     if (revision != null && revision != item.currentRevisionId) {
-      return (request: null, error: 'The assigned revision is no longer current.');
+      return (
+        request: null,
+        error: 'The assigned revision is no longer current.',
+      );
     }
     if (deadlineSeconds != null &&
         (deadlineSeconds < 10 || deadlineSeconds > 210)) {
@@ -170,13 +177,16 @@ final class AssignmentService {
     }
     if (constraints.length > 12 ||
         constraints.any(
-      (constraint) =>
-          constraint.trim().isEmpty ||
-          constraint.length > 1000 ||
-          workspace.containsProtectedContent(constraint) ||
-          workspace.carriesForgotten(constraint),
-    )) {
-      return (request: null, error: 'An assignment constraint is private or removed.');
+          (constraint) =>
+              constraint.trim().isEmpty ||
+              constraint.length > 1000 ||
+              workspace.containsProtectedContent(constraint) ||
+              workspace.carriesForgotten(constraint),
+        )) {
+      return (
+        request: null,
+        error: 'An assignment constraint is private or removed.',
+      );
     }
     final policy = WorkspacePolicy.fromLegacyProject(project);
     final contentHash = sha256
@@ -450,7 +460,8 @@ final class AssignmentService {
         origin.length == 2 &&
         origin.first == request.projectId &&
         origin.last == '1';
-    final legacyProject = project['policy'] == null &&
+    final legacyProject =
+        project['policy'] == null &&
         project['workspacePolicy'] == null &&
         (workspace.data['migrationState'] as Map?)?['status'] != 'completed';
     final validEdge =
@@ -473,6 +484,28 @@ final class AssignmentService {
       return 'The assigned item or revision changed. Nothing was copied back.';
     }
     return null;
+  }
+
+  bool cancel(
+    AssignmentRequest request, {
+    String reason = 'Cancelled by the creator.',
+  }) {
+    if (const [
+      'complete',
+      'failed',
+      'cancelled',
+      'stale',
+      'interrupted',
+    ].contains(request.status)) {
+      return false;
+    }
+    request.record
+      ..['status'] = 'cancelled'
+      ..['reason'] = reason
+      ..['updatedAt'] = _timestamp()
+      ..['cancellationToken'] = id();
+    workspace.save();
+    return true;
   }
 
   bool complete(

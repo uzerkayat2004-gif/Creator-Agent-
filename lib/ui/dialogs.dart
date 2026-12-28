@@ -60,13 +60,16 @@ extension _AppDialogs on _DeskState {
                   ),
                   gap,
                   Flexible(
-                    child: SmoothScroll(builder: (scroll) => SingleChildScrollView(controller: scroll,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        mainAxisSize: MainAxisSize.min,
-                        children: body(ctx, update),
+                    child: SmoothScroll(
+                      builder: (scroll) => SingleChildScrollView(
+                        controller: scroll,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: body(ctx, update),
+                        ),
                       ),
-                    )),
+                    ),
                   ),
                 ],
               ),
@@ -124,14 +127,56 @@ extension _AppDialogs on _DeskState {
     panel<void>(
       'Create & quick actions',
       (c, u) => [
-        choose(c, 'Attach a file', 'Add a file to your message', Icons.attach_file_rounded, () => unawaited(attachFile())),
+        choose(
+          c,
+          'Attach a file',
+          'Add a file to your message',
+          Icons.attach_file_rounded,
+          () => unawaited(attachFile()),
+        ),
         if (project != null)
-          choose(c, 'New milestone', 'Add a step to this project', Icons.flag_outlined, addStep),
-        choose(c, 'New project', 'Create a brief and workspace', Icons.create_new_folder_outlined, newProject),
-        choose(c, 'New task', 'Add a deadline', Icons.add_task, () => addTask(project)),
-        choose(c, 'Quick capture', 'Save a private note from typing or dictation', Icons.edit_note_outlined, () => unawaited(quickCapture())),
-        choose(c, 'Draft a post', 'One story for X and LinkedIn', Icons.edit_note, studio),
-        choose(c, 'Approvals', '${ws.pendingApprovals.length} pending human decisions', Icons.shield_outlined, approvalsDialog),
+          choose(
+            c,
+            'New milestone',
+            'Add a step to this project',
+            Icons.flag_outlined,
+            addStep,
+          ),
+        choose(
+          c,
+          'New project',
+          'Create a brief and workspace',
+          Icons.create_new_folder_outlined,
+          newProject,
+        ),
+        choose(
+          c,
+          'New task',
+          'Add a deadline',
+          Icons.add_task,
+          () => addTask(project),
+        ),
+        choose(
+          c,
+          'Quick capture',
+          'Save a private note from typing or dictation',
+          Icons.edit_note_outlined,
+          () => unawaited(quickCapture()),
+        ),
+        choose(
+          c,
+          'Draft a post',
+          'One story for X and LinkedIn',
+          Icons.edit_note,
+          studio,
+        ),
+        choose(
+          c,
+          'Approvals',
+          '${ws.pendingApprovals.length} pending human decisions',
+          Icons.shield_outlined,
+          approvalsDialog,
+        ),
       ],
     );
   }
@@ -149,9 +194,21 @@ extension _AppDialogs on _DeskState {
             approvalsDialog,
           ),
         choose(c, 'Tasks', 'Review deadlines', Icons.checklist, tasksDialog),
-        choose(c, 'Private drafts', 'Review saved versions', Icons.edit_note, draftLibrary),
+        choose(
+          c,
+          'Private drafts',
+          'Review saved versions',
+          Icons.edit_note,
+          draftLibrary,
+        ),
         for (final p in ws.active)
-          choose(c, p['name'], Workspace.status(p), Icons.folder_outlined, () => enter(p)),
+          choose(
+            c,
+            p['name'],
+            Workspace.status(p),
+            Icons.folder_outlined,
+            () => enter(p),
+          ),
       ],
     );
   }
@@ -234,7 +291,12 @@ extension _AppDialogs on _DeskState {
         FilledButton(
           onPressed: () {
             p['goal'] = goal.trim();
-            ws.add('${p["id"]}/0', 'Brief updated · $goal', source: 'Project log', origin: 'system');
+            ws.add(
+              '${p["id"]}/0',
+              'Brief updated · $goal',
+              source: 'Project log',
+              origin: 'system',
+            );
             refresh();
             Navigator.pop(c);
           },
@@ -243,12 +305,18 @@ extension _AppDialogs on _DeskState {
         gap,
         Row(
           children: [
-            Expanded(child: Text('Suggest archiving finished projects', style: small)),
+            Expanded(
+              child: Text('Suggest archiving finished projects', style: small),
+            ),
             DropdownButton<int>(
               key: const Key('close-after'),
               value: ws.closeAfterDays,
               items: [
-                for (final d in const [1, 3, 7, 14]) DropdownMenuItem(value: d, child: Text('After $d day${d == 1 ? '' : 's'}')),
+                for (final d in const [1, 3, 7, 14])
+                  DropdownMenuItem(
+                    value: d,
+                    child: Text('After $d day${d == 1 ? '' : 's'}'),
+                  ),
                 const DropdownMenuItem(value: 0, child: Text('Never')),
               ],
               onChanged: (v) {
@@ -259,7 +327,8 @@ extension _AppDialogs on _DeskState {
             ),
           ],
         ),
-        Text('Applies to all projects.', style: caption),        gap,
+        Text('Applies to all projects.', style: caption),
+        gap,
         choose(
           c,
           'Archive project',
@@ -340,7 +409,9 @@ extension _AppDialogs on _DeskState {
                   context: c,
                   firstDate: DateTime(2020),
                   lastDate: DateTime(2100),
-                  initialDate: DateTime.tryParse(t['due']?.toString() ?? '') ?? DateTime.now(),
+                  initialDate:
+                      DateTime.tryParse(t['due']?.toString() ?? '') ??
+                      DateTime.now(),
                 );
                 if (picked == null) return;
                 ws.rescheduleTask(t['id'].toString(), picked);
@@ -348,7 +419,9 @@ extension _AppDialogs on _DeskState {
                 refresh();
                 u(() {});
               },
-              child: Text(t['due'] == null ? 'Set deadline' : 'Reschedule ${t["due"]}'),
+              child: Text(
+                t['due'] == null ? 'Set deadline' : 'Reschedule ${t["due"]}',
+              ),
             ),
         ],
       ],
@@ -399,7 +472,10 @@ extension _AppDialogs on _DeskState {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  Text('Version ${a["contentVersion"]} · Hash ${clip(a["contentHash"].toString(), 10)}', style: caption),
+                  Text(
+                    'Version ${a["contentVersion"]} · Hash ${clip(a["contentHash"].toString(), 10)}',
+                    style: caption,
+                  ),
                   const SizedBox(height: 6),
                   SelectableText(a['preview'].toString(), style: small),
                   if (a['status'] == 'pending') ...[
@@ -409,10 +485,14 @@ extension _AppDialogs on _DeskState {
                       children: [
                         Semantics(
                           button: true,
-                          label: 'Approve ${a["action"]} for ${a["destination"]}',
+                          label:
+                              'Approve ${a["action"]} for ${a["destination"]}',
                           child: FilledButton(
                             onPressed: () {
-                              ws.resolveApproval(a['id'].toString(), approve: true);
+                              ws.resolveApproval(
+                                a['id'].toString(),
+                                approve: true,
+                              );
                               refresh();
                               u(() {});
                             },
@@ -424,7 +504,10 @@ extension _AppDialogs on _DeskState {
                           label: 'Deny ${a["action"]} for ${a["destination"]}',
                           child: OutlinedButton(
                             onPressed: () {
-                              ws.resolveApproval(a['id'].toString(), approve: false);
+                              ws.resolveApproval(
+                                a['id'].toString(),
+                                approve: false,
+                              );
                               refresh();
                               u(() {});
                             },
@@ -447,307 +530,422 @@ extension _AppDialogs on _DeskState {
     final e = ws.explainMemory(memoryId);
     if (e.isEmpty) return;
     final history = (e['history'] as List).cast<Map>();
-    panel<void>('Why this', (c, u) => [
-      Text(e['private'] == true ? 'Private. Not sent to any AI.' : e['text'].toString()),
-      gap,
-      Text(e['summary'].toString(), style: small),
-      Text('Type: ${e["type"]} · Source: ${e["source"]} · Date: ${e["date"]}${e["until"] == null ? "" : " · Until: ${e["until"]}"}', style: caption),
-      if (e['reason'] != null) Text('Reason: ${e["reason"]}', style: caption),
-      if (e['evidence'] != null) Text('Evidence: ${e["evidence"]}', style: caption),
-      Text(
-        e['sourceThread'] == null
-            ? 'Saved directly, not taken from a chat message.'
-            : e['sourceAvailable'] == true
-            ? 'Taken from a chat message that is still available.'
-            : 'The chat message it came from is no longer available.',
-        style: caption,
-      ),
-      if (history.length > 1) ...[
+    panel<void>(
+      'Why this',
+      (c, u) => [
+        Text(
+          e['private'] == true
+              ? 'Private. Not sent to any AI.'
+              : e['text'].toString(),
+        ),
         gap,
-        Text('Current and history', style: label),
-        for (final v in history)
-          Text(
-            '${v["standing"] == "current" ? "Current" : v["standing"] == "forgotten" ? "Removed" : "Earlier"} · ${v["from"]}${v["until"] == null ? "" : " to ${v["until"]}"} · ${v["standing"] == "forgotten" ? "words removed" : v["text"]}',
-            style: small,
-          ),
+        Text(e['summary'].toString(), style: small),
+        Text(
+          'Type: ${e["type"]} · Source: ${e["source"]} · Date: ${e["date"]}${e["until"] == null ? "" : " · Until: ${e["until"]}"}',
+          style: caption,
+        ),
+        if (e['reason'] != null) Text('Reason: ${e["reason"]}', style: caption),
+        if (e['evidence'] != null)
+          Text('Evidence: ${e["evidence"]}', style: caption),
+        Text(
+          e['sourceThread'] == null
+              ? 'Saved directly, not taken from a chat message.'
+              : e['sourceAvailable'] == true
+              ? 'Taken from a chat message that is still available.'
+              : 'The chat message it came from is no longer available.',
+          style: caption,
+        ),
+        if (history.length > 1) ...[
+          gap,
+          Text('Current and history', style: label),
+          for (final v in history)
+            Text(
+              '${v["standing"] == "current"
+                  ? "Current"
+                  : v["standing"] == "forgotten"
+                  ? "Removed"
+                  : "Earlier"} · ${v["from"]}${v["until"] == null ? "" : " to ${v["until"]}"} · ${v["standing"] == "forgotten" ? "words removed" : v["text"]}',
+              style: small,
+            ),
+        ],
       ],
-    ]);
+    );
   }
 
   void memoryAndRoutines() {
     var showHistorical = false;
     var query = '';
-    panel<void>(
-      'Memory & routines',
-      (c, u) {
-        final items = ws.searchMemory(
-          query: query,
-          includeHistorical: showHistorical,
-          includePrivate: true,
-        );
-        return [
-          Wrap(spacing:8,runSpacing:6,children:[
-            OutlinedButton.icon(onPressed:(){Navigator.pop(c);recallPanel();},icon:const Icon(Icons.history,size:18),label:const Text('Search chats')),
-            OutlinedButton.icon(onPressed:(){Navigator.pop(c);managerSettings();},icon:const Icon(Icons.schedule,size:18),label:const Text('Check-ins')),
-          ]),
-          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Conversation recall'),
-             subtitle:Text('On: relevant excerpts from earlier shared chats go with new requests. Off: no earlier chat text is sent, not even to a newly connected AI. Your current message and saved memories are still used.',style:small),
-             value:ws.recallEnabled,onChanged:(v){ws.data['chatRecall']=v;refresh();u((){});}),
-          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Learn from my messages'),
-             subtitle:Text('On: clear preferences and decisions you state are saved as memories. Off: nothing new is saved from chats. Memories already saved stay until you forget them below.',style:small),
-             value:ws.learnEnabled,onChanged:(v){ws.data['learnPreferences']=v;refresh();u((){});}),
-          Text('These work on their own. /note saves a line on this device and sends nothing. Starting a message with "off the record" sends it once and keeps it out of recall and learning. Private words block any message or reply that holds them. Hiding an exchange keeps it here for you but out of recall, search, handoffs and exports. Forgetting a memory erases its words everywhere here, including the chat lines that held them, and starts your chats fresh with the AI. Use /remember for a lasting instruction or /recall to look up past conversations. Google or OpenAI may still keep older messages in your account.',style:caption),
-          gap,
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              FilledButton.icon(
-                onPressed: () async {
-                  Navigator.pop(c);
-                  await _addMemoryDialog();
-                },
-                icon: const Icon(Icons.add, size: 17),
-                label: const Text('Add memory'),
-              ),
-              Tooltip(
-                message: memoryActionEffects['export']!,
-                child: OutlinedButton.icon(
-                  onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: ws.exportMemory()));
-                    ws.save();
-                    tell('Memory copied. Private and forgotten items were left out.');
-                  },
-                  icon: const Icon(Icons.copy_all_outlined, size: 17),
-                  label: const Text('Export memory'),
-                ),
-              ),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  Navigator.pop(c);
-                  await _addRoutineDialog();
-                },
-                icon: const Icon(Icons.schedule, size: 17),
-                label: const Text('Advanced cron'),
-              ),
-            ],
+    panel<void>('Memory & routines', (c, u) {
+      final items = ws.searchMemory(
+        query: query,
+        includeHistorical: showHistorical,
+        includePrivate: true,
+      );
+      return [
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.pop(c);
+                recallPanel();
+              },
+              icon: const Icon(Icons.history, size: 18),
+              label: const Text('Search chats'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.pop(c);
+                managerSettings();
+              },
+              icon: const Icon(Icons.schedule, size: 18),
+              label: const Text('Check-ins'),
+            ),
+          ],
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Conversation recall'),
+          subtitle: Text(
+            'On: relevant excerpts from earlier shared chats go with new requests. Off: no earlier chat text is sent, not even to a newly connected AI. Your current message and saved memories are still used.',
+            style: small,
           ),
-          gap,
-          field('Filter memory', (s) => u(() => query = s)),
-          SwitchListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Include historical decisions'),
-            value: showHistorical,
-            onChanged: (v) => u(() => showHistorical = v),
+          value: ws.recallEnabled,
+          onChanged: (v) {
+            ws.data['chatRecall'] = v;
+            refresh();
+            u(() {});
+          },
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Learn from my messages'),
+          subtitle: Text(
+            'On: clear preferences and decisions you state are saved as memories. Off: nothing new is saved from chats. Memories already saved stay until you forget them below.',
+            style: small,
           ),
-          Text('What I remember uses the current draft. Correct a note here, then reopen that view.', style: caption),
-          if (items.isEmpty)
-            Text('No saved memory entries match.', style: small),
-          for (final m in items.take(20))
-            pane(
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
+          value: ws.learnEnabled,
+          onChanged: (v) {
+            ws.data['learnPreferences'] = v;
+            refresh();
+            u(() {});
+          },
+        ),
+        Text(
+          'These work on their own. /note saves a line on this device and sends nothing. Starting a message with "off the record" sends it once and keeps it out of recall and learning. Private words block any message or reply that holds them. Hiding an exchange keeps it here for you but out of recall, search, handoffs and exports. Forgetting a memory erases its words everywhere here, including the chat lines that held them, and starts your chats fresh with the AI. Use /remember for a lasting instruction or /recall to look up past conversations. Google or OpenAI may still keep older messages in your account.',
+          style: caption,
+        ),
+        gap,
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            FilledButton.icon(
+              onPressed: () async {
+                Navigator.pop(c);
+                await _addMemoryDialog();
+              },
+              icon: const Icon(Icons.add, size: 17),
+              label: const Text('Add memory'),
+            ),
+            Tooltip(
+              message: memoryActionEffects['export']!,
+              child: OutlinedButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(
+                    ClipboardData(text: ws.exportMemory()),
+                  );
+                  ws.save();
+                  tell(
+                    'Memory copied. Private and forgotten items were left out.',
+                  );
+                },
+                icon: const Icon(Icons.copy_all_outlined, size: 17),
+                label: const Text('Export memory'),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: () async {
+                Navigator.pop(c);
+                await _addRoutineDialog();
+              },
+              icon: const Icon(Icons.schedule, size: 17),
+              label: const Text('Advanced cron'),
+            ),
+          ],
+        ),
+        gap,
+        field('Filter memory', (s) => u(() => query = s)),
+        SwitchListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Include historical decisions'),
+          value: showHistorical,
+          onChanged: (v) => u(() => showHistorical = v),
+        ),
+        Text(
+          'What I remember uses the current draft. Correct a note here, then reopen that view.',
+          style: caption,
+        ),
+        if (items.isEmpty) Text('No saved memory entries match.', style: small),
+        for (final m in items.take(20))
+          pane(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    statusBadge(
+                      '${memoryKinds[ws.kindOf(m)]}${m["private"] == true ? " · private" : ""}',
+                      color: m['status'] == 'active' ? iris : muted,
+                    ),
+                    if (ws.accountOf(m) != null)
+                      statusBadge('${m["account"]} only', color: muted),
+                    if (m['status'] != 'active')
+                      statusBadge(m['status'].toString(), color: muted),
+                    if (m['status'] == 'active' &&
+                        ws.standingAt(m, DateTime.now()) == 'expired')
+                      statusBadge('ended', color: muted),
+                    if (m['status'] == 'active' &&
+                        !ws.ownerConfirmed(m) &&
+                        ws.kindOf(m) != 'measurement')
                       statusBadge(
-                        '${memoryKinds[ws.kindOf(m)]}${m["private"] == true ? " · private" : ""}',
-                        color: m['status'] == 'active' ? iris : muted,
+                        ws.kindOf(m) == 'audience_request'
+                            ? 'from audience'
+                            : 'not confirmed by you',
+                        color: muted,
                       ),
-                      if (ws.accountOf(m) != null) statusBadge('${m["account"]} only', color: muted),
-                      if (m['status'] != 'active')
-                        statusBadge(m['status'].toString(), color: muted),
-                      if (m['status'] == 'active' && ws.standingAt(m, DateTime.now()) == 'expired')
-                        statusBadge('ended', color: muted),
-                      if (m['status'] == 'active' && !ws.ownerConfirmed(m) && ws.kindOf(m) != 'measurement')
-                        statusBadge(ws.kindOf(m) == 'audience_request' ? 'from audience' : 'not confirmed by you', color: muted),
-                      IconButton(
-                        tooltip: 'Why this. ${memoryActionEffects["why"]}',
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.info_outline, size: 17),
-                        onPressed: () => _whyMemory(m['id'].toString()),
-                      ),
-                      if (m['status'] == 'active') ...[
-                        if (!ws.ownerConfirmed(m) && ws.kindOf(m) != 'audience_request' && ws.kindOf(m) != 'measurement')
-                          IconButton(
-                            tooltip: 'Confirm. ${memoryActionEffects["confirm"]}',
-                            visualDensity: VisualDensity.compact,
-                            icon: const Icon(Icons.check_circle_outline, size: 17),
-                            onPressed: () {
-                              ws.confirmMemory(m['id'].toString());
-                              ws.save();
-                              refresh();
-                              u(() {});
-                            },
-                          ),
+                    IconButton(
+                      tooltip: 'Why this. ${memoryActionEffects["why"]}',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.info_outline, size: 17),
+                      onPressed: () => _whyMemory(m['id'].toString()),
+                    ),
+                    if (m['status'] == 'active') ...[
+                      if (!ws.ownerConfirmed(m) &&
+                          ws.kindOf(m) != 'audience_request' &&
+                          ws.kindOf(m) != 'measurement')
                         IconButton(
-                          tooltip: 'Use until a date. ${memoryActionEffects["temporary"]}',
+                          tooltip: 'Confirm. ${memoryActionEffects["confirm"]}',
                           visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.timelapse, size: 17),
-                          onPressed: () async {
-                            final today = DateTime.now();
-                            final picked = await showDatePicker(
-                              context: c,
-                              firstDate: today,
-                              lastDate: today.add(const Duration(days: 730)),
-                              initialDate: today.add(const Duration(days: 7)),
-                            );
-                            if (picked == null) return;
-                            ws.makeMemoryTemporary(m['id'].toString(), DateTime(picked.year, picked.month, picked.day, 23, 59));
+                          icon: const Icon(
+                            Icons.check_circle_outline,
+                            size: 17,
+                          ),
+                          onPressed: () {
+                            ws.confirmMemory(m['id'].toString());
                             ws.save();
                             refresh();
                             u(() {});
                           },
                         ),
-                        if (m['projectId'] == null && ws.projects.isNotEmpty)
-                          PopupMenuButton<String>(
-                            tooltip: 'Use in one project only. ${memoryActionEffects["project"]}',
-                            icon: const Icon(Icons.folder_outlined, size: 17),
-                            itemBuilder: (_) => [
-                              for (final p in ws.projects)
-                                PopupMenuItem(value: p['id'].toString(), child: Text('Only in ${p["name"]}')),
-                            ],
-                            onSelected: (pid) {
-                              ws.limitMemoryToProject(m['id'].toString(), pid);
-                              ws.save();
-                              refresh();
-                              u(() {});
-                            },
-                          ),
-                        if (m['status'] == 'active')
-                          PopupMenuButton<String>(
-                            tooltip: 'Use for one account only. ${memoryActionEffects["account"]}',
-                            icon: const Icon(Icons.alternate_email, size: 17),
-                            itemBuilder: (_) => [
-                              for (final a in ws.accountNames)
-                                if (a.toLowerCase() != ws.accountOf(m))
-                                  PopupMenuItem(value: 'a:$a', child: Text('Only for $a')),
-                              const PopupMenuItem(value: 'other', child: Text('Another account…')),
-                              if (ws.accountOf(m) != null)
-                                const PopupMenuItem(value: 'all', child: Text('Every account')),
-                            ],
-                            onSelected: (v) async {
-                              var name = v == 'all' ? '' : v.startsWith('a:') ? v.substring(2) : null;
-                              if (name == null) {
-                                var typed = '';
-                                name = await panel<String>('Use for one account only', (c2, u2) => [
-                                  field('Account name', (s) => u2(() => typed = s)),
+                      IconButton(
+                        tooltip:
+                            'Use until a date. ${memoryActionEffects["temporary"]}',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.timelapse, size: 17),
+                        onPressed: () async {
+                          final today = DateTime.now();
+                          final picked = await showDatePicker(
+                            context: c,
+                            firstDate: today,
+                            lastDate: today.add(const Duration(days: 730)),
+                            initialDate: today.add(const Duration(days: 7)),
+                          );
+                          if (picked == null) return;
+                          ws.makeMemoryTemporary(
+                            m['id'].toString(),
+                            DateTime(
+                              picked.year,
+                              picked.month,
+                              picked.day,
+                              23,
+                              59,
+                            ),
+                          );
+                          ws.save();
+                          refresh();
+                          u(() {});
+                        },
+                      ),
+                      if (m['projectId'] == null && ws.projects.isNotEmpty)
+                        PopupMenuButton<String>(
+                          tooltip:
+                              'Use in one project only. ${memoryActionEffects["project"]}',
+                          icon: const Icon(Icons.folder_outlined, size: 17),
+                          itemBuilder: (_) => [
+                            for (final p in ws.projects)
+                              PopupMenuItem(
+                                value: p['id'].toString(),
+                                child: Text('Only in ${p["name"]}'),
+                              ),
+                          ],
+                          onSelected: (pid) {
+                            ws.limitMemoryToProject(m['id'].toString(), pid);
+                            ws.save();
+                            refresh();
+                            u(() {});
+                          },
+                        ),
+                      if (m['status'] == 'active')
+                        PopupMenuButton<String>(
+                          tooltip:
+                              'Use for one account only. ${memoryActionEffects["account"]}',
+                          icon: const Icon(Icons.alternate_email, size: 17),
+                          itemBuilder: (_) => [
+                            for (final a in ws.accountNames)
+                              if (a.toLowerCase() != ws.accountOf(m))
+                                PopupMenuItem(
+                                  value: 'a:$a',
+                                  child: Text('Only for $a'),
+                                ),
+                            const PopupMenuItem(
+                              value: 'other',
+                              child: Text('Another account…'),
+                            ),
+                            if (ws.accountOf(m) != null)
+                              const PopupMenuItem(
+                                value: 'all',
+                                child: Text('Every account'),
+                              ),
+                          ],
+                          onSelected: (v) async {
+                            var name = v == 'all'
+                                ? ''
+                                : v.startsWith('a:')
+                                ? v.substring(2)
+                                : null;
+                            if (name == null) {
+                              var typed = '';
+                              name = await panel<String>(
+                                'Use for one account only',
+                                (c2, u2) => [
+                                  field(
+                                    'Account name',
+                                    (s) => u2(() => typed = s),
+                                  ),
                                   FilledButton(
-                                    onPressed: typed.trim().isEmpty ? null : () => Navigator.pop(c2, typed.trim()),
+                                    onPressed: typed.trim().isEmpty
+                                        ? null
+                                        : () => Navigator.pop(c2, typed.trim()),
                                     child: const Text('Save'),
                                   ),
-                                ]);
-                                if (name == null) return;
-                              }
-                              ws.limitMemoryToAccount(m['id'].toString(), name);
-                              ws.save();
-                              refresh();
-                              u(() {});
-                            },
-                          ),
-                        IconButton(
-                          tooltip: 'Correct. ${memoryActionEffects["correct"]}',
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.edit_outlined, size: 17),
-                          onPressed: () async {
-                            Navigator.pop(c);
-                            await _addMemoryDialog(supersedes: m);
-                          },
-                        ),
-                        IconButton(
-                          tooltip: 'Mark private. ${memoryActionEffects["private"]}',
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.lock_outline, size: 17),
-                          onPressed: () {
-                            ws.markMemoryPrivate(m['id'].toString());
+                                ],
+                              );
+                              if (name == null) return;
+                            }
+                            ws.limitMemoryToAccount(m['id'].toString(), name);
                             ws.save();
                             refresh();
                             u(() {});
                           },
                         ),
-                        IconButton(
-                          tooltip: 'Exclude from recall',
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.visibility_off_outlined, size: 17),
-                          onPressed: () {
-                            ws.excludeMemory(m['id'].toString());
-                            ws.save();
-                            refresh();
-                            u(() {});
-                          },
+                      IconButton(
+                        tooltip: 'Correct. ${memoryActionEffects["correct"]}',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.edit_outlined, size: 17),
+                        onPressed: () async {
+                          Navigator.pop(c);
+                          await _addMemoryDialog(supersedes: m);
+                        },
+                      ),
+                      IconButton(
+                        tooltip:
+                            'Mark private. ${memoryActionEffects["private"]}',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.lock_outline, size: 17),
+                        onPressed: () {
+                          ws.markMemoryPrivate(m['id'].toString());
+                          ws.save();
+                          refresh();
+                          u(() {});
+                        },
+                      ),
+                      IconButton(
+                        tooltip: 'Exclude from recall',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(
+                          Icons.visibility_off_outlined,
+                          size: 17,
                         ),
-                        IconButton(
-                          tooltip: 'Forget. ${memoryActionEffects["forget"]}',
-                          visualDensity: VisualDensity.compact,
-                          icon: Icon(Icons.delete_outline, size: 17, color: coral),
-                          onPressed: () {
-                            ctrl.forgetMemory(m['id'].toString());
-                            refresh();
-                            u(() {});
-                          },
+                        onPressed: () {
+                          ws.excludeMemory(m['id'].toString());
+                          ws.save();
+                          refresh();
+                          u(() {});
+                        },
+                      ),
+                      IconButton(
+                        tooltip: 'Forget. ${memoryActionEffects["forget"]}',
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          Icons.delete_outline,
+                          size: 17,
+                          color: coral,
                         ),
-                      ],
+                        onPressed: () {
+                          ctrl.forgetMemory(m['id'].toString());
+                          refresh();
+                          u(() {});
+                        },
+                      ),
                     ],
-                  ),
-                  const SizedBox(height: 5),
-                  Text(m['text'].toString()),
-                  Text(
-                    '${ws.explainMemory(m["id"].toString())["summary"]}${m["reason"] != null ? " Why: ${m["reason"]}" : ""}${m["excluded"] == true ? " · excluded" : ""}',
-                    style: caption,
-                  ),
-                ],
-              ),
-              color: studioCard,
-              padding: const EdgeInsets.all(12),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                Text(m['text'].toString()),
+                Text(
+                  '${ws.explainMemory(m["id"].toString())["summary"]}${m["reason"] != null ? " Why: ${m["reason"]}" : ""}${m["excluded"] == true ? " · excluded" : ""}',
+                  style: caption,
+                ),
+              ],
             ),
-          gap,
-          const Divider(),
-          Text('Advanced routines', style: label),
-          Text(
-            'Routines run only while Creator Agent is open.',
-            style: caption,
+            color: studioCard,
+            padding: const EdgeInsets.all(12),
           ),
-          gap,
-          if (ws.routines.isEmpty)
-            Text('No routines configured.', style: small),
-          for (final r in ws.routines)
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(r['name'].toString()),
-              subtitle: Text(
-                '${r["schedule"]} · ${r["timeZone"]}${r["pausedReason"] != null ? " · ${r["pausedReason"]}" : ""}',
-                style: caption,
-              ),
-              value: r['enabled'] == true,
-              onChanged: (v) async {
-                await ctrl.toggleRoutine(r, v);
-                u(() {});
-              },
+        gap,
+        const Divider(),
+        Text('Advanced routines', style: label),
+        Text('Routines run only while Creator Agent is open.', style: caption),
+        gap,
+        if (ws.routines.isEmpty) Text('No routines configured.', style: small),
+        for (final r in ws.routines)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(r['name'].toString()),
+            subtitle: Text(
+              '${r["schedule"]} · ${r["timeZone"]}${r["pausedReason"] != null ? " · ${r["pausedReason"]}" : ""}',
+              style: caption,
             ),
-          gap,
-          choose(
-            c,
-            'Copy workspace as JSON',
-            'Excludes DPAPI tokens. May include private notes.',
-            Icons.copy,
-            () async {
-              if (await confirm(
-                'Copy all local data?',
-                'Your clipboard may sync to other devices. Only continue if safe.',
-                'Copy data',
-              )) {
-                await Clipboard.setData(ClipboardData(text: ws.export()));
-                tell('Workspace JSON copied.');
-              }
+            value: r['enabled'] == true,
+            onChanged: (v) async {
+              await ctrl.toggleRoutine(r, v);
+              u(() {});
             },
           ),
-        ];
-      },
-    );
+        gap,
+        choose(
+          c,
+          'Copy workspace as JSON',
+          'Excludes DPAPI tokens. May include private notes.',
+          Icons.copy,
+          () async {
+            if (await confirm(
+              'Copy all local data?',
+              'Your clipboard may sync to other devices. Only continue if safe.',
+              'Copy data',
+            )) {
+              await Clipboard.setData(ClipboardData(text: ws.export()));
+              tell('Workspace JSON copied.');
+            }
+          },
+        ),
+      ];
+    });
   }
 
   Future<void> _addMemoryDialog({Data? supersedes}) async {
@@ -755,7 +953,9 @@ extension _AppDialogs on _DeskState {
     String category = supersedes?['category']?.toString() ?? 'preference';
     bool isPrivate = supersedes?['private'] == true;
     final ok = await panel<bool>(
-      supersedes == null ? 'Add memory' : 'Correct memory (keeps old as historical)',
+      supersedes == null
+          ? 'Add memory'
+          : 'Correct memory (keeps old as historical)',
       (c, u) => [
         Wrap(
           spacing: 7,
@@ -788,7 +988,9 @@ extension _AppDialogs on _DeskState {
         text: text,
         isPrivate: isPrivate,
         supersedesId: supersedes?['id']?.toString(),
-        projectId: supersedes!=null?supersedes['projectId']?.toString():project?['id']?.toString(),
+        projectId: supersedes != null
+            ? supersedes['projectId']?.toString()
+            : project?['id']?.toString(),
       );
       refresh();
     }
@@ -798,7 +1000,8 @@ extension _AppDialogs on _DeskState {
     String name = 'Daily morning brief';
     String cronExpr = '0 9 * * *';
     String tz = 'This PC';
-    String prompt = 'Prepare a concise creator morning brief using real local data.';
+    String prompt =
+        'Prepare a concise creator morning brief using real local data.';
     final ok = await panel<bool>(
       'Schedule routine',
       (c, u) => [
@@ -808,8 +1011,16 @@ extension _AppDialogs on _DeskState {
         ),
         gap,
         field('Name', (s) => u(() => name = s), initial: name),
-        field('Cron expression (5-field)', (s) => u(() => cronExpr = s), initial: cronExpr),
-        field('Time zone (this PC, or UTC)', (s) => u(() => tz = s), initial: tz),
+        field(
+          'Cron expression (5-field)',
+          (s) => u(() => cronExpr = s),
+          initial: cronExpr,
+        ),
+        field(
+          'Time zone (this PC, or UTC)',
+          (s) => u(() => tz = s),
+          initial: tz,
+        ),
         field('Prompt', (s) => u(() => prompt = s), initial: prompt, lines: 3),
         FilledButton(
           onPressed: name.trim().isEmpty || cronExpr.trim().isEmpty
@@ -836,18 +1047,30 @@ extension _AppDialogs on _DeskState {
     panel<void>(
       'Find work',
       (c, u) => [
-        field('Search projects and messages', (v) => u(() => q = v.toLowerCase())),
+        field(
+          'Search projects and messages',
+          (v) => u(() => q = v.toLowerCase()),
+        ),
         for (final p in ws.active.where(
           (p) => p['name'].toString().toLowerCase().contains(q),
         ))
-          choose(c, p['name'], Workspace.status(p), Icons.folder_open, () => enter(p)),
+          choose(
+            c,
+            p['name'],
+            Workspace.status(p),
+            Icons.folder_open,
+            () => enter(p),
+          ),
         if (q.isNotEmpty)
           for (final k in (ws.data['threads'] as Map).keys.toList()) ...[
-            for (final m in ws
-                .messages(k.toString())
-                .reversed
-                .where((m) => m['body'].toString().toLowerCase().contains(q))
-                .take(3))
+            for (final m
+                in ws
+                    .messages(k.toString())
+                    .reversed
+                    .where(
+                      (m) => m['body'].toString().toLowerCase().contains(q),
+                    )
+                    .take(3))
               choose(
                 c,
                 k == 'home'
@@ -860,7 +1083,9 @@ extension _AppDialogs on _DeskState {
                     go(Scene.chat);
                   } else {
                     final p = ws.find(k.toString().split('/').first);
-                    if (p != null) enter(p, role: int.parse(k.toString().split('/').last));
+                    if (p != null) {
+                      enter(p, role: int.parse(k.toString().split('/').last));
+                    }
                   }
                 },
               ),
@@ -1021,7 +1246,9 @@ extension _AppDialogs on _DeskState {
                 ),
             ],
             onChanged: (value) {
-              final selected = voices.where((v) => '${v['id']}' == value).firstOrNull;
+              final selected = voices
+                  .where((v) => '${v['id']}' == value)
+                  .firstOrNull;
               if (selected == null) {
                 return;
               }
@@ -1038,11 +1265,12 @@ extension _AppDialogs on _DeskState {
           const SizedBox(height: 6),
           DropdownButtonFormField<String>(
             key: const ValueKey('elevenlabs-quality-picker'),
-            initialValue: const [
-              'eleven_multilingual_v2',
-              'eleven_v3',
-              'eleven_flash_v2_5',
-            ].contains(voice['model'])
+            initialValue:
+                const [
+                  'eleven_multilingual_v2',
+                  'eleven_v3',
+                  'eleven_flash_v2_5',
+                ].contains(voice['model'])
                 ? '${voice['model']}'
                 : 'eleven_multilingual_v2',
             isExpanded: true,
@@ -1097,12 +1325,16 @@ extension _AppDialogs on _DeskState {
               final key = await panel<String>(
                 'Add ElevenLabs key',
                 (dialog, update) => [
-                  const Text('The key is encrypted in the app vault and is never added to workspace data.'),
+                  const Text(
+                    'The key is encrypted in the app vault and is never added to workspace data.',
+                  ),
                   TextField(
                     obscureText: true,
                     autocorrect: false,
                     enableSuggestions: false,
-                    decoration: const InputDecoration(labelText: 'API key (starts with sk_)'),
+                    decoration: const InputDecoration(
+                      labelText: 'API key (starts with sk_)',
+                    ),
                     onChanged: (value) {
                       input = value;
                       update(() {});
@@ -1122,7 +1354,8 @@ extension _AppDialogs on _DeskState {
               try {
                 final validation = await api.validateKey(key);
                 if (validation['ok'] != true) {
-                  error = '${validation['error'] ?? 'ElevenLabs rejected the key.'}';
+                  error =
+                      '${validation['error'] ?? 'ElevenLabs rejected the key.'}';
                 } else {
                   await api.saveKey(key);
                   final accountResult = validation['account'];
@@ -1225,10 +1458,132 @@ extension _AppDialogs on _DeskState {
     panel<void>(
       'Settings',
       (c, u) => [
+        groupLabel('Research sources'),
+        groupCard([
+          ListTile(
+            leading: const Icon(Icons.public_outlined),
+            title: const Text('Monid public research'),
+            subtitle: Text(
+              ctrl.monid.disabled
+                  ? 'Disabled · ${ctrl.monid.disabledReason}'
+                  : ctrl.vault.read(MonidClient.keyName) == null
+                  ? 'Not connected'
+                  : 'Connected · ${ctrl.monid.todayUsage['calls']} calls today',
+              style: caption,
+            ),
+          ),
+          choose(
+            c,
+            'Check connection',
+            'Inspects the free YouTube search only',
+            Icons.sync,
+            () async {
+              final result = await ctrl.monid.inspect('/free/youtube/search');
+              u(() {});
+              tell(
+                result.outcome == MonidOutcome.ok
+                    ? 'Monid connection checked.'
+                    : result.reason ?? 'Monid connection could not be checked.',
+              );
+            },
+          ),
+          choose(
+            c,
+            'Replace key',
+            'Validated before saving to the app vault',
+            Icons.key_outlined,
+            () async {
+              var input = '';
+              final candidate = await panel<String>(
+                'Replace Monid key',
+                (dialog, update) => [
+                  const Text('The key stays in the encrypted app vault.'),
+                  TextField(
+                    obscureText: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: const InputDecoration(
+                      labelText: 'Monid API key',
+                    ),
+                    onChanged: (value) {
+                      input = value;
+                      update(() {});
+                    },
+                  ),
+                  FilledButton(
+                    onPressed: input.trim().isEmpty
+                        ? null
+                        : () => Navigator.pop(dialog, input.trim()),
+                    child: const Text('Check and save'),
+                  ),
+                ],
+              );
+              if (candidate == null || candidate.isEmpty) return;
+              final checked = await ctrl.monid.inspect(
+                '/free/youtube/search',
+                keyOverride: candidate,
+                useCache: false,
+              );
+              if (checked.outcome == MonidOutcome.ok) {
+                ctrl.vault.write(MonidClient.keyName, candidate);
+                ctrl.monid.setEnabled(true);
+                u(() {});
+                tell('Monid key validated and saved.');
+              } else {
+                tell(checked.reason ?? 'Monid rejected this key.');
+              }
+            },
+          ),
+          choose(
+            c,
+            'Disconnect Monid',
+            'Remove the saved research key',
+            Icons.link_off_outlined,
+            () {
+              ctrl.monid.disconnect();
+              u(() {});
+              tell('Monid disconnected.');
+            },
+          ),
+          SwitchListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            title: const Text('Enable Monid for manual research'),
+            value: !ctrl.monid.disabled,
+            onChanged: (value) {
+              ctrl.monid.setEnabled(value);
+              u(() {});
+            },
+          ),
+          SwitchListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            title: const Text('Allow scheduled research to use Monid'),
+            subtitle: Text(
+              'Off by default; manual research remains available.',
+              style: caption,
+            ),
+            value: ctrl.monid.scheduledEnabled,
+            onChanged: (value) {
+              ctrl.monid.setScheduledEnabled(value);
+              u(() {});
+            },
+          ),
+        ]),
         groupLabel('Accounts'),
         groupCard([
-          choose(c, 'AI accounts', 'ChatGPT and Google', Icons.hub_outlined, modelSettings),
-          choose(c, 'Social accounts', 'YouTube, X, LinkedIn, Instagram', Icons.manage_accounts_outlined, accountsDialog),
+          choose(
+            c,
+            'AI accounts',
+            'ChatGPT and Google',
+            Icons.hub_outlined,
+            modelSettings,
+          ),
+          choose(
+            c,
+            'Social accounts',
+            'YouTube, X, LinkedIn, Instagram',
+            Icons.manage_accounts_outlined,
+            accountsDialog,
+          ),
           choose(
             c,
             'Voice',
@@ -1239,7 +1594,8 @@ extension _AppDialogs on _DeskState {
                     final account = data['account'] as Map? ?? const {};
                     return _voiceCredits(
                       account,
-                      hidden: account['used'] == null || account['limit'] == null,
+                      hidden:
+                          account['used'] == null || account['limit'] == null,
                     );
                   })(),
             Icons.graphic_eq_outlined,
@@ -1248,15 +1604,32 @@ extension _AppDialogs on _DeskState {
         ]),
         groupLabel('Phone'),
         groupCard([
-          choose(c, 'Connect a phone', 'Pair your phone with this workspace', Icons.phonelink, () => unawaited(pairPhone())),
+          choose(
+            c,
+            'Connect a phone',
+            'Pair your phone with this workspace',
+            Icons.phonelink,
+            () => unawaited(pairPhone()),
+          ),
         ]),
         groupLabel('Safety'),
         groupCard([
-          choose(c, 'Approvals', 'Publishing, spend, and deletes wait here', Icons.lock_outline, permissions),
+          choose(
+            c,
+            'Approvals',
+            'Publishing, spend, and deletes wait here',
+            Icons.lock_outline,
+            permissions,
+          ),
           SwitchListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 16),
             title: const Text('Pause all work'),
-            subtitle: Text(ctrl.allPaused ? 'All work is paused.' : 'Background work can run.', style: caption),
+            subtitle: Text(
+              ctrl.allPaused
+                  ? 'All work is paused.'
+                  : 'Background work can run.',
+              style: caption,
+            ),
             value: ctrl.allPaused,
             onChanged: (paused) async {
               if (paused) {
@@ -1277,7 +1650,13 @@ extension _AppDialogs on _DeskState {
             Icons.system_update_alt,
             () => unawaited(updatesDialog(manual: true)),
           ),
-          choose(c, 'Export & erase', 'Export without secrets · erase a project or everything', Icons.folder_zip_outlined, dataDialog),
+          choose(
+            c,
+            'Export & erase',
+            'Export without secrets · erase a project or everything',
+            Icons.folder_zip_outlined,
+            dataDialog,
+          ),
         ]),
         const SizedBox(height: 14),
         Wrap(
@@ -1316,7 +1695,9 @@ extension _AppDialogs on _DeskState {
           'Copy recent engine logs',
           Icons.copy_rounded,
           () {
-            unawaited(Clipboard.setData(ClipboardData(text: ctrl.engineLogs())));
+            unawaited(
+              Clipboard.setData(ClipboardData(text: ctrl.engineLogs())),
+            );
             tell('Engine logs copied.');
           },
         ),
@@ -1326,7 +1707,8 @@ extension _AppDialogs on _DeskState {
           'Copy app and engine status without private chat text',
           Icons.bug_report_outlined,
           () {
-            final diag = const JsonEncoder.withIndent('  ').convert(ctrl.diagnostics());
+            final diag = const JsonEncoder.withIndent('  ')
+                .convert(ctrl.diagnostics());
             unawaited(Clipboard.setData(ClipboardData(text: diag)));
             tell('Sanitized diagnostics copied.');
           },
@@ -1396,10 +1778,7 @@ extension _AppDialogs on _DeskState {
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => OnboardingDialog(
-        workspace: ws,
-        onSaved: refresh,
-      ),
+      builder: (_) => OnboardingDialog(workspace: ws, onSaved: refresh),
     );
   }
 
@@ -1476,7 +1855,9 @@ extension _AppDialogs on _DeskState {
       builder: (_) => ChannelReviewPanel(
         workspace: ws,
         initialTab: tab,
-        pickPicture: Platform.isWindows ? AttachmentService(dataDir: ctrl.dataDir).pickPath : null,
+        pickPicture: Platform.isWindows
+            ? AttachmentService(dataDir: ctrl.dataDir).pickPath
+            : null,
         onChanged: refresh,
         onProblem: (r) => unawaited(reportWrongPostDialog(r)),
         onPostSummary: (summary) {
@@ -1486,8 +1867,11 @@ extension _AppDialogs on _DeskState {
         },
         onDraftReply: (f) {
           go(Scene.chat);
-          final fixing = ws.tasks.any((t) => t['id'] == f['taskId'] && t['done'] != true);
-          input.text = 'Draft a short reply to this ${f["channel"]} ${f["kind"]} for me to send myself: "${f["text"]}". '
+          final fixing = ws.tasks.any(
+            (t) => t['id'] == f['taskId'] && t['done'] != true,
+          );
+          input.text =
+              'Draft a short reply to this ${f["channel"]} ${f["kind"]} for me to send myself: "${f["text"]}". '
               '${fixing ? 'It is on my task list, so you may say I am looking into it.' : 'Do not say that I am working on it.'}';
           focus.requestFocus();
         },
@@ -1534,7 +1918,10 @@ extension _AppDialogs on _DeskState {
         Text(ws.capacityNote(), style: small),
         gap,
         if (ws.openIdeas.isEmpty)
-          Text('No open ideas yet. The manager will suggest next moves from your goals and work.', style: small),
+          Text(
+            'No open ideas yet. The manager will suggest next moves from your goals and work.',
+            style: small,
+          ),
         for (final idea in ws.openIdeas.take(8))
           pane(
             Column(
@@ -1560,7 +1947,8 @@ extension _AppDialogs on _DeskState {
                     ),
                     TextButton(
                       onPressed: () {
-                        input.text = 'Adapt this idea: ${idea["title"]}. ${idea["reason"]}';
+                        input.text =
+                            'Adapt this idea: ${idea["title"]}. ${idea["reason"]}';
                         ws.setIdeaStatus(idea['id'].toString(), 'adapted');
                         ws.save();
                         Navigator.pop(c);
@@ -1621,171 +2009,166 @@ extension _AppDialogs on _DeskState {
     final waiting = <String>{};
     final browserStatus = <String, bool>{};
     final browserChecks = <String>{};
-    panel<void>(
-      'Accounts',
-      (c, u) {
-        final client = ctrl.bridge?.browser;
-        final projectId = project?['id']?.toString() ?? 'home';
-        final role = roleAgentIds[agent.clamp(0, roleAgentIds.length - 1)];
-        final gateways = PublishingService.providers.toSet();
+    panel<void>('Accounts', (c, u) {
+      final client = ctrl.bridge?.browser;
+      final projectId = project?['id']?.toString() ?? 'home';
+      final role = roleAgentIds[agent.clamp(0, roleAgentIds.length - 1)];
+      final gateways = PublishingService.providers.toSet();
 
-        Widget gatewayRow(String provider) {
-          final account = ctrl.publishing.accountFor(provider);
-          final connected = account['status'] == 'connected';
-          final name = names[provider]!;
-          final identity = account['identity']?.toString() ?? '';
-          return tile(
-            name,
-            waiting.contains(provider)
-                ? 'Finish signing in in your browser…'
-                : connected
-                ? '${identity.isEmpty ? "Connected" : identity} · ${account["canPublish"] == true ? "can publish with approval" : "read only"}'
-                : 'Not connected',
-            icons[provider]!,
-            null,
-            trailing: OutlinedButton(
-              onPressed: waiting.contains(provider)
-                  ? null
-                  : () async {
-                      if (connected) {
-                        final yes = await confirm(
-                          'Disconnect $name?',
-                          'Scheduled posts for $name will pause until you connect it again.',
-                          'Disconnect',
-                        );
-                        if (!yes) return;
-                        await ctrl.publishing.revoke(provider);
-                        tell('$name is disconnected.');
-                      } else {
-                        u(() => waiting.add(provider));
-                        await _connectAccount(provider, name);
-                        waiting.remove(provider);
-                      }
-                      if (c.mounted) u(() {});
-                    },
-              child: Text(connected ? 'Disconnect' : 'Connect'),
-            ),
+      Widget gatewayRow(String provider) {
+        final account = ctrl.publishing.accountFor(provider);
+        final connected = account['status'] == 'connected';
+        final name = names[provider]!;
+        final identity = account['identity']?.toString() ?? '';
+        return tile(
+          name,
+          waiting.contains(provider)
+              ? 'Finish signing in in your browser…'
+              : connected
+              ? '${identity.isEmpty ? "Connected" : identity} · ${account["canPublish"] == true ? "can publish with approval" : "read only"}'
+              : 'Not connected',
+          icons[provider]!,
+          null,
+          trailing: OutlinedButton(
+            onPressed: waiting.contains(provider)
+                ? null
+                : () async {
+                    if (connected) {
+                      final yes = await confirm(
+                        'Disconnect $name?',
+                        'Scheduled posts for $name will pause until you connect it again.',
+                        'Disconnect',
+                      );
+                      if (!yes) return;
+                      await ctrl.publishing.revoke(provider);
+                      tell('$name is disconnected.');
+                    } else {
+                      u(() => waiting.add(provider));
+                      await _connectAccount(provider, name);
+                      waiting.remove(provider);
+                    }
+                    if (c.mounted) u(() {});
+                  },
+            child: Text(connected ? 'Disconnect' : 'Connect'),
+          ),
+        );
+      }
+
+      Widget browserRow(String provider) {
+        final name = names[provider]!;
+        final icon = icons[provider]!;
+        final ask = {'projectId': projectId, 'role': role, 'site': provider};
+        final key = client == null ? null : _signInKey(client, ask);
+        final saved = key != null && (ws.data['signIns'] as Map?)?[key] == true;
+        if (client != null && browserChecks.add(provider)) {
+          unawaited(
+            client
+                .call({
+                  'projectId': projectId,
+                  'role': role,
+                  'action': 'signed_in',
+                  'site': provider,
+                }, allowLazyStart: false)
+                .then((status) {
+                  if (c.mounted) {
+                    u(
+                      () =>
+                          browserStatus[provider] = status['signedIn'] == true,
+                    );
+                  }
+                }),
           );
         }
+        final signedIn = browserStatus[provider] ?? saved;
+        return tile(
+          name,
+          signedIn ? 'Signed in through this browser' : 'Not signed in',
+          icon,
+          null,
+          trailing: OutlinedButton(
+            onPressed: () {
+              Navigator.pop(c);
+              _showBrowser(url: browserUrls[provider]);
+            },
+            child: Text(
+              signedIn ? 'Open browser' : 'Sign in through the browser',
+            ),
+          ),
+        );
+      }
 
-        Widget browserRow(String provider) {
-          final name = names[provider]!;
-          final icon = icons[provider]!;
-          final ask = {
-            'projectId': projectId,
-            'role': role,
-            'site': provider,
-          };
-          final key = client == null ? null : _signInKey(client, ask);
-          final saved = key != null && (ws.data['signIns'] as Map?)?[key] == true;
-          if (client != null && browserChecks.add(provider)) {
-            unawaited(
-              client
-                  .call(
-                    {
-                      'projectId': projectId,
-                      'role': role,
-                      'action': 'signed_in',
-                      'site': provider,
-                    },
-                    allowLazyStart: false,
-                  )
-                  .then((status) {
-                    if (c.mounted) {
-                      u(() => browserStatus[provider] = status['signedIn'] == true);
-                    }
-                  }),
-            );
-          }
-          final signedIn = browserStatus[provider] ?? saved;
-          return tile(
-            name,
-            signedIn ? 'Signed in through this browser' : 'Not signed in',
-            icon,
-            null,
-            trailing: OutlinedButton(
+      Widget gatewayNotice() => pane(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Set up your gateway first', style: label),
+            const SizedBox(height: 4),
+            Text(
+              'Connect your gateway before signing in to providers that use it.',
+              style: small,
+            ),
+            gap,
+            OutlinedButton(
               onPressed: () {
                 Navigator.pop(c);
-                _showBrowser(url: browserUrls[provider]);
+                unawaited(pairPhone());
               },
-              child: Text(signedIn ? 'Open browser' : 'Sign in through the browser'),
+              child: const Text('Add gateway address'),
             ),
-          );
-        }
-
-        Widget gatewayNotice() => pane(
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Set up your gateway first', style: label),
-              const SizedBox(height: 4),
-              Text(
-                'Connect your gateway before signing in to providers that use it.',
-                style: small,
-              ),
-              gap,
-              OutlinedButton(
-                onPressed: () {
-                  Navigator.pop(c);
-                  unawaited(pairPhone());
-                },
-                child: const Text('Add gateway address'),
-              ),
-            ],
-          ),
-          color: studioCard,
-        );
-
-        List<Widget> accountRows(List<String> providers) => [
-          for (final provider in providers)
-            if (gateways.contains(provider))
-              gatewayRow(provider)
-            else
-              browserRow(provider),
-        ];
-
-        return [
-          const Text(
-            'Agents use these accounts only to post and reply as you, after your approval, and to read your own channel results. Research never uses your personal accounts.',
-          ),
-          gapLg,
-          if (!ctrl.gateway.configured && !ctrl.publishing.simulate) ...[
-            gatewayNotice(),
-            gap,
           ],
-          ...accountRows(const ['youtube', 'x', 'linkedin', 'instagram']),
+        ),
+        color: studioCard,
+      );
+
+      List<Widget> accountRows(List<String> providers) => [
+        for (final provider in providers)
+          if (gateways.contains(provider))
+            gatewayRow(provider)
+          else
+            browserRow(provider),
+      ];
+
+      return [
+        const Text(
+          'Agents use these accounts only to post and reply as you, after your approval, and to read your own channel results. Research never uses your personal accounts.',
+        ),
+        gapLg,
+        if (!ctrl.gateway.configured && !ctrl.publishing.simulate) ...[
+          gatewayNotice(),
           gap,
-          Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 6),
-            child: Text('More apps', style: label),
-          ),
-          ...accountRows(const ['tiktok', 'threads', 'facebook']),
-          gapLg,
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OutlinedButton.icon(
-                onPressed: () {
-                  Navigator.pop(c);
-                  metrics();
-                },
-                icon: const Icon(Icons.insights_outlined, size: 16),
-                label: const Text('Your channel results'),
-              ),
-              OutlinedButton.icon(
-                onPressed: () {
-                  Navigator.pop(c);
-                  postingRulesDialog();
-                },
-                icon: const Icon(Icons.rule_rounded, size: 16),
-                label: const Text('Posting rules'),
-              ),
-            ],
-          ),
-        ];
-      },
-    );
+        ],
+        ...accountRows(const ['youtube', 'x', 'linkedin', 'instagram']),
+        gap,
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 6),
+          child: Text('More apps', style: label),
+        ),
+        ...accountRows(const ['tiktok', 'threads', 'facebook']),
+        gapLg,
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.pop(c);
+                metrics();
+              },
+              icon: const Icon(Icons.insights_outlined, size: 16),
+              label: const Text('Your channel results'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.pop(c);
+                postingRulesDialog();
+              },
+              icon: const Icon(Icons.rule_rounded, size: 16),
+              label: const Text('Posting rules'),
+            ),
+          ],
+        ),
+      ];
+    });
   }
 
   Future<void> _connectAccount(String provider, String name) async {
@@ -1827,7 +2210,10 @@ extension _AppDialogs on _DeskState {
       (c, u) => [
         Text('Export', style: label),
         const SizedBox(height: 4),
-        Text('Save a copy of your workspace as a file. Sign-in keys are not included.', style: small),
+        Text(
+          'Save a copy of your workspace as a file. Sign-in keys are not included.',
+          style: small,
+        ),
         gap,
         FilledButton(
           onPressed: () async {
@@ -1839,7 +2225,8 @@ extension _AppDialogs on _DeskState {
         gapLg,
         const Divider(),
         gap,
-        if (restorePoints(ctrl.dataDir) case final points when points.isNotEmpty) ...[
+        if (restorePoints(ctrl.dataDir) case final points
+            when points.isNotEmpty) ...[
           Text('Restore', style: label),
           const SizedBox(height: 4),
           Text(
@@ -1858,7 +2245,9 @@ extension _AppDialogs on _DeskState {
                 if (!yes) return;
                 try {
                   prepareRestore(ctrl.dataDir, point);
-                  tell('Quit Creator Agent from the tray and open it again to finish restoring.');
+                  tell(
+                    'Quit Creator Agent from the tray and open it again to finish restoring.',
+                  );
                 } on UpgradeException catch (e) {
                   tell(e.message);
                 }
@@ -1871,7 +2260,10 @@ extension _AppDialogs on _DeskState {
         ],
         Text('Erase', style: label),
         const SizedBox(height: 4),
-        Text('Erased work cannot be recovered. Export a copy first if you may need it.', style: small),
+        Text(
+          'Erased work cannot be recovered. Export a copy first if you may need it.',
+          style: small,
+        ),
         gap,
         if (p != null) ...[
           OutlinedButton(

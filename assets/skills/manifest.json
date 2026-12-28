@@ -385,6 +385,23 @@
       ]
     },
     {
+      "id": "monid-public-research",
+      "version": 1,
+      "roles": ["project-manager", "researcher"],
+      "tools": [
+        "ca_social_search",
+        "ca_social_post",
+        "ca_social_comments",
+        "ca_social_channel",
+        "ca_social_channel_posts",
+        "ca_social_transcript"
+      ],
+      "blocks": [],
+      "trigger": "\\b(monid|public social (research|sources)|youtube reddit tiktok)\\b",
+      "examples": ["Use Monid only to compare public YouTube sources"],
+      "counterExamples": ["Search the web normally"]
+    },
+    {
       "id": "editorial-quality",
       "version": 1,
       "roles": [

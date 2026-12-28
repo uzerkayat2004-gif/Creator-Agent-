@@ -1,0 +1,780 @@
+[
+  {
+    "provider": "sft",
+    "endpoint": "/free/reddit/search",
+    "method": "POST",
+    "price": {
+      "type": "PER_CALL",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      }
+    },
+    "offer": {
+      "label": "Free tier",
+      "limits": "50/hour, 200/day shared by the instagram, youtube, tiktok, x, reddit and linkedin tools; 300/day shared by every sft endpoint. Per workspace. Public data only: a private, deleted or unavailable target is a 404."
+    },
+    "tags": [
+      "free"
+    ],
+    "input": {
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "What to search Reddit posts for. Example: 'deno vs bun'."
+          },
+          "sort": {
+            "default": "relevance",
+            "description": "relevance (default), new, top (highest score) or comments (most commented). new, top and comments order the best matches.",
+            "type": "string",
+            "enum": [
+              "relevance",
+              "new",
+              "top",
+              "comments"
+            ]
+          },
+          "postedWithin": {
+            "default": "this-month",
+            "description": "Only posts published within a rolling window that ends now, not a calendar day, week, month or year: yesterday = the past day, this-week = the past week, this-month = the past month (default), this-year = the past year, all-time = no limit.",
+            "type": "string",
+            "enum": [
+              "yesterday",
+              "this-week",
+              "this-month",
+              "this-year",
+              "all-time"
+            ]
+          },
+          "limit": {
+            "default": 10,
+            "description": "Most items to return (1-25). Defaults to 10.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "bodyType": "json"
+    }
+  },
+  {
+    "provider": "sft",
+    "endpoint": "/free/reddit/subreddit-posts",
+    "method": "POST",
+    "price": {
+      "type": "PER_CALL",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      }
+    },
+    "offer": {
+      "label": "Free tier",
+      "limits": "50/hour, 200/day shared by the instagram, youtube, tiktok, x, reddit and linkedin tools; 300/day shared by every sft endpoint. Per workspace. Public data only: a private, deleted or unavailable target is a 404."
+    },
+    "tags": [
+      "free"
+    ],
+    "input": {
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "subreddit": {
+            "description": "The subreddit: its name, r/name or URL. Example: programming.",
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 200
+          },
+          "sort": {
+            "default": "hot",
+            "description": "hot (default), new or top.",
+            "type": "string",
+            "enum": [
+              "hot",
+              "new",
+              "top"
+            ]
+          },
+          "limit": {
+            "default": 10,
+            "description": "Most items to return (1-25). Defaults to 10.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25
+          },
+          "postedWithin": {
+            "description": "With sort top only: posts from a rolling window that ends now, not a calendar period (yesterday = the past day, this-week, this-month, this-year, all-time). Omit for all time. Ignored for hot and new.",
+            "type": "string",
+            "enum": [
+              "yesterday",
+              "this-week",
+              "this-month",
+              "this-year",
+              "all-time"
+            ]
+          }
+        },
+        "required": [
+          "subreddit"
+        ],
+        "additionalProperties": false
+      },
+      "bodyType": "json"
+    }
+  },
+  {
+    "provider": "sft",
+    "endpoint": "/free/reddit/post",
+    "method": "POST",
+    "price": {
+      "type": "PER_CALL",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      }
+    },
+    "offer": {
+      "label": "Free tier",
+      "limits": "50/hour, 200/day shared by the instagram, youtube, tiktok, x, reddit and linkedin tools; 300/day shared by every sft endpoint. Per workspace. Public data only: a private, deleted or unavailable target is a 404."
+    },
+    "tags": [
+      "free"
+    ],
+    "input": {
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "post": {
+            "description": "The post: its URL or id. Example: https://www.reddit.com/r/Deno/comments/1xvtz0z/.",
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "post"
+        ],
+        "additionalProperties": false
+      },
+      "bodyType": "json"
+    }
+  },
+  {
+    "provider": "sft",
+    "endpoint": "/free/reddit/comments",
+    "method": "POST",
+    "price": {
+      "type": "PER_CALL",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      }
+    },
+    "offer": {
+      "label": "Free tier",
+      "limits": "50/hour, 200/day shared by the instagram, youtube, tiktok, x, reddit and linkedin tools; 300/day shared by every sft endpoint. Per workspace. Public data only: a private, deleted or unavailable target is a 404."
+    },
+    "tags": [
+      "free"
+    ],
+    "input": {
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "post": {
+            "description": "The post: its URL or id. Example: https://www.reddit.com/r/Deno/comments/1xvtz0z/.",
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500
+          },
+          "limit": {
+            "default": 20,
+            "description": "Most items to return (1-25). Defaults to 20.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25
+          }
+        },
+        "required": [
+          "post"
+        ],
+        "additionalProperties": false
+      },
+      "bodyType": "json"
+    }
+  },
+  {
+    "provider": "sft",
+    "endpoint": "/free/reddit/user",
+    "method": "POST",
+    "price": {
+      "type": "PER_CALL",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      }
+    },
+    "offer": {
+      "label": "Free tier",
+      "limits": "50/hour, 200/day shared by the instagram, youtube, tiktok, x, reddit and linkedin tools; 300/day shared by every sft endpoint. Per workspace. Public data only: a private, deleted or unavailable target is a 404."
+    },
+    "tags": [
+      "free"
+    ],
+    "input": {
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "handle": {
+            "description": "The account: a username, u/username or profile URL. Example: spez.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "handle"
+        ],
+        "additionalProperties": false
+      },
+      "bodyType": "json"
+    }
+  },
+  {
+    "provider": "sft",
+    "endpoint": "/free/tiktok/search",
+    "method": "POST",
+    "price": {
+      "type": "PER_CALL",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      }
+    },
+    "offer": {
+      "label": "Free tier",
+      "limits": "50/hour, 200/day shared by the instagram, youtube, tiktok, x, reddit and linkedin tools; 300/day shared by every sft endpoint. Per workspace. Public data only: a private, deleted or unavailable target is a 404."
+    },
+    "tags": [
+      "free"
+    ],
+    "input": {
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "What to search TikTok videos for. Example: 'space telescope'."
+          },
+          "limit": {
+            "default": 10,
+            "description": "Most items to return (1-20). Defaults to 10.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "postedWithin": {
+            "description": "Only videos posted within a rolling window that ends now, not a calendar day, week or month: yesterday = the past 24 hours, this-week = the past 7 days, this-month = the past 30 days, last-3-months = the past 90 days, last-6-months = the past 180 days. For a calendar period (posted yesterday, this month's top), take the window that covers it and filter on postedAt. Omit for any time.",
+            "type": "string",
+            "enum": [
+              "yesterday",
+              "this-week",
+              "this-month",
+              "last-3-months",
+              "last-6-months"
+            ]
+          },
+          "sortBy": {
+            "description": "Order of the videos: relevance (default), most-liked or date-posted (newest first).",
+            "type": "string",
+            "enum": [
+              "relevance",
+              "most-liked",
+              "date-posted"
+            ]
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "bodyType": "json"
+    }
+  },
+  {
+    "provider": "sft",
+    "endpoint": "/free/tiktok/profile",
+    "method": "POST",
+    "price": {
+      "type": "PER_CALL",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      }
+    },
+    "offer": {
+      "label": "Free tier",
+      "limits": "50/hour, 200/day shared by the instagram, youtube, tiktok, x, reddit and linkedin tools; 300/day shared by every sft endpoint. Per workspace. Public data only: a private, deleted or unavailable target is a 404."
+    },
+    "tags": [
+      "free"
+    ],
+    "input": {
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "handle": {
+            "description": "The account: a username, @username or profile URL. Example: nasa.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "handle"
+        ],
+        "additionalProperties": false
+      },
+      "bodyType": "json"
+    }
+  },
+  {
+    "provider": "sft",
+    "endpoint": "/free/tiktok/videos",
+    "method": "POST",
+    "price": {
+      "type": "PER_CALL",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      }
+    },
+    "offer": {
+      "label": "Free tier",
+      "limits": "50/hour, 200/day shared by the instagram, youtube, tiktok, x, reddit and linkedin tools; 300/day shared by every sft endpoint. Per workspace. Public data only: a private, deleted or unavailable target is a 404."
+    },
+    "tags": [
+      "free"
+    ],
+    "input": {
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "handle": {
+            "description": "The account: a username, @username or profile URL. Example: nasa.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "limit": {
+            "default": 10,
+            "description": "Most items to return (1-10). Defaults to 10.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          }
+        },
+        "required": [
+          "handle"
+        ],
+        "additionalProperties": false
+      },
+      "bodyType": "json"
+    }
+  },
+  {
+    "provider": "sft",
+    "endpoint": "/free/tiktok/video",
+    "method": "POST",
+    "price": {
+      "type": "PER_CALL",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      }
+    },
+    "offer": {
+      "label": "Free tier",
+      "limits": "50/hour, 200/day shared by the instagram, youtube, tiktok, x, reddit and linkedin tools; 300/day shared by every sft endpoint. Per workspace. Public data only: a private, deleted or unavailable target is a 404."
+    },
+    "tags": [
+      "free"
+    ],
+    "input": {
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "video": {
+            "description": "The video: its URL or numeric id. Example: https://www.tiktok.com/@nasa/video/7665075736742530317.",
+            "type": "string",
+            "minLength": 15,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "video"
+        ],
+        "additionalProperties": false
+      },
+      "bodyType": "json"
+    }
+  },
+  {
+    "provider": "sft",
+    "endpoint": "/free/tiktok/comments",
+    "method": "POST",
+    "price": {
+      "type": "PER_CALL",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      }
+    },
+    "offer": {
+      "label": "Free tier",
+      "limits": "50/hour, 200/day shared by the instagram, youtube, tiktok, x, reddit and linkedin tools; 300/day shared by every sft endpoint. Per workspace. Public data only: a private, deleted or unavailable target is a 404."
+    },
+    "tags": [
+      "free"
+    ],
+    "input": {
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "video": {
+            "description": "The video: its URL or numeric id. Example: https://www.tiktok.com/@nasa/video/7665075736742530317.",
+            "type": "string",
+            "minLength": 15,
+            "maxLength": 500
+          },
+          "limit": {
+            "default": 20,
+            "description": "Most items to return (1-20). Defaults to 20.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          }
+        },
+        "required": [
+          "video"
+        ],
+        "additionalProperties": false
+      },
+      "bodyType": "json"
+    }
+  },
+  {
+    "provider": "sft",
+    "endpoint": "/free/tiktok/transcript",
+    "method": "POST",
+    "price": {
+      "type": "PER_CALL",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      }
+    },
+    "offer": {
+      "label": "Free tier",
+      "limits": "50/hour, 200/day shared by the instagram, youtube, tiktok, x, reddit and linkedin tools; 300/day shared by every sft endpoint. Per workspace. Public data only: a private, deleted or unavailable target is a 404."
+    },
+    "tags": [
+      "free"
+    ],
+    "input": {
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "video": {
+            "description": "The video: its URL or numeric id. Example: https://www.tiktok.com/@nasa/video/7665075736742530317.",
+            "type": "string",
+            "minLength": 15,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "video"
+        ],
+        "additionalProperties": false
+      },
+      "bodyType": "json"
+    }
+  },
+  {
+    "provider": "sft",
+    "endpoint": "/free/youtube/search",
+    "method": "POST",
+    "price": {
+      "type": "PER_CALL",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      }
+    },
+    "offer": {
+      "label": "Free tier",
+      "limits": "50/hour, 200/day shared by the instagram, youtube, tiktok, x, reddit and linkedin tools; 300/day shared by every sft endpoint. Per workspace. Public data only: a private, deleted or unavailable target is a 404."
+    },
+    "tags": [
+      "free"
+    ],
+    "input": {
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "What to search YouTube for. Example: 'deno 2 release'."
+          },
+          "limit": {
+            "default": 10,
+            "description": "Most items to return (1-10). Defaults to 10.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "bodyType": "json"
+    }
+  },
+  {
+    "provider": "sft",
+    "endpoint": "/free/youtube/video",
+    "method": "POST",
+    "price": {
+      "type": "PER_CALL",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      }
+    },
+    "offer": {
+      "label": "Free tier",
+      "limits": "50/hour, 200/day shared by the instagram, youtube, tiktok, x, reddit and linkedin tools; 300/day shared by every sft endpoint. Per workspace. Public data only: a private, deleted or unavailable target is a 404."
+    },
+    "tags": [
+      "free"
+    ],
+    "input": {
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "video": {
+            "description": "The video: a watch, youtu.be or shorts URL, or the 11-character id. Example: https://youtu.be/jNQXAC9IVRw.",
+            "type": "string",
+            "minLength": 11,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "video"
+        ],
+        "additionalProperties": false
+      },
+      "bodyType": "json"
+    }
+  },
+  {
+    "provider": "sft",
+    "endpoint": "/free/youtube/channel",
+    "method": "POST",
+    "price": {
+      "type": "PER_CALL",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      }
+    },
+    "offer": {
+      "label": "Free tier",
+      "limits": "50/hour, 200/day shared by the instagram, youtube, tiktok, x, reddit and linkedin tools; 300/day shared by every sft endpoint. Per workspace. Public data only: a private, deleted or unavailable target is a 404."
+    },
+    "tags": [
+      "free"
+    ],
+    "input": {
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 500,
+            "description": "The channel: a handle (@mkbhd), a channel URL or a channel id (UC...). Example: @mkbhd."
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "additionalProperties": false
+      },
+      "bodyType": "json"
+    }
+  },
+  {
+    "provider": "sft",
+    "endpoint": "/free/youtube/channel-videos",
+    "method": "POST",
+    "price": {
+      "type": "PER_CALL",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      }
+    },
+    "offer": {
+      "label": "Free tier",
+      "limits": "50/hour, 200/day shared by the instagram, youtube, tiktok, x, reddit and linkedin tools; 300/day shared by every sft endpoint. Per workspace. Public data only: a private, deleted or unavailable target is a 404."
+    },
+    "tags": [
+      "free"
+    ],
+    "input": {
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 500,
+            "description": "The channel: a handle (@mkbhd), a channel URL or a channel id (UC...). Example: @mkbhd."
+          },
+          "limit": {
+            "default": 10,
+            "description": "Most items to return (1-10). Defaults to 10.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "additionalProperties": false
+      },
+      "bodyType": "json"
+    }
+  },
+  {
+    "provider": "sft",
+    "endpoint": "/free/youtube/transcript",
+    "method": "POST",
+    "price": {
+      "type": "PER_CALL",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      }
+    },
+    "offer": {
+      "label": "Free tier",
+      "limits": "50/hour, 200/day shared by the instagram, youtube, tiktok, x, reddit and linkedin tools; 300/day shared by every sft endpoint. Per workspace. Public data only: a private, deleted or unavailable target is a 404."
+    },
+    "tags": [
+      "free"
+    ],
+    "input": {
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "video": {
+            "description": "The video: a watch, youtu.be or shorts URL, or the 11-character id. Example: https://youtu.be/jNQXAC9IVRw.",
+            "type": "string",
+            "minLength": 11,
+            "maxLength": 500
+          },
+          "language": {
+            "description": "Two-letter language code of the captions to get, e.g. en. Omit for the video's own language.",
+            "type": "string",
+            "pattern": "^[A-Za-z]{2}$"
+          }
+        },
+        "required": [
+          "video"
+        ],
+        "additionalProperties": false
+      },
+      "bodyType": "json"
+    }
+  },
+  {
+    "provider": "sft",
+    "endpoint": "/free/youtube/comments",
+    "method": "POST",
+    "price": {
+      "type": "PER_CALL",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      }
+    },
+    "offer": {
+      "label": "Free tier",
+      "limits": "50/hour, 200/day shared by the instagram, youtube, tiktok, x, reddit and linkedin tools; 300/day shared by every sft endpoint. Per workspace. Public data only: a private, deleted or unavailable target is a 404."
+    },
+    "tags": [
+      "free"
+    ],
+    "input": {
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "video": {
+            "description": "The video: a watch, youtu.be or shorts URL, or the 11-character id. Example: https://youtu.be/jNQXAC9IVRw.",
+            "type": "string",
+            "minLength": 11,
+            "maxLength": 500
+          },
+          "limit": {
+            "default": 20,
+            "description": "Most items to return (1-20). Defaults to 20.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          }
+        },
+        "required": [
+          "video"
+        ],
+        "additionalProperties": false
+      },
+      "bodyType": "json"
+    }
+  }
+]

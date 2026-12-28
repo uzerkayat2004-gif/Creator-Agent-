@@ -329,11 +329,14 @@ void main() {
   });
 
   test('SecretVault redacts API keys, bearer tokens, and emails', () {
-    final raw = 'key=sk-abcdefghijklmnop1234 Bearer secret_token_12345 user=alice@example.com';
+    final raw =
+        'key=sk-abcdefghijklmnop1234 Authorization: Bearer secret_token_12345 monid_test_SYNTHETIC123 user=alice@example.com';
     final clean = SecretVault.redact(raw);
     expect(clean.contains('sk-abcdefghijklmnop'), false);
     expect(clean.contains('secret_token_12345'), false);
+    expect(clean.contains('monid_test_SYNTHETIC123'), false);
     expect(clean.contains('alice@example.com'), false);
+    expect(clean.contains('monid_test_SYNTHETIC123'), false);
     expect(clean.contains('[REDACTED'), true);
   });
 

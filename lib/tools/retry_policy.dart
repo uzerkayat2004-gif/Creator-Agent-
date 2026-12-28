@@ -60,6 +60,12 @@ const retryPolicies = <String, RetryPolicy>{
   'ca_x_search': RetryPolicy.free,
   'ca_reddit_search': RetryPolicy.free,
   'ca_feed_fetch': RetryPolicy.free,
+  'ca_social_search': RetryPolicy.free,
+  'ca_social_post': RetryPolicy.free,
+  'ca_social_comments': RetryPolicy.free,
+  'ca_social_channel': RetryPolicy.free,
+  'ca_social_channel_posts': RetryPolicy.free,
+  'ca_social_transcript': RetryPolicy.free,
   'ca_media_search': RetryPolicy.free,
   'ca_github_activity': RetryPolicy.free,
   // Downloads and generated media: slow or metered, and the file is the proof.
@@ -83,7 +89,8 @@ const retryPolicies = <String, RetryPolicy>{
   'ca_browser_act': RetryPolicy.once,
 };
 
-RetryPolicy retryPolicyFor(String tool) => retryPolicies[tool] ?? RetryPolicy.once;
+RetryPolicy retryPolicyFor(String tool) =>
+    retryPolicies[tool] ?? RetryPolicy.once;
 
 /// Changes that live only in the saved workspace and are written by the same
 /// save that carries the step's mark (see `openSteps`). After a restart the
@@ -117,7 +124,9 @@ List<String> artifactPaths(Map result) => [
 /// The first produced file that is no longer on disk, or null.
 String? missingArtifact(Map result) {
   for (final path in artifactPaths(result)) {
-    if (FileSystemEntity.typeSync(path) == FileSystemEntityType.notFound) return path;
+    if (FileSystemEntity.typeSync(path) == FileSystemEntityType.notFound) {
+      return path;
+    }
   }
   return null;
 }
