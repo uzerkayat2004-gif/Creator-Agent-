@@ -866,7 +866,7 @@ extension _WorkspaceViews on _DeskState {
                 ),
                 Text(
                   [
-                    '${monitor['cadence']} · ${_minuteLabel(monitor['minute'])} local',
+                    monitor['cadence'] == 'check_in' ? 'When a check-in has no answer' : '${monitor['cadence']} · ${_minuteLabel(monitor['minute'])} local',
                     'Status: ${monitor['status']}',
                     if (monitor['lastSuccessfulCheck'] != null)
                       'Last successful check: ${monitor['lastSuccessfulCheck']}',

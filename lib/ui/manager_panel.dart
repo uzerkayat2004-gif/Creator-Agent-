@@ -54,6 +54,64 @@ extension _ManagerPanel on _DeskState {
     return t == null ? null : t.hour * 60 + t.minute;
   }
 
+  Future<void> correctOwnMessage(String thread, Data m) async {
+    var words = '${m['body']}';
+    final yes = await panel<bool>(
+      'Correct this message',
+      (c, u) => [
+        TextFormField(initialValue: words, minLines: 2, maxLines: 8, onChanged: (s) => u(() => words = s)),
+        const SizedBox(height: 6),
+        Text(
+          'What was learned from the old words is replaced. Replies and drafts below keep their words.',
+          style: small,
+        ),
+        gap,
+        FilledButton(
+          onPressed: words.trim().isEmpty ? null : () => Navigator.pop(c, true),
+          child: const Text('Save correction'),
+        ),
+      ],
+    );
+    if (yes != true) return;
+    if (ws.correctMessage(thread, '${m['id']}', words)) refresh();
+  }
+
+  Future<void> _chooseCheckInTopic() async {
+    final open = [for (final p in ws.projects) if (p['closed'] != true && effectiveProjectRoles(ws, p).activeRoles.contains(1)) p];
+    if (open.isEmpty) {
+      tell('Turn on the Researcher in a project first.');
+      return;
+    }
+    var topic = '', pid = '${open.first['id']}';
+    final yes = await panel<bool>(
+      'Topic to look up',
+      (c, u) => [
+        field('Public topic', (s) => u(() => topic = s), lines: 1),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final p in open)
+              ChoiceChip(
+                label: Text('${p['name']}'),
+                selected: pid == '${p['id']}',
+                onSelected: (_) => u(() => pid = '${p['id']}'),
+              ),
+          ],
+        ),
+        FilledButton(
+          onPressed: topic.trim().isEmpty ? null : () => Navigator.pop(c, true),
+          child: const Text('Allow this look-up'),
+        ),
+      ],
+    );
+    if (yes != true) return;
+    try {
+      ctrl.setCheckInResearch(projectId: pid, topic: topic);
+    } on FormatException catch (e) {
+      tell(e.message);
+    }
+  }
+
   void managerSettings() {
     panel<void>(
       'Check-ins & scheduled work',
@@ -163,6 +221,27 @@ extension _ManagerPanel on _DeskState {
               u(() {});
             },
           ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Look up one topic if I do not answer'),
+            subtitle: Text(
+              ws.checkInResearch == null
+                  ? 'A free search of public videos, kept privately in a project. Nothing is drafted or posted.'
+                  : 'Looks up “${ws.checkInResearch!['topic']}” and keeps the results privately in ${ws.find('${ws.checkInResearch!['projectId']}')?['name'] ?? 'its project'}.',
+              style: small,
+            ),
+            value: ws.checkInResearch != null,
+            onChanged: (v) async {
+              if (v) {
+                await _chooseCheckInTopic();
+              } else {
+                ctrl.setCheckInResearch();
+              }
+              if (!c.mounted) return;
+              refresh();
+              u(() {});
+            },
+          ),
           gap,
         ],
         for (final (key, name, fallback) in const [
@@ -266,7 +345,7 @@ extension _ManagerPanel on _DeskState {
             icon: const Icon(Icons.add, size: 18),
             label: const Text('Schedule a chat task'),
           ),
-          for (final job in ctrl.schedules) ...[
+          for (final job in ctrl.chatJobs.toList()) ...[
             gap,
             pane(
               Column(

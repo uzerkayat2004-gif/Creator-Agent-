@@ -4812,6 +4812,9 @@ class _DeskState extends State<Desk> {
                 await Clipboard.setData(ClipboardData(text: bodyText));
                 tell('Copied reply.');
               },
+        onCorrect: !me || !showMessageText || m['id'] == null || m['automated'] == true || m['noRecall'] == true || state == 'sending' || ctrl.isBusy(thread)
+            ? null
+            : () => correctOwnMessage(thread, m),
         reviewTip:
             'Ask ${ctrl.otherModel?.name} to check this reply. Only this text is sent.',
         onReview:
