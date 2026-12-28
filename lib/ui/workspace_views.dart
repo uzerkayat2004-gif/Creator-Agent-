@@ -1,5 +1,7 @@
 part of '../main.dart';
 
+// ignore_for_file: unused_element
+
 extension _WorkspaceViews on _DeskState {
   ContentItem? _activeWorkspaceItem(Data project) {
     final pid = project['id'] as String;
@@ -9,11 +11,12 @@ extension _WorkspaceViews on _DeskState {
   void _openWorkspaceItem(String itemId) {
     final item = ws.contentItem(itemId);
     final owner = item == null ? null : ws.find(item.workspaceId);
-    if (item == null ||
-        item.archived ||
-        owner == null ||
-        owner['closed'] == true) {
+    if (item == null || owner == null || owner['closed'] == true) {
       tell('This item is no longer active.');
+      return;
+    }
+    if (item.archived) {
+      unawaited(_itemDetails(item));
       return;
     }
     if (project?['id'] != owner['id'] || agent != 0) enter(owner, role: 0);
@@ -23,10 +26,15 @@ extension _WorkspaceViews on _DeskState {
 
   Widget _workspaceSidebar(Data project, {bool drawer = false}) {
     final pid = project['id'] as String;
-    final items = ws.itemsForWorkspace(pid);
+    final items = ws.itemsForWorkspace(
+      pid,
+      includeArchived: _showArchivedItems,
+    );
     final selected = _activeWorkspaceItem(project);
-    final showResearcher =
-        effectiveProjectRoles(ws, project).activeRoles.contains(1);
+    final showResearcher = effectiveProjectRoles(
+      ws,
+      project,
+    ).activeRoles.contains(1);
     return Builder(
       builder: (sidebarContext) {
         void closeDrawer() {
@@ -118,10 +126,30 @@ extension _WorkspaceViews on _DeskState {
                             _buildAgentRow(pid, 1, afterTap: closeDrawer),
                         ]),
                       ),
-                      if (items.isNotEmpty) ...[
+                      ...[
                         gap,
                         railCard([
-                          cardTitle(Icons.movie_outlined, 'Items'),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: cardTitle(Icons.movie_outlined, 'Items'),
+                              ),
+                              IconButton(
+                                tooltip: 'New item',
+                                onPressed: () => runFromSidebar(
+                                  () => unawaited(_newWorkspaceItem(project)),
+                                ),
+                                icon: const Icon(Icons.add_circle_outline),
+                              ),
+                            ],
+                          ),
+                          if (items.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.all(8),
+                              child: Text(
+                                'No items yet. Create one to get started.',
+                              ),
+                            ),
                           for (final item in items)
                             KeyedSubtree(
                               key: selected?.id == item.id
@@ -151,57 +179,84 @@ extension _WorkspaceViews on _DeskState {
                                         horizontal: 8,
                                         vertical: 7,
                                       ),
-                                      child: Row(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: [
-                                          SizedBox(
-                                            width: 42,
-                                            height: 42,
-                                            child: FittedBox(
-                                              fit: BoxFit.cover,
-                                              child: _itemThumbnail(item) ??
-                                                  Icon(
-                                                    Icons.movie_outlined,
-                                                    color: muted,
-                                                  ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Expanded(
-                                            child: Row(
-                                              children: [
-                                                Expanded(
-                                                  child: Text(
-                                                    item.title,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: small.copyWith(
-                                                      color: ink,
-                                                    ),
-                                                  ),
-                                                ),
-                                                const SizedBox(width: 5),
-                                                ConstrainedBox(
-                                                  constraints:
-                                                      const BoxConstraints(
-                                                        maxWidth: 62,
+                                          Row(
+                                            children: [
+                                              SizedBox(
+                                                width: 42,
+                                                height: 42,
+                                                child: FittedBox(
+                                                  fit: BoxFit.cover,
+                                                  child:
+                                                      _itemThumbnail(item) ??
+                                                      Icon(
+                                                        Icons.movie_outlined,
+                                                        color: muted,
                                                       ),
-                                                  child: Text(
-                                                    item.stage,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: caption,
-                                                  ),
                                                 ),
-                                              ],
-                                            ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: Row(
+                                                  children: [
+                                                    Expanded(
+                                                      child: Text(
+                                                        item.title,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: small.copyWith(
+                                                          color: ink,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 5),
+                                                    ConstrainedBox(
+                                                      constraints:
+                                                          const BoxConstraints(
+                                                            maxWidth: 62,
+                                                          ),
+                                                      child: Text(
+                                                        item.stage,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: caption,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          Text(
+                                            'Next: ${_itemNextAction(item)}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: caption,
                                           ),
                                         ],
                                       ),
                                     ),
                                   ),
                                 ),
+                              ),
+                            ),
+                          if (ws
+                              .itemsForWorkspace(pid, includeArchived: true)
+                              .any((item) => item.archived))
+                            TextButton(
+                              onPressed: () {
+                                _showArchivedItems = !_showArchivedItems;
+                                refresh();
+                              },
+                              child: Text(
+                                _showArchivedItems
+                                    ? 'Hide archived'
+                                    : 'Show archived',
                               ),
                             ),
                         ]),
@@ -218,24 +273,14 @@ extension _WorkspaceViews on _DeskState {
                     runSpacing: 6,
                     children: [
                       navigationTile(
-                        'Content',
-                        Icons.dashboard_outlined,
-                        () => unawaited(_workspaceContent(project)),
-                      ),
-                      navigationTile(
-                        'Research',
+                        'Sources & Insights',
                         Icons.travel_explore_outlined,
                         () => unawaited(_workspaceResearch(project)),
                       ),
                       navigationTile(
-                        'Calendar',
+                        'Schedule',
                         Icons.calendar_month_outlined,
                         () => unawaited(_workspaceCalendar(project)),
-                      ),
-                      navigationTile(
-                        'Files',
-                        Icons.folder_open_outlined,
-                        () => unawaited(_workspaceFiles(project)),
                       ),
                     ],
                   ),
@@ -261,6 +306,40 @@ extension _WorkspaceViews on _DeskState {
         );
       },
     );
+  }
+
+  Future<void> _newWorkspaceItem(Data project) async {
+    var title = '';
+    var objective = '';
+    final value = await panel<Map<String, String>>(
+      'New item',
+      (c, update) => [
+        field('Item title', (text) => update(() => title = text), lines: 1),
+        field(
+          'What should the manager work on?',
+          (text) => update(() => objective = text),
+          lines: 2,
+        ),
+        FilledButton(
+          onPressed: title.trim().isEmpty
+              ? null
+              : () => Navigator.pop(c, {
+                  'title': title.trim(),
+                  'objective': objective.trim(),
+                }),
+          child: const Text('Create item'),
+        ),
+      ],
+    );
+    if (value == null) return;
+    final item = ws.createContentItem(
+      workspaceId: project['id'].toString(),
+      title: value['title']!,
+      objective: value['objective'] ?? '',
+      format: kinds[project['kind'] as int],
+    );
+    ws.focusContent(item.workspaceId, item.id);
+    refresh();
   }
 
   Directory _workspaceOutput(String pid) =>
@@ -304,10 +383,7 @@ extension _WorkspaceViews on _DeskState {
         : 'Review the source packet';
   }
 
-  Future<void> _workspaceContent(Data project) => panel<void>('Content', (
-    c,
-    _,
-  ) {
+  Future<void> workspaceContent(Data project) => panel<void>('Content', (c, _) {
     final items = ws.itemsForWorkspace(project['id'] as String);
     return [
       if (items.isEmpty) const Text('No content items yet.'),
@@ -505,6 +581,11 @@ extension _WorkspaceViews on _DeskState {
               : () => Navigator.pop(c, question.trim()),
           child: const Text('Draft in manager chat'),
         ),
+        OutlinedButton.icon(
+          onPressed: () => unawaited(_monitorTopic(project)),
+          icon: const Icon(Icons.notifications_active_outlined),
+          label: const Text('Monitor this topic'),
+        ),
         gap,
         Text('Saved research', style: label),
         if (records.isEmpty && assignments.isEmpty)
@@ -548,6 +629,134 @@ extension _WorkspaceViews on _DeskState {
     focus.requestFocus();
   }
 
+  Future<void> _monitorTopic(Data project) async {
+    var topic = '';
+    var channels = '';
+    var itemId = '';
+    var cadence = 'daily';
+    var time = '09:00';
+    var quietStart = '22:00';
+    var quietEnd = '07:00';
+    var budget = 4;
+    var delivery = 'brief';
+    final value = await panel<Map<String, dynamic>>(
+      'Monitor this topic',
+      (c, update) => [
+        const Text('Optional public checks run only while this device is on.'),
+        field('Public topic', (text) => update(() => topic = text), lines: 1),
+        field(
+          'Public channels (comma-separated, optional)',
+          (text) => update(() => channels = text),
+        ),
+        DropdownButtonFormField<String>(
+          initialValue: itemId,
+          items: [
+            const DropdownMenuItem(value: '', child: Text('No item binding')),
+            for (final item in ws.itemsForWorkspace(project['id'].toString()))
+              DropdownMenuItem(
+                value: item.id,
+                child: Text(item.title, overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: (next) => update(() => itemId = next ?? ''),
+        ),
+        DropdownButtonFormField<String>(
+          initialValue: cadence,
+          items: const [
+            DropdownMenuItem(value: 'daily', child: Text('Daily')),
+            DropdownMenuItem(value: 'weekly', child: Text('Weekly')),
+          ],
+          onChanged: (next) => update(() => cadence = next ?? 'daily'),
+        ),
+        field('Local time (HH:mm)', (text) => update(() => time = text)),
+        DropdownButtonFormField<int>(
+          initialValue: budget,
+          items: [
+            for (final n in [4, 5, 6, 7, 8])
+              DropdownMenuItem(value: n, child: Text('$n calls per run')),
+          ],
+          onChanged: (next) => update(() => budget = next ?? 4),
+        ),
+        field(
+          'Quiet hours start (HH:mm)',
+          (text) => update(() => quietStart = text),
+        ),
+        field(
+          'Quiet hours end (HH:mm)',
+          (text) => update(() => quietEnd = text),
+        ),
+        DropdownButtonFormField<String>(
+          initialValue: delivery,
+          items: const [
+            DropdownMenuItem(
+              value: 'brief',
+              child: Text('Bundle into next first-message brief'),
+            ),
+            DropdownMenuItem(
+              value: 'notify',
+              child: Text('Notify only for time-sensitive findings'),
+            ),
+          ],
+          onChanged: (next) => update(() => delivery = next ?? 'brief'),
+        ),
+        FilledButton(
+          onPressed: topic.trim().isEmpty && channels.trim().isEmpty
+              ? null
+              : () => Navigator.pop(c, {
+                  'topic': topic,
+                  'channels': channels,
+                  'itemId': itemId,
+                  'cadence': cadence,
+                  'time': time,
+                  'quietStart': quietStart,
+                  'quietEnd': quietEnd,
+                  'budget': budget,
+                  'delivery': delivery,
+                }),
+          child: const Text('Create monitor'),
+        ),
+      ],
+    );
+    if (value == null) return;
+    int? minutes(String text) {
+      final match = RegExp(r'^([01]\d|2[0-3]):([0-5]\d)$').firstMatch(text);
+      return match == null
+          ? null
+          : int.parse(match[1]!) * 60 + int.parse(match[2]!);
+    }
+
+    final minute = minutes('${value['time']}');
+    final quietFrom = minutes('${value['quietStart']}');
+    final quietTo = minutes('${value['quietEnd']}');
+    if (minute == null || quietFrom == null || quietTo == null) {
+      tell('Use HH:mm for the schedule and quiet hours.');
+      return;
+    }
+    try {
+      ctrl.createMonitor(
+        projectId: project['id'].toString(),
+        topic: '${value['topic']}',
+        channels: '${value['channels']}'
+            .split(',')
+            .map((entry) => entry.trim())
+            .where((entry) => entry.isNotEmpty)
+            .toList(),
+        cadence: '${value['cadence']}',
+        minute: minute,
+        itemId: '${value['itemId'] ?? ''}'.isEmpty
+            ? null
+            : '${value['itemId']}',
+        callBudget: value['budget'] as int,
+        quietStart: quietFrom,
+        quietEnd: quietTo,
+        delivery: '${value['delivery']}',
+      );
+      tell('Topic monitor created.');
+    } on FormatException catch (error) {
+      tell(error.message);
+    }
+  }
+
   Future<void> _linkEvidencePreview(
     EvidenceRecord record,
     ContentItem item,
@@ -563,11 +772,13 @@ extension _WorkspaceViews on _DeskState {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('Link ${record.title} to ${item.title}?'),
-        content: Text([
-          record.canonicalUrl ?? 'No public link',
-          record.supportedClaim ?? record.excerpt ?? 'No saved excerpt',
-          'Status: ${_recordLabel(record.status)}',
-        ].join('\n\n')),
+        content: Text(
+          [
+            record.canonicalUrl ?? 'No public link',
+            record.supportedClaim ?? record.excerpt ?? 'No saved excerpt',
+            'Status: ${_recordLabel(record.status)}',
+          ].join('\n\n'),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -616,6 +827,10 @@ extension _WorkspaceViews on _DeskState {
     _,
   ) {
     final pid = project['id'];
+    final seen = <String>{};
+    final monitors = ctrl.schedules
+        .where((row) => row['kind'] == 'monitor' && row['projectId'] == pid)
+        .toList();
     final entries = [
       for (final item in ws.itemsForWorkspace(pid as String))
         if (item.deadline case final deadline?)
@@ -628,7 +843,9 @@ extension _WorkspaceViews on _DeskState {
         ...ws.routines,
         ...ws.publicationSchedules,
       ])
-        if (row['projectId'] == pid || row['workspaceId'] == pid)
+        if (row['kind'] != 'monitor' &&
+            (row['projectId'] == pid || row['workspaceId'] == pid) &&
+            seen.add('${row['id'] ?? row['name'] ?? row['title']}'))
           ListTile(
             title: Text(
               '${row['title'] ?? row['label'] ?? row['destination'] ?? 'Scheduled work'}',
@@ -640,6 +857,63 @@ extension _WorkspaceViews on _DeskState {
               ].whereType<String>().join(' · '),
             ),
           ),
+      for (final monitor in monitors)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Monitor · ${['${monitor['topic'] ?? ''}'.trim(), ...((monitor['channels'] as List? ?? const []).map((channel) => '$channel'))].where((value) => value.isNotEmpty).join(' · ')}',
+                  style: label,
+                ),
+                Text(
+                  [
+                    '${monitor['cadence']} · ${_minuteLabel(monitor['minute'])} local',
+                    'Status: ${monitor['status']}',
+                    if (monitor['lastSuccessfulCheck'] != null)
+                      'Last successful check: ${monitor['lastSuccessfulCheck']}',
+                    if (monitor['coverage'] != null)
+                      'Coverage: ${monitor['coverage']}',
+                    if (monitor['nextRun'] != null)
+                      'Next run: ${monitor['nextRun']}',
+                  ].join('\n'),
+                ),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    TextButton(
+                      onPressed: monitor['enabled'] == true
+                          ? () {
+                              ctrl.stopMonitor(monitor);
+                              refresh();
+                            }
+                          : null,
+                      child: const Text('Stop'),
+                    ),
+                    TextButton(
+                      onPressed: monitor['enabled'] == true
+                          ? () async {
+                              await ctrl.runMonitorNow(monitor);
+                              refresh();
+                            }
+                          : null,
+                      child: const Text('Run now'),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        ctrl.deleteMonitor(monitor);
+                        refresh();
+                      },
+                      child: const Text('Delete'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
       for (final release in ws.releaseIntents)
         if (release.workspaceId == pid && release.scheduledAt != null)
           ListTile(
@@ -654,7 +928,12 @@ extension _WorkspaceViews on _DeskState {
         : entries;
   });
 
-  Future<void> _workspaceFiles(Data project) {
+  String _minuteLabel(Object? value) {
+    final minute = value is num ? value.toInt() : 0;
+    return '${(minute ~/ 60).toString().padLeft(2, '0')}:${(minute % 60).toString().padLeft(2, '0')}';
+  }
+
+  Future<void> workspaceFiles(Data project) {
     final pid = project['id'] as String;
     final assets = ws.assetsForWorkspace(pid);
     return panel<void>(

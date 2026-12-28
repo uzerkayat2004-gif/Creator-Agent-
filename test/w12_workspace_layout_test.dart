@@ -39,6 +39,7 @@ void main() {
           : 'W12 Android 360px at 125% text',
       (t) async {
         final size = desktop ? const Size(1280, 720) : const Size(360, 800);
+        final screenshotKey = GlobalKey();
         debugDefaultTargetPlatformOverride = desktop
             ? TargetPlatform.windows
             : TargetPlatform.android;
@@ -74,13 +75,17 @@ void main() {
         final p = ws.create('History studio', 'Explain an aqueduct', 0);
         final pid = p['id'] as String;
         final thread = '$pid/0';
-        p['previousWork'] = [
-          {
-            'kind': 'artifact',
-            'label': 'Old cover concept',
-            'privacy': 'private',
-          },
-        ];
+        final previousItem = ws.createContentItem(
+          workspaceId: pid,
+          title: 'Old cover concept',
+        );
+        ws.updateContentItem(
+          previousItem.copyWith(
+            sourceRefs: [
+              {'title': 'Earlier public reference'},
+            ],
+          ),
+        );
         ws.add(
           '$pid/5',
           'Original editor notes',
@@ -136,6 +141,7 @@ void main() {
                 id: 'research',
                 workspaceId: pid,
                 itemId: item.id,
+                revisionId: revision.id,
                 question: 'Which era built the arches?',
                 observations: ['Two written sources agree.'],
               ).toJson(),
@@ -151,6 +157,23 @@ void main() {
           ..['itemId'] = item.id
           ..['status'] = 'needs_input'
           ..['reason'] = 'Select an approved image for scene 2.';
+        ws.focusContent(pid, item.id);
+        ws.delegations.add({
+          'id': 'screenshot-handoff',
+          'requestId': 'screenshot-handoff-request',
+          'projectId': pid,
+          'itemId': item.id,
+          'fromThread': thread,
+          'toThread': '$pid/1',
+          'role': 1,
+          'status': 'waiting',
+          'updatedAt': '2026-07-29T12:00:00Z',
+          'reason': 'Two public sources need manager review.',
+          'sources': [
+            {'title': 'Public archive A'},
+            {'title': 'Public archive B'},
+          ],
+        });
         ws.chatMode = chatModeReview;
         link.onFrame = (frame) {
           if (frame['method'] != 'chat.send') return;
@@ -183,7 +206,10 @@ void main() {
               size: size,
               textScaler: TextScaler.linear(desktop ? 1 : 1.25),
             ),
-            child: CreatorApp(ws, controller: ctrl),
+            child: RepaintBoundary(
+              key: screenshotKey,
+              child: CreatorApp(ws, controller: ctrl),
+            ),
           ),
         );
         Future<void> settle() async {
@@ -200,24 +226,76 @@ void main() {
         }
 
         Future<void> close() => tap(find.byTooltip('Close').last);
+        Future<void> capture(String name) => expectLater(
+          find.byKey(screenshotKey),
+          matchesGoldenFile('../../../handback/monid/shots/$name.png'),
+        );
         await settle();
         expect(find.widgetWithText(TextButton, 'Chat'), findsOneWidget);
         await tap(find.widgetWithText(TextButton, 'Projects'));
         await tap(find.text('History studio').first);
-        expect(find.byKey(PageStorageKey(thread)), findsOneWidget);
         if (!desktop) {
+          await tap(find.byTooltip('Work details'));
+          await settle();
+        }
+        if (desktop) {
+          expect(find.text('Items'), findsOneWidget);
+          expect(
+            find.text('2 sources · 2 need checking · 0 disputed'),
+            findsNWidgets(2),
+          );
+          await capture('project-page-1280x720');
+          await tap(find.text('Plan').first);
+          expect(find.text('Delegations (1)'), findsOneWidget);
+          expect(find.text('waiting'), findsOneWidget);
+          expect(find.text('2 evidence proposals'), findsOneWidget);
+          expect(find.widgetWithText(TextButton, 'Review'), findsOneWidget);
+          expect(find.widgetWithText(TextButton, 'Cancel'), findsOneWidget);
+          await capture('project-page-1280x720-handoff');
+          await tap(find.widgetWithText(TextButton, 'Review'));
+          expect(find.text('Saved research'), findsOneWidget);
+          await close();
+          await tap(find.widgetWithText(TextButton, 'Cancel'));
+          expect(ws.delegations.single['status'], 'cancelled');
+        } else {
+          expect(
+            find.text('2 sources · 2 need checking · 0 disputed'),
+            findsNWidgets(2),
+          );
+          await capture('project-page-360px');
+          await tap(find.text('Plan').first);
+          expect(find.text('Delegations (1)'), findsOneWidget);
+          expect(find.text('2 evidence proposals'), findsOneWidget);
+          await capture('project-page-360px-handoff');
+          await tap(find.byTooltip('Close details'));
           await tap(
             find.byKey(const ValueKey('workspace-sidebar-open-button')),
           );
+          await settle();
+          expect(find.text('Items'), findsOneWidget);
+          await capture('project-page-360px-items');
         }
-        expect(find.byKey(const ValueKey('workspace-chat-column')), findsOneWidget);
-        expect(find.byKey(const ValueKey('workspace-chat-header')), findsNothing);
-        expect(find.byKey(const ValueKey('workspace-model-chip')), findsNothing);
+        expect(find.byKey(PageStorageKey(thread)), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('workspace-chat-column')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('workspace-chat-header')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('workspace-model-chip')),
+          findsNothing,
+        );
         expect(find.text('Chats'), findsOneWidget);
         expect(find.byKey(ValueKey('workspace-thread-$pid-0')), findsOneWidget);
         expect(find.byKey(ValueKey('workspace-thread-$pid-1')), findsOneWidget);
         for (final role in [2, 3, 4, 5, 6]) {
-          expect(find.byKey(ValueKey('workspace-thread-$pid-$role')), findsNothing);
+          expect(
+            find.byKey(ValueKey('workspace-thread-$pid-$role')),
+            findsNothing,
+          );
         }
         expect(
           find.descendant(
@@ -263,18 +341,28 @@ void main() {
         }
         final sidebar = find.byKey(const ValueKey('workspace-sidebar'));
         await tap(
-          find.descendant(of: sidebar, matching: find.text('Content')),
+          find.descendant(
+            of: sidebar,
+            matching: find.text('Aqueduct cut').first,
+          ),
         );
         expect(find.textContaining('Deadline: 2026-07-30'), findsOneWidget);
+        await close();
         if (desktop) {
-          await tap(find.text('Previous work'));
-          expect(find.text('Old cover concept'), findsOneWidget);
-          await tap(find.text('Editor').last);
-          expect(find.text('Original editor notes'), findsWidgets);
-          await tap(find.text('Continue with manager'));
-          expect(ws.messages(thread).last['fromHistory'], '$pid/5');
+          await tap(find.byTooltip('Work details'));
+          await tap(find.text('Plan').first);
+          expect(
+            find.descendant(
+              of: sidebar,
+              matching: find.text('Old cover concept'),
+            ),
+            findsOneWidget,
+          );
           await tap(
-            find.descendant(of: sidebar, matching: find.text('Research')),
+            find.descendant(
+              of: sidebar,
+              matching: find.text('Sources & Insights'),
+            ),
           );
           await tap(find.text('Which era built the arches?'));
           expect(find.text('Two written sources agree.'), findsOneWidget);
@@ -285,15 +373,16 @@ void main() {
           await tap(find.text('Draft in manager chat'));
           expect(find.text('What dates are supported?'), findsOneWidget);
           await tap(
-            find.descendant(of: sidebar, matching: find.text('Calendar')),
+            find.descendant(of: sidebar, matching: find.text('Schedule')),
           );
           expect(find.text('Deadline · 2026-07-30'), findsOneWidget);
           await close();
-          await tap(
+          await tap(find.text('Files').first);
+          expect(find.text('Files'), findsOneWidget);
+          expect(
             find.descendant(of: sidebar, matching: find.text('Files')),
+            findsNothing,
           );
-          expect(find.text('Reusable workspace assets'), findsOneWidget);
-          await close();
           await tap(find.byTooltip('Project settings'));
           expect(find.text('Project settings'), findsOneWidget);
           await close();
@@ -305,11 +394,18 @@ void main() {
           );
           await tap(find.byTooltip('Close browser'));
           expect(find.byKey(const ValueKey('browser-side')), findsNothing);
+        }
+        if (!desktop) {
           await tap(
-            find.descendant(of: sidebar, matching: find.text('Content')),
+            find.byKey(const ValueKey('workspace-sidebar-open-button')),
           );
         }
-        await tap(find.text('Aqueduct cut').last);
+        await tap(
+          find.descendant(
+            of: sidebar,
+            matching: find.text('Aqueduct cut').last,
+          ),
+        );
         expect(find.text('Versions & previews'), findsOneWidget);
         await tap(find.text('Version 1 · Current'));
         expect(find.text('Checked source boundaries'), findsOneWidget);

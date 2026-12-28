@@ -88,11 +88,9 @@ void main() {
       await t.tap(find.text('Scroll fixture').first);
       await t.pumpAndSettle();
       await check(manager);
-      await t.tap(find.text('Content'));
-      await t.pumpAndSettle();
-      await t.tap(find.byTooltip('Close').last);
-      await t.pumpAndSettle();
-      final sidebarOpen = find.byKey(const ValueKey('workspace-sidebar-open-button'));
+      final sidebarOpen = find.byKey(
+        const ValueKey('workspace-sidebar-open-button'),
+      );
       if (sidebarOpen.evaluate().isNotEmpty) {
         await t.tap(sidebarOpen);
         await t.pumpAndSettle();

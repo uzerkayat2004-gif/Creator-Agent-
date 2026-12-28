@@ -91,13 +91,19 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byTooltip('Work details'), findsNothing);
       final pid = w.active.single['id'];
-      w.add('$pid/1', 'Earlier research on Roman bridges.', source: 'Researcher');
+      w.add(
+        '$pid/1',
+        'Earlier research on Roman bridges.',
+        source: 'Researcher',
+      );
       await t.tap(find.text('Bridge Short').first);
       await t.pumpAndSettle();
       expect(find.text('Project manager'), findsWidgets);
       expect(t.takeException(), isNull);
       if (size.width < 1000) {
-        await t.tap(find.byKey(const ValueKey('workspace-sidebar-open-button')));
+        await t.tap(
+          find.byKey(const ValueKey('workspace-sidebar-open-button')),
+        );
         await t.pumpAndSettle();
       }
       final sidebar = find.byKey(const ValueKey('workspace-sidebar'));
@@ -105,20 +111,17 @@ void main() {
         find.descendant(of: sidebar, matching: find.text('Researcher')),
         findsOneWidget,
       );
-      await t.tap(find.descendant(of: sidebar, matching: find.text('Content')));
-      await t.pumpAndSettle();
-      expect(find.text('No content items yet.'), findsOneWidget);
-      await t.tap(find.byTooltip('Close').last);
-      await t.pumpAndSettle();
-      if (size.width < 1000) {
-        await t.tap(find.byKey(const ValueKey('workspace-sidebar-open-button')));
-        await t.pumpAndSettle();
-      }
+      expect(
+        find.descendant(of: sidebar, matching: find.text('Items')),
+        findsOneWidget,
+      );
       await t.tap(find.byKey(ValueKey('workspace-thread-$pid-1')));
       await t.pumpAndSettle();
       expect(find.text('Earlier research on Roman bridges.'), findsWidgets);
       if (size.width < 1000) {
-        await t.tap(find.byKey(const ValueKey('workspace-sidebar-open-button')));
+        await t.tap(
+          find.byKey(const ValueKey('workspace-sidebar-open-button')),
+        );
         await t.pumpAndSettle();
       }
       await t.tap(find.byKey(ValueKey('workspace-thread-$pid-0')));
@@ -132,10 +135,14 @@ void main() {
         await t.pumpAndSettle();
       }
       if (size.width < 1000) {
-        await t.tap(find.byKey(const ValueKey('workspace-sidebar-open-button')));
+        await t.tap(
+          find.byKey(const ValueKey('workspace-sidebar-open-button')),
+        );
         await t.pumpAndSettle();
       }
-      await t.tap(find.descendant(of: sidebar, matching: find.text('Main chat')));
+      await t.tap(
+        find.descendant(of: sidebar, matching: find.text('Main chat')),
+      );
       await t.pumpAndSettle();
       expect(find.text('Keep this note'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
