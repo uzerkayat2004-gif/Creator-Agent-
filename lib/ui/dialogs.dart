@@ -1846,7 +1846,11 @@ extension _AppDialogs on _DeskState {
         workspace: ws,
         project: p,
         initialTab: initialTab,
-        onChanged: refresh,
+        onChanged: () {
+          refresh();
+          // A checked source or added clip may be what the work waited for.
+          ctrl.work.advance();
+        },
         onAssembleVideo: video,
         onRenderHyperframes: () => unawaited(_triggerQuickRoleAction(p, 5)),
         onGenerateVoiceover: () => unawaited(_triggerQuickRoleAction(p, 4)),

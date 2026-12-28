@@ -41,6 +41,7 @@ class MonidResult {
     this.retryAfter,
     this.runId,
     this.charged = false,
+    this.retrievedAt,
   });
 
   final MonidOutcome outcome;
@@ -49,6 +50,9 @@ class MonidResult {
   final Duration? retryAfter;
   final String? runId;
   final bool charged;
+
+  /// When the public data was fetched. Set for answers kept from earlier.
+  final DateTime? retrievedAt;
 
   Map<String, dynamic> toToolJson() => {
     'ok': outcome == MonidOutcome.ok || outcome == MonidOutcome.empty,
@@ -368,6 +372,7 @@ class MonidClient {
         return MonidResult(
           data == null || _empty(data) ? MonidOutcome.empty : MonidOutcome.ok,
           data: data,
+          retrievedAt: at,
         );
       }
     }

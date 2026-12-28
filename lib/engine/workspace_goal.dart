@@ -45,8 +45,9 @@ Future<Data> _runWorkspaceGoal(
   String? requestKey,
   ResearchAssignment? independentResearch,
   String researchJustification,
-  ({String audio, String captions})? preparedNarration,
-) async {
+  ({String audio, String captions})? preparedNarration, {
+  _WorkRun? work,
+}) async {
   final ws = ctrl.workspace;
   final workEpoch = ctrl.background.epoch;
   final server = ctrl.bridge;
@@ -56,6 +57,11 @@ Future<Data> _runWorkspaceGoal(
       project['closed'] == true ||
       server == null ||
       ctrl._disposed) {
+    if (work != null && !ctrl._disposed) {
+      return work.job
+        ..['status'] = 'failed'
+        ..['reason'] = 'This project is closed, so the work stopped.';
+    }
     return {
       'status': 'needs_input',
       'reason': 'An active workspace and local tools are required.',
@@ -67,7 +73,7 @@ Future<Data> _runWorkspaceGoal(
       'reason': 'Enter a topic without protected details.',
     };
   }
-  if (project['kind'] == 4) {
+  if (project['kind'] == 4 && work == null) {
     final liveItem = itemId == null
         ? ws.startBrief(project, topic)
         : ws.contentItem(itemId);
@@ -91,6 +97,14 @@ Future<Data> _runWorkspaceGoal(
     };
   }
   if (ctrl.allPaused || ws.carriesForgotten(topic)) {
+    if (work != null) {
+      return work.job
+        ..['status'] = ctrl.allPaused ? 'paused' : 'failed'
+        ..['pausedBy'] = 'all'
+        ..['reason'] = ctrl.allPaused
+            ? 'All work is paused.'
+            : 'This topic contains details you removed.';
+    }
     return {
       'status': 'needs_input',
       'reason': 'Work is paused or this topic contains removed details.',
@@ -100,6 +114,7 @@ Future<Data> _runWorkspaceGoal(
   final earlier = ws.goals
       .where(
         (g) =>
+            work == null &&
             g['workspaceId'] == pid &&
             g['requestKey'] == key &&
             (itemId == null
@@ -172,8 +187,16 @@ Future<Data> _runWorkspaceGoal(
   // Version checks now use the item's own inputs, including jobs started
   // without an explicit selection. Switching the visible item is harmless.
   if (ws.goals.any(
-    (job) => job['itemId'] == current.id && job['status'] == 'running',
+    (job) =>
+        job['itemId'] == current.id &&
+        job['status'] == 'running' &&
+        !identical(job, work?.job),
   )) {
+    if (work != null) {
+      return work.job
+        ..['status'] = 'needs_input'
+        ..['reason'] = 'This item already has a running job.';
+    }
     return {
       'status': 'needs_input',
       'reason': 'This item already has a running job.',
@@ -186,21 +209,28 @@ Future<Data> _runWorkspaceGoal(
         caseSensitive: false,
       ).hasMatch(topic);
   final outlineOnly = current.stopPoint == 'outline_only';
-  final shortPlan = outlineOnly || mode == 'shot_list';
+  final shortPlan =
+      outlineOnly || mode == 'shot_list' || work?.text == true;
   const actor = 'project-manager';
   const ownerLabel = 'Project manager';
   final steps = <Data>[
     {
       'id': 'research',
       'role': ownerLabel,
-      'title': 'Check source evidence',
+      'title': work == null
+          ? 'Check source evidence'
+          : 'Find and read sources',
       'status': 'pending',
     },
     if (!researchOnly)
       {
         'id': 'planning',
         'role': ownerLabel,
-        'title': 'Check scenes and narration',
+        'title': work == null
+            ? 'Check scenes and narration'
+            : work.text
+            ? 'Write the drafts'
+            : 'Write the plan',
         'status': 'pending',
       },
     if (!researchOnly && !shortPlan)
@@ -218,7 +248,10 @@ Future<Data> _runWorkspaceGoal(
         'status': 'pending',
       },
   ];
-  final job = ws.createGoal(projectId: pid, title: topic, steps: steps);
+  // Asked-for work keeps one record from request to review.
+  final job =
+      work?.job ?? ws.createGoal(projectId: pid, title: topic, steps: steps);
+  job['steps'] = steps;
   final baseVersion = current.currentRevisionId;
   final thread = '$pid/0';
   final jobId = job['id'] as String;
@@ -235,13 +268,19 @@ Future<Data> _runWorkspaceGoal(
     'deliverableMode': researchOnly ? 'research' : mode,
     'legacyInputs': false,
 
-    'reasoningTurns': 0,
-    'helperTurns': 0,
-    'toolCalls': 0,
-    'workerProcesses': 0,
+    if (work == null || job['toolCalls'] == null) ...{
+      'reasoningTurns': 0,
+      'helperTurns': 0,
+      'toolCalls': 0,
+      'workerProcesses': 0,
+    },
     'status': 'running',
   });
-  final history = <Data>[], calls = <Data>[], workers = <String>[];
+  List<T> kept<T>(String field) =>
+      work == null ? <T>[] : [...(job[field] as List? ?? const []).cast<T>()];
+  final history = kept<Data>('stages'),
+      calls = kept<Data>('tools'),
+      workers = kept<String>('workers');
   job.addAll({'stages': history, 'tools': calls, 'workers': workers});
   late CapabilityGrant grant;
   var index = 0;
@@ -281,15 +320,28 @@ Future<Data> _runWorkspaceGoal(
   }
 
   void post(String message, {String? path}) => ws.add(
-    thread,
+    job['threadKey'] as String? ?? thread,
     message,
     source: ownerLabel,
     origin: 'local',
-    project: pid,
+    project: HomeWork.isHome(pid) ? null : pid,
     artifactPath: path,
   );
   Data stop(String reason, {bool error = false}) {
     if (ctrl._disposed) return job;
+    // Stopped or paused by the creator: that stands.
+    if (work?.stopped == true) {
+      persist();
+      return job;
+    }
+    if (work != null && ctrl.allPaused) {
+      steps[index]['status'] = 'pending';
+      job['status'] = 'paused';
+      job['pausedBy'] = 'all';
+      job['reason'] = 'All work is paused. This carries on when you resume.';
+      persist();
+      return job;
+    }
     steps[index]['status'] = error ? 'error' : 'blocked';
     job['status'] = error ? 'failed' : 'needs_input';
     job['reason'] = reason;
@@ -308,6 +360,9 @@ Future<Data> _runWorkspaceGoal(
   }
 
   void checkCurrent() {
+    if (work?.stopped == true || work?.owner.recheck(job) == true) {
+      throw const _GoalBlocked('Stopped.');
+    }
     if (ctrl.allPaused ||
         ctrl._disposed ||
         ctrl.background.epoch != workEpoch) {
@@ -325,6 +380,17 @@ Future<Data> _runWorkspaceGoal(
         saved.currentRevisionId != baseVersion ||
         saved.stage != job['stage'] ||
         ws.goalInputVersion(saved) != job['inputVersion']) {
+      if (work != null &&
+          saved != null &&
+          !saved.archived &&
+          live?['closed'] != true &&
+          saved.currentRevisionId == baseVersion) {
+        // Edited while this ran: use the edited version, with the same job.
+        job['gate'] = 'changed';
+        throw const _GoalBlocked(
+          'You changed the plan or sources, so I am starting this part again.',
+        );
+      }
       throw const _GoalBlocked(
         'The item or its inputs changed. Start a new job for the current version.',
       );
@@ -346,10 +412,21 @@ Future<Data> _runWorkspaceGoal(
         'This workspace does not authorize ${toolCatalog[name]?.label ?? name} during ${job['stage']}.',
       );
     }
+    // A finished file is used again after a stop or restart, never remade.
+    final keepKey = work == null || job['stage'] != 'production'
+        ? null
+        : contentHash(jsonEncode([name, args]));
+    final saved = keepKey == null ? null : (job['finished'] as Map?)?[keepKey];
+    if (saved is Map &&
+        ws.mediaVersion((saved['files'] as List).cast<String>()) ==
+            saved['version']) {
+      return Map<String, dynamic>.from(saved['result'] as Map);
+    }
     final call = <String, dynamic>{
       'tool': name,
       'stage': job['stage'],
       'status': 'running',
+      if (work != null) 'at': now(),
     };
     calls.add(call);
     job['toolCalls'] = calls.length;
@@ -382,6 +459,17 @@ Future<Data> _runWorkspaceGoal(
       );
       checkCurrent();
       call['status'] = result['ok'] == true ? 'ok' : 'failed';
+      if (keepKey != null && result['ok'] == true) {
+        final files = [
+          for (final field in ['path', 'captionsPath', 'srtPath'])
+            if (result[field] case final String path) path,
+        ];
+        (job['finished'] ??= <String, dynamic>{})[keepKey] = {
+          'result': result,
+          'files': files,
+          'version': ws.mediaVersion(files),
+        };
+      }
       persist();
       return result;
     } catch (_) {
@@ -477,7 +565,15 @@ Future<Data> _runWorkspaceGoal(
       revisionId: current.currentRevisionId,
       includeProjectLevel: false,
     );
-    if (currentEvidence().isEmpty) {
+    if (work != null) {
+      current = work.ownStory(current);
+      if (work.researches) {
+        current = await work.research(current, tool);
+      }
+      job['inputVersion'] = ws.goalInputVersion(current);
+      persist();
+      checkCurrent();
+    } else if (currentEvidence().isEmpty) {
       final found = await tool('ca_youtube_search', {
         'query': clip(topic, 200),
         'shortsOnly': project['kind'] != 4,
@@ -520,11 +616,27 @@ Future<Data> _runWorkspaceGoal(
             : 'Research stop: candidate references need owner verification. No cut was produced.',
       );
     }
-    if (!checked) {
+    if (!checked && work == null) {
       return stop('A source needs owner verification before production.');
     }
     steps[index++]['status'] = 'done';
     stage('planning');
+    if (work != null) {
+      if (work.text) {
+        await work.writeCopy(current);
+        checkCurrent();
+        return finish(await work.write(current));
+      }
+      current = await work.plan(current);
+      job['inputVersion'] = ws.goalInputVersion(current);
+      persist();
+      checkCurrent();
+      if (!outlineOnly) {
+        if (work.gate(current) case final needed?) throw needed;
+        await work.writeCopy(current);
+        checkCurrent();
+      }
+    }
     final shots = current.shots;
     if (shots.isEmpty) {
       return stop(
@@ -533,7 +645,15 @@ Future<Data> _runWorkspaceGoal(
     }
     if (outlineOnly) {
       return finish(
-        'Outline stop: ${shots.length} scene notes are saved. No cut was rendered.',
+        work == null
+            ? 'Outline stop: ${shots.length} scene notes are saved. No cut was rendered.'
+            : [
+                'The plan for “${current.title}” is saved. No video was made.',
+                for (final (i, s) in shots.indexed)
+                  '${i + 1}. ${s['visual']} (${s['durationSec']} s)\n   ${s['narration']}',
+                if (!checked) 'The facts still need your check in Sources.',
+                for (final l in (job['unsupported'] as List? ?? const [])) 'Nothing in the sources supports: “$l”',
+              ].join('\n'),
       );
     }
     if (shots.length > 12) {
@@ -643,7 +763,7 @@ Future<Data> _runWorkspaceGoal(
     for (final required in [
       render,
       if (preparedNarration == null) ...[
-        'ca_tts_generate',
+        if (work?.onCamera != true) 'ca_tts_generate',
         if (ctrl.vault.read('elevenlabs-api-key') == null)
           'ca_transcribe_audio',
       ],
@@ -655,9 +775,58 @@ Future<Data> _runWorkspaceGoal(
         );
       }
     }
-    final tts = preparedNarration == null
-        ? await tool('ca_tts_generate', {'projectId': pid, 'text': narration})
-        : null;
+    Future<Data> local(String name, Data args) async {
+      checkCurrent();
+      final result = await server.toolkit.inJob(jobId, output, (command) {
+        workers.add(command);
+        job['workerProcesses'] = workers.length;
+      }, () => server.toolkit.invoke(name, args, projectId: pid));
+      checkCurrent();
+      return result;
+    }
+
+    final total = shots.fold<num>(
+      0,
+      (sum, shot) => sum + (shot['durationSec'] as num? ?? 4),
+    );
+    var tts = preparedNarration != null
+        ? null
+        : work?.onCamera == true
+        ? await local('clip_audio', {
+            'scenes': [
+              for (final (i, shot) in shots.indexed)
+                {'path': scenePaths[i], 'durationSec': shot['durationSec']},
+            ],
+          })
+        : await tool('ca_tts_generate', {'projectId': pid, 'text': narration});
+    if (work != null && !work.onCamera && tts?['ok'] == true) {
+      // The voice is fitted to the scenes, so sound and picture end together.
+      final key = contentHash(jsonEncode([tts!['path'], total]));
+      final fitted = (job['finished'] as Map?)?[key];
+      if (fitted is Map &&
+          ws.mediaVersion((fitted['files'] as List).cast<String>()) ==
+              fitted['version']) {
+        tts = Map<String, dynamic>.from(fitted['result'] as Map);
+      } else {
+        tts = await local('fit_narration', {
+          'path': tts['path'],
+          'srtPath': ?tts['captionsPath'],
+          'targetSec': total,
+        });
+        final files = [
+          for (final field in ['path', 'captionsPath'])
+            if (tts[field] case final String path) path,
+        ];
+        if (tts['ok'] == true) {
+          (job['finished'] ??= <String, dynamic>{})[key] = {
+            'result': tts,
+            'files': files,
+            'version': ws.mediaVersion(files),
+          };
+        }
+        persist();
+      }
+    }
     final audio = preparedNarration?.audio ?? fileFrom(tts!, {'.mp3', '.wav'});
     if (audio == null) {
       final detail = tts?['error'] is String
@@ -694,6 +863,7 @@ Future<Data> _runWorkspaceGoal(
       } else ...{
         'title': current.title,
         'theme': 'twilight',
+        'captionsPath': captions,
         'fps': 24,
         'shots': [
           for (final shot in shots)
@@ -701,14 +871,21 @@ Future<Data> _runWorkspaceGoal(
               'durationSec': shot['durationSec'] ?? 4,
               for (final field in ['visual', 'narration', 'caption'])
                 if (shot[field] is String) field: shot[field],
+              'diagram': ?shot['diagram'],
             },
         ],
       },
     });
     final video = fileFrom(cut, {'.mp4'});
     if (video == null) {
+      if (work != null) {
+        checkCurrent();
+        work.block(const _WorkStop('', error: true, later: true));
+      }
       return stop(
-        'No narrated cut was produced. Check the renderer and its inputs.',
+        cut['stage'] is String && cut['error'] is String
+            ? 'No narrated cut was produced. ${SecretVault.redact('${cut['error']}')}'
+            : 'No narrated cut was produced. Check the renderer and its inputs.',
         error: true,
       );
     }
@@ -774,6 +951,31 @@ Future<Data> _runWorkspaceGoal(
     if (!targetDurationOkay) {
       issues.add('The cut is outside ±15% of the requested $targetDuration-second target.');
     }
+    if (work != null) {
+      if (!work.onCamera &&
+          targetDuration != null &&
+          (actualDuration - targetDuration).abs() > 1) {
+        issues.add('The cut is ${actualDuration.toStringAsFixed(1)} seconds instead of $targetDuration.');
+      }
+      Set<String> words(String text) => {
+        for (final m in RegExp(r"[a-z']{4,}").allMatches(text.toLowerCase())) m[0]!,
+      };
+      final said = words(narration);
+      final shown = words(File(captions).readAsStringSync());
+      if (!work.onCamera &&
+          said.isNotEmpty &&
+          said.intersection(shown).length < said.length * 0.6) {
+        issues.add('The captions do not match the narration.');
+      }
+      job['checked'] = {
+        'width': videoStream?['width'],
+        'height': videoStream?['height'],
+        'durationSec': actualDuration,
+        'decoded': probe['decodeOk'] == true,
+        'audio': streams.any((s) => s['codec_type'] == 'audio'),
+        'captions': captionsOkay,
+      };
+    }
     quality['issues'] = issues;
     quality['ok'] = issues.isEmpty;
     quality['ready'] = issues.isEmpty;
@@ -813,7 +1015,13 @@ Future<Data> _runWorkspaceGoal(
       itemId: current.id,
       variantId: variant.id,
       baseRevisionId: variant.currentRevisionId,
-      content: {'jobId': jobId, 'objective': topic, 'preview': video},
+      content: {
+        'jobId': jobId,
+        'objective': topic,
+        'preview': video,
+        if (work != null) 'shots': shots,
+        if (work != null) 'durationSec': actualDuration,
+      },
       outputManifest: [
         for (final (i, kind) in [
           'video',
@@ -920,14 +1128,32 @@ Future<Data> _runWorkspaceGoal(
     approval['itemId'] = current.id;
     approval['revisionId'] = revision.id;
     steps[index]['status'] = 'pending';
+    final package = work?.deliver(current, video: video) ?? '';
+    if (package.isNotEmpty) {
+      // Copy saved beside the cut never takes its place as the current version.
+      final saved = ws.contentItem(current.id)!;
+      if (saved.currentRevisionId != revision.id) {
+        ws.updateContentItem(saved.copyWith(currentRevisionId: revision.id));
+      }
+    }
     post(
-      'Your narrated cut and covers are ready for private review in Activity. Nothing was published.',
+      work == null
+          ? 'Your narrated cut and covers are ready for private review in Activity. Nothing was published.'
+          : '${job['explanation'] is String && job['explanation'] != '' && job['revisionOf'] == null ? '${job['explanation']}\n\n' : ''}The private cut of “${current.title}” is ready: ${actualDuration.toStringAsFixed(1)} seconds, vertical 1080 × 1920, with voice, captions and two covers. I checked that it plays to the end. Please judge the look and the wording yourself. It is in Activity for your review; nothing was published.${package.isEmpty ? '' : '\n\n$package'}',
       path: video,
     );
     persist();
     return job;
   } on _GoalBlocked catch (blocked) {
     return stop(blocked.reason);
+  } on _WorkStop catch (blocked) {
+    try {
+      checkCurrent();
+    } on _GoalBlocked catch (changed) {
+      return stop(changed.reason);
+    }
+    work?.block(blocked);
+    return stop(blocked.reason, error: blocked.error);
   } catch (_) {
     return stop(
       'The workspace manager could not finish ${steps[index]['id']}. Check the last tool result in Activity.',

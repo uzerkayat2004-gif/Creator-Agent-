@@ -39,6 +39,7 @@ import 'tool_routing.dart';
 import 'turn_policy.dart';
 import '../data/memory_brief.dart' hide resolveBrief;
 import '../data/memory_brief.dart' as memory show resolveBrief;
+import '../data/memory_meaning.dart' show SegmentKind, destinationId, destinationLabel, pickLabel, picksIn, segmentsOf;
 import '../data/memory_chat.dart';
 import 'phase1_contracts.dart';
 import 'project_brief.dart';
@@ -50,6 +51,7 @@ import '../data/workspace_contracts.dart';
 import 'run_store.dart';
 import 'research_assignment.dart';
 import 'monid_client.dart';
+import 'watch_results.dart';
 import 'public_links.dart';
 import 'background_scheduler.dart';
 import '../tools/skill.dart';
@@ -59,6 +61,9 @@ import '../tools/retry_policy.dart';
 import '../tools/change_evidence.dart';
 
 part 'creator_schedule.dart';
+part 'topic_watches.dart';
+part 'watch_chat.dart';
+part 'private_work.dart';
 part 'workspace_goal.dart';
 part 'manager_access.dart';
 part 'workspace_research.dart';
@@ -179,8 +184,10 @@ class AgentController extends ChangeNotifier {
       workspace: workspace,
       dataDir: dataDir,
       transport: monidTransport,
+      clock: () => timeNow(),
     );
-    unawaited(
+    // A preview or test never reads saved keys elsewhere or resumes lookups.
+    if (autoStart) unawaited(
       MonidKeyImporter().run(
         appVault: vault,
         workspace: workspace,
@@ -195,7 +202,7 @@ class AgentController extends ChangeNotifier {
             MonidOutcome.ok,
       ),
     );
-    unawaited(monid.resumePending());
+    if (autoStart) unawaited(monid.resumePending());
     this.engine.modelListDue = () => unawaited(refreshStatus());
     phoneLink = PhoneLink(workspace: workspace, vault: vault, gateway: gateway);
     this.toolkit = toolkit ?? CreatorToolkit(dataDir: dataDir);
@@ -216,6 +223,7 @@ class AgentController extends ChangeNotifier {
     _recoverRuns();
     _interruptResearch(ResearchState.interrupted);
     reconcileSchedules();
+    work.recover();
     bridge = CreatorBridgeServer(
       runs: runs,
       workspace: workspace,
@@ -254,6 +262,7 @@ class AgentController extends ChangeNotifier {
   final String dataDir;
   final SecretVault vault;
   late final MonidClient monid;
+  late final PrivateWork work = PrivateWork(this);
   final String? elevenLabsBaseUrl;
   final ElevenLabsTransport? elevenLabsTransport;
   final CreatorEngine engine;
@@ -1401,6 +1410,7 @@ class AgentController extends ChangeNotifier {
     if (project != null && _projectCommand.hasMatch(text.trim())) {
       return 'project';
     }
+    if (work.takes(text.trim(), threadKey, project)) return 'work';
     if (TurnLimits.parse(text).offlineOnly) return 'offline';
     if (_entryFor(text, threadKey, project) != null) return 'here';
     if (_unclear.containsKey(threadKey)) {
@@ -1542,8 +1552,8 @@ class AgentController extends ChangeNotifier {
 
   /// Preferences for one piece of work, and the service that does it.
   ResolveBrief? resolveBrief = memory.resolveBrief;
-  StartPrivateWork? startPrivateWork;
-  ControlPrivateWork? controlPrivateWork;
+  late StartPrivateWork? startPrivateWork = work.start;
+  late ControlPrivateWork? controlPrivateWork = work.control;
   ContentItem? _savedItem;
   final _askedChoice = <String, String>{};
 
@@ -1657,7 +1667,46 @@ class AgentController extends ChangeNotifier {
         return const SendResult(SendOutcome.handledLocally);
       }
     }
-    if (project != null && _projectCommand.hasMatch(text)) {
+    if (!automated &&
+        !isPairDraft &&
+        parentRun == null &&
+        retryUserMessageId == null &&
+        roleIdx == 0 &&
+        !phoneLink.isReader &&
+        !isBlockedContent(text) &&
+        !workspace.carriesForgotten(text)) {
+      final reply =
+          _watchReply(text, threadKey, project) ??
+          (isBusy(threadKey) || project?['closed'] == true
+              ? null
+              : await work.reply(
+                  text,
+                  threadKey,
+                  project,
+                  review: review,
+                ));
+      if (reply != null) {
+        workspace.add(threadKey, text, me: true, clientMessageId: messageId, origin: 'local');
+        workspace.add(
+          threadKey,
+          reply,
+          source: 'Creator manager',
+          origin: 'local',
+          state: 'complete',
+        );
+        _maybeFirstMessageBrief(threadKey: threadKey, automated: automated);
+        workspace.save();
+        notifyListeners();
+        return const SendResult(SendOutcome.handledLocally);
+      }
+    }
+    // A request for a piece is read in one place. The commands below are the
+    // older fixed phrases and what they still guard.
+    final asked = automated || parentRun != null || retryUserMessageId != null
+        ? null
+        : _entryFor(text, threadKey, project);
+    final entered = asked?.act == _Act.save || asked?.act == _Act.work;
+    if (project != null && _projectCommand.hasMatch(text) && !(entered && roleIdx == 0 && !deviceOnly && !isPairDraft && !phoneLink.isReader)) {
       if (roleIdx != 0 ||
           threadKey != '${project['id']}/0' ||
           project['closed'] == true ||
@@ -1762,6 +1811,7 @@ class AgentController extends ChangeNotifier {
         parentRun == null &&
         retryUserMessageId == null &&
         !isBlockedContent(text) &&
+        asked?.act != _Act.save &&
         _mainShortRequest.hasMatch(text)) {
       final matches = workspace.active.where((candidate) {
         final name = candidate['name'].toString().trim();

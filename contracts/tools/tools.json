@@ -1639,6 +1639,10 @@
             "type": "string",
             "maxLength": 4000
           },
+          "captionsPath": {
+            "type": "string",
+            "maxLength": 4000
+          },
           "fps": {
             "type": "integer",
             "minimum": 8,
@@ -1663,6 +1667,9 @@
                 "caption": {
                   "type": "string",
                   "maxLength": 4000
+                },
+                "diagram": {
+                  "type": "object"
                 }
               },
               "additionalProperties": false

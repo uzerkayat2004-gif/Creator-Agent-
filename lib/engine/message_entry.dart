@@ -55,6 +55,14 @@ extension MessageEntry on AgentController {
         if (p != null && p['closed'] != true) target = p;
       }
       if (target != null) intent = readIntent(workspace, text, threadKey: '${target['id']}/0');
+      // A short follow-up is about the piece this chat made last.
+      if (target == null && const {CreatorGoal.revise, CreatorGoal.pause, CreatorGoal.cancel, CreatorGoal.resume}.contains(intent.goal)) {
+        final recent = work.recentItem('home');
+        if (recent != null) {
+          target = workspace.find(recent.workspaceId);
+          intent = _onItem(readIntent(workspace, text, threadKey: '${recent.workspaceId}/0'), recent.id);
+        }
+      }
     }
     switch (intent.goal) {
       case CreatorGoal.pause || CreatorGoal.cancel || CreatorGoal.resume:
@@ -90,7 +98,21 @@ extension MessageEntry on AgentController {
     }
   }
 
-  static String? _idOf(Data? p) => p?['id'] as String?;
+  /// Work from Main Chat has no project, so none is ever named for it.
+  static String? _idOf(Data? p) => HomeWork.isHome(p) ? null : p?['id'] as String?;
+
+  static CreatorIntent _onItem(CreatorIntent intent, String? itemId) => CreatorIntent(
+    goal: intent.goal,
+    contentClass: intent.contentClass,
+    destinations: intent.destinations,
+    format: intent.format,
+    itemId: intent.itemId ?? itemId,
+    stopAt: intent.stopAt,
+    private: intent.private,
+    oneOff: intent.oneOff,
+    needsFreshEvidence: intent.needsFreshEvidence,
+    publishRequested: intent.publishRequested,
+  );
 
   static bool _rendersHere(Data p) => const {'YouTube Short', 'Reels / TikTok'}.contains(kinds[(p['kind'] as int).clamp(0, kinds.length - 1)]);
 
@@ -204,6 +226,17 @@ extension MessageEntry on AgentController {
       _goalChanged();
       return const SendResult(SendOutcome.handledLocally);
     }
+    if (intent.goal != CreatorGoal.revise) {
+      // One story is one piece of work, however often it is told.
+      final earlier = work.earlierFor(text, intent, brief, threadKey);
+      if (earlier != null) {
+        if (earlier.itemId != null) _askedChoice[threadKey] = text;
+        _say(threadKey, earlier.said, project);
+        workspace.save();
+        _goalChanged();
+        return const SendResult(SendOutcome.handledLocally);
+      }
+    }
     ContentItem? item = intent.itemId == null ? null : workspace.contentItem(intent.itemId!);
     if (project != null && item == null) {
       final title = _conceptFor(project, text);
@@ -295,18 +328,7 @@ extension MessageEntry on AgentController {
     if (item != null) ack['itemId'] = item.id;
     workspace.save();
     _goalChanged();
-    final wanted = CreatorIntent(
-      goal: intent.goal,
-      contentClass: intent.contentClass,
-      destinations: intent.destinations,
-      format: intent.format,
-      itemId: item?.id ?? intent.itemId,
-      stopAt: intent.stopAt,
-      private: intent.private,
-      oneOff: intent.oneOff,
-      needsFreshEvidence: intent.needsFreshEvidence,
-      publishRequested: intent.publishRequested,
-    );
+    final wanted = _onItem(intent, item?.id);
     final start = startPrivateWork;
     final Future<Data> job = start != null
         ? start(
@@ -376,9 +398,13 @@ extension MessageEntry on AgentController {
 
   String? _ideaIn(String text) {
     final low = text.toLowerCase();
-    if (!RegExp(r'\b(?:ideas?|angles?|concepts?|topics?|hooks?)\b').hasMatch(low) || RegExp(r'\bremember\b').hasMatch(low)) return null;
+    if (!RegExp(r'\b(?:ideas?|angles?|concepts?|topics?|hooks?|shorts?|reels?|videos?|posts?|carousels?|threads?)\b').hasMatch(low) || RegExp(r'\bremember\b').hasMatch(low)) return null;
     final after = RegExp(r':\s*(.{6,})$', dotAll: true).firstMatch(text)?[1]?.trim();
     if (after != null) return after;
+    if (RegExp(r'\b(?:shorts?|reels?|videos?|posts?|carousels?|threads?)\b').hasMatch(low)) {
+      final about = RegExp(r'\b(?:about|on|covering)\s+([^.!?\n]{4,}?)(?=,|\s+(?:and|but)\s+(?:just|only|save|do)|[.!?\n]|$)', caseSensitive: false).firstMatch(text)?[1]?.trim();
+      if (about != null) return about;
+    }
     final rest = [
       for (final s in text.split(RegExp(r'(?<=[.!?])\s+|\n+')))
         if (readIntent(workspace, s, threadKey: 'home').goal == CreatorGoal.conversation && s.split(' ').length > 3) s.trim(),

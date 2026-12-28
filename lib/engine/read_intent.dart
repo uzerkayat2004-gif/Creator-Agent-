@@ -497,6 +497,8 @@ CreatorIntent readIntent(Workspace workspace, String text, {required String thre
     }
   }
 
+  if (said(r'\b(?:and|then) (?:post|publish|upload|share|tweet) (?:it|this|that|them|both)\b')) publish = true;
+
   // Short agreement takes its meaning from what was just offered.
   CreatorGoal? agreed;
   if (own.length <= 90 && _agree.hasMatch(own)) agreed = _offered(workspace, threadKey);
@@ -538,7 +540,7 @@ CreatorIntent readIntent(Workspace workspace, String text, {required String thre
     contentClass: _contentClass(own),
     destinations: destinations,
     format: format,
-    itemId: goal == CreatorGoal.make && item != null && !said(r'\b(?:first|second|third|fourth|last|latest|it|this|that)\b') ? null : item,
+    itemId: goal == CreatorGoal.make && item != null && !said(r'(?<!\d[- ])\b(?:first|second|third|fourth|last|latest|it|this|that)\b') ? null : item,
     stopAt: stopAt ?? (refusedMake && goal != CreatorGoal.make ? 'discussion' : null),
     private: private,
     oneOff: said(r"\b(?:this time|just (?:this )?once|only (?:for )?today|today only|only this (?:one|time)|for this one|(?:only|just|text only|no \w+) today|for now)\b") && !said(r'\b(?:from now on|always|every time|going forward)\b'),

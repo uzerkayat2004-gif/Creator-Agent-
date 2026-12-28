@@ -69,6 +69,7 @@ extension FounderDrafts on Workspace {
     String? angle,
     Map<String, List<Data>> parts = const {},
     String? format,
+    String? itemId,
     bool emitBubble = true,
   }) {
     final written = <String, String>{
@@ -83,6 +84,7 @@ extension FounderDrafts on Workspace {
       'source': source,
       'origin': origin,
       'projectId': ?projectId,
+      'itemId': ?itemId,
       if (angle != null && angle.trim().isNotEmpty) 'angle': clean(angle),
       'editNotes': <Data>[],
       'channels': names,
@@ -326,6 +328,7 @@ extension FounderDrafts on Workspace {
     };
     return [
       review,
+      if (post['needsRecheck'] == true) 'needs a look: something you told me behind it changed',
       if (row['checkFacts'] == true) 'check it against your correction',
       if (row['remindAt'] != null) 'reminder ${day(DateTime.parse('${row['remindAt']}'))}',
       if (row['exportedAt'] != null) 'exported',

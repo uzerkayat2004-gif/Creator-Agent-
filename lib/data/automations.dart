@@ -99,7 +99,29 @@ extension Automations on Workspace {
       recurrence: 'Once.',
       on: ((data['waitingRetry'] as Map?) ?? const {}).isNotEmpty,
     ),
-    for (final s in creatorSchedules)
+    for (final s in creatorSchedules.where((s) => s['kind'] == 'monitor'))
+      (
+        id: 'schedule:${s["id"]}',
+        name:
+            'Watch · ${[s["topic"], ...(s["channels"] is List ? s["channels"] as List : const [])].map((v) => '${v ?? ''}').where((v) => v.isNotEmpty).join(' · ')}',
+        purpose: 'Looks for new public videos on this topic or channel.',
+        trigger:
+            '${s["cadence"] == 'weekly' ? 'Every week' : 'Every day'} at ${clockLabel((s["minute"] as num?)?.toInt() ?? 0)}, your local time, while the app is open.',
+        scope:
+            'Public YouTube results for ${find('${s["projectId"]}')?["name"] ?? "its project"}.',
+        prerequisites:
+            'The project is open, its Researcher is on and work is not paused.',
+        actions: s['delivery'] == 'notify'
+            ? 'Saves new results and tells you once about recent ones, outside its quiet hours.'
+            : 'Saves new results for your next brief.',
+        budget:
+            'At most ${s["callBudget"] ?? 4} public lookups a check. No AI use.',
+        recurrence: 'Repeats until you pause or remove it.',
+        on: s['enabled'] == true,
+      ),
+    for (final s in creatorSchedules.where(
+      (s) => s['kind'] != 'monitor' && s['minute'] is num,
+    ))
       (
         id: 'schedule:${s["id"]}',
         name: '${s["name"]}',

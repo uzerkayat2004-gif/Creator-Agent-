@@ -3278,7 +3278,15 @@ class _DeskState extends State<Desk> {
                               gap,
                               goalProgressCard(
                                 goal: activeGoal,
-                                onRun: () => unawaited(startGoalPrompt(p)),
+                                onRun: activeGoal['work'] == true
+                                    ? null
+                                    : () => unawaited(startGoalPrompt(p)),
+                                onStop: ctrl.work.canStop(activeGoal)
+                                    ? () => ctrl.work.stop(activeGoal)
+                                    : null,
+                                onContinue: ctrl.work.canContinue(activeGoal)
+                                    ? () => ctrl.work.resume(activeGoal)
+                                    : null,
                                 onOpen: hasProduction
                                     ? () => shortsPanel(p)
                                     : null,

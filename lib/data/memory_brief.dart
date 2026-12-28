@@ -197,6 +197,7 @@ class _Resolver {
           : _explain(choices, storyClass),
       question: question,
       startsWithoutAsking: starts,
+      startedByRuleId: starts ? '${preparation['id']}' : null,
       suggestions: [
         for (final r in likely)
           if (!choices.any((c) => c.dimension == r.pick.dimension && c.destination == r.pick.destination) && !r.pick.exclude)

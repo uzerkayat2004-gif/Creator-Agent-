@@ -254,7 +254,7 @@ extension _ManagerPanel on _DeskState {
             icon: const Icon(Icons.add, size: 18),
             label: const Text('Schedule a chat task'),
           ),
-          for (final job in ctrl.schedules) ...[
+          for (final job in ctrl.schedules.where(CreatorSchedule.isTurn)) ...[
             gap,
             pane(
               Column(

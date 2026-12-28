@@ -2058,7 +2058,7 @@ class CreatorBridgeServer {
           'render_hyperframes',
           renderArgs,
           projectId: p?['id']?.toString() ?? scopedProjectId,
-          timeout: const Duration(seconds: 180),
+          timeout: const Duration(seconds: 420),
         );
         if (!goalJob && res['ok'] == true && p != null && res['path'] != null) {
           workspace.addArtifact(

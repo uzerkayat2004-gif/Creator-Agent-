@@ -90,6 +90,7 @@ class WorkingBrief {
     this.startsWithoutAsking = false,
     this.suggestions = const [],
     this.existingWorkId,
+    this.startedByRuleId,
   });
 
   final List<CreativeChoice> choices;
@@ -109,6 +110,10 @@ class WorkingBrief {
 
   /// Saved private work for this same story, to revise or give a fresh angle.
   final String? existingWorkId;
+
+  /// The creator's rule behind [startsWithoutAsking]. Work it started stops
+  /// when the rule is gone.
+  final String? startedByRuleId;
 
   List<Object> valuesOf(String dimension) => [
     for (final c in choices)

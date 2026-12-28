@@ -27,6 +27,7 @@ part 'attention.dart';
 part 'posting_rules.dart';
 part 'memory_records.dart';
 part 'founder_drafts.dart';
+part 'home_work.dart';
 part 'memory_learning.dart';
 part 'learning_cycle.dart';
 part 'automations.dart';
@@ -664,7 +665,11 @@ class Workspace {
       messages(key).where((m) => m['id'] == msgId).firstOrNull;
 
   Data? find(String? i) =>
-      i == null ? null : projects.where((p) => p['id'] == i).firstOrNull;
+      i == null
+      ? null
+      : i == HomeWork.id
+      ? homeWorkIfAny
+      : projects.where((p) => p['id'] == i).firstOrNull;
 
   static void initializeProjectPolicy(Data project) {
     project['policy'] ??= _mutableWorkspaceRecord(
