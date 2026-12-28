@@ -36,6 +36,7 @@ import 'role_capabilities.dart';
 import 'tool_routing.dart';
 import 'turn_policy.dart';
 import '../data/memory_brief.dart';
+import '../data/memory_chat.dart';
 import '../data/workspace.dart';
 import '../data/workspace_contracts.dart';
 import 'run_store.dart';
@@ -1792,6 +1793,16 @@ class AgentController extends ChangeNotifier {
       }
     }
 
+    if (!isPairDraft && !automated && parentRun == null) {
+      final reply = answerMemoryControl(workspace, threadKey, text, timeNow());
+      if (reply != null) {
+        workspace.add(threadKey, text, me: true, origin: 'local', clientMessageId: messageId)['learnChecked'] = true;
+        workspace.add(threadKey, reply, source: 'Creator manager', origin: 'local', state: 'complete');
+        workspace.save();
+        notifyListeners();
+        return const SendResult(SendOutcome.handledLocally);
+      }
+    }
     if (!forceAi && !isPairDraft) {
       final intent = classifyMessage(
         text,
