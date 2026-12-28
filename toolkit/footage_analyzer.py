@@ -256,7 +256,7 @@ def analyze_asset(path, transcript_path=None, *, ffmpeg="ffmpeg", ffprobe="ffpro
              "blackdetect=d=0.3:pix_th=0.10,scale=w='min(320,iw)':h=-2,"
              "select='gt(scene,0.3)+isnan(prev_selected_t)+gte(t-prev_selected_t,1)',"
              "metadata=mode=print:key=lavfi.scene_score",
-             "-vsync", "vfr", "-f", "null", "-"],
+             "-f", "null", "-"],
             "FFmpeg video analysis", stop,
         )
         video_issues, scenes, samples = parse_video(log, duration)
