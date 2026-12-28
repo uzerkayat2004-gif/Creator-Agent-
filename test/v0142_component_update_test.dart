@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:creator_agent/platform/app_version.dart';
 import 'package:creator_agent/platform/component_update.dart';
 import 'package:creator_agent/platform/update_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -214,6 +215,25 @@ void main() {
         reason: ' /win32res and /win32icon may appear only in the exclusive fallback: $trimmed',
       );
       expect(trimmed, contains('else'));
+    }
+  });
+
+  test('desktop and fallback resources match the displayed build', () {
+    final label = '$creatorAgentVersion+$creatorAgentBuild';
+    final fileVersion = '$creatorAgentVersion.$creatorAgentBuild';
+    expect(creatorAgentVersionLabel, label);
+    expect(File('pubspec.yaml').readAsLinesSync(), contains('version: $label'));
+    for (final name in ['WindowsHost', 'StableLauncher', 'WindowsSetup', 'WindowsUpdate']) {
+      final source = File('tool/$name.cs').readAsStringSync();
+      expect(source, contains('AssemblyFileVersion("$fileVersion")'), reason: name);
+      expect(source, contains('AssemblyInformationalVersion("$label")'), reason: name);
+    }
+    final rc = File('tool/windows-version.rc').readAsStringSync();
+    final bytes = File('tool/windows-version.res').readAsBytesSync();
+    final resource = String.fromCharCodes(bytes.buffer.asUint16List());
+    for (final version in [fileVersion, label]) {
+      expect(rc, contains('"$version"'));
+      expect(resource, contains('$version\u0000'));
     }
   });
 
