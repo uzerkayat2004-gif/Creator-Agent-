@@ -775,6 +775,8 @@ class EvidenceLedger {
       EvidenceNeed.link when desktop || lookup && level == Sufficiency.enough && !(tool.startsWith('ca_browser_') && _browsing) => 'That page was already read. Answer from it.',
       EvidenceNeed.trend || EvidenceNeed.comments when tool.startsWith('ca_social_') && plan.networks.isNotEmpty && !plan.networks.any(_socialNetworks.contains) =>
         'That source does not cover ${plan.networks.first}. Use public web pages and say what cannot be seen.',
+      EvidenceNeed.trend || EvidenceNeed.comments when tool.startsWith('ca_social_') && plan.networks.isNotEmpty && args['network'] != null && !plan.networks.contains('${args['network']}') =>
+        'The creator asked about ${[for (final n in plan.networks) platformWords[n] ?? n].join(' and ')}. Look there, not on ${platformWords[args['network']] ?? args['network']}.',
       EvidenceNeed.trend || EvidenceNeed.comments || EvidenceNeed.facts || EvidenceNeed.ownResults when desktop => 'A public question does not need the computer, so $tool was not run.',
       _ => null,
     };
