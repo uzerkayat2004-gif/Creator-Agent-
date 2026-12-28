@@ -1539,6 +1539,7 @@ extension _AppDialogs on _DeskState {
             },
           ),
         ],
+        TregSettingsCard(client: ctrl.treg),
       ];
     });
   }

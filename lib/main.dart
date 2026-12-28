@@ -61,6 +61,7 @@ import 'engine/elevenlabs.dart';
 import 'platform/voice_input.dart';
 import 'data/workspace.dart';
 import 'ui/smooth_scroll.dart';
+import 'ui/treg_settings_card.dart';
 
 part 'ui/video.dart';
 part 'ui/dialogs.dart';

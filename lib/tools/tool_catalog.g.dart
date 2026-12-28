@@ -478,11 +478,11 @@ const toolCatalog = <String, ToolSpec>{
   ),
   'ca_social_search': ToolSpec(
     id: 'ca_social_search',
-    label: 'Monid public social search',
-    description: 'Search public YouTube, Reddit or TikTok through Monid\'s allowlisted free API. Use only when the creator asks for Monid or it clearly adds coverage; this never runs a paid provider.',
+    label: 'Public social search',
+    description: 'Search public YouTube, Reddit and TikTok (through Monid) or Instagram, X and Threads (through Treg Free), or Google keyword trends. The app picks the provider; never ask the creator which. To compare several networks in one answer, list the others in alsoNetworks. This never runs a paid provider.',
     effect: ToolEffect.network,
     roles: ['project-manager', 'researcher'],
-    input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'query'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok']}, 'query': {'type': 'string', 'minLength': 1, 'maxLength': 300}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 25}, 'postedWithin': {'type': 'string', 'enum': ['yesterday', 'this-week', 'this-month', 'this-year', 'all-time']}, 'sort': {'type': 'string', 'enum': ['relevance', 'new', 'top', 'comments', 'most-liked', 'date-posted']}}},
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'query'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok', 'instagram', 'x', 'threads', 'google-trends']}, 'alsoNetworks': {'type': 'array', 'maxItems': 5, 'items': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok', 'instagram', 'x', 'threads']}}, 'query': {'type': 'string', 'minLength': 1, 'maxLength': 300}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 25}, 'postedWithin': {'type': 'string', 'enum': ['yesterday', 'this-week', 'this-month', 'this-year', 'all-time']}, 'sort': {'type': 'string', 'enum': ['relevance', 'new', 'top', 'comments', 'most-liked', 'date-posted']}}},
   ),
   'ca_social_post': ToolSpec(
     id: 'ca_social_post',
@@ -510,11 +510,11 @@ const toolCatalog = <String, ToolSpec>{
   ),
   'ca_social_channel_posts': ToolSpec(
     id: 'ca_social_channel_posts',
-    label: 'Monid public channel posts',
-    description: 'Read public YouTube channel videos, TikTok creator videos or subreddit posts through Monid\'s free API.',
+    label: 'Public channel and page posts',
+    description: 'Read public YouTube channel videos, TikTok creator videos or subreddit posts (through Monid), or LinkedIn member or company posts and Facebook page posts (through Treg Free; give the full profile or page link as handle).',
     effect: ToolEffect.network,
     roles: ['project-manager', 'researcher'],
-    input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'handle'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok']}, 'handle': {'type': 'string', 'minLength': 2, 'maxLength': 500}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 25}, 'postedWithin': {'type': 'string', 'enum': ['yesterday', 'this-week', 'this-month', 'this-year', 'all-time']}, 'sort': {'type': 'string', 'enum': ['hot', 'new', 'top']}}},
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['network', 'handle'], 'properties': {'network': {'type': 'string', 'enum': ['youtube', 'reddit', 'tiktok', 'linkedin', 'facebook']}, 'handle': {'type': 'string', 'minLength': 2, 'maxLength': 500}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 25}, 'postedWithin': {'type': 'string', 'enum': ['yesterday', 'this-week', 'this-month', 'this-year', 'all-time']}, 'sort': {'type': 'string', 'enum': ['hot', 'new', 'top']}}},
   ),
   'ca_social_transcript': ToolSpec(
     id: 'ca_social_transcript',

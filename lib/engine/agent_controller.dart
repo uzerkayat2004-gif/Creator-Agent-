@@ -40,6 +40,8 @@ import '../data/workspace_contracts.dart';
 import 'run_store.dart';
 import 'research_assignment.dart';
 import 'monid_client.dart';
+import 'research/research_service.dart';
+import 'research/treg_client.dart';
 import 'public_links.dart';
 import 'background_scheduler.dart';
 import '../tools/skill.dart';
@@ -148,6 +150,7 @@ class AgentController extends ChangeNotifier {
     this.elevenLabsBaseUrl,
     this.elevenLabsTransport,
     MonidTransport? monidTransport,
+    TregTransport? tregTransport,
   }) : clock = clock ?? DateTime.now, // Saved keys were always kept in this folder, so it stays their home.
        vault = SecretVault('$dataDir${Platform.pathSeparator}vault')
          ..importFrom(SecretVault('$dataDir${Platform.pathSeparator}openclaw')),
@@ -215,6 +218,24 @@ class AgentController extends ChangeNotifier {
       allowTools: (thread) => _activeRuns[thread]?.toolsDisabled != true,
       limit: _limitFor,
     );
+    treg = TregClient(
+      vault: vault,
+      workspace: workspace,
+      transport: tregTransport,
+      clock: () => timeNow(),
+    );
+    bridge!.research = ResearchService(
+      workspace: workspace,
+      monid: monid,
+      treg: treg,
+      grantedTools: bridge!.toolsFor,
+      helper: (tool, args, projectId) => this.toolkit.invoke(
+        tool,
+        args,
+        projectId: projectId,
+        timeout: const Duration(seconds: 40),
+      ),
+    );
     _chatSub = this.engine.chatEvents.listen(_onChatEvent);
     this.engine.addListener(_onEngineChanged);
   }
@@ -223,6 +244,7 @@ class AgentController extends ChangeNotifier {
   final String dataDir;
   final SecretVault vault;
   late final MonidClient monid;
+  late final TregClient treg;
   final String? elevenLabsBaseUrl;
   final ElevenLabsTransport? elevenLabsTransport;
   final CreatorEngine engine;
