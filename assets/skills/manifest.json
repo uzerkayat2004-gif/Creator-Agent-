@@ -486,6 +486,158 @@
       "counterExamples": [
         "Review my analytics"
       ]
+    },
+    {
+      "id": "story-structure",
+      "version": 1,
+      "roles": [
+        "project-manager"
+      ],
+      "tools": [
+        "ca_get_shots",
+        "ca_set_shots"
+      ],
+      "blocks": [],
+      "trigger": "\\b(?:story beats|beat sheet|story arc|opening moment)\\b",
+      "examples": [
+        "Give this demo a story arc"
+      ],
+      "counterExamples": [
+        "I like the drum beat"
+      ]
+    },
+    {
+      "id": "take-selection",
+      "version": 1,
+      "roles": [
+        "project-manager"
+      ],
+      "tools": [
+        "ca_analyze_footage",
+        "ca_media_probe"
+      ],
+      "blocks": [],
+      "trigger": "\\b(?:pick (?:a|the best) take|compare (?:the )?takes|take selection|alternate takes)\\b",
+      "examples": [
+        "Compare takes before cutting"
+      ],
+      "counterExamples": [
+        "Take a break"
+      ]
+    },
+    {
+      "id": "precision-cuts",
+      "version": 1,
+      "roles": [
+        "project-manager"
+      ],
+      "tools": [
+        "ca_video_edit",
+        "ca_media_probe"
+      ],
+      "blocks": [],
+      "trigger": "\\b(?:precision cuts?|ripple delete|[jl][- ]cuts?|trim to frame|frame accurate)\\b",
+      "examples": [
+        "Try a J-cut into the next question"
+      ],
+      "counterExamples": [
+        "A price cut"
+      ]
+    },
+    {
+      "id": "dialogue-mix",
+      "version": 1,
+      "roles": [
+        "project-manager"
+      ],
+      "tools": [
+        "ca_media_probe",
+        "ca_video_edit"
+      ],
+      "blocks": [],
+      "trigger": "\\b(?:duck (?:the )?music|audio mix|mix (?:the )?dialogue|speech levels|clipping audio)\\b",
+      "examples": [
+        "Level the speech levels"
+      ],
+      "counterExamples": [
+        "Clip my last stream"
+      ]
+    },
+    {
+      "id": "caption-timing",
+      "version": 1,
+      "roles": [
+        "project-manager"
+      ],
+      "tools": [
+        "ca_transcribe_audio",
+        "ca_read_project_file"
+      ],
+      "blocks": [],
+      "trigger": "\\b(?:caption (?:timing|sync|size)|smaller captions|retime (?:the )?(?:subtitles|captions)|subtitle cues)\\b",
+      "examples": [
+        "Retime the subtitles after this cut"
+      ],
+      "counterExamples": [
+        "Caption my photo"
+      ]
+    },
+    {
+      "id": "story-graphics",
+      "version": 1,
+      "roles": [
+        "project-manager"
+      ],
+      "tools": [
+        "ca_render_diagram",
+        "ca_generate_cover"
+      ],
+      "blocks": [],
+      "trigger": "\\b(?:lower thirds?|motion graphics|annotated (?:map|diagram)|map overlay)\\b",
+      "examples": [
+        "Add an annotated map"
+      ],
+      "counterExamples": [
+        "Map out my week"
+      ]
+    },
+    {
+      "id": "platform-composition",
+      "version": 1,
+      "roles": [
+        "project-manager"
+      ],
+      "tools": [
+        "ca_get_shots",
+        "ca_media_probe"
+      ],
+      "blocks": [],
+      "trigger": "\\b(?:platform composition|recompose|safe (?:zones?|areas?)|square (?:version|cut)|landscape version)\\b",
+      "examples": [
+        "Recompose the demo for a square cut"
+      ],
+      "counterExamples": [
+        "Square the total"
+      ]
+    },
+    {
+      "id": "cut-review",
+      "version": 1,
+      "roles": [
+        "project-manager"
+      ],
+      "tools": [
+        "ca_extract_frames",
+        "ca_media_probe"
+      ],
+      "blocks": [],
+      "trigger": "\\b(?:editorial review|review (?:my|the|this) (?:rough )?cut|check (?:my|the) edit)\\b",
+      "examples": [
+        "Review the rough cut"
+      ],
+      "counterExamples": [
+        "Review my account"
+      ]
     }
   ]
 }

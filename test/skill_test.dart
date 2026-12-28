@@ -31,7 +31,7 @@ void main() {
         .whereType<Directory>()
         .length;
     expect(folders, skillCatalog.length);
-    expect(skillCatalog.map((s) => s.id).toSet(), hasLength(19));
+    expect(skillCatalog.map((s) => s.id).toSet(), hasLength(27));
   });
 
   test('Playbooks name only real tools that one of their roles may use', () {
