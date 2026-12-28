@@ -366,6 +366,7 @@ final class ResearchService {
       'retryAfterSeconds': ?response.retryAfter?.inSeconds,
       'retrievedAt': ?response.retrievedAt?.toIso8601String(),
       'calls': response.cost.calls,
+      if (response.cost.charged == true) 'charged': true,
       if (tool == 'ca_youtube_transcript' && rows.isNotEmpty) ...{
         'url': response.evidence.first.url,
         'hasTranscript': response.evidence.first.excerpt != null,
