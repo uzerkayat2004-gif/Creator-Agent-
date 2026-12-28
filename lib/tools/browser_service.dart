@@ -175,19 +175,24 @@ class BrowserServiceClient {
     Map<String, dynamic> payload, {
     bool allowLazyStart = true,
     Duration timeout = const Duration(seconds: 60),
-  }) => _call(payload, allowLazyStart: allowLazyStart, timeout: timeout);
+  }) => _call(
+    payload,
+    allowLazyStart: allowLazyStart,
+    timeout: timeout,
+    cancellation: Zone.current[_cancellationKey] as BrowserCancellation?,
+  );
 
   Future<Map<String, dynamic>> callCancellable(
     Map<String, dynamic> payload, {
     required BrowserCancellation cancellation,
     bool allowLazyStart = true,
     Duration timeout = const Duration(seconds: 60),
-  }) => _call(
-    payload,
-    allowLazyStart: allowLazyStart,
-    timeout: timeout,
-    cancellation: cancellation,
-  );
+  }) => cancellation.isCancelled
+      ? Future.value(_cancelled)
+      : runZoned(
+          () => call(payload, allowLazyStart: allowLazyStart, timeout: timeout),
+          zoneValues: {_cancellationKey: cancellation},
+        );
 
   Future<Map<String, dynamic>> _call(
     Map<String, dynamic> payload, {
@@ -239,7 +244,10 @@ class BrowserServiceClient {
         ...scoped,
         ...identity.toServicePayload(),
         'shared':
-            _shared && !identity.isAnonymous && identity.profileKey == null,
+            !identity.isAnonymous &&
+            (scoped['storageKind'] != null
+                ? scoped['storageKind'] == 'legacyShared'
+                : _shared && identity.profileKey == null),
       };
       final safeRead =
           const {'status', 'tabs', 'health'}.contains(action) ||
@@ -285,24 +293,44 @@ class BrowserServiceClient {
         agent ||
         payload['anonymous'] == true ||
         payload['isolated'] == true ||
+        payload['storageKind'] == 'anonymousEphemeral' ||
         '${payload['actor_role']}'.toLowerCase() == 'researcher' ||
         '${payload['role']}'.toLowerCase() == 'researcher';
     return {
-      ...payload,
-      'actor': agent ? 'agent' : 'owner',
-      'fromAgent': agent,
-      'shared': !anonymous && _shared,
-      'anonymous': anonymous,
-    }..removeWhere(
-      (key, _) => const {
-        'profile',
-        'profile_key',
-        'profileKey',
-        'storage_dir',
-        'project_id',
-        'request_id',
-      }.contains(key),
-    );
+        ...payload,
+        'actor': agent ? 'agent' : 'owner',
+        'fromAgent': agent,
+        'shared': !anonymous && _shared,
+        'anonymous': anonymous,
+      }
+      ..removeWhere(
+        (key, _) => const {
+          'profile',
+          'profile_key',
+          'profileKey',
+          'storage_dir',
+          'project_id',
+          'request_id',
+        }.contains(key),
+      )
+      ..removeWhere(
+        (key, _) =>
+            anonymous &&
+            const {
+              'storageKind',
+              'storageKey',
+              'storagePath',
+              'connectionId',
+              'provider',
+              'expectedChannelId',
+              'revocationGeneration',
+              'lockId',
+              'tabGroupWorkspaceId',
+              'tabGroupRole',
+              'persistSession',
+              'allowCredentialEntry',
+            }.contains(key),
+      );
   }
 
   Future<Map<String, dynamic>> _attempt(
@@ -356,10 +384,12 @@ class BrowserServiceClient {
     String key, {
     int? expectedGeneration,
     String? expectedTabId,
+    String? text,
   }) => call({
     ...target,
     'action': 'press',
     'key': key,
+    'key_text': ?text,
     'expected_generation': ?expectedGeneration,
     'expected_tab_id': ?expectedTabId,
   });
@@ -569,6 +599,8 @@ class BrowserServiceClient {
     unawaited(stop());
   }
 }
+
+final _cancellationKey = Object();
 
 const _cancelled = {
   'ok': false,
