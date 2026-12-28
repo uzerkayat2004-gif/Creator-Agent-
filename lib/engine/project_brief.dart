@@ -157,7 +157,7 @@ ProjectBrief planFromChat(Workspace ws, {String latest = '', String? account, bo
     if (often != null && !asks && !re(r'\b(?:this|last|past) (?:day|week|month)\b').hasMatch(often)) f['cadence'] = tidy(often);
     final niche =
         first(re(r'\b(?:niche|topic|subject|theme)(?: (?:is|would be|will be)|:)\s+([^.,;!?]+)'), s) ??
-        first(re(r'\b(?:reels?|shorts?|videos?|posts?|clips?|series|channel|demos?|content|episodes?|carousels?)\s+(?:about|on|covering|showing|explaining|around)\s+((?!instagram|tiktok|youtube|linkedin|x\b)[^.,;!?]+)'), s);
+        first(re(r'\b(?:reels?|shorts?|videos?|vids?|posts?|clips?|tik ?toks?|threads?|articles?|podcasts?|newsletters?|documentar(?:y|ies)|series|channel|demos?|content|episodes?|carousels?)\s+(?:about|on|covering|showing|explaining|around)\s+((?!instagram|tiktok|youtube|linkedin|x\b)[^.,;!?]+)'), s);
     if (niche != null && !asks) f['niche'] = tidy(niche.replaceFirst(re("\\s+for (?:[\\w-]+ ){0,3}$_people\\b.*\$"), ''));
     final goal = first(re(r'\b(?:the goal is|goal is|the aim is|aim is|i want (?:it|them|this|these) to|so that|in order to|hoping to|the point is to)\s+([^.;!?]+)'), s);
     if (goal != null) f['goal'] = tidy(goal.replaceFirst(re(r'^to\s+'), ''));

@@ -203,7 +203,7 @@ extension FirstBrief on AgentController {
     final idle = step == null ? ws.active.where((p) => p['backlog'] != true && ws.itemsForWorkspace('${p['id']}').isEmpty).firstOrNull : null;
     if (idle != null) {
       final concept = ProjectBrief.of(idle)['concept'];
-      out.add('\n### Next\n${idle['name']} has no piece started. ${concept.isEmpty ? 'Tell me what the first one is about and I will start it.' : 'Say the word and I will start “$concept”.'}');
+      out.add('\n### Next\n${idle['name']} has no piece started. ${concept.isEmpty ? 'Tell me what the first one is about and I will start it.' : 'Ask me to make “$concept” in ${idle['name']} and I will start it.'}');
     }
     if (reviews.isNotEmpty) out.add('\n$reviews');
     return out.join('\n');

@@ -18,7 +18,7 @@ const _reviseVerbs = {
   'revise', 'shorten', 'trim', 'tighten', 'lengthen', 'extend', 'change', 'fix', 'rework', 'rewrite', 'edit', 'redo',
   'adjust', 'tweak', 'swap', 'replace', 'remove', 'soften', 'simplify', 'polish', 'update', 'cut', 'condense', 'rephrase', 'improve', 'speed',
 };
-const _saveVerbs = {'save', 'keep', 'note', 'park', 'jot', 'stash', 'store', 'bookmark', 'remember', 'log', 'file'};
+const _saveVerbs = {'save', 'keep', 'note', 'park', 'jot', 'stash', 'store', 'bookmark', 'remember', 'log', 'file', 'stick', 'pop'};
 const _giveVerbs = {'give', 'suggest', 'brainstorm', 'pitch', 'propose', 'list', 'share', 'offer', 'think', 'recommend', 'throw'};
 const _researchVerbs = {'research', 'investigate', 'verify', 'explore', 'search', 'browse', 'monitor', 'google', 'study', 'dig', 'scout', 'scan'};
 const _lookVerbs = {'find', 'look', 'check', 'see', 'compare', 'confirm', 'show', 'tell', 'pull'};
@@ -378,7 +378,7 @@ CreatorIntent readIntent(Workspace workspace, String text, {required String thre
 
     // Project set-up.
     final up = RegExp(r'\b(?:set|spin|get|wire|put)(?:ting)?\b(?: \w+){0,4} (?:up|going|running)\b').hasMatch(w.join(' '));
-    final opening = c.at(const {'set', 'create', 'start', 'open', 'make', 'build', 'spin', 'launch', 'begin', 'get', 'turn'});
+    final opening = c.at(const {'sort', 'set', 'create', 'start', 'open', 'make', 'build', 'spin', 'launch', 'begin', 'get', 'turn'});
     if ((up || space >= 0 && opening >= 0 && opening < space && (thing < 0 || thing > space) && !w.sublist(opening, space).any(const {'in', 'for', 'from', 'to', 'on', 'of', 'about'}.contains)) && c.instructs(opening)) {
       if (!technical && !c.negatedAt(opening)) setup = setup || up && (pointer || space >= 0 || thing >= 0) || space >= 0;
       if (setup) continue;
@@ -468,12 +468,13 @@ CreatorIntent readIntent(Workspace workspace, String text, {required String thre
     final mine = w.any(_ownWords.contains) && !RegExp(r'\b(?:my|our) (?:\w+ )?(?:niche|market|industry|audience|competitors?|space|field|category|corner)\b').hasMatch(w.join(' '));
     final aboutOwn = mine || RegExp(r'\b(?:i|we) (?:decide|agree|say|save|post|make|made|did|do)\b').hasMatch(w.join(' '));
     if (world && !aboutOwn && !c.negatedAt(c.at(_worldWords)) && (now && (c.asks || c.wondering || look >= 0 || dig >= 0 || doing) || doing && (c.asks || c.wondering) && !c.has(const {'would', 'could'}))) fresh = true;
+    if (RegExp(r'^(?:so |and )?what (?:are|do|is) (?:\w+ ){1,4}(?:posting|post|sharing|share|making|make|filming|publishing|uploading)\b').hasMatch(w.join(' ')) && now && !aboutOwn && !RegExp(r'\b(?:i|we)\b').hasMatch(w.join(' '))) fresh = true;
     if (look >= 0 && c.instructs(look) && !aboutOwn && (now || doing) && world) research = true;
     if (RegExp(r'\b(?:people|viewers|commenters|audience|fans|they|everyone|folks|users)\b[^.!?]{0,30}\b(?:saying|say|complain\w*|asking|hate|love|want\w*|think\w*|respond\w*|react\w*|frustrat\w*)\b|\b(?:complaints?|reactions?|sentiment|comments?) (?:about|on|under|in|to|below)\b').hasMatch(w.join(' ')) && (c.asks || c.wondering || look >= 0)) fresh = true;
     if (RegExp(r"\b(?:is|was|are|were|whether|if)\b[^.!?]{0,60}\b(?:true|accurate|real|correct|legit|myth|fake|happened|factual|right about)\b|\bfact[- ]?check\b|\bdid (?:the|that|this|it|they|\w+s)\b[^.!?]{0,60}\b(?:really|actually)\b|\b(?:true|accurate) (?:that|story)\b").hasMatch(w.join(' ')) && (c.asks || look >= 0 || c.wondering || dig >= 0 || RegExp(r'fact').hasMatch(w.join(' '))) && !RegExp(r'\b(?:is|was) (?:it|that|this) (?:ok|okay|alright|right) (?:to|if)\b').hasMatch(w.join(' '))) truth = true;
 
     // Progress and control.
-    if ((c.asks || c.wondering || w.length <= 6) && RegExp(r"\b(?:status|progress|how far|where (?:are we|are things|do we stand|is (?:my|the|that))|(?:is|are) (?:it|that|they|(?:the|my|our) (?:\w+ ){1,4})\s?(?:done|ready|finished|rendered)(?: yet)?|how(?:'s| is|s) (?:it|that|the|my) (?:\w+ ){0,3}(?:going|coming|doing|looking)|how (?:are|is) (?:my|our) (?:\w+ ){1,3}(?:doing|performing)|any update|what's left|whats left|still (?:running|working on))\b").hasMatch(w.join(' '))) {
+    if ((c.asks || c.wondering || w.length <= 6) && RegExp(r"\b(?:status|progress|how far|where (?:are we|are things|do we stand|(?:did|have) we (?:get|got|left|leave)|is (?:my|the|that))|(?:is|are) (?:it|that|they|(?:the|my|our) (?:\w+ ){1,4})\s?(?:done|ready|finished|rendered)(?: yet)?|how(?:'s| is|s) (?:it|that|the|my) (?:\w+ ){0,3}(?:going|coming|doing|looking)|how (?:are|is) (?:my|our) (?:\w+ ){1,3}(?:doing|performing)|any update|what's left|whats left|still (?:running|working on))\b").hasMatch(w.join(' '))) {
       status = true;
     }
     if (w.length <= 9) {
@@ -482,7 +483,7 @@ CreatorIntent readIntent(Workspace workspace, String text, {required String thre
           i >= 0 && !(i > 0 && const {"don't", 'dont', 'not', 'never', "didn't"}.contains(w[i - 1])) && w.take(i).every((x) => _lead.contains(x) || const {"let's", 'we', 'should', 'on', 'nevermind', 'never', 'mind', 'no', 'wait'}.contains(x));
       final after = halt >= 0 && halt + 1 < w.length ? w[halt + 1] : '';
       if (plainControl(halt) && !after.endsWith('ing') && !const {'at', 'after', 'with', 'by', 'before', 'using'}.contains(after)) cancel = true;
-      if (plainControl(hold) && !(w[hold] == 'hold' && RegExp(r'\bhold (?:a|my|the)\b').hasMatch(w.join(' '))) && !RegExp(r'\bwait (?:for|until)\b').hasMatch(w.join(' '))) pause = true;
+      if (plainControl(hold) && !(w[hold] == 'hold' && RegExp(r'\bhold (?:a|my|the) (?!render|production|work|job|video|edit|cut|export|short|reel|post)').hasMatch(w.join(' '))) && !RegExp(r'\bwait (?:for|until)\b').hasMatch(w.join(' '))) pause = true;
       if (plainControl(on) && !(w[on] == 'carry' && !w.contains('on'))) resume = true;
       if (RegExp(r'\b(?:pick up where|keep going|keep at it|carry on)\b').hasMatch(w.join(' '))) resume = true;
       if (RegExp(r'^(?:never ?mind|forget it|leave it)$').hasMatch(w.join(' '))) cancel = true;
