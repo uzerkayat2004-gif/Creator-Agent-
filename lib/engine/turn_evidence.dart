@@ -439,7 +439,9 @@ class EvidenceLedger {
     }
     if (!plan.perNetwork && v.level.index < _level.index) _level = v.level;
     if (v.level == Sufficiency.enough) _confirm(about);
-    if (tool == 'ca_social_post' && const {'enough', 'stale', 'wrong_format', 'unrelated', 'broken_dates', 'undated', 'length_unknown', 'loosely_related', 'no_popularity'}.contains(v.reason) && !_pending.values.any((r) => _networkOf(r, about) == about)) {
+    // Another source gave the same doubtful post with the same gaps.
+    final knownDoubt = v.level == Sufficiency.partial && v.rows.isNotEmpty && v.rows.every((r) => isUnconfirmed(r) && leftOut.containsKey(rowKey(r)));
+    if (knownDoubt || tool == 'ca_social_post' && const {'enough', 'stale', 'wrong_format', 'unrelated', 'broken_dates', 'undated', 'length_unknown', 'loosely_related', 'no_popularity'}.contains(v.reason) && !_pending.values.any((r) => _networkOf(r, about) == about)) {
       // The one post in doubt is settled, so the confirmed ones can stand.
       if (rows.any((r) => !isUnconfirmed(r) && _networkOf(r, about) == about)) {
         plan.perNetwork ? _levels[about] = Sufficiency.enough : _level = Sufficiency.enough;
