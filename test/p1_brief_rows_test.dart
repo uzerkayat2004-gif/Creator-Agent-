@@ -111,6 +111,14 @@ void main() {
       ('The goal is to get newsletter signups because Hartwell sued us', '', ['Hartwell', 'sued']),
       ('The goal is to get newsletter signups and Hartwell nearly sued us', '', ['Hartwell', 'sued']),
       ("Let's go with glazing mistakes, Dana is in rehab again", '', ['Dana', 'rehab']),
+      ('We agreed on a warm tone after Marcus had his breakdown', '', ['Marcus', 'breakdown']),
+      ('Aimed at new parents like Olga who just miscarried', '', ['Olga', 'miscarried']),
+      ('The first one should be about starter care and Omar was fired', '', ['Omar', 'fired']),
+      ("Let's go with crust tests to start, Pavel owes tax", '', ['Pavel', 'owes']),
+      ('The goal is to sell forty loaves or we lose the shop', '', ['lose the shop']),
+      ('Keep it calm, we were burgled', '', ['burgled']),
+      ('Voice should be cheerful even if Ines cries daily', '', ['Ines', 'cries']),
+      ('Start with proofing baskets that Lena stole from work', '', ['Lena', 'stole']),
       ('Keep the tone calm since Dana walked out', '', ['Dana', 'walked']),
     ]) {
       final b = await bench();

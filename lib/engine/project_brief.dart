@@ -185,7 +185,7 @@ ProjectBrief planFromChat(Workspace ws, {String latest = '', String? account, bo
 
   final picked = _agreedConcept(talk, sentences, hidden);
   if (picked.concept != null) f['concept'] = picked.concept!;
-  final known = _stems([for (final k in const ['platform', 'format', 'audience', 'niche', 'voice', 'cadence', 'exclusions', 'metric', 'concept']) f[k] ?? ''].join(' '));
+  final known = _stems([for (final k in const ['platform', 'format', 'audience', 'niche', 'voice', 'cadence', 'exclusions', 'metric']) f[k] ?? ''].join(' '));
   final kept = {for (final d in decisions) ?_projectDecision(d, known)};
   if (kept.isNotEmpty) f['decisions'] = kept.take(5).map((d) => clip(d, 160)).join('; ');
   if (picked.others.isNotEmpty) f['candidates'] = picked.others.take(4).join('; ');
@@ -238,12 +238,20 @@ String _settled(String text) {
   ].join('\n').trim();
 }
 
+/// Where a named person or place enters after the choice itself.
+final _someone = RegExp(
+  r"\s*(?:,\s*|\b(?:and|but|or|plus|that|which|who|whom|where|when|while|once|if|unless|like|with|after|before|since|until|because|as)\s+)(?:my |our |the )?(?!(?:Instagram|TikTok|YouTube|LinkedIn|Threads|Facebook|Twitter|X|I|AI|Mondays?|Tuesdays?|Wednesdays?|Thursdays?|Fridays?|Saturdays?|Sundays?)\b)\p{Lu}[\p{L}'’]+",
+  unicode: true,
+);
+
 /// A creator often gives a reason or a side story in the same breath. Only the
 /// part before it belongs to the project.
 /// A second clause of four words or more is treated as a side story too.
 String _onTopic(String s) => s
+    .split(_someone)
+    .first
     .split(RegExp(
-      r"\s*(?:\s[–—-]\s|[;(]|,?\s*\b(?:(?:because|cause|since|now that|given (?:that|how)|seeing as|even though|although|ever since|after (?:i|we|my|our|the)|until (?:i|we|my|our)|while (?:i|we|my|our|he|she|they))\b|(?:as|and|but|so|plus) (?:i|i'm|i've|we're|my|our|he|she|they|his|her|their))\b|,\s*(?:and |but |so )?(?:\S+\s+){3}\S|\s(?:and|but|plus)\s(?:\S+\s+){3}\S)",
+      r"\s*(?:\s[–—-]\s|[;(]|,?\s*\b(?:(?:because|cause|since|now that|given (?:that|how)|seeing as|even though|although|ever since|after (?:i|we|my|our|the)|until (?:i|we|my|our)|while (?:i|we|my|our|he|she|they))\b|even if|(?:as|or|and|but|so|plus) (?:we|i|i'm|i've|we're|my|our|he|she|they|his|her|their))\b|,\s*(?:i|i'm|i've|we|we're|we've|my|our|he|she|they|his|her|their)\b|,\s*(?:and |but |so )?(?:\S+\s+){3}\S|\s(?:and|but|plus)\s(?:\S+\s+){3}\S|\s(?:and|but|plus|like|after|who|which)\s(?:\S+\s+){0,3}?(?:i|i'm|i've|we|was|were|is|has|had|got|just|never|died|left|lost|stole|quit|\w{2,}ed)\b)",
       caseSensitive: false,
     ))
     .first;
