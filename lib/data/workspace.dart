@@ -114,6 +114,20 @@ String clip(String s, int n) {
 
 String day(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+/// What an approval asks for, in the creator's words.
+String approvalTitle(Map approval) {
+  final action = '${approval['action'] ?? 'approval'}';
+  if (action == 'review_cut') return 'Watch your private video';
+  final said = switch (action) {
+    'publish' => 'Publish',
+    'outreach' => 'Send a message',
+    'phone_request' => 'Request from your phone',
+    _ => action.replaceAll('_', ' ').replaceFirstMapped(RegExp('^.'), (m) => m[0]!.toUpperCase()),
+  };
+  final where = '${approval['destination'] ?? ''}'.trim();
+  return where.isEmpty ? said : '$said · $where';
+}
+
 String dateLabel(DateTime d) =>
     '${const ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][d.weekday - 1]}, ${const ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.month - 1]} ${d.day}';
 String now() => DateTime.now().toIso8601String();

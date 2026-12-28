@@ -2156,7 +2156,7 @@ class _DeskState extends State<Desk> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
                 child: Text(
-                  '${waiting.first["action"]} · ${waiting.first["destination"]}',
+                  approvalTitle(waiting.first),
                   style: small,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,

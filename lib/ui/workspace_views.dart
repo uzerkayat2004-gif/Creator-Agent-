@@ -488,7 +488,7 @@ extension _WorkspaceViews on _DeskState {
         ),
       for (final approval in approvals)
         ListTile(
-          title: Text('${approval['action'] ?? 'Approval'}'),
+          title: Text(approvalTitle(approval)),
           subtitle: Text(_recordLabel('${approval['status']}')),
         ),
       if (approvals.any((a) => a['status'] == 'pending'))

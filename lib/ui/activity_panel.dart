@@ -374,7 +374,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '${a["action"]} · ${a["destination"]} (${a["contentVersion"]})',
+                            approvalTitle(a),
                             style: label.copyWith(fontSize: 13.5),
                           ),
                           const SizedBox(height: 3),

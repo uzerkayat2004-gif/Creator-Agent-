@@ -159,7 +159,7 @@ void main() {
     await t.tap(review);
     await t.pumpAndSettle();
     expect(find.text('Approvals & decisions'), findsWidgets);
-    expect(find.bySemanticsLabel(RegExp('Approve publish')), findsWidgets);
+    expect(find.bySemanticsLabel(RegExp('Approve: Publish')), findsWidgets);
     await t.sendKeyEvent(LogicalKeyboardKey.tab);
     await t.pump();
     final approve = find.text('Approve');

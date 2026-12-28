@@ -85,7 +85,7 @@ extension NextSteps on Workspace {
       add(
         'incident-${i["id"]}',
         'safety',
-        'Check the problem with the ${i["channel"] ?? i["provider"]} post in Activity.',
+        'Check the problem with the ${i["channel"] ?? i["provider"]} post before anything else goes out.',
         'incident:${i["id"]}',
         120,
         ['A post went wrong and waits for you.'],
@@ -105,7 +105,7 @@ extension NextSteps on Workspace {
         'approval',
         filming != null
             ? 'Filming is due tomorrow. Clear the script approval before starting another project.'
-            : 'Review the pending ${a["action"]} decision in Activity.',
+            : 'Decide on “${approvalTitle(a)}” in Approvals.',
         'approval:${a["id"]}',
         filming != null ? 110 : 100,
         [

@@ -1892,7 +1892,7 @@ class _WorkRun {
         '**$c**: ${files.isEmpty ? 'text ready' : 'text and the clip'}.',
         if (needs.isNotEmpty) 'Still missing: ${needs.join(', ').toLowerCase()}.',
         for (final l in check) 'Check this, you did not tell me it: “$l”.',
-        deliverableGuide(c, format: post['format']?.toString()).next,
+        if (files.isEmpty) deliverableGuide(c, format: post['format']?.toString()).next,
       ].join(' '));
     }
     ws.save();
