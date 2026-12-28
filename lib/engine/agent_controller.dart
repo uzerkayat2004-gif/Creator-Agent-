@@ -684,7 +684,7 @@ class AgentController extends ChangeNotifier {
             'in_progress') {
       return const SendResult(
         SendOutcome.failed,
-        message: 'You paused all work here. Resume it in Activity, then retry.',
+        message: 'You paused all work here. Turn off “Pause all work” in Settings, then retry.',
       );
     }
     final waits = _waitForDevice(
@@ -1594,7 +1594,7 @@ class AgentController extends ChangeNotifier {
     if (automated && allPaused) {
       return const SendResult(
         SendOutcome.failed,
-        message: 'You paused all work here. Resume it in Activity, then retry.',
+        message: 'You paused all work here. Turn off “Pause all work” in Settings, then retry.',
       );
     }
     var text = rawText.trim();

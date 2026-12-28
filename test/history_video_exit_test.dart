@@ -64,12 +64,13 @@ void main() {
     }
   }
 
-  test('a fresh project: request, check, crash, private cut, two-second revision', () async {
+  for (final home in [false, true]) {
+  test('${home ? 'Main Chat without a project' : 'a fresh project'}: request, check, crash, private cut, two-second revision', () async {
     if (!await ready()) return;
-    var project = profile.ws.create('History', 'Private Shorts', 0);
-    final pid = project['id'] as String;
+    Data? project = home ? null : profile.ws.create('History', 'Private Shorts', 0);
+    final pid = home ? HomeWork.id : project!['id'] as String, thread = home ? 'home' : '$pid/0';
     final reply = await profile.say(bridgeRequest, project: project);
-    expect(reply, startsWith('Started “Roman bridges” in “History”'));
+    expect(reply, contains(home ? 'It stays private' : 'working on “Roman bridges” now'));
     expect(profile.job['status'], anyOf('queued', 'running'));
     await profile.settle();
 
@@ -99,7 +100,7 @@ void main() {
     final voice = (profile.job['finished'] as Map).length;
     expect(voice, greaterThanOrEqualTo(2));
     profile.restart();
-    project = profile.ws.find(pid)!;
+    if (!home) project = profile.ws.find(pid)!;
     expect(profile.job['status'], 'interrupted');
     await profile.app.runChecks();
     await profile.settle();
@@ -114,8 +115,8 @@ void main() {
     final firstFiles = (first['files'] as List).cast<String>();
     await playable(firstFiles.first, 30);
     final version = profile.ws.mediaVersion(firstFiles);
-    expect('${profile.ws.messages('$pid/0').last['body']}', contains('nothing was published'));
-    await evidence('first', firstFiles);
+    expect('${profile.ws.messages(thread).last['body']}', contains('nothing was published'));
+    await evidence(home ? 'home-first' : 'first', firstFiles);
 
     final change = await profile.say('Make it two seconds shorter', project: project);
     expect(change, contains('28-second'));
@@ -126,14 +127,16 @@ void main() {
     expect(profile.job['revisionId'], isNot(first['revisionId']));
     final secondFiles = (profile.job['files'] as List).cast<String>();
     await playable(secondFiles.first, 28);
-    await evidence('revision', secondFiles);
+    await evidence(home ? 'home-revision' : 'revision', secondFiles);
     expect(profile.ws.mediaVersion(firstFiles), version, reason: 'The original survives.');
     await playable(firstFiles.first, 30);
     item = profile.ws.itemsForWorkspace(pid).single;
     expect(profile.ws.revisionsForVariant(item.activeVariantIds['Private review']!), hasLength(2));
     expect(profile.ws.rows('publications'), isEmpty);
     expect(profile.ws.rows('accounts'), isEmpty);
+    if (home) expect(profile.ws.projects, isEmpty, reason: 'No project was made or shown.');
   }, timeout: const Timeout(Duration(minutes: 10)));
+  }
 
   test('an existing project from Main Chat reaches its own private cut', () async {
     if (!await ready()) return;

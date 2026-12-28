@@ -638,19 +638,21 @@ class PrivateWork {
       )
       .firstOrNull;
 
+  String statusLabel(Data job) => switch (job['status']) {
+      'queued' || 'running' => 'in progress',
+      'needs_input' => 'waiting for you',
+      'awaiting_review' => 'ready for your review',
+      'interrupted' => 'continuing after a restart',
+      'paused' => 'paused',
+      'cancelled' => 'stopped',
+      'failed' => 'could not finish',
+      final other => '$other',
+  };
+
   String describe(Data job) {
     final steps = (job['steps'] as List? ?? const []).whereType<Map>();
     return [
-      '**${ws.contentItem('${job['itemId']}')?.title ?? job['title']}** · ${switch (job['status']) {
-        'queued' || 'running' => 'in progress',
-        'needs_input' => 'waiting for you',
-        'awaiting_review' => 'ready for your review',
-        'interrupted' => 'continuing after a restart',
-        'paused' => 'paused',
-        'cancelled' => 'stopped',
-        'failed' => 'could not finish',
-        final other => '$other',
-      }}',
+      '**${ws.contentItem('${job['itemId']}')?.title ?? job['title']}** · ${statusLabel(job)}',
       for (final step in steps)
         '- ${step['title']}: ${switch (step['status']) {
           'done' => 'done',
@@ -690,7 +692,7 @@ class PrivateWork {
 
   /// The creator's own request to go on. Finished steps are not repeated.
   String resume(Data job) {
-    if (ctrl.allPaused) return 'All work is paused. Resume it in Activity first.';
+    if (ctrl.allPaused) return 'All work is paused. Turn off “Pause all work” in Settings first.';
     final gate = job['gate'];
     if (job['status'] == 'needs_input' && gate != null && gate != 'recheck' && !_answered(job)) {
       return '${job['reason']}';
@@ -1870,8 +1872,6 @@ class _WorkRun {
     for (final c in FounderDrafts.draftChannels(post)) {
       final place = destinationId(c.split(' · ').first);
       if (video != null && place != 'linkedin' && !c.contains(' · ')) {
-        // The version shows the newest cut; the earlier file stays on disk.
-        ws.draftFiles(post, c).removeWhere((f) => f['role'] == 'cut');
         ws.attachDraftFile(post, c, video, role: 'cut', rights: 'made here from your material');
       }
       if (copy is Map && !copy.containsKey(c) && video == null) continue;

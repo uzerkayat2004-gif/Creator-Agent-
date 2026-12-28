@@ -374,6 +374,46 @@ void main() {
     expect('${p.job['reason']}', contains('It was not posted'));
   });
 
+  test('carousel, article and the other text formats end as private text, not graphics', () async {
+    const story = 'We moved the bakery ovens at night and lost one weekend.';
+    for (final (ask, channel) in [
+      ('Turn this into a LinkedIn carousel', 'LinkedIn'),
+      ('Turn this into an article for LinkedIn', 'LinkedIn'),
+      ('Turn this into an X thread', 'X'),
+      ('Turn this into a newsletter issue', 'Newsletter'),
+      ('Turn this into podcast show notes', 'Podcast'),
+      ('Turn this into a livestream run of show', 'Livestream'),
+      ('Turn this into a sponsored brand brief', 'Brand deliverable'),
+    ]) {
+      p.close();
+      p.root.deleteSync(recursive: true);
+      p.root.createSync();
+      p.open();
+      p.model.copy = [
+        jsonEncode({
+          'drafts': {
+            for (final name in [channel, '$channel · carousel', '$channel · article', '$channel · thread']) name: {
+              'text': 'We moved the bakery ovens at night.',
+              'parts': [
+                for (final (i, body) in ['We moved the ovens at night.', 'We lost one weekend.', 'The bakery opened again.'].indexed) {'label': 'Part ${'ABC'[i]}', 'text': body},
+              ],
+            },
+          },
+        }),
+      ];
+      await p.say('$story $ask');
+      expect(p.app.work.jobs, hasLength(1), reason: ask);
+      await p.settle();
+      expect(p.job['status'], 'awaiting_review', reason: '$ask: ${p.job['reason']}');
+      expect((p.ws.rows('posts').single['channels'] as List).single, startsWith(channel), reason: ask);
+      expect('${p.ws.rows('posts').single['channels']} ${p.ws.rows('posts').single['format']}', contains(RegExp('carousel|article|thread').stringMatch(ask) ?? channel), reason: ask);
+      expect('${p.ws.rows('posts').single}', contains('We lost one weekend.'), reason: ask);
+      expect(p.toolkit.rendered, isFalse, reason: ask);
+      expect(p.ws.projects, isEmpty);
+      expect(p.ws.rows('publications'), isEmpty);
+    }
+  });
+
   test('a conflict in the rules is asked first and the answer starts the job', () async {
     reopen(
       brief: (ws, text, intent, {projectId, accountId, now}) =>

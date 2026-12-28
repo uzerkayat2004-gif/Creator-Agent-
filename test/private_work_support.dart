@@ -85,7 +85,10 @@ class ScriptedModel {
   final prompts = <String>[], copyPrompts = <String>[];
   bool silent = false;
 
-  void _take(Map<String, dynamic> frame) {
+  /// Runs during an ordinary chat turn, where a model would call tools.
+  Future<void> Function(String session)? onTurn;
+
+  Future<void> _take(Map<String, dynamic> frame) async {
     if (frame['method'] != 'chat.send') return;
     final p = frame['params'] as Map;
     final run = 'run-${frame['id']}';
@@ -99,6 +102,10 @@ class ScriptedModel {
     final writing = '${p['message']}'.startsWith('Write the requested text');
     if (work) (writing ? copyPrompts : prompts).add('${p['message']}');
     if (silent) return;
+    if (!work && onTurn != null) {
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+      await onTurn!('${p['sessionKey']}');
+    }
     final text = work
         ? writing
               ? copy[(copyPrompts.length - 1).clamp(0, copy.length - 1)]

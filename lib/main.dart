@@ -34,6 +34,7 @@ import 'platform/app_version.dart';
 import 'platform/desktop_shell.dart';
 import 'platform/device_bridge.dart';
 import 'engine/intent.dart';
+import 'ui/home_work_strip.dart';
 import 'ui/live_sky.dart';
 import 'platform/local_weather.dart';
 import 'ui/onboarding.dart';
@@ -3908,6 +3909,7 @@ class _DeskState extends State<Desk> {
                   ),
                 ),
               ),
+            if (isHome) homeWorkStrip(ctrl),
             // Autocomplete strip for `/` commands & `@` specialist mentions.
             Builder(
               builder: (ctx) {

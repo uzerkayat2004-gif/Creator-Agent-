@@ -37,6 +37,18 @@ class Revision(unittest.TestCase):
         self.assertEqual([c["start"] for c in after], [0, 4, 8])
         self.assertEqual([c["caption"] for c in after], [c["caption"] for c in before])
 
+    def test_a_finished_video_has_no_working_aids(self):
+        shots = [
+            {"durationSec": 5, "caption": "Three arches", "narration": "Three arches", "diagram": {"type": "steps", "labels": ["Cut", "Place", "Lock"]}},
+            {"durationSec": 5, "caption": "Dry feet", "narration": "They kept the river out."},
+            {"durationSec": 5, "caption": "Still open", "narration": "People cross it today."},
+        ]
+        page, _ = kit._build_hyperframes_html("Bridge", shots)
+        self.assertNotRegex(page, r"(?i)scene\s*\d|progress|timer|\d+(\.\d+)?s\s*/\s*\d")
+        self.assertIn("Lock", page)
+        layouts = set(re.findall(r'<section[^>]*class="([^"]*)"', page))
+        self.assertGreater(len(layouts), 1, "Scenes do not all look the same.")
+
     def test_exact_public_source_does_not_follow_redirects(self):
         source = "https://source.example/approved"
         with patch.object(kit, "is_safe_public_url", return_value=(True, source)) as validate:

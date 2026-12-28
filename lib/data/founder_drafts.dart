@@ -239,7 +239,8 @@ extension FounderDrafts on Workspace {
       'at': now(),
     };
     final files = (_draftRow(post, channel)['files'] ??= <dynamic>[]) as List;
-    files.removeWhere((x) => x['path'] == row['path']);
+    // One finished cut per version: the newest. Earlier files stay on disk.
+    files.removeWhere((x) => x['path'] == row['path'] || role == 'cut' && x['role'] == 'cut');
     files.add(row);
     post['updatedAt'] = now();
     save();

@@ -1787,7 +1787,7 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
             + (f'<h1 class="step" style="font-size:{size}px">{html.escape(headline)}</h1>' if headline else "")
             + (f'<div class="diagram">{diagram}</div>' if diagram else "") + "</section>"
         )
-        scenes.append({"start": round(total, 3), "end": round(total + dur, 3), "words": headline if _same_words(headline, spoken) else ""})
+        scenes.append({"index": len(scenes) + 1, "caption": headline, "start": round(total, 3), "end": round(total + dur, 3), "words": headline if _same_words(headline, spoken) else ""})
         total += dur
     if cues is None:
         cues = []
@@ -2022,7 +2022,7 @@ export const ShortComposition: React.FC = () => {
         offset += dur;
         return (
           <Sequence key={i} from={from} durationInFrames={dur}>
-            <SceneCard index={i + 1} caption={s.caption || s.visual || 'Scene'} narration={s.narration || ''} />
+            <SceneCard caption={s.caption || s.visual || 'Scene'} narration={s.narration || ''} />
           </Sequence>
         );
       })}
@@ -2030,12 +2030,11 @@ export const ShortComposition: React.FC = () => {
   );
 };
 
-const SceneCard: React.FC<{ index: number; caption: string; narration: string }> = ({ index, caption, narration }) => {
+const SceneCard: React.FC<{ caption: string; narration: string }> = ({ caption, narration }) => {
   const frame = useCurrentFrame();
   const opacity = interpolate(frame, [0, 12], [0, 1], { extrapolateRight: 'clamp' });
   return (
     <AbsoluteFill style={{ justifyContent: 'center', padding: 80, opacity }}>
-      <div style={{ fontSize: 34, color: '#62e0b6', letterSpacing: 4, fontWeight: 700 }}>SCENE {index}</div>
       <div style={{ fontSize: 78, fontWeight: 800, marginTop: 24, lineHeight: 1.1 }}>{caption}</div>
       {narration ? <div style={{ fontSize: 42, opacity: 0.86, marginTop: 40 }}>{narration}</div> : null}
     </AbsoluteFill>
