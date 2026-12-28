@@ -104,6 +104,14 @@ void main() {
       'frameWidth': 640,
       'frameHeight': 416,
       'imageBase64': page,
+      'tabs': [
+        {
+          'index': 0,
+          'title': 'Wetland field guide',
+          'active': true,
+          'url': 'https://fieldnotes.example/wetlands',
+        },
+      ],
     };
     final cases = [
       (
@@ -191,12 +199,26 @@ void main() {
         expect(find.byTooltip('Stop'), findsOneWidget);
         expect(find.byTooltip('Take over'), findsOneWidget);
         expect(find.byTooltip('Copy clean URL'), findsOneWidget);
+        final subtitle = find.text('fieldnotes.example · Reading sources');
+        expect(tester.widget<Text>(subtitle).maxLines, 1);
+        expect(
+          tester.getRect(subtitle).right,
+          lessThanOrEqualTo(tester.getRect(find.text('Anonymous')).left - 8),
+        );
       } else {
         expect(find.byType(Image), findsNothing);
       }
       if (expanded) {
         expect(find.byTooltip('Release control'), findsOneWidget);
         expect(find.text('Release control'), findsOneWidget);
+      }
+      final control = find.byTooltip(
+        expanded ? 'Release control' : 'Take over',
+      );
+      expect(tester.getRect(control).right, closeTo(size.width - 8, 0.5));
+      if (anonymous || expanded) {
+        expect(find.byTooltip('New tab'), findsOneWidget);
+        expect(find.byTooltip('Close tab'), findsOneWidget);
       }
       if (response['transient'] == true) {
         expect(find.text('Offline'), findsOneWidget);

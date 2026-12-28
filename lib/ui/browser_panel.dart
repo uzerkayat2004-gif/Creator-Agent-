@@ -515,7 +515,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
   String get _cleanUrl =>
       _authRedacted ? '' : BrowserServiceClient.cleanUrl(_url);
 
-  Widget _contextHeader() {
+  Widget _contextHeader(double width) {
     final host = Uri.tryParse(_url)?.host ?? '';
     final description = _authRedacted
         ? 'Waiting for secure sign-in'
@@ -549,13 +549,15 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
                 Text(
                   [if (host.isNotEmpty) host, description].join(' · '),
                   style: caption.copyWith(color: muted),
-                  maxLines: 2,
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
           ),
-          Flexible(
+          const SizedBox(width: 8),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: width / 3),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
               decoration: BoxDecoration(
@@ -788,9 +790,10 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     height: 39,
     child: Row(
       children: [
-        Expanded(
+        Flexible(
           child: ListView(
             scrollDirection: Axis.horizontal,
+            shrinkWrap: true,
             children: [
               for (final tab in _tabs)
                 Container(
@@ -848,7 +851,6 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
                     ],
                   ),
                 ),
-              if (_tabs.isEmpty) Center(child: Text('New tab', style: caption)),
             ],
           ),
         ),
@@ -1461,13 +1463,16 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
                   ],
                 ),
               ),
-              _contextHeader(),
+              _contextHeader(width),
+              if ((_awake || _tabs.isNotEmpty) &&
+                  !_authRedacted &&
+                  !_disconnected &&
+                  !_stale)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 0, 7, 6),
+                  child: _tabsBar(),
+                ),
               if (!details) ...[
-                if (_tabs.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 0, 7, 6),
-                    child: _tabsBar(),
-                  ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
                   child: _navigation(width - 16),

@@ -20,6 +20,9 @@ class _Browser extends BrowserServiceClient {
   Map<String, dynamic>? error;
   bool paused = false;
   bool redacted = false;
+  final tabs = [
+    <String, dynamic>{'index': 0, 'title': 'Reading list', 'active': true},
+  ];
 
   @override
   Future<Map<String, dynamic>> callCancellable(
@@ -41,6 +44,18 @@ class _Browser extends BrowserServiceClient {
     calls.add(payload);
     if (payload['action'] == 'takeover') paused = true;
     if (payload['action'] == 'release_control') paused = false;
+    if (payload['action'] == 'new_tab') {
+      tabs.last['active'] = false;
+      tabs.add({'index': tabs.length, 'title': 'New tab', 'active': true});
+    }
+    if (payload['action'] == 'close_tab') {
+      if (tabs.length == 1) {
+        tabs.single['title'] = 'New tab';
+      } else {
+        tabs.removeAt(payload['tabIndex'] as int);
+        tabs.last['active'] = true;
+      }
+    }
     if (pending case final wait?) return wait.future;
     return error ??
         {
@@ -55,6 +70,7 @@ class _Browser extends BrowserServiceClient {
           'lastAction': 'Reading',
           'auth_redacted': redacted,
           'imageBase64': _pixel,
+          'tabs': tabs,
         };
   }
 }
@@ -128,7 +144,7 @@ void main() {
           dark: dark,
         );
         await t.pumpAndSettle();
-        expect(find.text('Reading list'), findsOneWidget);
+        expect(find.text('Reading list'), findsNWidgets(2));
         expect(
           find.text(dark ? 'Anonymous' : 'Verified creator'),
           findsOneWidget,
@@ -164,6 +180,41 @@ void main() {
       },
     );
   }
+
+  testWidgets('Tab strip adds a tab and closes the selected tab', (t) async {
+    final browser = _Browser();
+    addTearDown(browser.dispose);
+    await _pump(t, _panel(browser));
+    await t.pumpAndSettle();
+    final add = find.byTooltip('New tab');
+    final close = find.byTooltip('Close tab');
+    expect(close, findsOneWidget);
+    expect(add, findsOneWidget);
+
+    await t.tap(add);
+    await t.pumpAndSettle();
+    expect(browser.calls.where((c) => c['action'] == 'new_tab'), hasLength(1));
+    expect(find.text('New tab'), findsOneWidget);
+    expect(close, findsNWidgets(2));
+
+    await t.tap(close.last);
+    await t.pumpAndSettle();
+    expect(
+      browser.calls.singleWhere((c) => c['action'] == 'close_tab'),
+      containsPair('tabIndex', 1),
+    );
+    expect(close, findsOneWidget);
+    expect(add, findsOneWidget);
+    await t.tap(close);
+    await t.pumpAndSettle();
+    expect(
+      browser.calls.lastWhere((c) => c['action'] == 'close_tab'),
+      containsPair('tabIndex', 0),
+    );
+    expect(close, findsOneWidget);
+    expect(add, findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
 
   testWidgets('Collapsed live browser cancels capture and stops polling', (
     t,
@@ -212,6 +263,8 @@ void main() {
       await t.pump();
       expect(find.text(heading), findsOneWidget);
       expect(find.byType(Image), findsNothing);
+      expect(find.byTooltip('Close tab'), findsNothing);
+      expect(find.byTooltip('New tab'), findsNothing);
       if (failure['auth_redacted'] == true) {
         expect(find.text('Reading list'), findsNothing);
       }
