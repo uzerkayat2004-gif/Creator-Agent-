@@ -160,6 +160,9 @@ final class MonidSource implements ResearchSource {
       return answer(
         status,
         reason: result.reason,
+        nextAction: status == ResearchStatus.disconnected
+            ? 'Check Monid in Settings.'
+            : null,
         retryAfter: result.retryAfter,
         cost: cost,
       );

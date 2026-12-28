@@ -839,8 +839,8 @@ extension _WorkspaceViews on _DeskState {
   }
 
   Future<void> _workspaceCalendar(Data project) => panel<void>('Calendar', (
-    _,
-    _,
+    context,
+    update,
   ) {
     final pid = project['id'];
     final seen = <String>{};
@@ -888,6 +888,9 @@ extension _WorkspaceViews on _DeskState {
                   [
                     monitor['cadence'] == 'check_in' ? 'When a check-in has no answer' : '${monitor['cadence']} · ${_minuteLabel(monitor['minute'])} local',
                     'Status: ${monitor['status']}',
+                    if (monitor['reason'] case final String reason) reason,
+                    if (monitor['nextAction'] case final String nextAction)
+                      nextAction,
                     if (ctrl.monitorNetwork(monitor) case final network?
                         when monitor['platform'] != null)
                       'Network: $network',
@@ -915,6 +918,7 @@ extension _WorkspaceViews on _DeskState {
                       onPressed: monitor['enabled'] == true
                           ? () async {
                               await ctrl.runMonitorNow(monitor);
+                              if (context.mounted) update(() {});
                               refresh();
                             }
                           : null,
