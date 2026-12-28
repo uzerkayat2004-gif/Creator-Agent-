@@ -129,8 +129,10 @@ def generate(root, long=False):
         subprocess.run([ff, "-v", "error", "-y", "-i", str(root / "face.mp4"),
                         "-c", "copy", "-metadata:s:v:0", "rotate=90",
                         str(root / "rotated.mp4")], check=True)
+        options = subprocess.check_output([ff, "-h", "full"], stderr=subprocess.DEVNULL)
+        mode = "-fps_mode" if b"-fps_mode" in options else "-vsync"
         subprocess.run([ff, "-v", "error", "-y", "-i", str(root / "screen.mp4"),
-                        "-vf", r"select=lt(t\,10)+not(mod(n\,3))", "-vsync", "vfr",
+                        "-vf", r"select=lt(t\,10)+not(mod(n\,3))", mode, "vfr",
                         *encoder, str(root / "vfr.mp4")], check=True)
         files.extend(["mic.wav", "face.mp4", "rotated.mp4", "vfr.mp4"])
     record = {
