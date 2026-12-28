@@ -308,7 +308,7 @@ extension TurnProof on AgentController {
         figuresOn[n] = [];
       }
       for (final r in rows) {
-        (figuresOn['${r['platform'] ?? networkOfUrl(rowUrl(r))}'] ??= []).addAll([...rowFigures(r), ..._figuresIn('${r['snippet'] ?? r['text'] ?? ''} ${r['title'] ?? ''}')]);
+        (figuresOn['${r['platform'] ?? networkOfUrl(rowUrl(r))}'] ??= []).addAll([...rowFigures(r), ..._figuresIn('${rowText(r)} ${r['title'] ?? ''}')]);
       }
     }
     run.privateFigure = _privateMetric.hasMatch(reply);
@@ -321,13 +321,13 @@ extension TurnProof on AgentController {
         partly: at(Sufficiency.partial),
         figures: [
           ...?proof?.figures,
-          for (final r in rows) ...[...rowFigures(r), ..._figuresIn('${r['snippet'] ?? r['text'] ?? ''} ${r['title'] ?? ''}')],
+          for (final r in rows) ...[...rowFigures(r), ..._figuresIn('${rowText(r)} ${r['title'] ?? ''}')],
           ..._figuresIn(run.seen),
         ],
         figuresOn: figuresOn,
         sums: [...?proof?.sums, for (final n in {for (final r in rows) networkOfUrl(rowUrl(r))}) ..._sumsOf([for (final r in rows) if (networkOfUrl(rowUrl(r)) == n) r])],
         known: _toldByCreator(run),
-        names: [for (final r in rows) '${r['title'] ?? ''} ${r['text'] ?? r['snippet'] ?? ''} ${rowMaker(r)}', run.seen],
+        names: [for (final r in rows) '${r['title'] ?? ''} ${rowText(r)} ${rowMaker(r)}', run.seen],
         unconfirmedNames: [
           for (final r in [...?proof?.leftOut.values.map((x) => x.row), for (final r in rows) if (proof!.isUnconfirmed(r)) r])
             if ('${r['title'] ?? ''}'.trim().length > 5) '${r['title']}'.trim(),

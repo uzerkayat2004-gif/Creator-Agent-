@@ -240,7 +240,7 @@ EvidencePlan planEvidence(
     ], topic: topic);
   }
   final words = has(r'\b(?:complain\w*|saying|comments?|asking|frustrat\w*|reactions?|sentiment|hate|think)\b') && !has(r'\btrend');
-  final social = [for (final n in networks) if (const {'youtube', 'tiktok', 'reddit'}.contains(n)) n];
+  final social = [for (final n in networks) if (_socialNetworks.contains(n)) n];
   final onlyOther = networks.isNotEmpty && social.isEmpty;
   final label = intent.format == 'long_video' ? 'long form' : intent.format == 'carousel' ? 'carousel' : '';
   final base = topic.isEmpty ? 'popular creator videos' : topic;
@@ -260,11 +260,10 @@ EvidencePlan planEvidence(
       EvidenceStep('ca_web_search', {'query': '$base complaints comments'}, 'public_web'),
     ], topic: topic, networks: networks);
   }
-  const readable = {'youtube', 'tiktok', 'reddit'};
   final asking = [base, label].where((x) => x.isNotEmpty).join(' ');
   final when = period == null ? '' : period.vague ? 'this month' : period.words;
   List<EvidenceStep> cover(String n) => [
-    if (readable.contains(n))
+    if (_socialNetworks.contains(n))
       EvidenceStep('ca_social_search', {'network': n, 'query': asking, 'limit': 12, if (n != 'youtube') 'postedWithin': ?posted}, 'connected_source', network: n),
     if (n == 'youtube') EvidenceStep('ca_youtube_search', {'query': asking, 'maxResults': 12, 'shortsOnly': intent.format == 'short_video' && !has(r'\blong')}, 'direct_public_lookup', network: n),
     if (n == 'reddit') EvidenceStep('ca_reddit_search', {'query': base}, 'direct_public_lookup', network: n),
@@ -295,6 +294,12 @@ EvidencePlan planEvidence(
 DateTime deviceLocal(DateTime at) => at.isUtc ? at.toLocal() : at;
 
 const platformWords = {'x': 'X', 'youtube': 'YouTube', 'tiktok': 'TikTok', 'linkedin': 'LinkedIn', 'instagram': 'Instagram', 'reddit': 'Reddit', 'threads': 'Threads', 'facebook': 'Facebook'};
+
+/// The platforms the connected source can search, as its own contract says.
+final Set<String> _socialNetworks = switch (toolCatalog['ca_social_search']?.input['properties']) {
+  {'network': {'enum': final List all}} => {for (final n in all) '$n'},
+  _ => const {},
+};
 
 bool _outside(String tool) {
   final e = toolCatalog[tool]?.effect;
@@ -529,7 +534,8 @@ class EvidenceLedger {
     // platform's posts.
     final from = _platformTools[tool] ?? (tool.startsWith('ca_social_') ? '${args['network'] ?? ''}' : '');
     if (from.isNotEmpty) {
-      found = [for (final r in found) if (networkOfUrl(rowUrl(r)) case final n when n == from || rowUrl(r).isEmpty) r];
+      final asked = {from, if (args['alsoNetworks'] case final List more) ...more.map((n) => '$n')};
+      found = [for (final r in found) if (rowUrl(r).isEmpty || asked.contains(networkOfUrl(rowUrl(r)))) r];
       if (found.isEmpty) return const Verdict(Sufficiency.none, 'unrelated');
     }
     var kept = [for (final r in found) if (!_urls.contains(rowKey(r))) r];
@@ -589,7 +595,7 @@ class EvidenceLedger {
     };
     if (terms.isEmpty) return found;
     int score(Map r) {
-      final text = '${r['title'] ?? ''} ${r['text'] ?? r['snippet'] ?? r['selftext'] ?? r['description'] ?? ''} ${rowMaker(r)}'.toLowerCase();
+      final text = '${r['title'] ?? ''} ${rowText(r)} ${rowMaker(r)}'.toLowerCase();
       final words = text.split(RegExp(r'[^\p{L}\p{N}]+', unicode: true)).map(_root).toSet();
       // Languages written without spaces have no separate words to compare.
       return terms.where((t) => words.contains(t) || RegExp(r'[^\x00-\u024F]').hasMatch(t) && text.contains(t)).length;
@@ -682,7 +688,7 @@ class EvidenceLedger {
         continue;
       }
       // An article about a platform is a lead, not that platform's figures.
-      final told = namedDestinations('${r['title'] ?? ''} ${r['snippet'] ?? r['text'] ?? ''}');
+      final told = namedDestinations('${r['title'] ?? ''} ${rowText(r)}');
       for (final n in {if (about.isNotEmpty) about, ...told}) {
         levels.putIfAbsent(n, () => _platformTools.containsKey(tool) || tool.startsWith('ca_social_') ? level : Sufficiency.partial);
       }
@@ -699,8 +705,8 @@ class EvidenceLedger {
     var asked = false;
     for (final r in ranked) {
       if (_details >= 2) break;
-      final network = _networkOf(r, _about(tool, args, null)), key = '${r['id'] ?? ''}';
-      if (key.length < 3 || !const {'youtube', 'tiktok', 'reddit'}.contains(network)) continue;
+      final network = _networkOf(r, _about(tool, args, null)), key = rowId(r);
+      if (key.length < 3 || !_socialNetworks.contains(network)) continue;
       _details++;
       asked = true;
       _pending[key] = r;
@@ -757,7 +763,7 @@ class EvidenceLedger {
       EvidenceNeed.item when lookup || desktop || tool == 'ca_create_project' => 'This is a change to a saved item, so $tool was not run. Use the item and its files.',
       EvidenceNeed.localFile when lookup => 'The creator asked about their own file, so $tool was not run.',
       EvidenceNeed.link when desktop || lookup && level == Sufficiency.enough && !(tool.startsWith('ca_browser_') && _browsing) => 'That page was already read. Answer from it.',
-      EvidenceNeed.trend || EvidenceNeed.comments when tool.startsWith('ca_social_') && plan.networks.isNotEmpty && !plan.networks.any(const {'youtube', 'tiktok', 'reddit'}.contains) =>
+      EvidenceNeed.trend || EvidenceNeed.comments when tool.startsWith('ca_social_') && plan.networks.isNotEmpty && !plan.networks.any(_socialNetworks.contains) =>
         'That source does not cover ${plan.networks.first}. Use public web pages and say what cannot be seen.',
       EvidenceNeed.trend || EvidenceNeed.comments || EvidenceNeed.facts || EvidenceNeed.ownResults when desktop => 'A public question does not need the computer, so $tool was not run.',
       _ => null,

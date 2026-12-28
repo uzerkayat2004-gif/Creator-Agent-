@@ -123,6 +123,14 @@ def _real_ffmpeg():
     return os.environ.get("CREATOR_AGENT_TEST_FFMPEG") or kit.find_bin("ffmpeg")
 
 
+class PublishedAges(unittest.TestCase):
+    def test_a_rough_age_stays_rough(self):
+        with patch.object(kit.time, "time", return_value=1_800_000_000.0):
+            ages = {days: kit._published_ago(1_800_000_000 - days * 86400) for days in (0, 1, 13, 14, 45, 800)}
+        self.assertEqual(list(ages.values()), ["0 hours ago", "1 day ago", "13 days ago", "2 weeks ago", "1 month ago", "2 years ago"])
+        self.assertIsNone(kit._published_ago(None))
+
+
 class EncoderSelection(unittest.TestCase):
     """Selection against encoder lists, with the encode itself faked."""
 

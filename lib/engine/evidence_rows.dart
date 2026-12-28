@@ -29,7 +29,7 @@ List<Map> evidenceRows(Object? value, [int depth = 0]) {
 Map? detailRow(Object? value, String id, [int depth = 0]) {
   if (depth > 5) return null;
   if (value is Map) {
-    if ('${value['id'] ?? value['videoId'] ?? value['url'] ?? ''}'.contains(id)) return value;
+    if ('${value['id'] ?? value['videoId'] ?? value['canonicalId'] ?? value['url'] ?? ''}'.contains(id)) return value;
     for (final e in value.entries) {
       if (e.key == '_evidence') continue;
       if (detailRow(e.value, id, depth + 1) case final found?) return found;
@@ -44,7 +44,7 @@ Map? detailRow(Object? value, String id, [int depth = 0]) {
 }
 
 String rowUrl(Map row) => '${row['url'] ?? row['canonicalUrl'] ?? row['permalink'] ?? row['link'] ?? ''}';
-String rowKey(Map row) => rowUrl(row).isNotEmpty ? rowUrl(row) : '${row['id'] ?? row['title'] ?? row['text']}';
+String rowKey(Map row) => rowUrl(row).isNotEmpty ? rowUrl(row) : '${row['id'] ?? row['canonicalId'] ?? row['title'] ?? row['text']}';
 String rowMaker(Map row) {
   final who = row['channel'] ?? row['author'] ?? row['subreddit'] ?? '';
   return '${who is Map ? who['name'] ?? who['handle'] ?? '' : who}'.trim();
@@ -109,14 +109,29 @@ num? readCount(Object? v) {
   return n * switch (m[2]?.toLowerCase()) { 'k' || 'thousand' => 1e3, 'm' || 'million' => 1e6, 'b' || 'bn' || 'billion' => 1e9, _ => 1 };
 }
 
+/// A count under [name], on the post itself or in a list of named metrics.
+num? _count(Map row, String name) {
+  if (readCount(row[name]) case final n?) return n;
+  final listed = row['metrics'];
+  if (listed is! List) return null;
+  for (final m in listed) {
+    if (m is Map && m['name'] == name) return readCount(m['value']);
+  }
+  return null;
+}
+
+/// What a post says: its text, however the source calls it.
+String rowText(Map row) => '${row['text'] ?? row['snippet'] ?? row['selftext'] ?? row['excerpt'] ?? row['description'] ?? ''}';
+String rowId(Map row) => '${row['id'] ?? row['canonicalId'] ?? ''}';
+
 /// How a post performed, by one kind of measure. Views and likes are never
 /// treated as the same thing.
 ({String kind, num value})? rowMetric(Map row) {
   for (final k in _views) {
-    if (readCount(row[k]) case final n?) return (kind: 'views', value: n);
+    if (_count(row, k) case final n?) return (kind: 'views', value: n);
   }
   for (final k in _otherMetrics) {
-    if (readCount(row[k]) case final n?) {
+    if (_count(row, k) case final n?) {
       return (kind: switch (k) { 'likeCount' => 'likes', 'upvotes' => 'score', 'numComments' => 'comments', _ => k }, value: n);
     }
   }
@@ -126,7 +141,7 @@ num? readCount(Object? v) {
 /// Every figure a source reported for a post.
 Iterable<num> rowFigures(Map row) => [
   for (final k in [..._views, ..._otherMetrics, 'comments', 'commentCount', 'shares', 'saves', 'subscribers', 'followers'])
-    ?readCount(row[k]),
+    ?_count(row, k),
 ];
 
 const _dateKeys = [

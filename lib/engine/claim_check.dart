@@ -85,7 +85,7 @@ final _open = RegExp(
   r"|\bnot (?:been )?(?:verified|confirmed|checked|available|comparable|possible)\b|\b(?:unverified|unconfirmed|unknown|unclear)\b|\bno (?:single |overall |clear )*winner\b|\bcannot be (?:compared|confirmed|ranked)\b|\bif you (?:want|like)\b|\bwant me to\b|\bi can (?:check|look)\b",
   caseSensitive: false,
 );
-final _advice = RegExp(r'\b(?:aim|aiming|target|goal|try|imagine|suppose|say you|let us say|if you|once you|when you|e\.g\.|for example|for instance|would|could|might|hypothetical\w*)\b', caseSensitive: false);
+final _advice = RegExp(r'\b(?:aim|aiming|target|goal|try|imagine|suppose|if|say you|let us say|if you|once you|when you|e\.g\.|for example|for instance|would|could|might|hypothetical\w*)\b', caseSensitive: false);
 final _named = RegExp(r'''["\u201c][^"\u201d\n]{4,}["\u201d]|\*\*[^*\n]{4,}\*\*|\]\(https?://|https?://\S+''');
 final _feeling = RegExp(r'\b(?:people|viewers?|users?|fans|commenters|audiences?|they|everyone|many|most|some)\b[^.!?\n]{0,30}\b(?:say|says|saying|complain\w*|hate|love|want|ask\w*|frustrat\w*|annoyed|praise\w*)\b', caseSensitive: false);
 
