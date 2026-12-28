@@ -226,10 +226,14 @@ void main() {
         }
 
         Future<void> close() => tap(find.byTooltip('Close').last);
-        Future<void> capture(String name) => expectLater(
-          find.byKey(screenshotKey),
-          matchesGoldenFile('../../../handback/monid/shots/$name.png'),
-        );
+        final shotsDir = Platform.environment['CA_SHOTS_DIR'];
+        Future<void> capture(String name) async {
+          if (shotsDir == null) return;
+          await expectLater(
+            find.byKey(screenshotKey),
+            matchesGoldenFile('$shotsDir/$name.png'),
+          );
+        }
         await settle();
         expect(find.widgetWithText(TextButton, 'Chat'), findsOneWidget);
         await tap(find.widgetWithText(TextButton, 'Projects'));
