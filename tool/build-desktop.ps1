@@ -17,6 +17,8 @@ Copy-Item 'THIRD_PARTY_NOTICES.md' $dest -Force
 # Creator tools and the shared browser service
 Copy-Item 'toolkit\creator_toolkit.py' $toolkitDest -Force
 Copy-Item 'toolkit\browser_service.py' $toolkitDest -Force
+Copy-Item 'toolkit\visual_assets.py' $toolkitDest -Force
+Copy-Item 'toolkit\packages.py' $toolkitDest -Force
 Copy-Item 'toolkit\footage_analyzer.py' $toolkitDest -Force
 $bundled = Join-Path $PWD 'build\bundled-runtime'
 if (Test-Path -LiteralPath $bundled) {

@@ -2609,13 +2609,36 @@ def analyze_footage(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
 DISPATCH["analyze_footage"] = analyze_footage
 
 
+def _private_output(tool):
+    def produce(args, out_dir):
+        # Embedded Python's ._pth can omit the directory of the entry script.
+        here = str(Path(__file__).resolve().parent)
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        try:
+            if tool == "visual_render":
+                from visual_assets import visual_render
+                return visual_render(args, out_dir)
+            from packages import package_build, package_open
+            return (package_build if tool == "package_build" else package_open)(args, out_dir)
+        except MediaStageError as exc:
+            return exc.result()
+        except Exception:
+            return MediaStageError("private output", "Check the selected files and details.", "missing_input").result()
+    return produce
+
+
+for _command in ("visual_render", "package_build", "package_open"):
+    DISPATCH[_command] = _private_output(_command)
+
+
 def main() -> None:
     try:
         raw = sys.stdin.read()
         req = json.loads(raw) if raw.strip() else {}
         tool = str(req.get("tool") or "").strip()
         args = req.get("args") if isinstance(req.get("args"), dict) else {}
-        if tool == "analyze_footage" and not req.get("outputDir"):
+        if tool in {"analyze_footage", "visual_render", "package_build", "package_open"} and not req.get("outputDir"):
             print(json.dumps({"ok": False, "error": "An explicit project output directory is required."}))
             return
         out_dir = ensure_out_dir(req.get("outputDir"))
@@ -2630,4 +2653,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    sys.modules.setdefault("creator_toolkit", sys.modules[__name__])
     main()
