@@ -26,7 +26,7 @@ import 'engine.dart';
 import 'elevenlabs.dart';
 import 'model_catalog.dart';
 import '../data/secret_vault.dart';
-import '../data/proactive.dart';
+import '../data/founder_checkin.dart';
 import '../platform/device_bridge.dart';
 import '../data/publishing.dart';
 import '../ui/rich_text.dart' show stripMarkdown;
@@ -1148,7 +1148,7 @@ class AgentController extends ChangeNotifier {
         a['path'] is String && File(a['path'] as String).existsSync();
     String draft(Data p) => [
       'saved draft id ${p['id']}',
-      for (final c in const ['X', 'LinkedIn'])
+      for (final c in FounderDrafts.draftChannels(p))
         '$c version ${(p[c] as List? ?? const []).length}',
     ].join(', ');
     if (kind == 'role') {

@@ -1173,13 +1173,12 @@ class CreatorBridgeServer {
 
       case 'ca_record_draft':
         final source = (args['source']?.toString() ?? '').trim();
-        final xText = (args['xText']?.toString() ?? '').trim();
-        final linkedInText = (args['linkedInText']?.toString() ?? '').trim();
         final pid = args['projectId']?.toString() ?? scopedProjectId;
-        if (source.isEmpty || xText.isEmpty || linkedInText.isEmpty) {
+        final plan = workspace.plannedDrafts(args, callerThread);
+        if (source.isEmpty || plan.texts.isEmpty) {
           return {
             'ok': false,
-            'error': 'source, xText, and linkedInText are required.',
+            'error': 'source and at least one draft are required.',
           };
         }
         if (pid != null && !canAccessProject(pid)) {
@@ -1205,12 +1204,14 @@ class CreatorBridgeServer {
                 ? null
                 : 'A similar idea was drafted outside this project recently.');
         final key = callerThread;
-        final post = workspace.post(
-          source,
-          xText,
-          linkedInText,
-          inferredAgentId,
-          key,
+        final earlier = workspace.earlierAngles(source, projectId: pid);
+        final post = workspace.saveDrafts(
+          source: source,
+          drafts: plan.texts,
+          parts: plan.parts,
+          format: args['format']?.toString(),
+          origin: inferredAgentId,
+          key: key,
           projectId: pid,
           angle: args['angle']?.toString(),
         );
@@ -1219,11 +1220,13 @@ class CreatorBridgeServer {
           'ok': true,
           'postId': post['id'],
           'similarRecentAngle': repeat,
+          ...workspace.draftReport(post, plan.dropped),
+          if (earlier.isNotEmpty) 'earlierAngles': earlier,
           'publishing': 'off_private_draft_only',
         };
 
       case 'ca_revise_draft':
-        final channel = args['channel'].toString();
+        final channel = FounderDrafts.draftLabel('${args['channel']}');
         final text = args['text'].toString().trim();
         final post = workspace
             .rows('posts')
@@ -1239,6 +1242,14 @@ class CreatorBridgeServer {
             'ok': false,
             'error': 'Draft text is empty or too long for $channel.',
           };
+        }
+        if (!FounderDrafts.draftChannels(post).contains(channel)) {
+          if (args['baseVersion'] != 0) {
+            return {'ok': false, 'error': 'There is no $channel version. Pass baseVersion 0 to add one.'};
+          }
+          workspace.addDraftVersion(post, channel, text);
+          workspace.save();
+          return {'ok': true, 'postId': post['id'], 'channel': channel, 'version': 1, 'publishing': 'off_private_draft_only'};
         }
         final versions = post[channel] as List;
         if (args['baseVersion'] != versions.length) {
@@ -1286,8 +1297,9 @@ class CreatorBridgeServer {
                 'at',
                 'source',
                 'angle',
-                'X',
-                'LinkedIn',
+                ...FounderDrafts.draftChannels(post),
+                'versions',
+                'exclusions',
                 'editNotes',
                 'revisions',
               ])
@@ -1314,10 +1326,14 @@ class CreatorBridgeServer {
                 'source': clip(p['source'].toString(), 200),
                 'origin': p['origin'],
                 'angle': p['angle'],
-                'xVersions': (p['X'] as List).length,
-                'linkedInVersions': (p['LinkedIn'] as List).length,
-                'x': clip((p['X'] as List).last.toString(), 300),
-                'linkedIn': clip((p['LinkedIn'] as List).last.toString(), 300),
+                if (p['X'] is List) 'xVersions': (p['X'] as List).length,
+                if (p['LinkedIn'] is List) 'linkedInVersions': (p['LinkedIn'] as List).length,
+                if (p['X'] is List) 'x': clip(FounderDrafts.draftOf(p, 'X'), 300),
+                if (p['LinkedIn'] is List) 'linkedIn': clip(FounderDrafts.draftOf(p, 'LinkedIn'), 300),
+                'versions': {
+                  for (final c in FounderDrafts.draftChannels(p))
+                    c: {'version': (p[c] as List).length, 'status': workspace.draftStatus(p, c), if (c != 'X' && c != 'LinkedIn') 'text': clip(FounderDrafts.draftOf(p, c), 300)},
+                },
               },
             )
             .toList();

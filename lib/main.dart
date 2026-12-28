@@ -4222,7 +4222,7 @@ class _DeskState extends State<Desk> {
   );
 
   String _draftText(Data post) =>
-      '### X\n\n${(post["X"] as List).last}\n\n### LinkedIn\n\n${(post["LinkedIn"] as List).last}';
+      [for (final c in FounderDrafts.draftChannels(post)) '### $c\n\n${FounderDrafts.draftOf(post, c)}'].join('\n\n');
 
   Widget bubble(Data m, {Data? before, bool showMessageText = true}) {
     if (showMessageText && !isHome && m['source'] == 'Project log') {

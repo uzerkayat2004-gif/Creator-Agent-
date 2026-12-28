@@ -114,7 +114,7 @@ extension ActiveContent on Workspace {
       post['itemId'] = item.id;
       item = updateContentItem(item.copyWith(stage: 'planning'));
     }
-    for (final channel in ['X', 'LinkedIn']) {
+    for (final channel in FounderDrafts.draftChannels(post)) {
       final versions = post[channel];
       if (versions is! List || versions.isEmpty) continue;
       final variant = ensureVariant(item.id, channel.toLowerCase());

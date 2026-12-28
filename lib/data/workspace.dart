@@ -25,6 +25,7 @@ part 'round2.dart';
 part 'attention.dart';
 part 'posting_rules.dart';
 part 'memory_records.dart';
+part 'founder_drafts.dart';
 part 'memory_learning.dart';
 part 'learning_cycle.dart';
 part 'automations.dart';
@@ -1963,39 +1964,15 @@ class Workspace {
     String? angle,
     bool emitBubble = true,
   }) {
-    final p = <String, dynamic>{
-      'id': id(),
-      'at': now(),
-      'source': source,
-      'origin': origin,
-      'projectId': ?projectId,
-      if (angle != null && angle.trim().isNotEmpty) 'angle': clean(angle),
-      'editNotes': <Data>[],
-      'X': [x],
-      'LinkedIn': [linked],
-    };
-    rows('posts').insert(0, p);
-    indexFounderDraft(p);
-    if (projectId != null) {
-      addArtifact(
-        projectId: projectId,
-        role: 3,
-        kind: 'draft',
-        title: clip(source, 60),
-        postId: p['id'],
-        summary: 'X & LinkedIn draft pair ($origin)',
-      );
-    }
-    if (emitBubble) {
-      add(
-        key,
-        'Two private drafts · $origin',
-        post: p['id'],
-        source: 'Draft studio',
-        origin: 'local',
-      );
-    }
-    return p;
+    return saveDrafts(
+      source: source,
+      drafts: {'X': x, 'LinkedIn': linked},
+      origin: origin,
+      key: key,
+      projectId: projectId,
+      angle: angle,
+      emitBubble: emitBubble,
+    );
   }
 
   String export() {

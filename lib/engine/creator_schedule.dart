@@ -524,7 +524,7 @@ extension CreatorSchedule on AgentController {
             workspace.alertIfDue(time);
         final idea =
             workspace.heldReason('evening', time) == null &&
-            _ideaPromptIfDue(time);
+            (workspace.checkInIfDue(time) || workspace.draftAfterSilence(time));
         if (alert || idea) _scheduleChanged();
       }
       await runRoutines(time);
@@ -953,7 +953,7 @@ extension CreatorSchedule on AgentController {
         changed: 'Nothing was sent. Its time passed while all work was paused.',
       );
     }
-    if (time.hour >= 17) workspace.data['ideaPromptShownDate'] = day(time);
+    workspace.passCheckIn(time);
     for (final thread in Map.of(_waitingRetries).keys) {
       final wait = _waitingRetries[thread] as Map;
       final due = DateTime.tryParse('${wait["at"]}');
@@ -970,47 +970,6 @@ extension CreatorSchedule on AgentController {
     );
     workspace.save();
     _scheduleChanged();
-  }
-
-  /// The 17:00 prompt. It offers an idea only when a record stands behind it
-  /// and otherwise asks what happened. Saved goals say what the creator aims
-  /// for; they are not something that happened today.
-  bool _ideaPromptIfDue(DateTime time) {
-    if (time.hour < 17) return false;
-    final today = day(time);
-    if ((workspace.data['ideaPromptShownDate'] ?? '').toString() == today) {
-      return false;
-    }
-    workspace.refreshIdeas(at: time);
-    workspace.data['ideaPromptShownDate'] = today;
-    final idea = workspace.openIdeas
-        .where((i) => ProactiveOps.evidenceKinds.contains(i['kind']))
-        .firstOrNull;
-    workspace.add(
-      'home',
-      idea != null
-          ? '**Idea for today:** ${idea["title"]}\n\n${idea["reason"]}\n\nNothing was drafted or posted. Say skip or pause to stop these ideas.'
-          : 'What is one real thing from today worth sharing? Tell me in a line and I will draft X and LinkedIn posts from it. '
-                'Nothing was drafted or posted. Say skip or pause to stop this prompt.',
-      source: 'Creator manager',
-      origin: 'local',
-      state: 'local',
-    );
-    workspace.logAutomation(
-      'evening',
-      occurrence: today,
-      at: time,
-      trigger: 'The first check after 17:00 today.',
-      checked: idea != null
-          ? 'Open ideas that rest on a record: ${idea["kind"]}.'
-          : 'No idea with a record behind it. Profile goals were not used as an event.',
-      changed: 'Added one message to Main chat. Nothing was drafted or posted.',
-      owner: idea != null
-          ? 'Only you can say whether the idea is worth doing.'
-          : 'Only you know what happened today.',
-    );
-    workspace.save();
-    return true;
   }
 
   void startChecks() {

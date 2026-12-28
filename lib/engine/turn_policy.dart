@@ -1,3 +1,4 @@
+import '../data/workspace.dart' show FounderDrafts;
 import 'dart:convert';
 import 'dart:io';
 
@@ -363,7 +364,12 @@ Future<Map<String, dynamic>> verifySaved(
       }
       return {...checked, 'verified': 'draft ${post['id']} ${result['channel']} version ${versions.length} is saved'};
     }
-    if ('${(post['X'] as List?)?.lastOrNull}'.trim() != '${args['xText']}'.trim()) {
+    final given = {
+      if (args['xText'] != null) 'X': '${args['xText']}',
+      if (args['linkedInText'] != null) 'LinkedIn': '${args['linkedInText']}',
+      for (final d in (args['drafts'] as List? ?? const []).whereType<Map>()) FounderDrafts.draftLabel('${d['channel']}'): '${d['text']}',
+    }..removeWhere((c, _) => (result['notRequested'] as List? ?? const []).contains(c));
+    if (given.isEmpty || given.entries.any((e) => '${(post[e.key] as List?)?.lastOrNull}'.trim() != e.value.trim())) {
       return _unverified('The saved draft does not hold the text this step was given.');
     }
     return {...checked, 'verified': 'draft ${post['id']} version 1 is saved'};

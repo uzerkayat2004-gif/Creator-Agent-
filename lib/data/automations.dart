@@ -29,8 +29,14 @@ const _weekdayNames = [
 extension Automations on Workspace {
   bool get paused => data['allPaused'] == true;
 
-  /// The 17:00 prompt runs only when the creator turned it on.
+  /// The founder check-in runs only when the creator turned it on.
   bool get eveningPrompt => data['ideaPrompt'] == true;
+
+  Data get founderCheckIn => (data['checkIn'] ??= <String, dynamic>{}) as Data;
+  int get checkInTime => (founderCheckIn['time'] as num?)?.toInt() ?? 17 * 60;
+
+  /// At most once in this many days.
+  int get checkInEvery => ((founderCheckIn['every'] as num?)?.toInt() ?? 1).clamp(1, 30);
 
   /// Drafting privately from verified material when the creator stays silent
   /// needs its own explicit rule.
@@ -59,11 +65,11 @@ extension Automations on Workspace {
       id: 'evening',
       name: 'Evening prompt',
       purpose: 'Asks for one real moment from the day, or offers one idea that has evidence behind it.',
-      trigger: 'Every day from 17:00, your local time, outside quiet hours.',
+      trigger: '${checkInEvery == 1 ? 'Every day' : 'At most every $checkInEvery days'} from ${clockLabel(checkInTime)}, your local time, outside quiet hours.',
       scope: 'Audience requests, saved lessons and work finished in the last two days. Your profile goals guide the wording and are never used as an event.',
       prerequisites: 'You turned the evening prompt on and work is not paused.',
       actions: privateDraftRule
-          ? 'Adds one message to Main chat. If you do not answer, saves one private note from verified recent work. Nothing is posted.'
+          ? 'Adds one message to Main chat. If you do not answer, saves one private draft from a story you saved earlier. Nothing is posted.'
           : 'Adds one message to Main chat. Nothing is drafted, saved as a story or posted.',
       budget: 'One a day. No AI use.',
       recurrence: 'Daily until you turn it off.',

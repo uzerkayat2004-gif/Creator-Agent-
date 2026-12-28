@@ -387,8 +387,8 @@
     },
     {
       "id": "ca_record_draft",
-      "label": "Save private draft pair",
-      "description": "Save genuinely distinct private X and LinkedIn drafts with repetition checking. Never publishes.",
+      "label": "Save private drafts",
+      "description": "Save private drafts of one story for exactly the destinations the creator asked for: one, a few or a new kind of place. X uses xText, LinkedIn uses linkedInText, everything else goes in drafts. Put slides, scenes, chapters or segments in parts. Never publishes.",
       "effect": "write",
       "roles": [
         "creator-manager",
@@ -399,9 +399,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "source",
-          "xText",
-          "linkedInText"
+          "source"
         ],
         "properties": {
           "source": {
@@ -426,6 +424,65 @@
           "angle": {
             "type": "string",
             "maxLength": 4000
+          },
+          "format": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "drafts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "channel",
+                "text"
+              ],
+              "properties": {
+                "channel": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 12000
+                },
+                "parts": {
+                  "type": "array",
+                  "maxItems": 60,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "scene": {
+                        "type": "string"
+                      },
+                      "framing": {
+                        "type": "string"
+                      },
+                      "seconds": {
+                        "type": "number"
+                      },
+                      "audio": {
+                        "type": "string"
+                      },
+                      "needs": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -433,7 +490,7 @@
     {
       "id": "ca_revise_draft",
       "label": "Revise one draft",
-      "description": "Add a new version of one channel of a private draft. The other channel and all older versions stay unchanged. Read the draft first and pass the version number you edited. Never publishes.",
+      "description": "Add a new version of one channel of a private draft. Every other channel and all older versions stay unchanged. Read the draft first and pass the version number you edited. Never publishes. Pass baseVersion 0 to add a channel this story does not have yet.",
       "effect": "write",
       "roles": [
         "creator-manager",
@@ -457,19 +514,17 @@
           },
           "channel": {
             "type": "string",
-            "enum": [
-              "X",
-              "LinkedIn"
-            ]
+            "minLength": 1,
+            "maxLength": 60
           },
           "text": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 5000
+            "maxLength": 12000
           },
           "baseVersion": {
             "type": "integer",
-            "minimum": 1,
+            "minimum": 0,
             "maximum": 10000
           },
           "reason": {
@@ -2322,17 +2377,57 @@
       "label": "Monid public social search",
       "description": "Search public YouTube, Reddit or TikTok through Monid's allowlisted free API. Use only when the creator asks for Monid or it clearly adds coverage; this never runs a paid provider.",
       "effect": "network",
-      "roles": ["project-manager", "researcher"],
+      "roles": [
+        "project-manager",
+        "researcher"
+      ],
       "input": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["network", "query"],
+        "required": [
+          "network",
+          "query"
+        ],
         "properties": {
-          "network": {"type": "string", "enum": ["youtube", "reddit", "tiktok"]},
-          "query": {"type": "string", "minLength": 1, "maxLength": 300},
-          "limit": {"type": "integer", "minimum": 1, "maximum": 25},
-          "postedWithin": {"type": "string", "enum": ["yesterday", "this-week", "this-month", "this-year", "all-time"]},
-          "sort": {"type": "string", "enum": ["relevance", "new", "top", "comments", "most-liked", "date-posted"]}
+          "network": {
+            "type": "string",
+            "enum": [
+              "youtube",
+              "reddit",
+              "tiktok"
+            ]
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25
+          },
+          "postedWithin": {
+            "type": "string",
+            "enum": [
+              "yesterday",
+              "this-week",
+              "this-month",
+              "this-year",
+              "all-time"
+            ]
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "relevance",
+              "new",
+              "top",
+              "comments",
+              "most-liked",
+              "date-posted"
+            ]
+          }
         }
       }
     },
@@ -2341,14 +2436,31 @@
       "label": "Monid public post details",
       "description": "Read one public YouTube video, Reddit post or TikTok video through Monid's free API.",
       "effect": "network",
-      "roles": ["project-manager", "researcher"],
+      "roles": [
+        "project-manager",
+        "researcher"
+      ],
       "input": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["network", "id"],
+        "required": [
+          "network",
+          "id"
+        ],
         "properties": {
-          "network": {"type": "string", "enum": ["youtube", "reddit", "tiktok"]},
-          "id": {"type": "string", "minLength": 3, "maxLength": 500}
+          "network": {
+            "type": "string",
+            "enum": [
+              "youtube",
+              "reddit",
+              "tiktok"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500
+          }
         }
       }
     },
@@ -2357,15 +2469,36 @@
       "label": "Monid public post comments",
       "description": "Read comments from a public YouTube, Reddit or TikTok post through Monid's free API. Commenter names are discarded.",
       "effect": "network",
-      "roles": ["project-manager", "researcher"],
+      "roles": [
+        "project-manager",
+        "researcher"
+      ],
       "input": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["network", "id"],
+        "required": [
+          "network",
+          "id"
+        ],
         "properties": {
-          "network": {"type": "string", "enum": ["youtube", "reddit", "tiktok"]},
-          "id": {"type": "string", "minLength": 3, "maxLength": 500},
-          "limit": {"type": "integer", "minimum": 1, "maximum": 25}
+          "network": {
+            "type": "string",
+            "enum": [
+              "youtube",
+              "reddit",
+              "tiktok"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25
+          }
         }
       }
     },
@@ -2374,14 +2507,31 @@
       "label": "Monid public channel profile",
       "description": "Read a public YouTube or TikTok creator channel, or a relevant public Reddit creator profile, through Monid's free API.",
       "effect": "network",
-      "roles": ["project-manager", "researcher"],
+      "roles": [
+        "project-manager",
+        "researcher"
+      ],
       "input": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["network", "handle"],
+        "required": [
+          "network",
+          "handle"
+        ],
         "properties": {
-          "network": {"type": "string", "enum": ["youtube", "reddit", "tiktok"]},
-          "handle": {"type": "string", "minLength": 1, "maxLength": 500}
+          "network": {
+            "type": "string",
+            "enum": [
+              "youtube",
+              "reddit",
+              "tiktok"
+            ]
+          },
+          "handle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
         }
       }
     },
@@ -2390,17 +2540,54 @@
       "label": "Monid public channel posts",
       "description": "Read public YouTube channel videos, TikTok creator videos or subreddit posts through Monid's free API.",
       "effect": "network",
-      "roles": ["project-manager", "researcher"],
+      "roles": [
+        "project-manager",
+        "researcher"
+      ],
       "input": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["network", "handle"],
+        "required": [
+          "network",
+          "handle"
+        ],
         "properties": {
-          "network": {"type": "string", "enum": ["youtube", "reddit", "tiktok"]},
-          "handle": {"type": "string", "minLength": 2, "maxLength": 500},
-          "limit": {"type": "integer", "minimum": 1, "maximum": 25},
-          "postedWithin": {"type": "string", "enum": ["yesterday", "this-week", "this-month", "this-year", "all-time"]},
-          "sort": {"type": "string", "enum": ["hot", "new", "top"]}
+          "network": {
+            "type": "string",
+            "enum": [
+              "youtube",
+              "reddit",
+              "tiktok"
+            ]
+          },
+          "handle": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 500
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25
+          },
+          "postedWithin": {
+            "type": "string",
+            "enum": [
+              "yesterday",
+              "this-week",
+              "this-month",
+              "this-year",
+              "all-time"
+            ]
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "hot",
+              "new",
+              "top"
+            ]
+          }
         }
       }
     },
@@ -2409,15 +2596,34 @@
       "label": "Monid public transcript",
       "description": "Read a public YouTube or TikTok transcript through Monid's free API.",
       "effect": "network",
-      "roles": ["project-manager", "researcher"],
+      "roles": [
+        "project-manager",
+        "researcher"
+      ],
       "input": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["network", "id"],
+        "required": [
+          "network",
+          "id"
+        ],
         "properties": {
-          "network": {"type": "string", "enum": ["youtube", "tiktok"]},
-          "id": {"type": "string", "minLength": 11, "maxLength": 500},
-          "language": {"type": "string", "pattern": "^[A-Za-z]{2}$"}
+          "network": {
+            "type": "string",
+            "enum": [
+              "youtube",
+              "tiktok"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 11,
+            "maxLength": 500
+          },
+          "language": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{2}$"
+          }
         }
       }
     },
