@@ -94,7 +94,7 @@ const _filler = {
   'did', 'how', 'why', 'who', 'can', 'you', 'out', 'off', 'has', 'had', 'get', 'got', 'any', 'all', 'one', 'two', 'not', 'but', 'too', 'let', 'lets',
   'viewers', 'viewer', 'audience', 'documentaries', 'documentary', 'then', 'than', 'keep', 'kind', 'sort', 'format', 'formats', 'hook', 'hooks',
   'ideas', 'idea', 'topics', 'topic', 'something', 'anything', 'going', 'here', 'okay', 'thanks', 'dont', "don't", 'is', 'on', 'in', 'to', 'of', 'at',
-  'up', 'us', 'we', 'me', 'my', 'it', 'do', 'if', 'so', 'or', 'an', 'as', 'be', 'by', 'go', 'no', 'small', 'web', 'online', 'tik', 'tok',
+  'up', 'us', 'we', 'me', 'my', 'it', 'do', 'if', 'so', 'or', 'an', 'as', 'be', 'by', 'go', 'no', 'small', 'film', 'filming', 'shoot', 'record', 'web', 'online', 'tik', 'tok',
 };
 
 /// The subject of a public search: the creator's topic words and nothing else.
@@ -203,6 +203,8 @@ EvidencePlan planEvidence(
   }
 
   final said = publicTopic(own);
+  // With no subject, place or format there is nothing sensible to look up.
+  if (suggesting && !intent.needsFreshEvidence && said.isEmpty && projectTopic.isEmpty && intent.destinations.isEmpty && intent.format == null) return const EvidencePlan(EvidenceNeed.none);
   final topic = said.isNotEmpty && !has(r'\b(?:my|our) (?:niche|market|space|industry|field)\b') ? said : [said, projectTopic].where((x) => x.isNotEmpty).join(' ');
   final named = [
     ...intent.destinations,
@@ -521,13 +523,20 @@ class EvidenceLedger {
     };
   }
 
+  /// The most telling failure: a source that answered with nothing usable says
+  /// more than one that did not answer.
+  String get _whyNot {
+    final all = [for (final t in trace) '${t['outcome']}'];
+    return all.where((o) => !const {'outage', 'malformed', 'rate_limited'}.contains(o)).lastOrNull ?? all.where((o) => o == 'rate_limited').lastOrNull ?? lastReason;
+  }
+
   /// What could not be checked, in the creator's words.
   String limitation() {
     if (!plan.required) return '';
     if (level == Sufficiency.none) {
       final why = plan.blockedBy.isNotEmpty
           ? plan.blockedBy
-          : switch (lastReason) {
+          : switch (_whyNot) {
               'outage' || 'malformed' => 'the public sources did not respond',
               'rate_limited' => 'the public source is limiting requests right now',
               'access_denied' => 'the page needs you to sign in',

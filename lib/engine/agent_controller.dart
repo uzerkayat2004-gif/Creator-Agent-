@@ -9,6 +9,7 @@ import '../platform/app_version.dart';
 import '../tools/computer_use.dart';
 import '../tools/creator_bridge.dart';
 import '../tools/sign_in_sites.dart';
+import '../tools/browser_service.dart';
 import '../tools/creator_toolkit.dart';
 import 'accounts.dart';
 import 'account_broker.dart';
@@ -155,6 +156,7 @@ class AgentController extends ChangeNotifier {
     required this.dataDir,
     CreatorEngine? engine,
     CreatorToolkit? toolkit,
+    BrowserServiceClient? browser,
     DateTime Function()? clock,
     this.autoStart = true,
     this.computer,
@@ -215,6 +217,7 @@ class AgentController extends ChangeNotifier {
       workspace: workspace,
       dataDir: dataDir,
       toolkit: this.toolkit,
+      browser: browser,
       assignments: assignments,
       monid: monid,
       onSave: () => notifyListeners(),

@@ -88,10 +88,12 @@ extension TurnProof on AgentController {
     if (off != null) return off;
     if (tool == 'ca_create_project' &&
         intent.goal != CreatorGoal.setup &&
-        !RegExp(
-          r'\b(?:project|workspace|series)\b',
-          caseSensitive: false,
-        ).hasMatch(unquoted(run.asked))) {
+        (intent.stopAt == 'discussion' ||
+            run.asked.trimRight().endsWith('?') ||
+            !RegExp(
+              r'\b(?:project|workspace|series)\b',
+              caseSensitive: false,
+            ).hasMatch(unquoted(run.asked)))) {
       return 'The creator has not agreed to set up a project. Answer, then offer it once if it would help.';
     }
     final effect = toolCatalog[tool]?.effect;

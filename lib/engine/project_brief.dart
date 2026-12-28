@@ -226,7 +226,7 @@ ProjectBrief planFromChat(Workspace ws, {String latest = '', String? account, bo
     final before = talk.sublist(0, i).lastWhere((x) => x['me'] != true, orElse: () => const {});
     final options = [
       for (final o in RegExp(r'^\s*(?:\d+[.)]|[-*•])\s+(.+)$', multiLine: true).allMatches('${before['body'] ?? ''}'))
-        o[1]!.replaceAll(RegExp(r'\*\*|__|`'), '').replaceAll(RegExp(r'\s*\(?https?://\S+\)?'), '').split(RegExp(r'\s+[–—-]\s+|:\s')).first.trim(),
+        o[1]!.replaceAll(RegExp(r'\*\*|__|`'), '').replaceAll(RegExp(r'\s*\(?https?://\S+\)?'), '').split(RegExp(r'\s+[–—-](?:\s+|$)|:\s')).first.trim(),
     ].where((o) => o.length > 3 && safe(o)).toList();
     if (options.isNotEmpty && !body.trim().endsWith('?')) {
       final low = body.toLowerCase();

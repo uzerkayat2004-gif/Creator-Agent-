@@ -18,7 +18,7 @@ extension FirstBrief on AgentController {
       return;
     }
     if (shown.compareTo(today) >= 0 || !workspace.dailyEnabled) return;
-    if (RegExp(r"\b(?:skip|no|without|don't (?:need|want)|not) (?:\w+ ){0,3}brief\b", caseSensitive: false).hasMatch(normalizeCreatorText(said))) {
+    if (RegExp(r"\b(?:skip|no|without|don't (?:need|want)|not) (?:[\w']+ ){0,3}brief\b", caseSensitive: false).hasMatch(normalizeCreatorText(said))) {
       workspace.data['dailyBriefShownDate'] = today;
       workspace.data['briefDelivery'] = {'day': today, 'state': 'skipped'};
       workspace.save();
@@ -197,9 +197,14 @@ extension FirstBrief on AgentController {
     if (due.isNotEmpty) out.add('\n### Deadlines\n${due.join('\n')}');
     out.add('\n### Results\n${results.isEmpty ? 'No results are saved yet, so I cannot say how your posts are doing.' : results.join('\n')}');
     if (public.isNotEmpty) out.add('\n### Public updates\n${public.join('\n')}');
-    if (needs.isEmpty && changed.isEmpty && running.isEmpty && due.isEmpty) out.add('\nNothing changed since your last brief.');
+    if (needs.isEmpty && changed.isEmpty && running.isEmpty && due.isEmpty) out.add('\nNothing changed in your own work since your last brief.');
     final step = ws.rankedSteps(at).firstOrNull;
     if (step != null) out.add('\n### Next\n${step.say}${step.why.isEmpty ? '' : ' ${step.why.join(' ')}'}');
+    final idle = step == null ? ws.active.where((p) => p['backlog'] != true && ws.itemsForWorkspace('${p['id']}').isEmpty).firstOrNull : null;
+    if (idle != null) {
+      final concept = ProjectBrief.of(idle)['concept'];
+      out.add('\n### Next\n${idle['name']} has no piece started. ${concept.isEmpty ? 'Tell me what the first one is about and I will start it.' : 'Say the word and I will start “$concept”.'}');
+    }
     if (reviews.isNotEmpty) out.add('\n$reviews');
     return out.join('\n');
   }

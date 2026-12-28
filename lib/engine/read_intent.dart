@@ -29,7 +29,7 @@ const _publishVerbs = {'publish', 'post', 'upload', 'share', 'send', 'tweet', 's
 
 /// What can be made. The plain word decides the format when the creator names it.
 const _things = {
-  'video', 'short', 'reel', 'clip', 'post', 'tweet', 'thread', 'caption', 'carousel', 'draft', 'script', 'article',
+  'video', 'vid', 'short', 'reel', 'clip', 'post', 'tweet', 'thread', 'caption', 'carousel', 'draft', 'script', 'article',
   'content', 'episode', 'newsletter', 'podcast', 'cover', 'thumbnail', 'image', 'visual', 'copy', 'package', 'documentary',
   'reflection', 'storyboard', 'outline', 'demo', 'tiktok', 'item', 'slideshow', 'vlog', 'blog', 'montage', 'trailer', 'checklist', 'version',
 };
@@ -40,7 +40,7 @@ const _freshWords = {
   'fresh', 'week', 'month', 'moment', 'days', 'newest', 'upcoming', 'breaking',
 };
 const _worldWords = {
-  'video', 'short', 'reel', 'post', 'creator', 'niche', 'channel', 'people', 'audience', 'viewer', 'format', 'hook', 'trend', 'competitor',
+  'video', 'vid', 'short', 'reel', 'post', 'creator', 'niche', 'channel', 'people', 'audience', 'viewer', 'format', 'hook', 'trend', 'competitor',
   'youtube', 'tiktok', 'instagram', 'reddit', 'linkedin', 'twitter', 'market', 'news', 'topic', 'content', 'clip', 'founder', 'algorithm',
   'commenter', 'comment', 'documentary', 'series', 'episode', 'show', 'subreddit', 'account', 'carousel', 'thread', 'podcast', 'price', 'version', 'release', 'law', 'rule',
 };
