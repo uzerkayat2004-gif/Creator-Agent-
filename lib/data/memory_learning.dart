@@ -31,9 +31,12 @@ extension PreferenceLearning on Workspace {
         typed.add(t);
         continue;
       }
-      if (t.msg['learnChecked'] == true || !messages(t.key).contains(t.msg)) continue;
-      learnFromTurn(t.key, t.msg);
-      changed = changed || t.msg['learnChecked'] == true;
+      if (t.msg['learnChecked'] == true) continue;
+      // Looking a deleted chat up would create it again.
+      if ((data['threads'] as Map)[t.key] case final List said when said.contains(t.msg)) {
+        learnFromTurn(t.key, t.msg);
+        changed = changed || t.msg['learnChecked'] == true;
+      }
     }
     if (changed) save();
   }
