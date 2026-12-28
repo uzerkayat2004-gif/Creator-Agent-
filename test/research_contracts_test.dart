@@ -1,14 +1,20 @@
 import 'dart:async';
 
 import 'package:creator_agent/data/workspace.dart';
+import 'package:creator_agent/engine/account_broker.dart';
 import 'package:creator_agent/engine/capability_policy.dart';
+import 'package:creator_agent/engine/research/research_account_grant.dart';
 import 'package:creator_agent/engine/research/research_contracts.dart';
 import 'package:creator_agent/engine/research/research_dispatch.dart';
 import 'package:creator_agent/engine/research/research_intake.dart';
 import 'package:creator_agent/engine/research/research_watch_adapter.dart';
+import 'package:creator_agent/engine/social_account_store.dart';
+import 'package:creator_agent/engine/social_accounts.dart';
 import 'package:creator_agent/engine/turn_policy.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
+
+import 'routing_trials_test.dart' show boot;
 
 final _now = DateTime.utc(2026, 12, 28, 12);
 
@@ -84,6 +90,10 @@ class _Grant implements ResearchGrant {
   @override
   final int revocationGeneration;
   @override
+  int get channelEpoch => 0;
+  @override
+  int get bindingEpoch => 0;
+  @override
   final String workspaceId;
   @override
   final ResearchPlatform platform;
@@ -94,6 +104,7 @@ class _Grant implements ResearchGrant {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Workspace workspace;
   late List<ResearchRequest> calls;
   late Map<ResearchProvider, _Source> sources;
@@ -400,6 +411,127 @@ void main() {
       'channel-a',
       'channel-b',
     ]);
+  });
+
+  test('controller research checks live social analytics grants', () async {
+    final box = await boot(clock: () => _now);
+    final project = box.ws.create('History', 'History videos', 0);
+    final projectId = project['id'] as String;
+    final store = box.ctrl.socialAccounts;
+    const channel = 'history-channel';
+    final connection = store.addConnection(
+      provider: 'youtube',
+      externalAccountId: 'fixture-login',
+      displayLabel: 'Fixture YouTube',
+      destinations: [
+        SocialDestination(
+          id: channel,
+          destinationType: DestinationType.channel,
+          label: 'History',
+          verified: true,
+        ),
+      ],
+      activeChannelId: channel,
+      allowedOperations: const [
+        AccountOperation.read,
+        AccountOperation.analytics,
+      ],
+      verification: VerificationEvidence(
+        method: 'fixture',
+        verifiedAt: _now.toIso8601String(),
+        summary: 'Verified on a fixture',
+        verified: true,
+      ),
+    );
+    void link() => store.linkToProject(
+      workspaceId: projectId,
+      connectionId: connection.id,
+      destinationId: channel,
+      purpose: 'Private research fixture',
+      setAsDefault: true,
+      permittedOperations: const [
+        AccountOperation.read,
+        AccountOperation.analytics,
+      ],
+    );
+    link();
+
+    SocialAccountGrant authorize(AccountOperation operation) =>
+        store.authorizePrivateRead(
+          identity: IdentityKind.platformConnection,
+          actor: AccountActor.workspaceManager,
+          requestDeviceId: store.deviceId,
+          workspaceId: projectId,
+          provider: 'youtube',
+          operation: operation,
+        )!;
+    expect(
+      ResearchAccountGrant.fromAnalytics(authorize(AccountOperation.read)),
+      isNull,
+    );
+    final grant = ResearchAccountGrant.fromAnalytics(
+      authorize(AccountOperation.analytics),
+    )!;
+    final ownerRecords = _Source(ResearchProvider.ownerRecords, calls);
+    final dispatch = ResearchDispatcher(
+      gate: box.ctrl.bridge!.research!.dispatcher.gate,
+      sources: [ownerRecords],
+      clock: () => _now,
+    );
+    ResearchRequest read(String id, ResearchGrant? proof) => request(
+      id: id,
+      role: 'project-manager',
+      project: projectId,
+      operation: ResearchOperation.accountMetrics,
+      query: null,
+      destination: channel,
+      grant: proof,
+    );
+
+    expect(
+      (await dispatch.dispatch(read('missing', null))).status,
+      ResearchStatus.denied,
+    );
+    expect(
+      (await dispatch.dispatch(
+        read(
+          'forged',
+          _Grant(projectId, ResearchPlatform.youtube, destinationId: channel),
+        ),
+      )).status,
+      ResearchStatus.disconnected,
+    );
+    expect(calls, isEmpty);
+    final admitted = await dispatch.dispatch(read('current', grant));
+    expect(admitted.status, ResearchStatus.ok);
+    expect(admitted.evidence.single.provider, ResearchProvider.ownerRecords);
+
+    final result = Completer<ResearchResponse>();
+    ownerRecords.answer = (_) => result.future;
+    final pending = dispatch.dispatch(read('pending', grant));
+    expect(calls, hasLength(2));
+    store.disconnectProject(
+      workspaceId: projectId,
+      connectionId: connection.id,
+    );
+    expect(
+      (await dispatch.dispatch(read('disconnected', grant))).status,
+      ResearchStatus.disconnected,
+    );
+    link();
+    result.complete(
+      _reply(calls.last, ownerRecords.provider, [
+        _row(calls.last, ownerRecords.provider),
+      ]),
+    );
+    final suppressed = await pending;
+    expect(suppressed.status, ResearchStatus.disconnected);
+    expect(suppressed.evidence, isEmpty);
+    expect(
+      (await dispatch.dispatch(read('relinked', grant))).status,
+      ResearchStatus.disconnected,
+    );
+    expect(calls, hasLength(2));
   });
 
   test('a grant revoked while reading suppresses the result', () async {

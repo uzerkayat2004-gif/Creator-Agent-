@@ -4,7 +4,9 @@ library;
 
 import '../../data/workspace.dart';
 import '../monid_client.dart';
+import '../social_account_store.dart';
 import 'monid_source.dart';
+import 'research_account_grant.dart';
 import 'research_cache.dart';
 import 'research_contracts.dart';
 import 'research_dispatch.dart';
@@ -86,6 +88,7 @@ final class ResearchService {
     required this.treg,
     required GrantedTools grantedTools,
     required FreeHelper helper,
+    SocialAccountStore? socialAccounts,
   }) {
     final monidSource = CachedResearchSource(
       MonidSource(monid),
@@ -107,6 +110,10 @@ final class ResearchService {
       gate: ResearchGate(
         workspace: workspace,
         grantedTools: grantedTools,
+        grantCurrent: (grant, _) =>
+            socialAccounts != null &&
+            grant is ResearchAccountGrant &&
+            grant.isCurrentIn(socialAccounts),
         scheduledAllowed: (provider) => switch (provider) {
           ResearchProvider.monidFree => monid.scheduledEnabled,
           ResearchProvider.tregFree => treg.scheduledEnabled,

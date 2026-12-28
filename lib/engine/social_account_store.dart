@@ -25,6 +25,7 @@ final class SocialAccountGrant {
     required this.operation,
     required this.revocationGeneration,
     required this.channelEpoch,
+    required this.bindingEpoch,
     required this.issuedAt,
   });
 
@@ -39,6 +40,7 @@ final class SocialAccountGrant {
   final AccountOperation operation;
   final int revocationGeneration;
   final int channelEpoch;
+  final int bindingEpoch;
   final DateTime issuedAt;
 }
 
@@ -131,6 +133,7 @@ final class SocialAccountStore {
   final Map<String, ProjectDestinationBinding> _bindings = {};
   final Map<String, TaskAccountOverride> _overrides = {};
   final Map<String, int> _channelEpochs = {};
+  final Map<String, int> _bindingEpochs = {};
   final Map<String, _InFlightWork> _inFlight = {};
   final Set<String> _suppressedWorkIds = {};
   Map<String, dynamic>? _legacyMigrationMeta;
@@ -332,6 +335,9 @@ final class SocialAccountStore {
         .firstOrNull;
     final bindingId =
         existing?.id ?? 'bind_${++_idSeq}_${_now().microsecondsSinceEpoch}';
+    if (existing != null) {
+      _bindingEpochs[bindingId] = (_bindingEpochs[bindingId] ?? 0) + 1;
+    }
 
     if (setAsDefault) {
       _clearProviderDefaults(workspaceId, connection.provider);
@@ -731,6 +737,7 @@ final class SocialAccountStore {
       operation: operation,
       revocationGeneration: connection.revocationGeneration,
       channelEpoch: _channelEpochs[connection.id] ?? 0,
+      bindingEpoch: _bindingEpochs[binding.id] ?? 0,
       issuedAt: _now(),
     );
   }
@@ -748,6 +755,7 @@ final class SocialAccountStore {
         connection.revocationGeneration == grant.revocationGeneration &&
         binding.revocationGeneration == grant.revocationGeneration &&
         (_channelEpochs[connection.id] ?? 0) == grant.channelEpoch &&
+        (_bindingEpochs[binding.id] ?? 0) == grant.bindingEpoch &&
         connection.activeChannelId == grant.destinationId &&
         binding.workspaceId == grant.workspaceId &&
         binding.destinationId == grant.destinationId &&

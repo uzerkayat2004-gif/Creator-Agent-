@@ -237,6 +237,7 @@ class AgentController extends ChangeNotifier {
       workspace: workspace,
       monid: monid,
       treg: treg,
+      socialAccounts: socialAccounts,
       grantedTools: bridge!.toolsFor,
       helper: (tool, args, projectId) => this.toolkit.invoke(
         tool,

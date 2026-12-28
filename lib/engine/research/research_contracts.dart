@@ -323,6 +323,8 @@ abstract interface class ResearchGrant {
 
   /// Changes when access is revoked, so older answers are not reused.
   int get revocationGeneration;
+  int get channelEpoch;
+  int get bindingEpoch;
   String get workspaceId;
   ResearchPlatform get platform;
 }
@@ -476,6 +478,8 @@ final class ResearchRequest {
             grant?.externalAccountId,
             destinationId ?? grant?.destinationId,
             grant?.revocationGeneration,
+            grant?.channelEpoch,
+            grant?.bindingEpoch,
           ]),
         ),
       )
