@@ -59,6 +59,7 @@ import 'platform/voice_call.dart';
 import 'platform/eleven_call.dart';
 import 'platform/call_audio.dart';
 import 'engine/elevenlabs.dart';
+import 'engine/project_brief.dart';
 import 'platform/voice_input.dart';
 import 'data/workspace.dart';
 import 'ui/smooth_scroll.dart';
@@ -2767,7 +2768,7 @@ class _DeskState extends State<Desk> {
       refresh();
     } else if (roleIdx == 6) {
       tell('Generating cover PNG (Pillow)…');
-      final fmt = (p['kind'] as int) == 4 ? 'landscape' : 'short';
+      final fmt = const [4, 7].contains(p['kind']) ? 'landscape' : 'short';
       final res = await ctrl.runDirectTool(
         threadKey: tk,
         tool: 'ca_generate_cover',
@@ -2834,7 +2835,7 @@ class _DeskState extends State<Desk> {
     final projDelegations = ws.delegations
         .where((d) => d['projectId'] == pid)
         .toList();
-    final hasProduction = const [0, 4, 5].contains(p['kind'] as int);
+    final hasProduction = const [0, 4, 5, 6, 7].contains(p['kind'] as int);
 
     return Material(
       color: studioRail,

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:creator_agent/data/publishing.dart';
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/tools/creator_toolkit.dart';
 import 'package:creator_agent/engine/run_store.dart';
 import 'package:creator_agent/platform/phone_sync.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,6 +24,14 @@ final _hasNode = () {
 /// program on this machine. The PC's AI is a stand-in the test answers for, so
 /// every send to it is counted. The PC keeps its data in a file, so closing and
 /// reopening it is a real restart. Nothing leaves the machine.
+/// Public lookups fail at once, so no test reaches the internet.
+class _NoNetwork extends CreatorToolkit {
+  _NoNetwork() : super(dataDir: '');
+  @override
+  Future<Map<String, dynamic>> invoke(String command, Map<String, dynamic> args, {String? projectId, Duration timeout = const Duration(seconds: 45)}) async =>
+      {'ok': false, 'error': 'Offline in this test.'};
+}
+
 void main() {
   late Directory dir;
   late Process node;
@@ -59,7 +68,7 @@ void main() {
       ..chatMode = chatModeDirect
       ..data['activeOpenClawModel'] = 'antigravity-cli/gemini-helium-high';
     final engine = FakeEngine(link);
-    pc = AgentController(workspace: pcWs, dataDir: '${dir.path}/pc', engine: engine, autoStart: false);
+    pc = AgentController(workspace: pcWs, dataDir: '${dir.path}/pc', engine: engine, toolkit: _NoNetwork(), autoStart: false);
     link.onFrame = (frame) {
       if (frame['method'] != 'chat.send') return;
       final n = sends().length;

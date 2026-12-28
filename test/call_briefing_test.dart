@@ -105,7 +105,7 @@ void main() {
     expect(briefing, contains('Roman roads draft'));
     expect(briefing, contains('(final review)'));
     expect(briefing, contains('review · YouTube'));
-    expect(briefing, contains('09:00'));
+    expect(briefing, contains('first Main Chat message of the day'));
     expect(briefing, isNot(contains('Other workspace')));
     expect(briefing, isNot(contains('Archived studio')));
     expect(briefing, isNot(contains('private-briefing-canary')));

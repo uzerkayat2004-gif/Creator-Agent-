@@ -93,6 +93,8 @@ abstract final class CapabilityPolicy {
   static WorkspaceProfile profileFor(WorkspacePolicy policy) =>
       switch (policy.kind) {
         'YouTube Short' => WorkspaceProfile.historyShorts,
+        'Reels / TikTok' => WorkspaceProfile.reels,
+        'Long video' => WorkspaceProfile.longVideo,
         'Founder story' => WorkspaceProfile.founderPresence,
         'Channel review' => WorkspaceProfile.researchReview,
         'Live stream' => WorkspaceProfile.liveStream,
@@ -241,6 +243,12 @@ abstract final class CapabilityPolicy {
   };
   static const _insights = {'ca_get_metrics', 'ca_add_experiment'};
   static const _account = {'ca_sign_in_request'};
+
+  /// Reads that answer a creator's question at any point in the work.
+  static final _questions = {
+    ..._publicResearch.difference(const {'ca_media_search'}),
+    'ca_get_metrics',
+  };
   static const _reviews = {'ca_list_approvals', 'ca_request_approval'};
   static const _common = {
     ..._lookup,
@@ -288,6 +296,7 @@ abstract final class CapabilityPolicy {
   static Set<String> _stageTools(WorkflowStage stage) => switch (stage) {
     WorkflowStage.intake => {
       ..._lookup,
+      ..._questions,
       ..._tasks,
       ..._account,
       ..._browser,
@@ -296,6 +305,7 @@ abstract final class CapabilityPolicy {
     WorkflowStage.researchOnly => {..._lookup, ..._research, ..._browser},
     WorkflowStage.planning => {
       ..._lookup,
+      ..._questions,
       ..._research,
       ..._browser,
       ..._tasks,
@@ -304,6 +314,7 @@ abstract final class CapabilityPolicy {
     },
     WorkflowStage.production => {
       ..._lookup,
+      ..._questions,
       ..._tasks,
       ..._scenes,
       ..._drafts,
@@ -311,6 +322,7 @@ abstract final class CapabilityPolicy {
     },
     WorkflowStage.review => {
       ..._lookup,
+      ..._questions,
       ..._verify,
       ..._reviews,
       'ca_get_shots',

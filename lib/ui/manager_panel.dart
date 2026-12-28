@@ -224,7 +224,7 @@ extension _ManagerPanel on _DeskState {
           contentPadding: EdgeInsets.zero,
           title: const Text('Daily brief in Main Chat'),
           subtitle: Text(
-            'Local data only. Includes your weekly and monthly reviews.',
+            'Comes with your first message of the day, at any hour. Includes your weekly and monthly reviews.',
             style: small,
           ),
           value: ws.dailyEnabled,
@@ -235,21 +235,9 @@ extension _ManagerPanel on _DeskState {
             if (v) unawaited(ctrl.runChecks());
           },
         ),
-        OutlinedButton.icon(
-          icon: const Icon(Icons.access_time, size: 18),
-          label: Text('Brief time · ${ws.dailyTime} local'),
-          onPressed: () async {
-            final t = await chooseTime(ws.dailyMinute);
-            if (t == null || !c.mounted) return;
-            ws.data['dailyMinute'] = t;
-            refresh();
-            u(() {});
-          },
-        ),
-        gap,
         ...reviewDayControls(u),
         Text(
-          'Checks run while the app is open or in the Windows tray. If you miss the time, the app checks again later that day.',
+          'The brief checks your projects and their public topics when you write. Other checks run while the app is open or in the Windows tray.',
           style: caption,
         ),
         gap,

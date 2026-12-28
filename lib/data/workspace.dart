@@ -9,6 +9,7 @@ import 'package:sqlite3/open.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../engine/intent.dart';
+import '../engine/read_intent.dart';
 import '../engine/public_links.dart';
 import '../ui/live_sky.dart' show sunElevation;
 import '../engine/upgrade_backup.dart';
@@ -76,10 +77,14 @@ const kinds = [
   'General',
   'Live stream',
   'Daily content',
+  'Reels / TikTok',
+  'Long video',
 ];
 
 /// Initial visible roles by project kind. Historical roles retain their IDs.
 const teams = [
+  productRoster,
+  productRoster,
   productRoster,
   productRoster,
   productRoster,
@@ -716,6 +721,13 @@ class Workspace {
       caseSensitive: false,
     ).hasMatch(s)) {
       return 5;
+    }
+    final format = namedFormat(s);
+    if (format == 'long_video') return 7;
+    if (format == 'short_video' &&
+        namedDestinations(s).any(const {'instagram', 'tiktok'}.contains) &&
+        !namedDestinations(s).contains('youtube')) {
+      return 6;
     }
     if (RegExp(
       'short|youtube|video|film|reel',

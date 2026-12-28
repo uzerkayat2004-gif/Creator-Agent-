@@ -64,7 +64,7 @@ void main() {
           expect(policy.visibleRoles, [0]);
           expect(
             policy.optionalResearchEnabled,
-            index == 1 || [0, 2, 4, 5].contains(index),
+            index == 1 || [0, 2, 4, 5, 6, 7].contains(index),
           );
           if (index == 1) {
             expect(policy.language, 'en');

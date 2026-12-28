@@ -52,8 +52,8 @@ extension Automations on Workspace {
       name: 'Morning check-in',
       purpose: 'One report of yesterday: the channel numbers on record, progress, blockers and one next step.',
       trigger:
-          'Every day at $dailyTime, your local time, outside quiet hours. The weekly review joins it on ${_weekdayNames[(weeklyDay - 1) % 7]} and the monthly review from day $monthlyDay.',
-      scope: 'Records saved on this device. Nothing is fetched.',
+          'With your first Main Chat message of the day, at whatever time that is. The weekly review joins it on ${_weekdayNames[(weeklyDay - 1) % 7]} and the monthly review from day $monthlyDay.',
+      scope: 'Records saved on this device, and public posts on the topics of up to two active projects.',
       prerequisites: 'The daily brief is on, work is not paused and this device holds the workspace.',
       actions:
           'Adds one message to Main chat. Nothing is drafted, sent or posted.',
