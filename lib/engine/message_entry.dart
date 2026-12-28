@@ -338,13 +338,14 @@ extension MessageEntry on AgentController {
     final revising = intent.goal == CreatorGoal.revise;
     if (project != null && item != null) workspace.focusContent('${project['id']}', item.id);
     final limits = project == null ? '' : ProjectBrief.of(project)['limits'];
+    final length = revising && item != null ? work.revisedLength(item, intent, text) : null;
     _say(
       threadKey,
       [
         item == null
             ? 'I’m starting on this now. It stays private.'
             : revising
-            ? 'I’m revising “${item.title}” now. The earlier version is kept.'
+            ? 'I’m making a separate ${length == null ? '' : '$length-second '}revision of “${item.title}” now. The earlier version is kept.'
             : 'I’m working on “${item.title}” now. It stays private.',
         if (brief.explanation.isNotEmpty) brief.explanation,
         if (limits.isNotEmpty) limits,

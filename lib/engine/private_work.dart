@@ -978,6 +978,15 @@ class PrivateWork {
     );
   }
 
+  /// The length a "two seconds shorter" request gives, when it fits.
+  int? revisedLength(ContentItem item, CreatorIntent intent, String text) {
+    final copyOnly = intent.destinations.isNotEmpty && !_aboutVideo.hasMatch(text);
+    final delta = copyOnly ? null : _delta(text);
+    if (delta == null) return null;
+    final (:shots, :refusal) = _retimed(item, delta);
+    return refusal != null ? null : shots.fold<int>(0, (n, s) => n + (s['durationSec'] as num).toInt());
+  }
+
   ({List<Data> shots, String? refusal}) _retimed(ContentItem item, ({int seconds, int? scene}) delta) {
     final shots = [for (final s in item.shots) Map<String, dynamic>.from(s)];
     int length(Data s) => (s['durationSec'] as num? ?? 4).toInt();

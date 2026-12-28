@@ -135,6 +135,33 @@ void main() {
     expect(p.toolkit.calls, isNot(contains('render_hyperframes')));
   });
 
+  test('forgetting a preference while a job waits stops it and shows the new way', () async {
+    await month();
+    p.app.pauseAll();
+    await p.say('$told Turn it into content.', messageId: 'changed-1');
+    expect(p.job['status'], 'paused');
+    final learned = [
+      for (final c in (p.job['choices'] as List).whereType<Map>())
+        if (c['value'] == 'faceless') '${c['recordId']}',
+    ];
+    expect(learned, isNotEmpty);
+    learned.forEach(p.ws.forgetMemory);
+    p.app.resumeAll();
+    p.app.work.advance();
+    await p.settle();
+    expect(p.job['status'], 'needs_input');
+    expect(p.job['gate'], 'recheck');
+    expect('${p.job['reason']}', allOf(contains('changed'), contains('continue')));
+    expect('${p.job['choices']}', isNot(contains('faceless')));
+    expect('${p.ws.messages('home').last['body']}', contains('changed'));
+    expect(p.toolkit.calls, isNot(contains('render_hyperframes')));
+    final id = p.job['id'];
+    await p.say('continue');
+    await p.settle();
+    expect(p.job['id'], id);
+    expect(p.job['gate'], isNot('recheck'));
+  });
+
   test('a story kind only the model recognized never starts the package', () async {
     await month();
     await p.say('Whenever I share a founder setback here, prepare my usual private package.');

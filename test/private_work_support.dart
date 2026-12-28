@@ -46,6 +46,21 @@ Data scriptedPlan() => {
           'They used round arches. Each wedge-shaped stone presses against the next, so weight only makes the arch grip harder.',
       'caption': 'Every stone holds the next',
       'sources': [2],
+      'diagram': {
+        'type': 'drawing',
+        'shapes': [
+          {'shape': 'arc', 'x': 50, 'y': 70, 'r': 40, 'from': 180, 'to': 360},
+          {'shape': 'arc', 'x': 50, 'y': 70, 'r': 26, 'from': 180, 'to': 360},
+          {'shape': 'line', 'x1': 10, 'y1': 70, 'x2': 24, 'y2': 70},
+          {'shape': 'line', 'x1': 76, 'y1': 70, 'x2': 90, 'y2': 70},
+          {'shape': 'line', 'x1': 27.5, 'y1': 57, 'x2': 15.4, 'y2': 50},
+          {'shape': 'line', 'x1': 37, 'y1': 47.5, 'x2': 30, 'y2': 35.4},
+          {'shape': 'line', 'x1': 63, 'y1': 47.5, 'x2': 70, 'y2': 35.4},
+          {'shape': 'line', 'x1': 72.5, 'y1': 57, 'x2': 84.6, 'y2': 50},
+          {'shape': 'arrow', 'x1': 50, 'y1': 8, 'x2': 50, 'y2': 26},
+          {'shape': 'text', 'x': 50, 'y': 5, 'text': 'Weight'},
+        ],
+      },
     },
     {
       'visual': 'A timber box standing in a river',
@@ -53,6 +68,7 @@ Data scriptedPlan() => {
           'For the feet, they lowered timber boxes into the river and kept the foundations dry while they worked underneath the water line.',
       'caption': 'Dry feet in a river',
       'sources': [2],
+      'diagram': {'type': 'steps', 'labels': ['Lower a timber box', 'Keep the water out', 'Build the foundation']},
     },
   ],
 };
