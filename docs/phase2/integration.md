@@ -5,8 +5,7 @@ Base: `5ed38ab095a99009ae91dc401b7e4ac2dee025e8`. Phase 1 read for compatibility
 
 ## Checkpoint A: contracts
 
-New files only, under `lib/engine/research/`. No existing file changed, and
-nothing in the running app calls these yet.
+Checkpoint A added new files only, under `lib/engine/research/`.
 
 | File | Contents |
 | --- | --- |
@@ -94,10 +93,57 @@ Watches on other networks need it to accept `watchRow` maps in the outbox and
 brief text, which should name the row's own network. No scheduler or retry loop
 is added here.
 
-## Not wired yet
+## Checkpoint B: providers and wiring
 
-- `ca_*` research tools, the "search X for" shortcuts in `tool_routing.dart`,
-  base `creator_schedule.dart` watches and Phase 1 watches still use their
-  existing paths.
-- `GrantedTools` should be given the live `CapabilityGrant.tools` from
-  `CreatorBridge`; `scheduledAllowed` the per-provider background setting.
+| File | Contents |
+| --- | --- |
+| `monid_source.dart` | `ResearchSource` over the existing `MonidClient.lookup` |
+| `treg_client.dart`, `treg_source.dart` | Fixed `:free` endpoint list, token, permissions, HTTP |
+| `research_quota.dart` | Device-wide Treg allowance, `workspace.data['tregQuota']` |
+| `research_cache.dart` | In-memory cache and in-flight sharing per provider |
+| `research_rows.dart` | Provider rows to `ResearchEvidence` |
+| `research_synthesis.dart` | Combined answers, watchlists, feedback groups, format comparison |
+| `research_service.dart` | Builds the sources; answers research tool calls |
+
+Contract changes since checkpoint A: `ResearchOperation.trends` (web, served by
+Treg), `ResearchResponse.copyWith(retrievedAt:, cost:)`,
+`ResearchDispatcher.forget` and `fallbacks`. `ResearchGrant` and
+`ResearchRequest` are unchanged.
+
+Shared files touched:
+
+| File | Change |
+| --- | --- |
+| `monid_client.dart` | Calls under way count against quota; `MonidResult.retrievedAt` (as Phase 1); disconnect clears the cache |
+| `creator_bridge.dart` | `research` service, `toolsFor`, research tools routed through it |
+| `agent_controller.dart` | Builds `TregClient` and `ResearchService`; `tregTransport` for tests |
+| `contracts/tools/tools.json`, `tool_catalog.g.dart` | New networks and `alsoNetworks` on the social tools |
+| `tool_routing.dart` | Turns naming Instagram, Facebook, Threads or LinkedIn research offer the social tools |
+| `main.dart`, `ui/dialogs.dart` | Treg card in Research sources |
+
+### Routing of the existing tools
+
+- `ca_youtube_search`, `ca_youtube_channel`, `ca_youtube_transcript`,
+  `ca_x_search`, `ca_reddit_search` use the approved provider when it is
+  connected and, for scheduled runs, permitted. Otherwise, or when the provider
+  cannot do the read (`unsupported`, `unavailable`, `malformed`, Shorts-only
+  search, a single post URL, a subreddit filter), the previous free helper
+  answers and the result carries `sourceSubstitution`. A refusal or a limit is
+  never retried through the helper.
+- `ca_social_*` for YouTube, Reddit and TikTok keep the direct `MonidClient`
+  path, unless `alsoNetworks` asks for a combined answer.
+- Treg results are never used for YouTube, Reddit or TikTok.
+
+### Still on their own paths
+
+- `creator_schedule.dart` watches (base and Phase 1) call `MonidClient` or the
+  `youtube_search` helper directly. `watchlistRequests` and `newWatchlistRows`
+  are ready for them; nothing calls these yet.
+- Phase 1's `ca_youtube_*` changes, if any, must be merged with the routing in
+  `creator_bridge.dart`.
+
+### Checkpoint C
+
+`ResearchService` has no `grantCurrent` yet, so every private read is
+`disconnected`. Pass it to the `ResearchGate` built in `research_service.dart`
+and register the `ownerRecords` source there.
