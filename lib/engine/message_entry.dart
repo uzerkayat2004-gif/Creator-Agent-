@@ -102,7 +102,8 @@ extension MessageEntry on AgentController {
     }
   }
 
-  /// A quick post or a plan to talk through is answered in the conversation,
+  /// A quick post from a story just told, or a plan to talk through, is
+  /// answered in the conversation,
   /// where the creator's AI saves the drafts. Anything with a video, a set
   /// format or a project is a job.
   bool _staysInChat(String text, CreatorIntent intent, Data? target) {
@@ -112,6 +113,7 @@ extension MessageEntry on AgentController {
         const {null, 'text'}.contains(intent.format) &&
         intent.destinations.isNotEmpty &&
         intent.destinations.every(const {'x', 'linkedin', 'threads', 'facebook'}.contains) &&
+        work.storyFor(text, intent, 'home').isNotEmpty &&
         !_workingBrief(text, intent, target).choices.any((c) => c.dimension == 'format' && c.value != 'text');
   }
 
