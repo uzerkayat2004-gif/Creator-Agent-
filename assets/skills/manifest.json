@@ -20,6 +20,7 @@
         "ca_set_shots"
       ],
       "blocks": [
+        "ca_visuals",
         "ca_render_hyperframes",
         "ca_assemble_timeline",
         "ca_video_edit"
@@ -187,6 +188,7 @@
         "ca_propose_sources"
       ],
       "blocks": [
+        "ca_visuals",
         "ca_render_hyperframes",
         "ca_video_edit",
         "ca_assemble_timeline",
@@ -278,9 +280,29 @@
       ]
     },
     {
-      "id": "cover-design",
+      "id": "carousel-design",
       "version": 1,
       "roles": [
+        "project-manager",
+        "creator-manager"
+      ],
+      "tools": [
+        "ca_visuals"
+      ],
+      "blocks": [],
+      "trigger": "\\b(carousels?|story sequence|feed image|square still|private package|revise (?:a |the )?(?:page|slide))\\b",
+      "examples": [
+        "Make a carousel of my garden notes"
+      ],
+      "counterExamples": [
+        "Find me reference photos"
+      ]
+    },
+    {
+      "id": "cover-design",
+      "version": 2,
+      "roles": [
+        "creator-manager",
         "project-manager",
         "designer"
       ],
@@ -288,7 +310,8 @@
         "ca_extract_frames",
         "ca_media_search",
         "ca_download_asset",
-        "ca_generate_cover"
+        "ca_generate_cover",
+        "ca_visuals"
       ],
       "blocks": [],
       "trigger": "\\bthumbnails?\\b|\\b(make|design|create|new|another|change|redo)\\b.{0,25}\\bcovers?\\b|\\bcover (image|design|art|options?)\\b",
@@ -361,6 +384,7 @@
         "ca_read_pdf"
       ],
       "blocks": [
+        "ca_visuals",
         "ca_render_hyperframes",
         "ca_video_edit",
         "ca_assemble_timeline",

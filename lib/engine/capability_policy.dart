@@ -235,6 +235,7 @@ abstract final class CapabilityPolicy {
   static const _verify = {'ca_media_probe', 'ca_extract_frames', _footage};
   static const _media = {
     ..._verify,
+    'ca_visuals',
     'ca_tts_generate',
     'ca_transcribe_audio',
     'ca_download_asset',
@@ -271,7 +272,7 @@ abstract final class CapabilityPolicy {
     WorkspaceProfile.historyShorts ||
     WorkspaceProfile.longVideo ||
     WorkspaceProfile.reels => {..._common, ..._scenes, ..._media, ..._insights},
-    WorkspaceProfile.founderPresence => {..._common, ..._drafts, ..._insights, _footage},
+    WorkspaceProfile.founderPresence => {..._common, ..._drafts, ..._insights, _footage, 'ca_visuals'},
     WorkspaceProfile.launchCampaign ||
     WorkspaceProfile.sponsor ||
     WorkspaceProfile.general => {
@@ -310,6 +311,7 @@ abstract final class CapabilityPolicy {
     },
     WorkflowStage.researchOnly => {..._lookup, ..._research, ..._browser},
     WorkflowStage.planning => {
+      'ca_visuals',
       ..._lookup,
       ..._questions,
       ..._research,
@@ -328,6 +330,7 @@ abstract final class CapabilityPolicy {
       ..._media,
     },
     WorkflowStage.review => {
+      'ca_visuals',
       ..._lookup,
       ..._questions,
       ..._verify,

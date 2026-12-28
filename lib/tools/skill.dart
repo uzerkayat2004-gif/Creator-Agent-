@@ -78,6 +78,7 @@ Set<String> skillBlocks(String agentId, String text) {
     r"\b(analy[sz]e only|for analysis only|no render(?:ing)?|without rendering|(?:don.t|do not|never) render)\b",
     caseSensitive: false,
   ).hasMatch(own)) {
+    blocks.add('ca_visuals');
     for (final skill in skillCatalog) {
       if (skill.id == 'footage-analysis' && skill.roles.contains(agentId)) {
         blocks.addAll(skill.blocks);

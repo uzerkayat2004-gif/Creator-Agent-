@@ -7,6 +7,7 @@ import 'sign_in_sites.dart';
 import 'computer_use.dart';
 import 'creator_toolkit.dart';
 import 'footage_tool.dart';
+import 'visual_tool.dart';
 import 'change_evidence.dart';
 import 'retry_policy.dart';
 import '../engine/project_brief.dart';
@@ -2141,6 +2142,14 @@ class CreatorBridgeServer {
           res,
         );
 
+      case 'ca_visuals':
+        return VisualTool(
+          workspace,
+          this.toolkit,
+          scopedProjectId ?? (requestedId.isEmpty ? null : requestedId),
+          grant.itemId,
+          () => _gate(tool, args, caller, grant: grant).refusal == null,
+        ).run(args);
       case 'ca_analyze_footage':
         final itemId = args['itemId'] as String;
         bool activeItem() {

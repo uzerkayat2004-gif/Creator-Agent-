@@ -63,6 +63,7 @@ const Map<String, String> toolSummaries = {
   'ca_extract_frames': 'Extract review keyframes via FFmpeg',
   'ca_generate_cover':
       'Render 1080x1920 cover / 1280x720 thumbnail PNG (Pillow)',
+  'ca_visuals': 'Design or revise private artwork, choose a cover, export or reopen a reviewed package',
   'ca_render_hyperframes':
       'Render animated HTML->9:16 1080x1920 MP4 (HyperFrames)',
   'ca_scaffold_remotion': 'Scaffold editable Remotion React video project',

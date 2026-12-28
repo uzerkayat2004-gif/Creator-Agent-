@@ -113,6 +113,16 @@ ToolRoute _route(String input, String agent, bool followUp, bool monidReady) {
       'Open the exact address and report the actual page.',
     );
   }
+  if (allowed('ca_visuals') &&
+      has(r'\b(make|create|render|design|choose|select|revise|edit|change|redo|export|open|reopen)\b') &&
+      has(r'\b(covers?|thumbnails?|carousels?|slides?|story sequence|feed image|square still|private package)\b') &&
+      !matchesFootageSkill(agent, input)) {
+    return plan(
+      agent == 'creator-manager' ? 'ca_visuals ca_delegate_to_role' :
+          has(r'\b(covers?|thumbnails?)\b') ? 'ca_visuals ca_generate_cover' : 'ca_visuals',
+      'Use the visual package tool for editable designs. Delegate project work to the Project manager. Check artwork before private review and export only reviewed work.',
+    );
+  }
   if (has(r'\b(transcript|transcribe|subtitles?|captions?)\b') &&
       has(r'youtu\.?be')) {
     return plan(

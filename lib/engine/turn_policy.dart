@@ -682,6 +682,11 @@ String withEvidenceWarning(String text, List<String> missing) => missing.isEmpty
 /// Accept only checked files in the current run. A tool name is never a receipt.
 String? mediaProof(String tool, Map<String,dynamic> result) {
   if (result['ok'] != true || result['verified'] == null) return null;
+  if (tool == 'ca_visuals' && result['verified'] == 'decoded artwork' &&
+      result['checks'] is List && (result['checks'] as List).isNotEmpty &&
+      (result['checks'] as List).every((c) => c is Map && c['decoded'] == true)) {
+    return 'proof:image';
+  }
   for (final key in _fileKeys) {
     final path = result[key];
     if (path is! String) continue;
