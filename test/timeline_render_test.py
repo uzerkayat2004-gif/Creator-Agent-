@@ -252,8 +252,8 @@ class Render(unittest.TestCase):
         self.doc["clips"] = []
         self.doc["chapters"] = [dict(id="one", start=0, end=150)]
         for i, kind in enumerate(("title", "card", "map", "diagram", "color", "lower_third", "label")):
-            p = dict(title="The river crossing", subtitle="Two paths to the coast",
-                     labels=["Spring", "Bridge", "Bay"])
+            p = dict(title="Путь семени", subtitle="Рост растения",
+                     labels=["Семя", "Корень", "Лист"], typography=dict(family="serif"))
             self.doc["clips"].append(dict(id=str(i), trackId="main" if i < 5 else "pip",
                                           start=i*30 if i < 5 else (i-1)*30-30,
                                           end=(i+1)*30 if i < 5 else (i-1)*30,
@@ -261,6 +261,33 @@ class Render(unittest.TestCase):
         for w, h in [(360, 640), (640, 360), (360, 360), (360, 450)]:
             self.doc["canvas"] = dict(width=w, height=h)
             self.success()
+
+    def test_prop_driven_graphics_and_scripts(self):
+        topics = [
+            ("Kiln firing", "Turn clay into stone", ["Shape", "Dry", "Fire"], "serif"),
+            ("Путь семени", "Рост растения", ["Семя", "Корень", "Лист"], "sans"),
+            ("Aurora watch", "Read the night sky", ["East", "North", "West"], "mono"),
+        ]
+        palette = dict(background="#fef7e9", foreground="#251d37", accent="#8b2157",
+                       panel="#efe5d0", node="#f4dcc8", decoration="#f4dcc8", grid="#cab5a3")
+        for mode in ("title", "card", "lower_third", "label", "diagram", "map"):
+            for shape in ((360, 640), (640, 360), (360, 360), (360, 450)):
+                pixels = set()
+                for title, sub, points, family in topics:
+                    props = dict(title=title, subtitle=sub, points=points, palette=palette,
+                                 typography=dict(family=family, scale=.95))
+                    image = tr.graphic(dict(type=mode, props=props), *shape)
+                    self.assertEqual(image.size, shape)
+                    colors = image.getcolors(maxcolors=shape[0]*shape[1])
+                    self.assertIn((37, 29, 55, 255), {color for _, color in colors})
+                    pixels.add(image.tobytes())
+                self.assertEqual(len(pixels), 3)
+        for props, code in ((dict(title="天文学"), "unsupported_text"),
+                            (dict(title="Stars", background="white", color="#eeeeee"), "contrast"),
+                            (dict(title="Stars", fontFamily="../other"), "unsupported_font")):
+            with self.assertRaises(kit.MediaStageError) as caught:
+                tr.graphic(dict(type="title", props=props), 360, 450)
+            self.assertEqual(caught.exception.code, code)
 
 
 if __name__ == "__main__":

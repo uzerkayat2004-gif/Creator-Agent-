@@ -314,10 +314,63 @@ class Timeline(Worker):
         return f"v{self.doc['version']}-{self.a}-{self.b}-{uuid4().hex[:10]}"
 
 
-def lines_for(draw, text, size, width, max_lines, bold=True):
+def graphic_family(props):
+    typography = props.get("typography") or {}
+    return typography.get("family", props.get("fontFamily", "sans")).lower()
+
+
+def local_font(size, bold, family):
+    from PIL import ImageFont
+
+    if family == "sans":
+        return kit._pick_font(size, bold)
+    fonts = {
+        "serif": ("georgiab" if bold else "georgia", "DejaVuSerif"),
+        "mono": ("consolab" if bold else "consola", "DejaVuSansMono"),
+    }
+    require(family in fonts, "Choose sans, serif or mono type.", "unsupported_font")
+    windows, linux = fonts[family]
+    for path in (Path("C:/Windows/Fonts")/(windows+".ttf"),
+                 Path("/usr/share/fonts/truetype/dejavu")/(linux+("-Bold" if bold else "")+".ttf")):
+        if path.is_file():
+            return ImageFont.truetype(str(path), size)
+    require(False, "This typeface is unavailable. Choose sans.", "unsupported_font")
+
+
+def check_glyphs(text, font):
+    # Restrict to scripts whose shaping we can guarantee on both Pillow builds.
+    # Compare non-ASCII glyphs with this face's .notdef bitmap as well.
+    chars = {c for c in text if not c.isascii() and not c.isspace()}
+    if not chars:
+        return
+    missing = bytes(font.getmask("\U0010ffff"))
+    for ch in chars:
+        supported = ord(ch) <= 0x052f or 0x1e00 <= ord(ch) <= 0x22ff
+        require(supported and bytes(font.getmask(ch)) not in (b"", missing),
+                "This typeface cannot reliably draw these characters. Use another font or an image.",
+                "unsupported_text")
+
+
+def contrast(fg, bg):
+    from PIL import ImageColor
+
+    def luminance(color):
+        rgb = ImageColor.getrgb(color)
+        require(len(rgb) == 3, "Use opaque colors for readable graphics.", "contrast")
+        channels = [n/255 for n in rgb]
+        linear = [c/12.92 if c <= .04045 else ((c+.055)/1.055)**2.4 for c in channels]
+        return sum(c*weight for c, weight in zip(linear, (.2126, .7152, .0722)))
+
+    dark, light = sorted((luminance(fg), luminance(bg)))
+    return (light+.05)/(dark+.05)
+
+
+def lines_for(draw, text, size, width, max_lines, bold=True, family="sans"):
     """Measure pixels, keeping words intact. Never clip or silently ellipsize."""
     for point in range(size, max(5, int(.5*size)), -1):
-        font = kit._pick_font(point, bold)
+        font = local_font(point, bold, family)
+        if point == size:
+            check_glyphs(text, font)
         lines = []
         for paragraph in text.splitlines():
             line = ""
@@ -340,14 +393,30 @@ def graphic(generator, w, h):
     mode = generator["type"]
     p = generator.get("props") or {}
     require(mode in ("color", "card", "map", "diagram", "title", "lower_third", "label"))
-    fg, accent = p.get("color", "#fff8e9"), p.get("accent", "#ffab79")
+    palette = {**p, **(p.get("palette") or {})}
+    bg = palette.get("background", "#112334")
+    fg = palette.get("foreground", palette.get("color", "#fff8e9"))
     if mode == "color":
-        return Image.new("RGB", (w, h), p.get("color", p.get("background", "#112334")))
+        return Image.new("RGB", (w, h), palette.get("color", bg))
     overlay = mode in ("lower_third", "label")
-    bg = p.get("background", "#112334")
+    diagram = mode in ("map", "diagram")
+    accent = palette.get("accent", fg if "background" in palette else "#ffab79")
+    secondary = palette.get("secondary", fg if "background" in palette else "#c5d7df")
+    panel = palette.get("panel", bg if "background" in palette else "#20384a")
+    node_fill = palette.get("node", bg if "background" in palette else "#254558")
+    surface = panel if mode == "card" else bg
+    require(contrast(fg, surface) >= 4.5 and contrast(accent, surface) >= (4.5 if overlay else 3)
+            and (overlay or contrast(secondary, surface) >= 4.5)
+            and (not diagram or contrast(fg, node_fill) >= 4.5),
+            "Choose higher contrast between text, accents and their backgrounds.", "contrast")
     image = Image.new("RGBA", (w, h), (0, 0, 0, 0) if overlay else bg)
     d = ImageDraw.Draw(image)
     unit = min(w, h)
+    typography = p.get("typography") or {}
+    family = graphic_family(p)
+    bold = typography.get("bold", p.get("bold", True))
+    scale = bounded(typography.get("scale", p.get("fontScale", 1)), .5, 2)
+    type_unit = unit*scale
     pad, pen = max(2, int(unit*.04)), max(1, round(unit*.006))
     x = int(.09*w)
     title = str(p.get("title") or p.get("text") or p.get("name") or "")
@@ -355,9 +424,9 @@ def graphic(generator, w, h):
     require(title or subtitle, "Add the words for this graphic.")
     if overlay:
         y = int(h*bounded(p.get("top", .54 if mode == "lower_third" else .11), .08, .86))
-        size = round(unit*.054)
-        label, f = lines_for(d, title, size, .74*w, 2)
-        sub, small = lines_for(d, subtitle, round(unit*.035), .74*w, 1, False)
+        size = max(8, round(type_unit*.054))
+        label, f = lines_for(d, title, size, .74*w, 2, bold, family)
+        sub, small = lines_for(d, subtitle, max(8, round(type_unit*.035)), .74*w, 1, False, family)
         width = max(d.multiline_textbbox((0, 0), t, font=font)[2]
                     for t, font in ((label, f), (sub, small)))
         height = d.multiline_textbbox((0, 0), label, font=f)[3]
@@ -369,28 +438,27 @@ def graphic(generator, w, h):
         d.multiline_text((x+pen, y), label, fill=fg, font=f)
         d.text((x+pen, y+height+pad*.45), sub, fill=accent, font=small)
         return image
-    diagram = mode in ("map", "diagram")
     y = int(h*(.12 if diagram else .29))
     if mode == "title":
+        decoration = palette.get("decoration", bg if "background" in palette else "#294558")
         for r in range(1, 8):
             radius = unit*(.16+.055*r)
-            d.ellipse((w-radius, -radius, w+radius, radius), outline="#294558", width=pen)
+            d.ellipse((w-radius, -radius, w+radius, radius), outline=decoration, width=pen)
     elif mode == "card":
-        d.rounded_rectangle((x*.6, h*.16, w-x*.6, h*.73), radius=pad, fill="#20384a")
+        d.rounded_rectangle((x*.6, h*.16, w-x*.6, h*.73), radius=pad, fill=panel)
     d.rectangle((x, y, x+pad*2, y+pen*2), fill=accent)
     y += pad
-    text, large = lines_for(d, title, round(unit*(.066 if diagram else .094)), w-2*x, 2 if diagram else 3)
+    size = max(8, round(type_unit*(.066 if diagram else .094)))
+    text, large = lines_for(d, title, size, w-2*x, 2 if diagram else 3, bold, family)
     d.multiline_text((x, y), text, font=large, fill=fg, spacing=pen)
     y = d.multiline_textbbox((x, y), text, font=large, spacing=pen)[3]+pad*.65
-    sub, small = lines_for(d, subtitle, round(unit*.04), w-2*x, 2 if diagram else 3, False)
-    d.multiline_text((x, y), sub, font=small, fill="#c5d7df")
+    sub, small = lines_for(d, subtitle, max(8, round(type_unit*.04)), w-2*x, 2 if diagram else 3, False, family)
+    d.multiline_text((x, y), sub, font=small, fill=secondary)
     y = d.multiline_textbbox((x, y), sub, font=small)[3]+pad
     require(y < h*(.53 if diagram else .78), "Shorten the graphic for this format.", "text_overflow")
     if diagram:
         nodes = p.get("nodes") or p.get("points") or p.get("labels") or p.get("steps") or []
-        if not nodes:
-            return image
-        require(1 <= len(nodes) <= 6, "Use up to six points in one graphic.")
+        require(1 <= len(nodes) <= 6, "Supply one to six labeled points for this graphic.")
         route = mode == "map"
         vertical = h > w or len(nodes) > 3
         coords = []
@@ -406,19 +474,21 @@ def graphic(generator, w, h):
                     u, v = bounded(node.get("x", u), 0, 1), bounded(node.get("y", v), 0, 1)
             coords.append((x+u*(w-2*x), y+v*(.71*h-y)))
         if route:
+            grid = palette.get("grid", accent if "background" in palette else "#577581")
             for gx in range(x, w-x, pad):
                 for gy in range(int(y), int(.72*h), pad):
-                    d.ellipse((gx, gy, gx+pen*.6, gy+pen*.6), fill="#577581")
+                    d.ellipse((gx, gy, gx+pen*.6, gy+pen*.6), fill=grid)
         d.line(coords, fill=accent, width=pen)
         for node, (cx, cy) in zip(nodes, coords):
             name = str(node.get("label", node.get("text", "")) if isinstance(node, dict) else node)
             width = (.45 if vertical else .75/len(nodes))*w
-            label, f = lines_for(d, name, max(8, int(unit*.036)), width, 1)
+            require(name.strip(), "Supply a label for each point.")
+            label, f = lines_for(d, name, max(8, int(type_unit*.036)), width, 1, bold, family)
             l, t, r, b = d.textbbox((cx, cy), label, font=f, anchor="mm")
             margin = pen*2
             require(l > margin and r < w-margin and b < .78*h, "Move labels inside the safe area.")
             d.rounded_rectangle((l-margin, t-margin, r+margin, b+margin),
-                                radius=margin, fill="#254558", outline=accent, width=max(1, pen//2))
+                                radius=margin, fill=node_fill, outline=accent, width=max(1, pen//2))
             d.text((cx, cy), label, font=f, anchor="mm", fill=fg)
     return image
 
@@ -467,8 +537,8 @@ def cue_warnings(job):
             warnings.append("reading_speed")
         try:
             caption_image(job, cue)
-        except kit.MediaStageError:
-            warnings.append("text_overflow")
+        except kit.MediaStageError as exc:
+            warnings.append(exc.code)
     return sorted(set(warnings))
 
 
@@ -744,8 +814,18 @@ def stems(job):
 
 
 def cache_entry(job, a, b, clips, cues, temp):
+    families = {graphic_family(c["generator"].get("props") or {}) for c in clips
+                if c.get("generator") and c["generator"]["type"] != "color"}
+    if cues:
+        families.add("sans")
+    for family in families:
+        if family not in job.font_hashes:
+            fonts = [local_font(32, bold, family) for bold in (True, False)]
+            job.font_hashes[family] = [file_hash(Path(f.path)) if hasattr(f, "path") else "fallback"
+                                       for f in fonts]
     signature = [job.doc["projectId"], job.doc["itemId"], job.w, job.h, job.sr,
                  str(job.rate), job.quality, job.encoder, job.engine, a, b, clips,
+                 {family: job.font_hashes[family] for family in families},
                  [job.tracks[c["trackId"]] for c in clips+cues],
                  [job.assets[c["assetId"]] for c in clips if c.get("assetId")],
                  [(job.layout(c), job.tails.get(c["id"], 0)) for c in clips],
@@ -830,10 +910,9 @@ def render(job):
     require(job.ff, "Repair the media tools.", "no_encoder")
     job.encoder = kit.video_encoder(job.ff)["name"]
     require(job.encoder, "Repair the video encoder and resume.", "no_encoder")
+    job.font_hashes = {}
     job.engine = [file_hash(Path(__file__)), kit._ffmpeg_identity(job.ff),
-                  dict(kit._VIDEO_ENCODERS)[job.encoder],
-                  [file_hash(Path(font.path)) if hasattr(font, "path") else "fallback"
-                   for font in (kit._pick_font(32), kit._pick_font(32, False))]]
+                  dict(kit._VIDEO_ENCODERS)[job.encoder]]
     chunks = list(sections(job))
     total = len(chunks)
     meta = [";FFMETADATA1"]
