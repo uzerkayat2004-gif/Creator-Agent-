@@ -253,14 +253,20 @@ class _DeskState extends State<Desk> {
   bool _browserExpanded = false;
   final _liveBrowsers = <String, BrowserLive>{};
   String? _homeBrowserProject;
+  BrowserLive? _browserLiveTarget;
   BrowserLink? _browserLink;
   StreamSubscription<BrowserActivity>? _browserEvents;
   AppLifecycleListener? _resume;
-  String get _browserRole => project == null
-      ? 'creator-manager'
-      : roleAgentIds[agent.clamp(0, roleAgentIds.length - 1)];
+  String get _browserRole =>
+      _browserLiveTarget?.role ??
+      (project == null
+          ? 'creator-manager'
+          : roleAgentIds[agent.clamp(0, roleAgentIds.length - 1)]);
   String get _browserProject =>
-      project?['id']?.toString() ?? _homeBrowserProject ?? 'home';
+      _browserLiveTarget?.project ??
+      project?['id']?.toString() ??
+      _homeBrowserProject ??
+      'home';
   String get thread => project == null ? 'home' : '${project!["id"]}/$agent';
   bool details = true;
   bool archive = false;
@@ -472,6 +478,7 @@ class _DeskState extends State<Desk> {
     setState(() {
       _browserOpen = _browserExpanded = false;
       _homeBrowserProject = null;
+      _browserLiveTarget = null;
       _browserLink = null;
       scene = where;
       project = item;
@@ -1025,7 +1032,7 @@ class _DeskState extends State<Desk> {
     }
   }
 
-  void _showBrowser({String? url, String? projectId}) {
+  void _showBrowser({String? url, BrowserLive? live}) {
     if (defaultTargetPlatform != TargetPlatform.windows) {
       tell('The interactive browser runs on Windows desktop.');
       return;
@@ -1033,9 +1040,10 @@ class _DeskState extends State<Desk> {
     focus.unfocus();
     _pauseLive(true);
     setState(() {
-      if (isHome && (!_browserOpen || projectId != null)) {
-        _homeBrowserProject = projectId;
+      if (isHome && (!_browserOpen || live != null)) {
+        _homeBrowserProject = live?.project;
       }
+      _browserLiveTarget = live;
       _browserOpen = true;
       _browserLink = url == null ? null : BrowserLink(url);
     });
@@ -1046,6 +1054,7 @@ class _DeskState extends State<Desk> {
     setState(() {
       _browserOpen = _browserExpanded = false;
       _browserLink = null;
+      _browserLiveTarget = null;
     });
   }
 
@@ -1074,10 +1083,13 @@ class _DeskState extends State<Desk> {
             border: Border(left: BorderSide(color: studioLine)),
           ),
           child: AgentBrowserPanel(
-            key: ValueKey('browser/$_browserProject/$_browserRole'),
+            key: ValueKey(
+              'browser/$_browserProject/$_browserRole/${_browserLiveTarget?.anonymous == true}',
+            ),
             browser: ctrl.bridge?.browser,
             projectId: _browserProject,
             roleAgentId: _browserRole,
+            anonymous: _browserLiveTarget?.anonymous == true,
             roleName: display,
             accentColor: isHome
                 ? mint
@@ -4369,7 +4381,7 @@ class _DeskState extends State<Desk> {
         if (live != null)
           BrowserLiveCard(
             live,
-            onControl: () => _showBrowser(projectId: live.project),
+            onControl: () => _showBrowser(live: live),
           ),
         if (ctrl.bridge?.browser case final client?)
           for (final ask

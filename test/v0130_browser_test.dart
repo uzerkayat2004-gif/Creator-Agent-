@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:creator_agent/engine/agent_controller.dart';
 import 'package:creator_agent/ui/agent_timeline.dart';
 import 'package:creator_agent/ui/browser_panel.dart';
+import 'package:creator_agent/tools/browser_profile_contract.dart';
 import 'package:creator_agent/tools/browser_service.dart';
 import 'package:creator_agent/tools/creator_bridge.dart';
 import 'package:creator_agent/ui/design.dart';
@@ -62,6 +63,86 @@ class _StubBrowserClient extends BrowserServiceClient {
 class _LoopbackHttp extends HttpOverrides {}
 
 void main() {
+  test('Browser identity payload keeps protected identity metadata local', () async {
+    const resolver = DefaultBrowserProfileResolver();
+    final agent = await resolver.resolve(
+      actor: BrowserActor.agent,
+      projectId: 'p',
+      role: 'producer',
+    );
+    expect(agent.toServicePayload(), {'actor': 'agent', 'anonymous': true});
+    final legacy = await resolver.resolve(
+      actor: BrowserActor.owner,
+      projectId: 'p',
+      role: 'producer',
+    );
+    expect(legacy.profileKey, isNull);
+    const owner = BrowserIdentityContext(
+      actor: BrowserActor.owner,
+      isAnonymous: false,
+      profileKey: 'verified-profile',
+      displayLabel: 'Verified',
+      accountId: 'private-account',
+      channelId: 'private-channel',
+      grantGeneration: 1,
+    );
+    expect(owner.toServicePayload(), {
+      'actor': 'owner',
+      'anonymous': false,
+      'profile_key': 'verified-profile',
+    });
+  });
+
+  test('A cancelled browser call does not start; raw profile hints are removed', () async {
+    final client = BrowserServiceClient(dataDir: Directory.systemTemp.path);
+    addTearDown(client.dispose);
+    final cancellation = BrowserCancellation()..cancel();
+    final response = await client.callCancellable(
+      {'action': 'open'},
+      cancellation: cancellation,
+    );
+    expect(response['cancelled'], isTrue);
+    expect(client.isRunning, isFalse);
+    expect(
+      client.browserRequest({
+        'actor': 'owner',
+        'fromAgent': true,
+        'shared': true,
+        'profile_key': 'supplied',
+        'storage_dir': 'supplied',
+      }),
+      {'actor': 'agent', 'fromAgent': true, 'shared': false, 'anonymous': true},
+    );
+  });
+
+  test('Browser observation exposes safe copy URL and typed control state', () {
+    expect(
+      BrowserServiceClient.cleanUrl(
+        'https://example.test/watch?v=1&v=2&%63ode=fake&UTM_medium=x#fragment',
+      ),
+      'https://example.test/watch?v=1&v=2',
+    );
+    expect(BrowserServiceClient.cleanUrl('https://user:secret@example.test/'), '');
+    expect(BrowserServiceClient.cleanUrl('about:blank'), '');
+    final state = BrowserLiveState.fromPayload({
+      'tab_id': 'tab',
+      'page_generation': 42,
+      'paused': true,
+      'pause_reason': 'sign_in',
+      'auth_redacted': true,
+      'clean_url': '',
+    });
+    expect(state.toPayload(), {
+      'tabId': 'tab',
+      'pageGeneration': 42,
+      'paused': true,
+      'pauseReason': 'sign_in',
+      'authRedacted': true,
+      'cleanUrl': '',
+    });
+    expect(BrowserLiveState.fromPayload({}).paused, isFalse);
+  });
+
   testWidgets('Live pane sizes the page and coalesces scrolling during a slow frame', (t) async {
     final client = _StubBrowserClient(dataDir:Directory.systemTemp.path)..preview=true;
     addTearDown(client.dispose);

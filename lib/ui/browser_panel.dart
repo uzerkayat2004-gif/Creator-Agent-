@@ -1,10 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/gestures.dart' show PointerScrollEvent, GestureBinding;
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../tools/browser_service.dart';
@@ -28,6 +27,7 @@ class AgentBrowserPanel extends StatefulWidget {
     required this.accentColor,
     required this.isAgentBusy,
     this.link,
+    this.anonymous = false,
     this.expanded = false,
     this.onExpand,
     this.onClose,
@@ -41,6 +41,7 @@ class AgentBrowserPanel extends StatefulWidget {
   final Color accentColor;
   final bool isAgentBusy;
   final BrowserLink? link;
+  final bool anonymous;
   final bool expanded;
   final VoidCallback? onExpand, onClose, onDetails;
 
@@ -50,6 +51,15 @@ class AgentBrowserPanel extends StatefulWidget {
 
 class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
   final _addressFocus = FocusNode();
+  final _paneFocus = FocusNode(debugLabel: 'Browser page');
+  final _pageKeys = <Map<String, dynamic>>[];
+  bool _sendingKeys = false;
+  BrowserCancellation? _capture;
+  String _identity = 'Owner';
+  String _pauseReason = '';
+  String? _tabId;
+  int? _pageGeneration;
+  bool _authRedacted = false, _stale = false, _disconnected = false;
   String _url = '';
   String _title = '';
   String _text = '';
@@ -84,6 +94,13 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
   Timer? _resizeTimer;
   bool _scrolling = false;
   bool _settings = false;
+
+  Map<String, dynamic> get _target => {
+    'projectId': widget.projectId,
+    'role': widget.roleAgentId,
+    'fromAgent': false,
+    if (widget.anonymous) 'anonymous': true,
+  };
 
   Map<String, dynamic> get _pane => {
     'pane': true,
@@ -143,6 +160,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.projectId != widget.projectId ||
         oldWidget.roleAgentId != widget.roleAgentId ||
+        oldWidget.anonymous != widget.anonymous ||
         oldWidget.browser != widget.browser) {
       _clearView();
       _watch();
@@ -156,6 +174,13 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
   }
 
   void _clearView() {
+    _capture?.cancel();
+    _pageKeys.clear();
+    _authRedacted = _stale = _disconnected = false;
+    _identity = 'Owner';
+    _pauseReason = '';
+    _tabId = null;
+    _pageGeneration = null;
     _requestGeneration++;
     _refreshGeneration = null;
     _loading = _awake = _visible = _paused = _needsUser = _hasSavedProfile =
@@ -179,11 +204,13 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
 
   @override
   void dispose() {
+    _capture?.cancel();
     _subscription?.cancel();
     _pollTimer?.cancel();
     _wheelTimer?.cancel();
     _resizeTimer?.cancel();
     _addressFocus.dispose();
+    _paneFocus.dispose();
     _urlCtrl.dispose();
     super.dispose();
   }
@@ -219,7 +246,12 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     bool updateUrl = true,
   }) async {
     if (!mounted || generation != _requestGeneration) return;
-    final b64 = res['imageBase64']?.toString() ?? '';
+    final redacted =
+        res['auth_redacted'] == true || res['authRedacted'] == true;
+    final stale = res['staleSnapshot'] == true;
+    final b64 = redacted || stale || res['ok'] == false
+        ? ''
+        : res['imageBase64']?.toString() ?? '';
     Uint8List? decoded;
     if (b64.isNotEmpty && b64 != _lastImage) {
       try {
@@ -232,16 +264,35 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     }
     if (!mounted || generation != _requestGeneration) return;
     setState(() {
+      final state = BrowserLiveState.fromPayload(res);
+      final changedPage =
+          (state.tabId != null && _tabId != state.tabId) ||
+          (state.pageGeneration != null &&
+              _pageGeneration != state.pageGeneration);
+      _tabId = state.tabId ?? _tabId;
+      _pageGeneration = state.pageGeneration ?? _pageGeneration;
+      _authRedacted = redacted;
+      _stale = stale;
+      _disconnected = res['ok'] == false && res['transient'] == true;
+      _identity = res['anonymous'] == true
+          ? 'Anonymous'
+          : res['identityLabel']?.toString() ?? _identity;
+      _pauseReason = state.pauseReason;
       if (res['ok'] == false) {
-        _error = res['error']?.toString() ?? 'Browser action failed.';
+        _error = _disconnected || stale || redacted
+            ? ''
+            : res['error']?.toString() ?? 'Browser action failed.';
+      } else if (_disconnected || res['ok'] == true) {
+        _error = '';
       }
       if (res.containsKey('awake')) _awake = res['awake'] == true;
       if (res.containsKey('hasSavedProfile')) {
         _hasSavedProfile = res['hasSavedProfile'] == true;
       }
       if (res.containsKey('visible')) _visible = res['visible'] == true;
-      if (res.containsKey('pausedByUser'))
-        _paused = res['pausedByUser'] == true;
+      if (res.containsKey('pausedByUser') || res.containsKey('paused')) {
+        _paused = state.paused;
+      }
       if (res.containsKey('needsUser')) _needsUser = res['needsUser'] == true;
       if (res.containsKey('blockerReason')) {
         _blockerReason = res['blockerReason']?.toString() ?? '';
@@ -279,17 +330,32 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
       if (res['elementsText'] is String)
         _elementsText = res['elementsText'] as String;
       if (res['text'] is String) _text = res['text'] as String;
-      if (res['awake'] == false || _visible || _paused) {
+      if (res['awake'] == false ||
+          _visible ||
+          redacted ||
+          stale ||
+          _disconnected) {
         _pngBytes = null;
         _lastImage = null;
         _showRefs = false;
         _elementsText = _text = '';
+        if (redacted) {
+          _url = _title = '';
+          _urlCtrl.clear();
+          _tabs = const [];
+          _consoleErrors = const [];
+        }
       } else if (decoded != null) {
         _frameWidth = res['frameWidth'] as int? ?? 1280;
         _frameHeight = res['frameHeight'] as int? ?? 800;
         _frameId = res['frameId'] as String?;
         _pngBytes = decoded;
         _lastImage = b64;
+      } else if (changedPage && res['frameId'] != _frameId) {
+        _pngBytes = null;
+        _lastImage = null;
+        _frameId = null;
+        _elementsText = _text = '';
       }
     });
     _syncPoll();
@@ -300,23 +366,31 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     bool captureWhenAwake = false,
   }) async {
     final client = widget.browser;
-    if (client == null || _scrolling || _refreshGeneration != null || _loading)
+    if (client == null ||
+        _scrolling ||
+        _refreshGeneration != null ||
+        _loading ||
+        _settings ||
+        _showRefs) {
       return;
+    }
     final generation = _requestGeneration;
+    final cancellation = _capture = BrowserCancellation();
     _refreshGeneration = generation;
     try {
-      final res = await client.call({
-        'action': captureWhenAwake && _awake && !_paused && !_visible
-            ? 'screenshot'
-            : 'status',
-        ..._pane,
-        if (_pngBytes != null && _frameId != null) 'lastFrame': _frameId,
-        'onlyIfAwake': true,
-        'projectId': widget.projectId,
-        'role': widget.roleAgentId,
-        'fromAgent': false,
-        'includeBase64': true,
-      }, allowLazyStart: allowLazyStart);
+      final res = await client.callCancellable(
+        {
+          'action': captureWhenAwake && _live ? 'screenshot' : 'status',
+          ..._pane,
+          if (_pngBytes != null && _frameId != null) 'lastFrame': _frameId,
+          'onlyIfAwake': true,
+          ..._target,
+          'includeBase64': true,
+        },
+        cancellation: cancellation,
+        allowLazyStart: allowLazyStart,
+      );
+      if (cancellation.isCancelled) return;
       await _applyPayload(
         res,
         generation: generation,
@@ -326,30 +400,36 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
           generation == _requestGeneration &&
           res['ok'] == true &&
           _awake &&
-          !_paused &&
+          !_authRedacted &&
           !_visible &&
           _pngBytes == null &&
           !res.containsKey('imageBase64')) {
-        final preview = await client.call({
-          'action': 'screenshot',
-          'projectId': widget.projectId,
-          'role': widget.roleAgentId,
-          ..._pane,
-          if (_pngBytes != null && _frameId != null) 'lastFrame': _frameId,
-          'onlyIfAwake': true,
-          'includeBase64': true,
-          'fromAgent': false,
-        }, allowLazyStart: false);
+        final preview = await client.callCancellable(
+          {
+            'action': 'screenshot',
+            ..._target,
+            ..._pane,
+            if (_pngBytes != null && _frameId != null) 'lastFrame': _frameId,
+            'onlyIfAwake': true,
+            'includeBase64': true,
+          },
+          cancellation: cancellation,
+          allowLazyStart: false,
+        );
+        if (cancellation.isCancelled) return;
         await _applyPayload(preview, generation: generation, updateUrl: false);
       }
     } finally {
       if (_refreshGeneration == generation) _refreshGeneration = null;
+      if (identical(_capture, cancellation)) _capture = null;
     }
   }
 
   Future<void> _run(Map<String, dynamic> body, {bool updateUrl = true}) async {
     final client = widget.browser;
-    if (client == null || _loading) return;
+    if (client == null || (_loading && body['action'] != 'stop')) return;
+    if (body['action'] != 'press') _pageKeys.clear();
+    _capture?.cancel();
     final generation = ++_requestGeneration;
     _recentFrames = 4;
     _addressFocus.unfocus();
@@ -363,13 +443,20 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
       _error = '';
     });
     try {
-      final res = await client.call({
-        ..._pane,
-        ...body,
-        'projectId': widget.projectId,
-        'role': widget.roleAgentId,
-        'fromAgent': false,
-      });
+      final target = {..._pane, ...body, ..._target};
+      final res = await switch (body['action']) {
+        'stop' => client.stopAction(target),
+        'takeover' => client.takeover(target),
+        'release_control' => client.releaseControl(target),
+        'press' => client.sendKeyInput(
+          target,
+          body['key'] as String,
+          text: body['key_text'] as String?,
+          expectedTabId: _tabId,
+          expectedGeneration: _pageGeneration,
+        ),
+        _ => client.call(target),
+      };
       if (mounted &&
           generation == _requestGeneration &&
           body['action'] == 'reset_profile' &&
@@ -422,7 +509,91 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
   }
 
   bool get _shared => widget.browser?.shared ?? false;
-  bool get _live => _awake && !_paused && !_visible;
+  bool get _live =>
+      _awake && !_authRedacted && !_visible && !_disconnected && !_stale;
+
+  String get _cleanUrl =>
+      _authRedacted ? '' : BrowserServiceClient.cleanUrl(_url);
+
+  Widget _contextHeader(double width) {
+    final host = Uri.tryParse(_url)?.host ?? '';
+    final description = _authRedacted
+        ? 'Waiting for secure sign-in'
+        : _disconnected
+        ? 'Browser disconnected'
+        : _stale
+        ? 'Page changed'
+        : _paused
+        ? (_pauseReason == 'sign_in'
+              ? 'Release control when sign-in is complete'
+              : 'You have control')
+        : _loading || _running.isNotEmpty || widget.isAgentBusy
+        ? (_running.isEmpty ? 'Working…' : _running.replaceAll('_', ' '))
+        : _awake
+        ? _lastAction
+        : 'Waiting for a page';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 8, 5),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _title.isEmpty ? 'Browser session' : _title,
+                  style: label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  [if (host.isNotEmpty) host, description].join(' · '),
+                  style: caption.copyWith(color: muted),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: width / 3),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              decoration: BoxDecoration(
+                color: studioCard,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: studioLine),
+              ),
+              child: Text(
+                widget.anonymous ? 'Anonymous' : _identity,
+                style: caption.copyWith(color: ink),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          _icon(
+            Icons.stop_circle_outlined,
+            'Stop',
+            _awake || _busy
+                ? () => _run({'action': 'stop'}, updateUrl: false)
+                : null,
+          ),
+          _icon(
+            _paused ? Icons.play_arrow : Icons.pan_tool_outlined,
+            _paused ? 'Release control' : 'Take over',
+            _loading
+                ? null
+                : () => _run({
+                    'action': _paused ? 'release_control' : 'takeover',
+                  }),
+          ),
+        ],
+      ),
+    );
+  }
+
   bool get _busy => _running.isNotEmpty || _loading;
 
   String? _address(String raw) {
@@ -476,9 +647,21 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
 
   /// Opens an ordinary browser window for the creator to sign in by hand.
   void _signIn() {
+    if (widget.anonymous) {
+      setState(
+        () => _error =
+            'Open your own browser to sign in. This session stays anonymous.',
+      );
+      return;
+    }
     setState(() => _settings = false);
     unawaited(
-      _run({'action': 'sign_in', 'url': _address(_urlCtrl.text) ?? (_url.isEmpty ? 'https://accounts.google.com/' : _url)}),
+      _run({
+        'action': 'sign_in',
+        'url':
+            _address(_urlCtrl.text) ??
+            (_url.isEmpty ? 'https://accounts.google.com/' : _url),
+      }),
     );
   }
 
@@ -544,9 +727,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     try {
       final res = await widget.browser!.call({
         ..._pane,
-        'projectId': widget.projectId,
-        'role': widget.roleAgentId,
-        'fromAgent': false,
+        ..._target,
         'action': 'scroll',
         'direction': amount > 0 ? 'down' : 'up',
         'amount': amount.abs(),
@@ -598,7 +779,10 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       minimumSize: const Size(0, 34),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      textStyle: label.copyWith(fontSize: 12),
+      textStyle: label.copyWith(
+        fontFamily: Theme.of(context).textTheme.labelLarge?.fontFamily,
+        fontSize: 12,
+      ),
     ),
   );
 
@@ -606,9 +790,10 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
     height: 39,
     child: Row(
       children: [
-        Expanded(
+        Flexible(
           child: ListView(
             scrollDirection: Axis.horizontal,
+            shrinkWrap: true,
             children: [
               for (final tab in _tabs)
                 Container(
@@ -666,7 +851,6 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
                     ],
                   ),
                 ),
-              if (_tabs.isEmpty) Center(child: Text('New tab', style: caption)),
             ],
           ),
         ),
@@ -755,9 +939,9 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
             if (width > 380)
               _icon(
                 Icons.copy_rounded,
-                'Copy address',
-                _url.startsWith('http')
-                    ? () => Clipboard.setData(ClipboardData(text: _url))
+                'Copy clean URL',
+                _cleanUrl.isNotEmpty
+                    ? () => Clipboard.setData(ClipboardData(text: _cleanUrl))
                     : null,
               ),
           ],
@@ -769,9 +953,9 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
               const Spacer(),
               _icon(
                 Icons.copy_rounded,
-                'Copy address',
-                _url.startsWith('http')
-                    ? () => Clipboard.setData(ClipboardData(text: _url))
+                'Copy clean URL',
+                _cleanUrl.isNotEmpty
+                    ? () => Clipboard.setData(ClipboardData(text: _cleanUrl))
                     : null,
               ),
             ],
@@ -797,30 +981,44 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
                 );
               }
             },
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                onVerticalDragUpdate: (d) => _wheel(-d.delta.dy * 3),
-                onTapUp: (d) {
-                  if (_busy || _scrolling || !_live || _pngBytes == null)
-                    return;
-                  unawaited(
-                    _run({
-                      'action': 'click',
-                      'expectedUrl': _url,
-                      'frameWidth': _frameWidth,
-                      'frameHeight': _frameHeight,
-                      'xNorm': (d.localPosition.dx / box.maxWidth).clamp(0, 1),
-                      'yNorm': (d.localPosition.dy / box.maxHeight).clamp(0, 1),
-                    }),
-                  );
-                },
-                child: Image.memory(
-                  _pngBytes!,
-                  fit: BoxFit.contain,
-                  gaplessPlayback: true,
-                  filterQuality: FilterQuality.low,
-                  semanticLabel: 'Live browser preview',
+            child: Focus(
+              focusNode: _paneFocus,
+              onKeyEvent: _pageKey,
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onVerticalDragUpdate: (d) => _wheel(-d.delta.dy * 3),
+                  onTapUp: (d) {
+                    _paneFocus.requestFocus();
+                    if (_busy || _scrolling || !_live || _pngBytes == null)
+                      return;
+                    unawaited(
+                      _run({
+                        'action': 'click',
+                        'expectedUrl': _url,
+                        if (_tabId != null) 'expected_tab_id': _tabId,
+                        if (_pageGeneration != null)
+                          'expected_generation': _pageGeneration,
+                        'frameWidth': _frameWidth,
+                        'frameHeight': _frameHeight,
+                        'xNorm': (d.localPosition.dx / box.maxWidth).clamp(
+                          0,
+                          1,
+                        ),
+                        'yNorm': (d.localPosition.dy / box.maxHeight).clamp(
+                          0,
+                          1,
+                        ),
+                      }),
+                    );
+                  },
+                  child: Image.memory(
+                    _pngBytes!,
+                    fit: BoxFit.contain,
+                    gaplessPlayback: true,
+                    filterQuality: FilterQuality.low,
+                    semanticLabel: 'Live browser preview',
+                  ),
                 ),
               ),
             ),
@@ -828,6 +1026,70 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
         ),
       ),
     );
+  }
+
+  KeyEventResult _pageKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent || !_live || (_loading && !_sendingKeys)) {
+      return KeyEventResult.ignored;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    final keys = {
+      LogicalKeyboardKey.enter: 'Enter',
+      LogicalKeyboardKey.tab: 'Tab',
+      LogicalKeyboardKey.escape: 'Escape',
+      LogicalKeyboardKey.backspace: 'Backspace',
+      LogicalKeyboardKey.arrowDown: 'ArrowDown',
+      LogicalKeyboardKey.arrowUp: 'ArrowUp',
+      LogicalKeyboardKey.arrowLeft: 'ArrowLeft',
+      LogicalKeyboardKey.arrowRight: 'ArrowRight',
+      LogicalKeyboardKey.pageDown: 'PageDown',
+      LogicalKeyboardKey.pageUp: 'PageUp',
+      LogicalKeyboardKey.delete: 'Delete',
+      LogicalKeyboardKey.home: 'Home',
+      LogicalKeyboardKey.end: 'End',
+    };
+    final key = keys[event.logicalKey];
+    final char = event.character;
+    if (key == null && (char == null || char.isEmpty)) {
+      return KeyEventResult.ignored;
+    }
+    if (_pageKeys.length < 32) {
+      _pageKeys.add({
+        'action': 'press',
+        'key': key == 'Tab' && keyboard.isShiftPressed
+            ? 'Shift+Tab'
+            : key ?? '',
+        if (key == null) 'key_text': char,
+      });
+      unawaited(_sendPageKeys());
+    }
+    return KeyEventResult.handled;
+  }
+
+  Future<void> _sendPageKeys() async {
+    if (_sendingKeys) return;
+    _sendingKeys = true;
+    final tab = _tabId;
+    final url = _url;
+    try {
+      while (mounted &&
+          _paneFocus.hasFocus &&
+          _live &&
+          !_loading &&
+          tab == _tabId &&
+          url == _url &&
+          _pageKeys.isNotEmpty) {
+        await _run(_pageKeys.removeAt(0), updateUrl: false);
+      }
+    } finally {
+      _pageKeys.clear();
+      _sendingKeys = false;
+    }
   }
 
   Widget _inspector() => ListView(
@@ -893,7 +1155,13 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
   Widget _landing() {
     final paused = _visible || _paused;
     final resume = !paused && !_awake && _hasSavedProfile;
-    final heading = _visible
+    final heading = _authRedacted
+        ? 'Sign-in preview hidden'
+        : _disconnected
+        ? 'Browser disconnected'
+        : _stale
+        ? 'Page changed'
+        : _visible
         ? 'Continue in Chromium'
         : _paused
         ? 'You have control'
@@ -902,7 +1170,13 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
         : resume
         ? 'Continue browsing'
         : 'Where to next?';
-    final detail = _visible
+    final detail = _authRedacted
+        ? 'Finish signing in or verifying in the browser window.'
+        : _disconnected
+        ? 'Try reconnecting to the browser.'
+        : _stale
+        ? 'Refresh the preview before trying again.'
+        : _visible
         ? 'Finish signing in or watching your video there. Resume here when you’re done.'
         : _paused
         ? 'Agent actions and page previews are paused.'
@@ -948,18 +1222,22 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 21),
-            if (paused)
+            if (_stale || _disconnected)
+              _pill(
+                'Refresh preview',
+                Icons.refresh,
+                () => _refresh(allowLazyStart: true, captureWhenAwake: true),
+              )
+            else if (paused)
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 alignment: WrapAlignment.center,
                 children: [
                   _pill(
-                    'Resume agent',
+                    'Release control',
                     Icons.play_arrow_rounded,
-                    _loading
-                        ? null
-                        : () => _run({'action': 'set_paused', 'paused': false}),
+                    _loading ? null : () => _run({'action': 'release_control'}),
                     primary: true,
                   ),
                   if (_visible)
@@ -1025,8 +1303,8 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
         const SizedBox(height: 6),
         Text(
           _shared
-              ? 'You sign in to each site once and every agent in every project can read it with that account. Each site keeps its own account, so YouTube and LinkedIn can use different ones. Agents cannot post, send or delete.'
-              : 'Each agent in each project has its own sign-ins, so you sign in again for every agent that needs a site.',
+              ? 'Your manual browser shares sign-ins across projects. Agents browse separately and cannot use these sign-ins.'
+              : 'Your manual sign-ins stay in this project and role. Agents browse separately.',
           style: small.copyWith(color: muted),
         ),
         const SizedBox(height: 12),
@@ -1123,7 +1401,13 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
               ? box.maxHeight
               : MediaQuery.sizeOf(context).height - 32;
           final live = _live && _url.startsWith('http');
-          final status = _visible
+          final status = _authRedacted
+              ? 'Sign-in'
+              : _disconnected
+              ? 'Offline'
+              : _stale
+              ? 'Refresh needed'
+              : _visible
               ? 'In Chromium'
               : _paused
               ? 'Paused'
@@ -1134,13 +1418,6 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
               : _hasSavedProfile
               ? 'Sleeping'
               : 'Ready';
-          final activity = _running.isNotEmpty
-              ? _running.replaceAll('_', ' ')
-              : _loading
-              ? 'Working…'
-              : live
-              ? _lastAction
-              : '';
           final details = _settings || _showRefs;
           final body = Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1186,12 +1463,16 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
                   ],
                 ),
               ),
+              _contextHeader(width),
+              if ((_awake || _tabs.isNotEmpty) &&
+                  !_authRedacted &&
+                  !_disconnected &&
+                  !_stale)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 0, 7, 6),
+                  child: _tabsBar(),
+                ),
               if (!details) ...[
-                if (_tabs.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 0, 7, 6),
-                    child: _tabsBar(),
-                  ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
                   child: _navigation(width - 16),
@@ -1290,15 +1571,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
                       ),
                     ],
                     const SizedBox(width: 8),
-                    Expanded(
-                      flex: 3,
-                      child: Text(
-                        details || compact ? '' : activity,
-                        style: caption,
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1,
-                      ),
-                    ),
+                    const Spacer(flex: 3),
                     if (!details && !_paused) ...[
                       if (!compact && !live)
                         TextButton.icon(
