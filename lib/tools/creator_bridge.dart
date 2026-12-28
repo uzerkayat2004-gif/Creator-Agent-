@@ -2157,7 +2157,7 @@ class CreatorBridgeServer {
         if (!active()) return {'ok': false, 'error': 'Choose the active item in this project.'};
         if (args['action'] == 'read') {
           try {
-            final store = TimelineStore(toolkit.workspaceOutputDir(requestedId));
+            final store = TimelineStore(toolkit.outputDirFor(requestedId));
             final t = store.load(itemId);
             return {
               'ok': true, 'version': t?.version, 'pinned': store.pinned(itemId),
