@@ -58,7 +58,7 @@ extension TopicWatches on AgentController {
               workspace.carriesForgotten(channel) ||
               isBlockedContent(channel),
         ) ||
-        !['daily', 'weekly'].contains(cadence) ||
+        !['daily', 'weekly', 'check_in'].contains(cadence) ||
         minute < 0 ||
         minute >= 1440 ||
         callBudget < 1 ||
@@ -100,10 +100,12 @@ extension TopicWatches on AgentController {
       'status': 'Scheduled',
       'createdAt': timeNow().toIso8601String(),
     };
-    row['nextRun'] = _nextMonitorRun(
-      row,
-      workspace.creatorLocal(timeNow()),
-    ).toIso8601String();
+    if (cadence != 'check_in') {
+      row['nextRun'] = _nextMonitorRun(
+        row,
+        workspace.creatorLocal(timeNow()),
+      ).toIso8601String();
+    }
     schedules.insert(0, row);
     workspace.save();
     _scheduleChanged();
@@ -253,7 +255,7 @@ extension TopicWatches on AgentController {
     if (monitor['topic'] is! String? ||
         monitor['channels'] is! List? ||
         monitor['minute'] is! num ||
-        !const {'daily', 'weekly'}.contains(monitor['cadence']) ||
+        !const {'daily', 'weekly', 'check_in'}.contains(monitor['cadence']) ||
         monitorLabel(monitor).isEmpty) {
       return 'Its saved settings are incomplete.';
     }
@@ -349,6 +351,8 @@ extension TopicWatches on AgentController {
   }
 
   bool _monitorDue(Data monitor, DateTime time) {
+    // Looked up only after a check-in without an answer.
+    if (monitor['cadence'] == 'check_in') return false;
     final slot = _monitorSlot(monitor, time);
     if (slot == null) return false;
     // Travelling west can bring back a day that was already checked.
@@ -676,6 +680,7 @@ extension TopicWatches on AgentController {
         ..['lastSeenIds'] = seen.length > 300
             ? seen.sublist(seen.length - 300)
             : seen;
+      if (monitor['cadence'] == 'check_in') monitor.remove('nextRun');
     } else {
       monitor['status'] =
           'Not checked · ${problems.firstOrNull?.reason ?? 'no source answered.'}';

@@ -24,7 +24,9 @@ class _Entry {
 /// Turns a clear request into its one application operation. Anything that
 /// needs a conversation returns null and goes to the creator's AI.
 extension MessageEntry on AgentController {
-  _Entry? _entryFor(String text, String threadKey, Data? project) {
+  /// [stated] is a goal the creator's AI read where the app could not. It meets
+  /// the same limits as one the app read itself.
+  _Entry? _entryFor(String text, String threadKey, Data? project, {CreatorIntent? stated, Data? named, String? about}) {
     if (project != null && (project['closed'] == true || threadKey != '${project['id']}/0') ||
         project == null && threadKey != 'home' ||
         isBlockedContent(text) ||
@@ -32,8 +34,8 @@ extension MessageEntry on AgentController {
         text.trimLeft().startsWith('/')) {
       return null;
     }
-    var intent = readIntent(workspace, text, threadKey: threadKey);
-    if (isBusy(threadKey)) {
+    var intent = stated ?? readIntent(workspace, text, threadKey: threadKey);
+    if (stated == null && isBusy(threadKey)) {
       return intent.goal == CreatorGoal.cancel ? _Entry(_Act.stop, intent) : null;
     }
     if (intent.private) return null;
@@ -41,7 +43,7 @@ extension MessageEntry on AgentController {
     if (limits.noTools || limits.readOnly) return null;
     // From Main Chat a request may name a project, or continue the one just
     // set up there. A project is never assumed.
-    var target = project;
+    var target = project ?? named;
     if (target == null && intent.goal != CreatorGoal.setup) {
       final low = text.toLowerCase();
       final named = [
@@ -54,9 +56,9 @@ extension MessageEntry on AgentController {
         final p = workspace.find(mark['setupProject'] as String?);
         if (p != null && p['closed'] != true) target = p;
       }
-      if (target != null) intent = readIntent(workspace, text, threadKey: '${target['id']}/0');
+      if (target != null && stated == null) intent = readIntent(workspace, text, threadKey: '${target['id']}/0');
       // A short follow-up is about the piece this chat made last.
-      if (target == null && const {CreatorGoal.revise, CreatorGoal.pause, CreatorGoal.cancel, CreatorGoal.resume}.contains(intent.goal)) {
+      if (target == null && stated == null && const {CreatorGoal.revise, CreatorGoal.pause, CreatorGoal.cancel, CreatorGoal.resume}.contains(intent.goal)) {
         final recent = work.recentItem('home');
         if (recent != null) {
           target = workspace.find(recent.workspaceId);
@@ -71,11 +73,11 @@ extension MessageEntry on AgentController {
         final plan = planFromChat(workspace, latest: text);
         final named = classifyMessage(text, inProject: false).kind == MessageKind.createProject;
         final known = const ['platform', 'format', 'niche', 'concept', 'audience'].where((k) => plan[k].isNotEmpty).length;
-        return named || known >= 2 ? _Entry(_Act.setup, intent) : null;
+        return named || known >= 2 || about != null ? _Entry(_Act.setup, intent) : null;
       case CreatorGoal.saveOnly:
-        return _ideaIn(text) == null ? null : _Entry(_Act.save, intent, project: target);
+        return (about ?? _ideaIn(text)) == null ? null : _Entry(_Act.save, intent, project: target);
       case CreatorGoal.make || CreatorGoal.revise || CreatorGoal.conversation:
-        if (project != null) {
+        if (project != null && stated == null) {
           final fix = briefCorrection(project, text);
           if (fix != null) return _Entry(_Act.correct, intent, project: project, reply: fix.text);
         }
@@ -85,10 +87,12 @@ extension MessageEntry on AgentController {
           final brief = _workingBrief(text, intent, target);
           return brief.startsWithoutAsking ? _Entry(_Act.work, intent, project: target) : null;
         }
-        final piece = intent.format != null || intent.destinations.isNotEmpty || intent.itemId != null || target != null || intent.contentClass != null;
+        final piece = intent.format != null || intent.destinations.isNotEmpty || intent.itemId != null || target != null || intent.contentClass != null || about != null;
         if (!piece) return null;
         if (intent.goal == CreatorGoal.revise && intent.itemId == null) return null;
-        if (startPrivateWork != null) return _Entry(_Act.work, intent, project: target);
+        if (startPrivateWork != null) {
+          return stated == null && _staysInChat(text, intent, target) ? null : _Entry(_Act.work, intent, project: target);
+        }
         // Without the job service, finished video work still has its runner.
         return target != null && intent.goal == CreatorGoal.make && _rendersHere(target) && (intent.format ?? 'short_video') == 'short_video' && bridge != null
             ? _Entry(_Act.work, intent, project: target)
@@ -96,6 +100,19 @@ extension MessageEntry on AgentController {
       default:
         return null;
     }
+  }
+
+  /// A quick post or a plan to talk through is answered in the conversation,
+  /// where the creator's AI saves the drafts. Anything with a video, a set
+  /// format or a project is a job.
+  bool _staysInChat(String text, CreatorIntent intent, Data? target) {
+    if (RegExp(r'^(?:please )?plan (?:the |our |my )?(?:steps|work)\b', caseSensitive: false).hasMatch(text.trim())) return true;
+    return target == null &&
+        intent.itemId == null &&
+        const {null, 'text'}.contains(intent.format) &&
+        intent.destinations.isNotEmpty &&
+        intent.destinations.every(const {'x', 'linkedin', 'threads', 'facebook'}.contains) &&
+        !_workingBrief(text, intent, target).choices.any((c) => c.dimension == 'format' && c.value != 'text');
   }
 
   /// Work from Main Chat has no project, so none is ever named for it.
@@ -142,8 +159,14 @@ extension MessageEntry on AgentController {
         return _work(entry, whole, threadKey, messageId ?? id(), answered: true);
       }
     }
+    final confirmed = await _confirmGoal(text, threadKey, project, messageId);
+    if (confirmed != null) return confirmed;
     final entry = _entryFor(text, threadKey, project);
     if (entry == null) return null;
+    return _perform(entry, text, threadKey, project, messageId);
+  }
+
+  Future<SendResult?> _perform(_Entry entry, String text, String threadKey, Data? project, String? messageId, {String? about}) async {
     final requestId = messageId ?? id();
     switch (entry.act) {
       case _Act.stop:
@@ -168,7 +191,7 @@ extension MessageEntry on AgentController {
           workspace,
           text: text,
           name: named.kind == MessageKind.createProject ? named.name : null,
-          goal: explicit ? named.body : null,
+          goal: explicit ? named.body : about,
           kind: explicit ? Workspace.infer(text) : null,
           fromChat: !explicit,
           requestId: requestId,
@@ -182,7 +205,7 @@ extension MessageEntry on AgentController {
       case _Act.save:
         _hear(text, threadKey, messageId);
         final idea = workspace.addIdea(
-          title: clip(_ideaIn(text)!, 160),
+          title: clip(about ?? _ideaIn(text)!, 160),
           reason: 'You asked me to keep this for later.',
           kind: 'saved',
           channel: entry.intent.destinations.isEmpty ? 'Any' : platformNames[entry.intent.destinations.first]!,
@@ -192,7 +215,7 @@ extension MessageEntry on AgentController {
         _say(threadKey, 'Saved “${idea['title']}” for later. Nothing was started.', entry.project);
       case _Act.work:
         _hear(text, threadKey, messageId ?? requestId);
-        return _work(entry, text, threadKey, requestId);
+        return _work(entry, text, threadKey, requestId, about: about);
     }
     workspace.save();
     _goalChanged();
@@ -215,7 +238,7 @@ extension MessageEntry on AgentController {
     project: threadKey == 'home' ? _idOf(project) : null,
   );
 
-  SendResult _work(_Entry entry, String text, String threadKey, String requestId, {bool answered = false}) {
+  SendResult _work(_Entry entry, String text, String threadKey, String requestId, {bool answered = false, String? about}) {
     final project = entry.project;
     final intent = entry.intent;
     final brief = _workingBrief(text, intent, project);
@@ -239,7 +262,7 @@ extension MessageEntry on AgentController {
     }
     ContentItem? item = intent.itemId == null ? null : workspace.contentItem(intent.itemId!);
     if (project != null && item == null) {
-      final title = _conceptFor(project, text);
+      final title = about == null ? _conceptFor(project, text) : clip(about, 100);
       final similar = _sameTopic(project, title);
       if (similar != null && !RegExp(r'\b(?:another|new|one more|different|fresh)\b', caseSensitive: false).hasMatch(text)) {
         final waiting = _pendingIntakeStore(workspace);
@@ -257,6 +280,9 @@ extension MessageEntry on AgentController {
         return const SendResult(SendOutcome.handledLocally);
       }
       item = workspace.startBrief(project, title, targetDurationSec: _requestedDuration(text));
+    }
+    if (item == null && about != null && startPrivateWork != null && work.storyFor(text, intent, threadKey).isEmpty) {
+      item = workspace.startBrief(workspace.homeWork, clip(about, 100), targetDurationSec: _requestedDuration(text));
     }
     _begin(
       text: text,
@@ -339,7 +365,7 @@ extension MessageEntry on AgentController {
             requestId: requestId,
             projectId: _idOf(project),
           )
-        : runProjectGoal(project: project!, objective: item!.objective, itemId: item.id, requestKey: requestId);
+        : _whenIdle(threadKey, () => runProjectGoal(project: project!, objective: item!.objective, itemId: item.id, requestKey: requestId));
     unawaited(
       job
           .then((record) {

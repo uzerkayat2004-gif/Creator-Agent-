@@ -7,14 +7,17 @@ const _briefFresh = Duration(hours: 12);
 /// It is claimed and saved first, so a crash or a second message cannot repeat
 /// it, then completed in place once the public checks return.
 extension FirstBrief on AgentController {
-  void _prepareFirstBrief(DateTime time, String said) {
+  ///
+  /// [instant] is the real time; days and hours shown use the creator's zone.
+  void _prepareFirstBrief(DateTime instant, String said) {
+    final time = workspace.creatorLocal(instant);
     final today = day(time);
     final shown = '${workspace.data['dailyBriefShownDate'] ?? ''}';
     final delivery = workspace.data['briefDelivery'];
     if (shown == today && delivery is Map && delivery['day'] == today && delivery['state'] == 'preparing' && _briefing != today) {
       // Cut off while it was being prepared: finish the same message.
       final msg = workspace.findMessageById('home', '${delivery['messageId']}');
-      if (msg != null) unawaited(_refreshBrief(msg, time, DateTime.tryParse('${delivery['since']}'), TurnLimits.parse(said)));
+      if (msg != null) unawaited(_refreshBrief(msg, instant, DateTime.tryParse('${delivery['since']}'), TurnLimits.parse(said)));
       return;
     }
     if (shown.compareTo(today) >= 0 || !workspace.dailyEnabled) return;
@@ -25,9 +28,9 @@ extension FirstBrief on AgentController {
       return;
     }
     final since = DateTime.tryParse('${workspace.data['lastBriefAt']}');
-    if (!workspace.checkIn(time, onFirstMessage: true)) return;
+    if (!workspace.checkIn(instant, onFirstMessage: true)) return;
     final msg = workspace.messages('home').lastWhere((m) => m['source'] == 'Morning brief');
-    final standard = workspace.brief(workspace.creatorLocal(time));
+    final standard = workspace.brief(time);
     final body = '${msg['body']}';
     msg['reviews'] = body.startsWith(standard) ? body.substring(standard.length).trim() : '';
     msg['noRecall'] = true;
@@ -48,10 +51,11 @@ extension FirstBrief on AgentController {
       remains: step?.say ?? '',
       owner: step == null ? '' : step.why.join(' '),
     );
-    unawaited(_refreshBrief(msg, time, since, TurnLimits.parse(said)));
+    unawaited(_refreshBrief(msg, instant, since, TurnLimits.parse(said)));
   }
 
-  Future<void> _refreshBrief(Data msg, DateTime time, DateTime? since, TurnLimits limits) async {
+  Future<void> _refreshBrief(Data msg, DateTime instant, DateTime? since, TurnLimits limits) async {
+    final time = workspace.creatorLocal(instant);
     final today = day(time);
     _briefing = today;
     final wanted = limits.noWeb || limits.noTools || limits.offlineOnly || limits.privateTalk || limits.saveOnly
@@ -78,7 +82,7 @@ extension FirstBrief on AgentController {
     try {
       for (final p in wanted) {
         if (_disposed || allPaused) return;
-        notes.add(await _publicUpdate(p, time));
+        notes.add(await _publicUpdate(p, instant));
       }
     } on Object {
       notes.add('- Some public sources could not be checked.');
@@ -110,7 +114,8 @@ extension FirstBrief on AgentController {
         for (final r in rows.whereType<Map>().take(3))
           if ('${r['url'] ?? ''}'.startsWith('http')) '[${clip('${r['title'] ?? 'Example'}'.replaceAll(RegExp(r'[\[\]\n]'), ' '), 70)}](${r['url']})',
       ];
-      final when = '${day(workspace.creatorLocal(at))} ${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
+      final seen = workspace.creatorLocal(at);
+      final when = '${day(seen)} ${seen.hour.toString().padLeft(2, '0')}:${seen.minute.toString().padLeft(2, '0')}';
       return '- **$name** · public posts on ${brief.topicForSearch}, checked $when: ${top.join(', ')}.${gap.isEmpty ? '' : ' $gap'}';
     }
 
@@ -145,10 +150,10 @@ extension FirstBrief on AgentController {
         {'title': clip('${r['title'] ?? r['text'] ?? ''}', 120), 'url': '${r['url'] ?? r['permalink'] ?? r['link'] ?? ''}'},
     ];
     if (rows.isNotEmpty) {
-      kept[pid] = {'at': time.toIso8601String(), 'key': key, 'rows': rows};
+      kept[pid] = {'at': time.toUtc().toIso8601String(), 'key': key, 'rows': rows};
       return line(rows, time, ledger.limitation());
     }
-    final older = last is Map && last['key'] == key && lastAt != null ? ' The last check that worked was ${day(lastAt)}.' : '';
+    final older = last is Map && last['key'] == key && lastAt != null ? ' The last check that worked was ${day(workspace.creatorLocal(lastAt))}.' : '';
     return switch (ledger.lastReason) {
       'empty' || 'stale' || 'unrelated' || 'duplicate' || 'wrong_format' => '- **$name** · checked public sources and found nothing new and relevant.$older',
       'rate_limited' => '- **$name** · the public source is limiting requests, so this was not refreshed.$older',

@@ -1,3 +1,4 @@
+import 'package:creator_agent/data/founder_checkin.dart';
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/main.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -107,6 +108,39 @@ void main() {
     await press(t, find.text('Resume').last);
     expect(ws.heldReason('evening', DateTime.now(), quiet: false), isNull);
     expect(ws.privateDraftRule, isFalse);
+    await close(t);
+  });
+
+  testWidgets('the creator corrects a message from the chat', (t) async {
+    final m = ws.add('home', 'Our importer crashed and I lost the evening. Make a carousel for X.', me: true, origin: 'openclaw', state: 'sent');
+    ws.learnFromTurn('home', m);
+    await open(t);
+    await press(t, find.byTooltip('Correct this message').first);
+    expect(find.textContaining('What was learned from the old words is replaced'), findsOneWidget);
+    await t.enterText(find.byType(TextFormField).last, 'Our importer crashed and I lost the evening. Make a faceless video for X.');
+    await t.pump();
+    await press(t, find.text('Save correction'));
+    expect('${ws.creatorChoices.single['picks']}', contains('faceless'));
+    expect('${ws.creatorChoices.single['picks']}', isNot(contains('carousel')));
+    expect(find.textContaining('faceless video', findRichText: true), findsWidgets);
+    await close(t);
+  });
+
+  testWidgets('the check-in topic is chosen, shown and turned off', (t) async {
+    final p = ws.create('Setup stories', 'Short product stories', 0);
+    ws.setResearcherEnabled(p, true);
+    ws.data['ideaPrompt'] = true;
+    await open(t);
+    await memory(t);
+    await press(t, find.text('Check-ins'));
+    await press(t, find.text('Look up one topic if I do not answer'));
+    await t.enterText(find.byType(TextFormField).last, 'faster product setup');
+    await t.pump();
+    await press(t, find.text('Allow this look-up'));
+    expect(ws.checkInResearch!['topic'], 'faster product setup');
+    expect(find.textContaining('faster product setup'), findsWidgets);
+    await press(t, find.text('Look up one topic if I do not answer'));
+    expect(ws.checkInResearch, isNull);
     await close(t);
   });
 }

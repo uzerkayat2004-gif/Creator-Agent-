@@ -69,7 +69,7 @@ extension Automations on Workspace {
       scope: 'Audience requests, saved lessons and work finished in the last two days. Your profile goals guide the wording and are never used as an event.',
       prerequisites: 'You turned the evening prompt on and work is not paused.',
       actions: privateDraftRule
-          ? 'Adds one message to Main chat. If you do not answer, saves one private draft from a story you saved earlier. Nothing is posted.'
+          ? 'Adds one message to Main chat. If you do not answer, saves one private draft from a story you saved earlier. A topic you chose may also be looked up with a free search. Nothing is posted.'
           : 'Adds one message to Main chat. Nothing is drafted, saved as a story or posted.',
       budget: 'One a day. No AI use.',
       recurrence: 'Daily until you turn it off.',

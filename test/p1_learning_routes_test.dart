@@ -8,9 +8,20 @@ import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/agent_controller.dart';
 import 'package:creator_agent/engine/phase1_contracts.dart';
 import 'package:creator_agent/platform/voice_call.dart';
+import 'package:creator_agent/tools/creator_toolkit.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
 
 import 'fake_engine.dart';
+
+class _Search extends CreatorToolkit {
+  _Search(String dir) : super(dataDir: dir);
+  final asked = <String>[];
+  @override
+  Future<Map<String, dynamic>> invoke(String action, Map<String, dynamic> args, {String? projectId, Duration? timeout, bool Function()? stop}) async {
+    asked.add('$action ${args['query']} $projectId');
+    return {'ok': true, 'videos': [{'id': 'abcdefghij1', 'title': 'Setup in three steps', 'url': 'https://www.youtube.com/watch?v=abcdefghij1'}]};
+  }
+}
 
 /// Learning, memory controls and the founder check-in through the real
 /// controller and database file. The AI is a stand-in that answers "Done."
@@ -20,6 +31,8 @@ void main() {
   late AgentController bot;
   late FakeLink link;
   late DateTime at;
+  late _Search search;
+  Future<void> Function()? duringReply;
   final mon = DateTime(2026, 6, 8);
 
   Future<void> open() async {
@@ -28,11 +41,13 @@ void main() {
     ws.chatMode = chatModeDirect;
     link = FakeLink();
     final engine = FakeEngine(link);
-    bot = AgentController(workspace: ws, dataDir: dir.path, engine: engine, autoStart: false)..timeNow = () => at;
+    bot = AgentController(workspace: ws, dataDir: dir.path, engine: engine, toolkit: search = _Search(dir.path), autoStart: false)..timeNow = () => at;
     link.onFrame = (f) {
       if (f['method'] != 'chat.send') return;
       link.push({'type': 'res', 'id': f['id'], 'ok': true, 'payload': {'runId': 'run-${f['id']}', 'status': 'started'}});
-      Timer(const Duration(milliseconds: 2), () => link.push({
+      Timer(const Duration(milliseconds: 2), () async {
+        await duringReply?.call();
+        link.push({
         'type': 'event',
         'event': 'chat',
         'payload': {
@@ -42,7 +57,8 @@ void main() {
           'state': 'final',
           'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': 'Done.'}]},
         },
-      }));
+      });
+      });
     };
     await engine.connect();
   }
@@ -225,6 +241,27 @@ void main() {
     expect('${link.sent.lastWhere((f) => f['method'] == 'chat.send')['params']['message']}', isNot(contains('How the creator wants')));
   });
 
+  test('the model reads the story in the same reply, tied to that message', () async {
+    await learnThree();
+    const text = 'El mensajero perdió nuestras muestras antes de la feria y tuvimos que improvisar. Convierte esto en contenido.';
+    Map<String, dynamic>? got;
+    duringReply = () async => got = await bot.bridge!.dispatch('ca_memory_save', {'reading': {'kind': 'founder_setback'}}, {'sessionKey': ws.sessionKeyFor('home'), 'agentId': 'creator-manager'});
+    await tell(text);
+    duringReply = null;
+    final sent = link.sent.where((f) => f['method'] == 'chat.send').toList();
+    expect(sent, hasLength(4), reason: 'No extra request');
+    expect('${sent.last['params']['message']}', contains('founder_setback'));
+    expect(got!['reading']['used'], isTrue, reason: '$got');
+    expect('${got!['theirUsualWay']}', contains('faceless'));
+    final m = ws.messages('home').lastWhere((m) => m['body'] == text);
+    expect(ws.storyOfMessage('${m['id']}')!['class'], 'founder_setback');
+    expect(brief(text).valuesOf('presence'), ['faceless']);
+    // Between replies there is no message to read.
+    final late = await bot.bridge!.dispatch('ca_memory_save', {'reading': {'kind': 'founder_win'}}, {'sessionKey': ws.sessionKeyFor('home'), 'agentId': 'creator-manager'});
+    expect(late['reading']['used'], isFalse);
+    expect(ws.approvals, isEmpty);
+  });
+
   test('memory controls in ordinary words', () async {
     await learnThree();
     final asks = link.sent.where((f) => f['method'] == 'chat.send').length;
@@ -350,6 +387,52 @@ void main() {
       expect(ws.rows('posts'), hasLength(1));
       expect(ws.approvals, isEmpty);
       expect(ws.rows('releaseIntents'), isEmpty);
+    });
+    test('silence looks up one allowed topic for free, privately and once', () async {
+      final p = ws.create('Setup stories', 'Short product stories', 0);
+      ws.setResearcherEnabled(p, true);
+      ws.setCheckIn(on: true);
+      await check(day(0, 17));
+      await check(day(0, 20));
+      expect(search.asked, isEmpty, reason: 'Not allowed yet');
+      await tell('Hello');
+      bot.setCheckInResearch(projectId: '${p['id']}', topic: 'faster product setup');
+      await check(day(1, 12));
+      expect(search.asked, isEmpty, reason: 'It never runs on its own');
+      await check(day(1, 17));
+      await check(day(1, 18));
+      expect(search.asked, isEmpty, reason: 'There is still time to answer');
+      await check(day(1, 20));
+      await check(day(1, 21));
+      expect(search.asked, ['youtube_search faster product setup ${p['id']}']);
+      expect(ws.checkInResearch!['newResultCount'], 1);
+      expect(ws.rows('posts'), isEmpty, reason: 'Drafting has its own switch');
+      expect(ws.approvals, isEmpty);
+      await tell('Hello again');
+      await check(day(2, 17));
+      await tell('Nothing today');
+      await check(day(2, 20));
+      expect(search.asked, hasLength(1), reason: 'An answer means no search');
+      await reopen();
+      expect(ws.checkInResearch, isNotNull);
+      bot.setCheckInResearch();
+      await check(day(3, 17));
+      await check(day(3, 20));
+      expect(search.asked, isEmpty);
+      expect(() => bot.setCheckInResearch(projectId: 'none', topic: 'x'), throwsFormatException);
+    });
+    test('skip this week', () async {
+      ws.setCheckIn(on: true);
+      await check(day(0, 17));
+      await tell('Skip this week');
+      expect(said(), contains('Skipped for this week'));
+      await tell('Our app broke and I lost a day.');
+      for (var d = 1; d < 7; d++) {
+        await check(day(d, 17));
+      }
+      expect(asked(), 1);
+      await check(day(7, 17));
+      expect(asked(), 2);
     });
   });
 }

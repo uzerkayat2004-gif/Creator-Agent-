@@ -71,6 +71,7 @@ part 'phone_requests.dart';
 part 'change_outcome.dart';
 part 'turn_proof.dart';
 part 'message_entry.dart';
+part 'stated_goal.dart';
 part 'first_brief.dart';
 
 /// Tracks an in-flight reply for a single conversation thread.
@@ -234,8 +235,10 @@ class AgentController extends ChangeNotifier {
       monid: monid,
       onSave: () => notifyListeners(),
       onDelegate: _handleDelegation,
+      onStatedGoal: _onStatedGoal,
       computer: computer,
       assignmentItem: assignmentItem ?? workspace.itemForThread,
+      answering: (thread) => _activeRuns[thread]?.automated == false ? _activeRuns[thread]?.userMessageId : null,
       accountBroker: accountBroker ?? _localBroker(workspace, vault, dataDir),
       accountActor: (thread) => _activeRuns[thread]?.accountActor,
       allowDesktop: (thread) =>
@@ -908,6 +911,10 @@ class AgentController extends ChangeNotifier {
     );
     final wantsTools = plan.needsTools || _needsToolGuidance(text);
     if (!forcePair && plan.guidance.isNotEmpty) ctx.add(plan.guidance);
+    if (!forcePair && inherited == null) {
+      final note = _goalNote(text, agentId, project == null ? 'home' : '${project['id']}/$roleIdx');
+      if (note != null) ctx.add(note);
+    }
     if (!forcePair) {
       final ref = _reference(
         text,
@@ -1544,7 +1551,7 @@ class AgentController extends ChangeNotifier {
     }
     if (workspace.heldReason('morning', time, quiet: false) != null) return;
     final said = workspace.messages('home').where((m) => m['me'] == true).lastOrNull;
-    _prepareFirstBrief(time, '${said?['body'] ?? ''}');
+    _prepareFirstBrief(timeNow(), '${said?['body'] ?? ''}');
   }
 
   /// The day whose brief is being completed now.

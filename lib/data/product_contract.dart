@@ -78,6 +78,7 @@ extension ProductContract on Workspace {
         if ((draft[key]?.toString() ?? '').trim().isNotEmpty) key: 'creator-confirmed',
     };
     data['profile'] = next;
+    learnFromProfile();
     if ((draft['hours'] ?? '').toString().trim().isNotEmpty) {
       data['briefHoursNote'] = draft['hours'];
     }

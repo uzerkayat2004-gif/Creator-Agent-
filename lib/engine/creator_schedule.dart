@@ -5,6 +5,48 @@ part of 'agent_controller.dart';
 extension CreatorSchedule on AgentController {
   List<Data> get schedules => workspace.rows('creatorSchedules');
 
+
+  /// Scheduled chat turns. Watches share the list and have no turn.
+  Iterable<Data> get chatJobs => schedules.where(isTurn);
+
+  /// Lets a check-in without an answer look up one public topic the creator
+  /// chose, with the free search topic monitors use. Null turns it off.
+  void setCheckInResearch({String? projectId, String? topic}) {
+    final old = schedules.where((r) => r['kind'] == 'monitor' && r['cadence'] == 'check_in').toList();
+    if (projectId != null && topic != null) {
+      createMonitor(projectId: projectId, topic: topic, channels: const [], cadence: 'check_in', minute: 0, callBudget: 1);
+    }
+    old.forEach(deleteMonitor);
+  }
+
+  Future<void> _researchAfterSilence(DateTime time) async {
+    if (workspace.founderCheckIn.remove('lookUp') == null) return;
+    final monitor = workspace.checkInResearch;
+    final project = workspace.find('${monitor?['projectId']}');
+    if (monitor == null ||
+        monitor['lastRunDay'] == day(time) ||
+        project == null ||
+        project['closed'] == true ||
+        workspace.carriesForgotten(monitor['topic']) ||
+        isBlockedContent('${monitor['topic']}')) {
+      workspace.save();
+      return;
+    }
+    await _checkMonitor(monitor, time, manual: true);
+    monitor['lastRunDay'] = day(time);
+    final ok = '${monitor['status']}'.startsWith('Checked');
+    workspace.logAutomation(
+      'evening',
+      occurrence: '${day(time)} research',
+      at: time,
+      trigger: 'You did not answer the check-in.',
+      checked: 'Public videos about “${monitor['topic']}”, with a free search.',
+      changed: ok ? 'Saved ${monitor['newResultCount'] ?? 0} new public results privately in ${project['name']}. Nothing was drafted or posted.' : 'Nothing. The search did not finish.',
+      outcome: ok ? 'done' : 'failed',
+    );
+    workspace.save();
+  }
+
   Data scheduleTurn({
     required String title,
     required String prompt,
@@ -171,6 +213,8 @@ extension CreatorSchedule on AgentController {
             (workspace.checkInIfDue(time) || workspace.draftAfterSilence(time));
         final due = workspace.heldReason('alerts', time) == null && workspace.remindDraftsDue(time);
         if (alert || idea || due) _scheduleChanged();
+        await _researchAfterSilence(time);
+        if (_disposed || allPaused) return;
       }
       work.advance();
       await runRoutines(time);
@@ -605,7 +649,7 @@ extension CreatorSchedule on AgentController {
             j['enabled'] == true &&
             j['cadence'] == 'Once' &&
             '${j["firstDay"]}'.compareTo(day(time)) < 0;
-    for (final job in schedules.where(missed).toList()) {
+    for (final job in chatJobs.where(missed).toList()) {
       job['lastDay'] = day(time);
       if (job['cadence'] == 'Once') job['enabled'] = false;
       setScheduledStatus(job, 'Skipped while paused');

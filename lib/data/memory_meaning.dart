@@ -108,7 +108,7 @@ RegExp _r(String s) => RegExp(s, caseSensitive: false);
 
 final _destinations = <String, RegExp>{
   'x': RegExp(
-    r'(?<![\w@/.])X(?![\w.-])|\b(?:[Tt]witter|[Tt]weet(?:s|ing|ed)?|x\.com|(?:on|for|to) x(?=\s*(?:$|[,.;!]|and\b|plus\b|today\b|tomorrow\b))|x (?:posts?|threads?|versions?|drafts?|copy))\b',
+    r'(?<![\w@/.])X(?![\w.-])|\b(?:[Tt]witter|[Tt]weet(?:s|ing|ed)?|x\.com|(?:on|for|to) [Xx](?=\s*(?:$|[,.;!]|and\b|plus\b|today\b|tomorrow\b))|x (?:posts?|threads?|versions?|drafts?|copy))\b',
   ),
   'linkedin': _r(r'\blinked ?in\b'),
   'instagram': _r(r'\b(?:instagram|insta|ig|reels?)\b'),
@@ -205,6 +205,16 @@ final _single = <(String, Object, RegExp)>[
   ('stop_point', 'no_render', _r(r"\b(?:don'?t|do not|no) render(?:ing)?\b")),
   ('review_style', 'one_by_one', _r(r'\b(?:one (?:at a time|by one)) (?:review|approval)|review (?:each|them) (?:separately|one by one)\b')),
 ];
+
+/// Every value a choice may have. Nothing outside this list is accepted from
+/// a model. Length in seconds is checked as a number.
+final creativeValues = <String, Set<Object>>{
+  'format': _formats.keys.toSet(),
+  'destination': destinationLabels.keys.toSet(),
+  'duration': const {},
+  for (final (dimension, _, _) in _single)
+    dimension: {for (final (d, v, _) in _single) if (d == dimension) v},
+};
 
 /// Text dimensions that belong to a platform when the clause names one.
 const _perPlatform = {
@@ -425,6 +435,35 @@ String? storyClassOf(String text) {
   if (business > 0 && mine) return 'founder_story';
   if (setback && mine && _r(r'\b(?:work|project|team|ship|deadline)\b').hasMatch(t)) return 'founder_setback';
   return null;
+}
+
+final _seriesWord = _r(r'\b(?:series|episodes?|instal?lments?|season)\b');
+final _seriesNames = RegExp(
+  r'''\b(?:[Mm]y|[Oo]ur|[Tt]he|[Ff]or|[Ii]n|[Oo]f)\s+["“']?([\p{L}\p{N}][\p{L}\p{N}'’&-]*(?:\s+[\p{L}\p{N}][\p{L}\p{N}'’&-]*){0,4}?)["”']?\s+[Ss]eries\b(?!\s+[A-F]\b)|\b[Ss]eries\s+(?:called|named)\s+["“']?([\p{L}\p{N}][\p{L}\p{N}'’&-]*(?:\s+(?!and\b|with\b|always\b|use\b|should\b)[\p{L}\p{N}][\p{L}\p{N}'’&-]*){0,4})''',
+  unicode: true,
+);
+const _noSeries = {
+  'my', 'our', 'the', 'a', 'an', 'this', 'that', 'whole', 'entire', 'new', 'next', 'last', 'first', 'same', 'other', 'another',
+  'world', 'time', 'tv', 'video', 'videos', 'short', 'mini', 'current', 'old', 'content', 'post', 'whole new', 'web',
+};
+
+/// The series a text names, or one of [known] it is clearly about. Two
+/// different series in one text name neither.
+String? seriesNamed(String text, Iterable<String> known) {
+  final plain = withoutUrls(text), low = plain.toLowerCase();
+  final found = <String, String>{};
+  for (final k in known) {
+    final at = RegExp('(?<![\\p{L}\\p{N}])${RegExp.escape(k.toLowerCase())}(?![\\p{L}\\p{N}])', unicode: true);
+    if (at.hasMatch(low) && (_seriesWord.hasMatch(plain) || k != k.toLowerCase() && plain.contains(k))) found[k.toLowerCase()] = k;
+  }
+  if (found.isEmpty) {
+    for (final m in _seriesNames.allMatches(plain)) {
+      final name = (m[1] ?? m[2] ?? '').trim().replaceFirst(RegExp(r'^(?:my|our|the|a|this|that)\s+', caseSensitive: false), '');
+      if (name.length < 2 || _noSeries.contains(name.toLowerCase())) continue;
+      found[name.toLowerCase()] = name;
+    }
+  }
+  return found.length == 1 ? found.values.single : null;
 }
 
 final _named = <(String, RegExp)>[

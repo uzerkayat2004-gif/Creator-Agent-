@@ -29,6 +29,7 @@ part 'memory_records.dart';
 part 'founder_drafts.dart';
 part 'home_work.dart';
 part 'memory_learning.dart';
+part 'memory_reading.dart';
 part 'learning_cycle.dart';
 part 'automations.dart';
 part 'next_step.dart';
