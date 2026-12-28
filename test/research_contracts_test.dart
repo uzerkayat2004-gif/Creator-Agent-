@@ -7,6 +7,7 @@ import 'package:creator_agent/engine/research/research_account_grant.dart';
 import 'package:creator_agent/engine/research/research_contracts.dart';
 import 'package:creator_agent/engine/research/research_dispatch.dart';
 import 'package:creator_agent/engine/research/research_intake.dart';
+import 'package:creator_agent/engine/research/research_synthesis.dart';
 import 'package:creator_agent/engine/research/research_watch_adapter.dart';
 import 'package:creator_agent/engine/social_account_store.dart';
 import 'package:creator_agent/engine/social_accounts.dart';
@@ -746,6 +747,33 @@ void main() {
     final record = evidenceRecordFor(post, workspaceId: projectId);
     expect(record.platform, 'linkedin');
     expect(record.status, 'unverified');
+  });
+
+  test('watchlist deduplicates across responses using saved row IDs', () {
+    ResearchEvidence video(String id) => ResearchEvidence(
+      provider: ResearchProvider.monidFree,
+      platform: ResearchPlatform.youtube,
+      kind: ContentKind.video,
+      observedAt: _now,
+      canonicalId: id,
+    );
+    ResearchResponse response(String id, List<ResearchEvidence> rows) =>
+        ResearchResponse(
+          operationId: id,
+          status: ResearchStatus.ok,
+          platform: ResearchPlatform.youtube,
+          operation: ResearchOperation.uploads,
+          evidence: rows,
+        );
+    final combined = CombinedResearch([
+      response('first', [video('abcdefghijk'), video('lmnopqrstuv')]),
+      response('second', [video('abcdefghijk'), video('01234567890')]),
+    ]);
+    expect(
+      newWatchlistRows(combined, {'lmnopqrstuv'}).map((row) => row['id']),
+      ['abcdefghijk', '01234567890'],
+    );
+    expect(newWatchlistRows(CombinedResearch([]), {}), isEmpty);
   });
 
   test('a topic becomes one request per network without substitutes', () {

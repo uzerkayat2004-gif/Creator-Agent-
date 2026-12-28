@@ -182,7 +182,10 @@ List<Map<String, dynamic>> newWatchlistRows(
   return [
     for (final response in result.responses)
       for (final row in newWatchRows(response, seen))
-        if (seen.add('${row['platformId'] ?? row['canonicalUrl']}')) row,
+        if (seen.add(
+          '${row['id'] ?? row['url'] ?? row['platformId'] ?? row['canonicalUrl']}',
+        ))
+          row,
   ];
 }
 
