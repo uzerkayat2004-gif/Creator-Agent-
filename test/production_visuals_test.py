@@ -109,6 +109,246 @@ class VisualTests(unittest.TestCase):
                 self.assertGreater(len(image.getcolors(image.width * image.height)), 80)
         return result
 
+    def test_arbitrary_subjects_and_layouts(self):
+        def page(key, family, title, description, **options):
+            return dict(
+                id=key, family=family, title=title, altText=description, **options
+            )
+
+        self.render(
+            "cover",
+            [
+                page(
+                    "bake",
+                    "number",
+                    "My pizza dough",
+                    "A pizza dough formula using 70 percent water relative to flour.",
+                    number="70%",
+                ),
+                page(
+                    "stretch",
+                    "type",
+                    "Air in the crust",
+                    "Keep air inside the rim when stretching dough.",
+                    body="Press the centre. Leave the rim alone.",
+                ),
+            ],
+            style=dict(
+                background="#291E17",
+                ink="#FFF2D6",
+                accent="#FFBE60",
+                type="serif",
+                mark="OVEN NOTES",
+            ),
+        )
+        self.render(
+            "thumbnail",
+            [
+                page(
+                    "pricing",
+                    "comparison",
+                    "Studio pricing",
+                    "Two rates for half-day and full-day jobs.",
+                    items=["Half day\n$320", "Full day\n$560"],
+                )
+            ],
+            style=dict(ink="#0D2236", background="#E4F5FF", accent="#80EDCA"),
+        )
+        self.render(
+            "still",
+            [
+                page(
+                    "clay",
+                    "quote",
+                    "“A bowl starts with a steady hand.”",
+                    "Advice from a ceramics journal.",
+                    body="From my pottery journal",
+                )
+            ],
+            style=dict(ink="#FAEDE4", background="#782F24", accent="#FFB29A"),
+        )
+        self.render(
+            "feed",
+            [
+                page(
+                    "rain",
+                    "chart",
+                    "Rainfall in mm",
+                    "Rainfall rose from 18 to 42 millimetres in April and fell to 31 in May.",
+                    labels=["Mar", "Apr", "May"],
+                    values=[18, 42, 31],
+                )
+            ],
+            style=dict(
+                background="#131645",
+                ink="#F5F2FF",
+                accent="#A7B8FF",
+                type="mono",
+                mark="RAIN LOG",
+            ),
+        )
+        self.render(
+            "story",
+            [
+                page(
+                    "tempo",
+                    "split",
+                    "Slow guitar",
+                    "Start the guitar exercise at sixty beats per minute.",
+                    body="Start at 60 BPM.",
+                ),
+                page(
+                    "fret",
+                    "steps",
+                    "Clean chords",
+                    "Practice the change from G to C.",
+                    items=["Play G", "Release slowly", "Land on C"],
+                ),
+            ],
+            format="jpeg",
+            style=dict(palette="crimson"),
+        )
+        self.render(
+            "carousel",
+            [
+                page(
+                    "plant",
+                    "type",
+                    "Balcony basil",
+                    "A guide to pinching young basil.",
+                    body="Find a pair of leaves.",
+                ),
+                page(
+                    "snip",
+                    "steps",
+                    "The first cut",
+                    "Pinch above a pair of leaves.",
+                    items=["Find two leaves", "Pinch above them", "Leave both buds"],
+                ),
+            ],
+            style=dict(palette="emerald", mark="WINDOW GARDEN"),
+        )
+        self.render(
+            "still",
+            [
+                page(
+                    "chess",
+                    "custom",
+                    "Knight fork",
+                    "A dark knight attacks two targets on a small board.",
+                    layers=[
+                        dict(
+                            kind="text",
+                            text="Knight fork",
+                            headline=True,
+                            box=[60, 50, 880, 190],
+                            align="center",
+                        ),
+                        *[
+                            dict(
+                                kind="rect",
+                                color="#AAC5AF" if (i + j) % 2 else "#F2F1D4",
+                                box=[180 + i * 128, 267 + j * 128, 128, 128],
+                            )
+                            for i in range(5)
+                            for j in range(5)
+                        ],
+                        dict(
+                            kind="path",
+                            points=[
+                                [372, 331],
+                                [372, 587],
+                                [500, 587],
+                                [628, 587],
+                                [628, 331],
+                            ],
+                            stroke=14,
+                            color="#183E31",
+                        ),
+                        *[
+                            dict(
+                                kind="ellipse",
+                                box=[x - 42, 289, 84, 84],
+                                color="accent",
+                            )
+                            for x in (372, 628)
+                        ],
+                        dict(
+                            kind="polygon",
+                            points=[
+                                [450, 627],
+                                [487, 563],
+                                [462, 573],
+                                [457, 552],
+                                [514, 522],
+                                [537, 567],
+                                [535, 627],
+                            ],
+                            color="ink",
+                        ),
+                        dict(
+                            kind="icon",
+                            icon="check",
+                            box=[864, 805, 90, 78],
+                            color="ink",
+                        ),
+                    ],
+                )
+            ],
+            style=dict(background="#EBE8D7", ink="#152B22", accent="#C04318"),
+        )
+        self.render(
+            "feed",
+            [
+                page(
+                    "mend",
+                    "steps",
+                    "A loose button",
+                    "Thread a needle and sew a loose button back in place.",
+                    items=["Thread the needle", "Stitch each hole", "Knot underneath"],
+                )
+            ],
+            style=dict(
+                background="#F8E5EB", ink="#331024", accent="#9D285D", type="serif"
+            ),
+        )
+
+    def test_no_boxes_or_unplanned_art(self):
+        for title in ("संगीत", "مرحبا", "朝ごはん"):
+            reply = invoke(
+                self.root,
+                "visual_render",
+                kind="cover",
+                pages=[dict(BRIDGE, title=title)],
+            )
+            self.assertEqual(reply["code"], "unsupported_script")
+        for pages in [
+            [dict(id="plain", title="A subject", altText="A subject")],
+            [BRIDGE, dict(BRIDGE, id="second", title="Same composition")],
+            [dict(BRIDGE, family="chart", values=[2, 3], labels=["A"])],
+            [
+                dict(
+                    BRIDGE,
+                    family="custom",
+                    layers=[
+                        dict(kind="text", text=BRIDGE["title"], box=[500, 0, 700, 900])
+                    ],
+                )
+            ],
+        ]:
+            self.assertFalse(
+                invoke(self.root, "visual_render", kind="cover", pages=pages)["ok"]
+            )
+        self.assertFalse(
+            invoke(
+                self.root,
+                "visual_render",
+                kind="cover",
+                pages=[BRIDGE],
+                style={"background": "#FFFFFF", "ink": "#EEEEEE"},
+            )["ok"]
+        )
+
     def test_covers_and_revise_one(self):
         before = self.render("cover", [BRIDGE, ARCH])
         self.assertNotEqual(*[asset["sha256"] for asset in before["assets"]])
@@ -168,6 +408,21 @@ class VisualTests(unittest.TestCase):
             image=still["assets"][0],
             title="A timing lesson",
             altText="A poster on delayed sound.",
+        )
+        cropped = invoke(self.root, "visual_render", kind="feed", pages=[page])
+        self.assertFalse(cropped["ok"])
+        self.assertIn("contain", cropped["error"])
+        page.update(
+            family="annotated",
+            body="Check the last clap too.",
+            points=[
+                [710, 705],
+                [710, 545],
+                [655, 545],
+                [674, 530],
+                [655, 545],
+                [674, 560],
+            ],
         )
         feed = self.render("feed", [page])
         nested = dict(

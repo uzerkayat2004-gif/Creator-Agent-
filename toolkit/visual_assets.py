@@ -197,6 +197,28 @@ def _composition(page):
             ),
             "Supply a grid composition including the title.",
         )
+        for layer in layers:
+            _need(
+                set(layer)
+                <= {
+                    "kind",
+                    "box",
+                    "color",
+                    "text",
+                    "face",
+                    "bold",
+                    "headline",
+                    "maxSize",
+                    "align",
+                    "points",
+                    "stroke",
+                    "icon",
+                    "fit",
+                    "labels",
+                    "values",
+                },
+                "Check the custom layer properties.",
+            )
         return layers.copy()
     _need("layers" not in page, "Choose custom for editable layers.")
     if family == "type":
@@ -410,6 +432,7 @@ def _paint(page, size, source, style):
         "Provide a cleared picture for the image slot.",
     )
     metrics = []
+    text_regions = []
     for layer in expanded:
         kind = layer["kind"]
         _need(
@@ -481,6 +504,10 @@ def _paint(page, size, source, style):
                 photo = ImageOps.exif_transpose(photo).convert("RGB")
                 fit = layer.get("fit", "contain")
                 _need(fit in ("contain", "cover"), "Choose an image fit.")
+                _need(
+                    fit != "cover" or source.parent.name != "visuals",
+                    "Use contain for a finished page so its text stays inside the frame.",
+                )
                 art = (
                     ImageOps.fit(photo, (w, h), centering=page.get("focus", (0.5, 0.5)))
                     if fit == "cover"
@@ -503,6 +530,11 @@ def _paint(page, size, source, style):
                 * (17 if layer.get("headline") or kind == "number" else 11)
                 / 320
             )
+            if kind == "number":
+                _need(
+                    re.search("[0-9]", safe_text(layer.get("text"))),
+                    "Supply a numeral.",
+                )
             metric = _type(
                 draw,
                 layer.get("text"),
@@ -515,7 +547,15 @@ def _paint(page, size, source, style):
                 align,
             )
             metrics.append(metric)
+            text_regions.append(
+                hashlib.sha256(image.crop(metric[1]).tobytes()).digest()
+            )
     _need(metrics, "Add a readable headline.")
+    for (_, box), text_region in zip(metrics, text_regions):
+        _need(
+            hashlib.sha256(image.crop(box).tobytes()).digest() == text_region,
+            "Move the overlapping layer away from the text.",
+        )
     return image, metrics
 
 
@@ -608,8 +648,20 @@ def visual_render(args, out_dir):
     _style(style)
     layout["style"] = style
     if kind in ("cover", "thumbnail") and len(pages) > 1:
+
+        def composition(page):
+            if page.get("family") != "custom":
+                return page.get("family")
+            return _key(
+                [
+                    (layer["kind"], layer.get("box"))
+                    for layer in page["layers"]
+                    if layer["kind"] in ("text", "number", "image", "chart")
+                ]
+            )
+
         _need(
-            len({(p.get("family"), _key(p.get("layers"))) for p in pages}) == len(pages)
+            len({composition(p) for p in pages}) == len(pages)
             and len({p["title"].strip().casefold() for p in pages}) == len(pages),
             "Give each option a different headline and composition.",
         )
