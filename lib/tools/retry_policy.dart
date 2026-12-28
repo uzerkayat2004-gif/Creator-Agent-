@@ -74,6 +74,7 @@ const retryPolicies = <String, RetryPolicy>{
   'ca_tts_generate': RetryPolicy.reuseResult,
   'ca_transcribe_audio': RetryPolicy.reuseResult,
   'ca_extract_frames': RetryPolicy.reuseResult,
+  'ca_timeline': RetryPolicy.free,
   'ca_analyze_footage': RetryPolicy.free,
   'ca_generate_cover': RetryPolicy.reuseResult,
   'ca_render_hyperframes': RetryPolicy.reuseResult,

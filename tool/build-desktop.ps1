@@ -18,6 +18,7 @@ Copy-Item 'THIRD_PARTY_NOTICES.md' $dest -Force
 Copy-Item 'toolkit\creator_toolkit.py' $toolkitDest -Force
 Copy-Item 'toolkit\browser_service.py' $toolkitDest -Force
 Copy-Item 'toolkit\footage_analyzer.py' $toolkitDest -Force
+Copy-Item 'toolkit\timeline_render.py' $toolkitDest -Force
 $bundled = Join-Path $PWD 'build\bundled-runtime'
 if (Test-Path -LiteralPath $bundled) {
     foreach ($name in 'python', 'engines', 'ms-playwright', 'piper') {

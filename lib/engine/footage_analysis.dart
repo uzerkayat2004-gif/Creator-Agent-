@@ -983,6 +983,19 @@ class FootageAnalysisService {
     return _loadPlan(_itemDir(_projectDir(projectId), itemId), scope);
   }
 
+  void saveGuidance(RoughEditPlan plan, DirectorShotList director, VisualRightsManifest rights) {
+    final dir = _itemDir(_projectDir(plan.projectId), _safeId(plan.itemId, 'itemId'));
+    _writeRecord(dir, 'guidance_v${plan.planVersion}.json', _pretty({
+      'directorShotList': director.toJson(),
+      'visualRightsManifest': rights.toJson(),
+    }));
+  }
+
+  FootageJson? guidance(RoughEditPlan plan) => _readRecord(
+    _itemDir(_projectDir(plan.projectId), _safeId(plan.itemId, 'itemId')),
+    'guidance_v${plan.planVersion}.json',
+  );
+
   Future<String> _hash(
     File file,
     CancelToken scopeToken,
