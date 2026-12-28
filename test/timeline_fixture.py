@@ -126,10 +126,12 @@ def generate(root, long=False):
                 raise RuntimeError("Fixture encode failed")
     if not long:
         sound(root / "mic.wav", duration, .375, voice)
-        subprocess.run([ff, "-v", "error", "-y", "-i", str(root / "face.mp4"),
-                        "-c", "copy", "-metadata:s:v:0", "rotate=90",
-                        str(root / "rotated.mp4")], check=True)
         options = subprocess.check_output([ff, "-h", "full"], stderr=subprocess.DEVNULL)
+        rotation = ["-display_rotation:v:0", "90"] if b"-display_rotation" in options else []
+        metadata = [] if rotation else ["-metadata:s:v:0", "rotate=90"]
+        subprocess.run([ff, "-v", "error", "-y", *rotation, "-i", str(root / "face.mp4"),
+                        "-c", "copy", *metadata,
+                        str(root / "rotated.mp4")], check=True)
         mode = "-fps_mode" if b"-fps_mode" in options else "-vsync"
         subprocess.run([ff, "-v", "error", "-y", "-i", str(root / "screen.mp4"),
                         "-vf", r"select=lt(t\,10)+not(mod(n\,3))", mode, "vfr",
@@ -144,7 +146,49 @@ def generate(root, long=False):
         "sha256": {file: hashlib.sha256((root/file).read_bytes()).hexdigest() for file in files},
     }
     (root/"markers.json").write_text(json.dumps(record, indent=2), encoding="utf8")
+    if long:
+        write_study(root, record)
     return record
+
+
+def write_study(root, record):
+    """Create the exact 15-minute technical trial and the chapter-eight revision."""
+    item = root/"production/study"
+    item.mkdir(parents=True, exist_ok=True)
+    tracks = [("main", "video", "screen"), ("art", "video", "graphics"),
+              ("voice", "audio", "voice"), ("cc", "captions", "captions")]
+    assets = [("screen", "video", "screen.mp4"), ("sound", "audio", "reference.wav")]
+    doc = dict(
+        schema="creator-timeline", schemaVersion=1, projectId=root.name, itemId="study",
+        rate="30/1", sampleRate=48000, canvas=dict(width=1920, height=1080),
+        tracks=[dict(id=k, kind=kind, role=role, order=i) for i, (k, kind, role) in enumerate(tracks)],
+        assets=[dict(id=k, kind=kind, path=path, sha256=record["sha256"][path],
+                     rightsStatus="creatorOwned") for k, kind, path in assets],
+        clips=[], chapters=[], captions=[],
+        variants={"vertical": dict(canvas=dict(width=1080, height=1920)),
+                  "square": dict(canvas=dict(width=1080, height=1080))},
+        intents=[dict(kind="silence", start=300, end=26970,
+                      why="quiet drawing time between instructions")])
+    for i, (title, _, _) in enumerate(LESSONS):
+        start = i*1800
+        doc["chapters"].append(dict(id=f"ch{i+1}", start=start, end=start+1800, title=title))
+        doc["clips"].append(dict(id=f"s{i}", trackId="main", start=start, end=start+1800,
+                                 assetId="screen", sourceIn=f"{i*60}/1"))
+        if record["syntheticSpeech"]:
+            doc["captions"].append(dict(id=f"c{i}", trackId="cc", start=start+120, end=start+216,
+                                        text=title+". Follow the white dot."))
+        if i in (2, 5, 7, 10, 13):
+            doc["clips"].append(dict(id=f"title{i}", trackId="art", start=start+900, end=start+1000,
+                                     generator=dict(type="label", props=dict(text="Halfway", top=.83))))
+    doc["clips"].append(dict(trackId="voice", id="v", start=0, end=27000, assetId="sound"))
+    doc["clips"].append(dict(trackId="art", id="insert", start=420, end=435,
+                             generator=dict(type="color", props=dict(color="#ffab79"))))
+    for version in (1, 2):
+        doc["version"] = version
+        if version == 2:
+            label = next(c for c in doc["clips"] if c["id"] == "title7")
+            label["generator"]["props"]["text"] = "Take a breath"
+        (item/f"timeline_v{version}.json").write_text(json.dumps(doc, indent=2), encoding="utf8")
 
 
 if __name__ == "__main__":
