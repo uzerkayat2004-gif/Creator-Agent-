@@ -28,6 +28,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "toolkit"))
 import browser_service as b
 
 
+def sign_in_dns():
+    return patch.object(b.socket, "getaddrinfo", return_value=[
+        (b.socket.AF_INET, b.socket.SOCK_STREAM, 6, "", ("162.159.140.229", 0)),
+    ])
+
+
 class Addresses(unittest.TestCase):
     def test_a_site_reached_through_a_translated_address_opens_and_a_local_one_does_not(self):
         import ipaddress
@@ -203,7 +209,7 @@ class Scheduler(unittest.TestCase):
     def test_native_sign_in_remains_paused_after_close(self):
         window = Mock()
         window.poll.return_value = None
-        with patch.object(b, "find_chromium_exe", return_value="/fixture/chrome"), patch.object(
+        with sign_in_dns(), patch.object(b, "find_chromium_exe", return_value="/fixture/chrome"), patch.object(
                 b.subprocess, "Popen", return_value=window):
             opened = self.manager.dispatch({"action": "sign_in", "site": "x"})
         self.assertTrue(opened["signInOpen"])
@@ -382,7 +388,7 @@ class BrowserSessions(unittest.TestCase):
             started.append(args)
             return window
         target = dict(project="p", role="social-manager", shared=True)
-        with patch.object(b.subprocess, "Popen", open_window):
+        with sign_in_dns(), patch.object(b.subprocess, "Popen", open_window):
             asked = self.manager.dispatch(dict(action="sign_in", projectId="p", role="social-manager",
                                                shared=True, site="x", fromAgent=True))
             self.assertFalse(asked["ok"])
@@ -405,7 +411,7 @@ class BrowserSessions(unittest.TestCase):
         # A pause the creator set earlier outlasts the sign-in window.
         self.run_action("set_paused", paused=True, **target)
         window.code = None
-        with patch.object(b.subprocess, "Popen", open_window):
+        with sign_in_dns(), patch.object(b.subprocess, "Popen", open_window):
             self.run_action("sign_in", site="x", **target)
         window.code = 0
         self.assertTrue(self.run_action("status", **target)["pausedByUser"])
