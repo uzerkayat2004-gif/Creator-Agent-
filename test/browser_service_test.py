@@ -61,7 +61,9 @@ class Scheduler(unittest.TestCase):
             return {"ok": True}
 
         with patch.object(b._ProfileWorker, "_handle", inspect):
-            for flags in ({}, {"actor_role": "researcher"}, {"anonymous": True}):
+            for flags in ({}, {"actor_role": "researcher"}, {"anonymous": True},
+                          {"actor": "agent", "profile_key": "verified", "storage_dir": str(owner)},
+                          {"actor": "worker", "profile": str(owner)}, {"actor": "owner", "fromAgent": True}):
                 result = self.manager.dispatch({"action": "open", "shared": True, **flags})
                 self.assertTrue(result["ok"])
         self.assertTrue(calls[0][0].shared)
@@ -75,6 +77,116 @@ class Scheduler(unittest.TestCase):
         self.manager.shutdown()
         self.assertFalse(calls[1][2].exists())
         self.assertTrue((owner / "ca_paused").exists())
+
+    def test_takeover_cancels_queued_work_and_release_is_explicit(self):
+        began, queued = threading.Event(), threading.Event()
+        target = {"projectId": "p", "role": "producer"}
+        run = self.manager.dispatch
+        real = b._ProfileWorker._handle
+
+        def handle(worker, req):
+            if req["action"] == "wait":
+                began.set()
+                while req["_control"] == worker.control:
+                    time.sleep(0.005)
+                worker._check_cancelled(req)
+            if req["action"] == "click":
+                self.fail("Cancelled input ran")
+            return real(worker, req)
+
+        with patch.object(b._ProfileWorker, "_handle", handle), concurrent.futures.ThreadPoolExecutor(2) as pool:
+            running = pool.submit(run, {**target, "action": "wait", "actor": "agent"})
+            self.assertTrue(began.wait(2))
+            worker = self.manager._workers[("@anonymous/p", "producer")]
+            submit = worker.executor.submit
+
+            def track(fn, *args):
+                result = submit(fn, *args)
+                if args and args[0]["action"] == "click":
+                    queued.set()
+                return result
+
+            with patch.object(worker.executor, "submit", track):
+                pending = pool.submit(run, {**target, "action": "click", "actor": "agent"})
+                self.assertTrue(queued.wait(2))
+                result = run({**target, "action": "takeover"})
+                self.assertEqual((result["paused"], result["pause_reason"]), (True, "takeover"))
+                for action in (running, pending):
+                    self.assertTrue(action.result(timeout=2)["staleSnapshot"])
+            self.assertTrue(run({**target, "action": "status", "actor": "agent"})["paused"])
+            self.assertFalse(run({**target, "action": "release_control"})["paused"])
+            self.assertFalse(run({**target, "action": "status", "actor": "agent"})["paused"])
+
+    def test_cancel_request_is_scoped_and_can_arrive_before_work(self):
+        request = {"actor": "agent", "request_id": "a" * 64}
+        self.assertTrue(self.manager.dispatch({**request, "action": "cancel_request"})["ok"])
+        with patch.object(b._ProfileWorker, "_handle", return_value={"ok": True}) as handle:
+            cancelled = self.manager.dispatch({**request, "action": "open"})
+            self.assertTrue(cancelled["cancelled"])
+            handle.assert_not_called()
+            self.assertTrue(self.manager.dispatch({**request, "action": "open", "projectId": "other"})["ok"])
+
+    def test_tab_revision_and_redaction(self):
+        worker = b._ProfileWorker(self.root, ("@anonymous/p", "producer"))
+        self.addCleanup(worker._close_all)
+        self.addCleanup(worker.executor.shutdown)
+        profile = worker._profile_dir("p", "producer")
+        req = {"action": "status", "projectId": "p", "role": "producer", "fromAgent": True}
+        key = b._profile_key("p", "producer")
+        context, first, second = Mock(), Mock(), Mock()
+        for page in (first, second):
+            page.url = "https://example.test/article?utm_medium=x&v=1#latest"
+            page.is_closed.return_value = False
+            page.title.return_value = "Article"
+            page.evaluate.return_value = False
+        session = b._ProfileSession(key, "p", "producer", profile, context, visible=False)
+        session.claim(first)
+        worker._sessions[key] = session
+        execute = lambda **fields: worker.execute({**req, **fields}, time.monotonic() + 2)
+        before = execute()
+        self.assertEqual(before["clean_url"], "https://example.test/article?v=1")
+        session.claim(second)
+        after = execute()
+        self.assertNotEqual(before["tab_id"], after["tab_id"])
+        self.assertGreater(after["page_generation"], before["page_generation"])
+        self.assertTrue(execute(action="click", expected_tab_id=before["tab_id"])["staleSnapshot"])
+        self.assertTrue(execute(action="click", expected_generation=before["page_generation"])["staleSnapshot"])
+        session._navigated(second)
+        self.assertGreater(execute()["page_generation"], after["page_generation"])
+        second.evaluate.return_value = True
+        second.title.return_value = "synthetic private title"
+        session.console_errors.append("synthetic private diagnostic")
+        result = execute(action="screenshot", onlyIfAwake=True)
+        self.assertTrue(result["auth_redacted"])
+        self.assertEqual(result["tabs"], [])
+        self.assertEqual(result["consoleErrors"], [])
+        self.assertNotIn("synthetic private", json.dumps(result))
+        second.screenshot.assert_not_called()
+        self.assertTrue(execute(action="press", key="Enter")["needsUser"])
+
+    def test_native_sign_in_remains_paused_after_close(self):
+        window = Mock()
+        window.poll.return_value = None
+        with patch.object(b, "find_chromium_exe", return_value="/fixture/chrome"), patch.object(
+                b.subprocess, "Popen", return_value=window):
+            opened = self.manager.dispatch({"action": "sign_in", "site": "x"})
+        self.assertTrue(opened["signInOpen"])
+        self.assertTrue(opened["auth_redacted"])
+        self.assertFalse(self.manager.dispatch({"action": "release_control"})["ok"])
+        window.poll.return_value = 0
+        closed = self.manager.dispatch({"action": "status"})
+        self.assertEqual((closed["paused"], closed["pause_reason"]), (True, "sign_in"))
+        self.assertTrue(closed["auth_redacted"])
+        self.assertFalse(self.manager.dispatch({"action": "release_control"})["paused"])
+
+    def test_clean_url_keeps_resource_parameters_but_removes_tracking_and_secrets(self):
+        self.assertEqual(
+            b.clean_url("https://example.test/watch?v=a&v=b&%63ode=fake&id_token=x&"
+                        "UTM_medium=y&fbclid=z&gclid=z&session=secret#auth"),
+            "https://example.test/watch?v=a&v=b",
+        )
+        self.assertEqual(b.clean_url("https://user:password@example.test/"), "")
+        self.assertEqual(b.clean_url("about:blank"), "")
 
     def test_public_browser_cannot_check_or_export_owner_credentials(self):
         target = {"role": "researcher", "shared": True}
@@ -224,7 +336,7 @@ class BrowserSessions(unittest.TestCase):
         self.assertTrue(response.get("ok"), response.get("error"))
         return response
 
-    def test_sign_in_window_is_an_ordinary_browser_and_agents_resume_when_it_closes(self):
+    def test_sign_in_window_is_an_ordinary_browser_and_requires_release(self):
         class Window:
             code = None
             def poll(self):
@@ -245,16 +357,15 @@ class BrowserSessions(unittest.TestCase):
         self.assertEqual(args[-1], "https://x.com/i/flow/login")
         self.assertIn(f"--user-data-dir={self.root / 'shared-browser' / 'site-data'}", args)
         self.assertFalse([a for a in args if "remote-debugging" in a or "automation" in a])
-        # Every agent waits while the creator types, in any project.
-        held = self.manager.dispatch(dict(action="open", projectId="other", role="producer", shared=True,
-                                          url=self.origin + "/start", fromAgent=True))
-        self.assertTrue(held["pausedByUser"])
+        self.assertTrue(self.run_action("status", "producer", "other", shared=True)["pausedByUser"])
         self.assertTrue(self.run_action("status", **target)["signInOpen"])
         window.code = 0
         after = self.run_action("status", **target)
         self.assertFalse(after.get("signInOpen", False))
-        self.assertFalse(after["pausedByUser"])
-        self.assertTrue(self.run_action("open", url=self.origin + "/start", fromAgent=True, **target)["ok"])
+        self.assertTrue(after["pausedByUser"])
+        self.assertTrue(after["auth_redacted"])
+        self.assertFalse(self.run_action("release_control", **target)["pausedByUser"])
+        self.assertTrue(self.run_action("open", url=self.origin + "/start", **target)["ok"])
         # A pause the creator set earlier outlasts the sign-in window.
         self.run_action("set_paused", paused=True, **target)
         window.code = None
@@ -274,7 +385,8 @@ class BrowserSessions(unittest.TestCase):
             name="li_at", value="secret-value", domain=".linkedin.com", path="/",
             secure=True, expires=time.time() + 3600)]).result()
         answer = self.run_action("signed_in", site="linkedin", fromAgent=True, **target)
-        self.assertTrue(answer["signedIn"])
+        self.assertFalse(answer["signedIn"])
+        self.assertTrue(self.run_action("signed_in", site="linkedin", **target)["signedIn"])
         self.assertNotIn("secret-value", json.dumps(answer))
         self.assertFalse(self.run_action("signed_in", site="x", **target)["signedIn"])
         # The sign-in is still there after the browser has been closed and reopened.
@@ -299,9 +411,7 @@ class BrowserSessions(unittest.TestCase):
                           lambda w, storage, exe, visible: launch(w, storage, exe, False)):
             page = self.run_action("pop_out", shared=True, url=self.origin + "/start")
             self.assertTrue(page["pausedByUser"])
-            denied = self.manager.dispatch(dict(action="snapshot", projectId="other",
-                                                role="producer", fromAgent=True, shared=True))
-            self.assertTrue(denied["pausedByUser"])
+            self.assertTrue(self.run_action("status", "producer", "other", shared=True)["pausedByUser"])
             self.run_action("set_paused", shared=True, paused=False)
         result = self.run_action("open", "producer", "other", shared=True,
                                  newTab=True, url=self.origin + "/read")
@@ -352,12 +462,14 @@ class BrowserSessions(unittest.TestCase):
         self.assertFalse(status["awake"])
         self.assertTrue(status["pausedByUser"])
         self.assertEqual(status["url"], self.origin+"/extra")
-        self.assertTrue(self.manager.dispatch(dict(action="snapshot", role="editor",
-                                                   projectId="p", fromAgent=True))["pausedByUser"])
+        agent = self.run_action("status", fromAgent=True)
+        self.assertTrue(agent["anonymous"])
+        self.assertTrue(agent["pausedByUser"])
         self.assertIn("Guest", self.run_action("open", "producer", url=self.origin+"/read")["text"])
         self.assertIn("Guest", self.run_action("open", project="other", url=self.origin+"/read")["text"])
         self.run_action("set_paused", paused=False)
-        data = self.run_action("snapshot", fromAgent=True, screenshot=False)
+        self.assertIn("Guest", self.run_action("open", url=self.origin+"/read", fromAgent=True)["text"])
+        data = self.run_action("snapshot", screenshot=False)
         self.assertEqual(data["url"], self.origin+"/extra")
         self.assertIn("Signed in", data["text"])
         self.assertFalse(self.run_action("reset_profile")["hasSavedProfile"])
@@ -381,12 +493,12 @@ class BrowserSessions(unittest.TestCase):
         self.assertTrue(act("type", ref=ref(page, "Message"), text="Hi")["ok"])
         social = act("open", "social-manager", url=self.origin+"/compose")
         self.assertTrue(social["ok"])
-        self.assertTrue(act("type", "social-manager", ref=ref(social, "Message"), text="Hi")["needsUser"])
+        self.assertTrue(act("type", "social-manager", ref=ref(social, "Message"), text="Hi", submit=True)["needsUser"])
         self.assertTrue(act("scroll", "social-manager")["ok"])
 
     def test_shared_login_across_ten_projects_with_separate_tabs(self):
         def open_at(path, project, role="editor"):
-            return self.run_action("open", role, project, shared=True, url=self.origin+path, fromAgent=True)
+            return self.run_action("open", role, project, shared=True, url=self.origin+path)
         open_at("/start", "home", "creator-manager")
         self.assertIn("Signed in", open_at("/main", "home", "creator-manager")["text"])
         for i in range(10):
@@ -394,7 +506,7 @@ class BrowserSessions(unittest.TestCase):
             self.assertIn("Signed in", res["text"])
             self.assertEqual([tab["url"] for tab in res["tabs"]], [self.origin+f"/read-{i}"])
         self.assertIn("Guest", self.run_action("open","producer","p9",url=self.origin+"/read",fromAgent=True)["text"])
-        self.run_action("set_paused",shared=True,paused=True)
+        self.run_action("set_paused", "producer", "p9", shared=True, paused=True)
         blocked = self.manager.dispatch(dict(action="snapshot",projectId="p9",role="producer",shared=True,fromAgent=True))
         self.assertTrue(blocked["pausedByUser"])
         self.restart()
@@ -409,12 +521,13 @@ class BrowserSessions(unittest.TestCase):
         self.assertFalse(self.manager.dispatch(dict(action="reset_profile",shared=True))["ok"])
         self.run_action("reset_profile",shared=True,confirmSharedReset=True)
         self.assertFalse(self.run_action("status","producer","p9",shared=True)["hasSavedProfile"])
+        self.run_action("open", "producer", "p9", url=self.origin+"/read")
         self.assertTrue(self.run_action("status","producer","p9")["hasSavedProfile"])
 
     def test_warm_parallel_and_sleep(self):
         roles = ["editor", "producer"]
         for role in roles:
-            self.run_action("open", role, url=self.origin+"/read")
+            self.run_action("open", role, url=self.origin+"/read", fromAgent=True)
         def job(role):
             return self.run_action("wait", role, waitMs=1200, fromAgent=True)
         start = time.monotonic()
@@ -429,9 +542,8 @@ class BrowserSessions(unittest.TestCase):
         self.assertTrue(all(r["awakeCount"] == 2 for r in results))
         self.assertTrue(all("path" not in r and "imageBase64" not in r for r in results))
         self.assertTrue(self.run_action("snapshot", fromAgent=True).get("path"))
-        self.run_action("sleep")
-        self.assertFalse(self.run_action("screenshot", onlyIfAwake=True)["awake"])
-        self.assertTrue(self.run_action("status", "producer")["awake"])
+        self.assertEqual(self.run_action("sleep_all")["awakeCount"], 0)
+        self.assertFalse(self.run_action("screenshot", onlyIfAwake=True, fromAgent=True)["awake"])
 
     @unittest.skipUnless(os.name == "nt", "Windows tray lifecycle")
     def test_tray_shutdown_drains_chromium(self):
@@ -635,15 +747,35 @@ class OwnerControl(unittest.TestCase):
                 return e["ref"]
         raise AssertionError(f"No control named {name!r} {attrs} in {page['elementsText']}")
 
-    def sign_in(self, user="alice", secret="correct-horse-battery"):
-        """The creator signs in personally, through the same service the panel uses."""
-        page = self.owner("open", url=self.site.origin + "/signin")
-        self.owner("type", ref=self.ref(page, "User"), text=user)
-        self.owner("type", ref=self.ref(page, "Password"), text=secret)
-        self.owner("click", ref=self.ref(page, "Sign in"))
+    def owner_fixture_input(self, *, submit=False, **fields):
+        identity = ("@shared", "@shared") if self.where.get("shared") else (self.where["projectId"], self.where["role"])
+        worker = self.manager._workers[identity]
+        session = worker._sessions[b._profile_key(self.where["projectId"], self.where["role"])]
+
+        def enter():
+            page = session.active_page()
+            for label, value in fields.items():
+                page.get_by_label(label).fill(value)
+            if submit:
+                page.get_by_role("button", name="Sign in").click()
+
+        worker.executor.submit(enter).result()
+
+    def sign_in(self, user="alice", secret="correct-horse-battery", *, seed_agent=True):
+        self.owner("open", url=self.site.origin + "/signin")
+        self.owner_fixture_input(submit=True, User=user, Password=secret)
         self.assertIn(user, self.owner("wait", waitMs=300)["text"])
         self.assertEqual(self.site.signins[-1], user)
         self.assertEqual(self.site.effects, [])
+        if seed_agent:
+            # Synthetic cookie only: exercise authenticated-site restrictions
+            # inside a temporary browser without borrowing the owner's storage.
+            self.assertIn("Guest", self.ok("open", url=self.site.origin + "/article")["text"])
+            worker = self.manager._workers[("@anonymous/" + self.where["projectId"], self.where["role"])]
+            session = next(iter(worker._sessions.values()))
+            cookies = [{"name": "session", "value": user, "url": self.site.origin, "httpOnly": True}]
+            worker.executor.submit(session.context.add_cookies, cookies).result()
+            (session.profile_dir / "ca_public").unlink(missing_ok=True)
 
     def home(self, query=""):
         page = self.ok("open", url=self.site.origin + "/home" + query)
@@ -720,8 +852,9 @@ class OwnerControl(unittest.TestCase):
             chosen = {e["name"]: e.get("value") for e in self.ok("snapshot")["elements"]}
             self.assertNotEqual(chosen[name], value)
         page = self.ok("open", url=self.site.origin + "/signin")
-        self.held(self.agent("type", ref=self.ref(page, "Password"), text="guess"))
-        self.held(self.agent("click", ref=self.ref(page, "Sign in")))
+        self.assertTrue(page["auth_redacted"])
+        self.held(self.agent("type", ref="e2", text="guess"))
+        self.held(self.agent("click", text="Sign in"))
         self.assertEqual(self.site.effects, [])
         self.assertEqual(self.site.signins, ["alice"])
 
@@ -736,12 +869,13 @@ class OwnerControl(unittest.TestCase):
                 self.assertTrue(res.get("needsUser"), (action, url, res))
         for path in ("/lazy", "/meta", "/autopost"):
             # The page tries a moment after it loads; the stop is reported on whichever action sees it.
-            answers = [self.agent("open", url=base + path)]
+            target = {**self.where, "projectId": path[1:], "fromAgent": True, "screenshot": False}
+            answers = [self.manager.dispatch({**target, "action": "open", "url": base + path})]
             time.sleep(0.8)
-            answers.append(self.agent("wait", waitMs=300))
+            answers.append(self.manager.dispatch({**target, "action": "wait", "waitMs": 300}))
             self.assertTrue([a for a in answers if not a.get("ok") and a.get("needsUser")], (path, answers))
         self.assertEqual(self.site.effects, [])
-        self.assertIn("alice", self.home()["text"])
+        self.assertIn("alice", self.owner("open", url=base + "/home")["text"])
 
     def test_a_ref_stops_working_when_the_page_tab_or_control_changed(self):
         self.sign_in()
@@ -749,24 +883,24 @@ class OwnerControl(unittest.TestCase):
         # The creator moved the page.
         page = self.home()
         link = self.ref(page, "Lire l'article")
-        self.owner("open", url=base + "/article")
+        self.owner("open", url=base + "/article", anonymous=True)
         self.assertTrue(self.agent("click", ref=link).get("staleSnapshot"))
         # The page moved on its own.
         page = self.ok("open", url=base + "/moves")
-        self.owner("scroll", direction="down")
+        self.owner("scroll", direction="down", anonymous=True)
         time.sleep(0.5)
         self.assertTrue(self.agent("click", ref=self.ref(page, "Lire")).get("staleSnapshot"))
         # The same control now means something else.
         page = self.ok("open", url=base + "/morph")
-        self.owner("scroll", direction="down")
+        self.owner("scroll", direction="down", anonymous=True)
         time.sleep(0.3)
         self.assertTrue(self.agent("click", ref=self.ref(page, "Annuler")).get("staleSnapshot"))
         fresh = self.ok("snapshot")
         self.assertTrue(self.ok("click", ref=self.ref(fresh, "Autre"))["url"].endswith("/article?other=1"))
         # The creator changed tab.
         page = self.home()
-        self.owner("new_tab", url=base + "/article")
-        self.owner("switch_tab", tabIndex=0)
+        self.owner("new_tab", url=base + "/article", anonymous=True)
+        self.owner("switch_tab", tabIndex=0, anonymous=True)
         self.assertTrue(self.agent("click", ref=self.ref(page, "Lire l'article")).get("staleSnapshot"))
         # The creator's own preview click is tied to the frame it was made on.
         stale = self.manager.dispatch({"action": "click", **self.where, "xNorm": 0.5, "yNorm": 0.5,
@@ -778,17 +912,19 @@ class OwnerControl(unittest.TestCase):
         self.assertEqual(self.site.effects, [])
 
     def test_switching_account_invalidates_what_the_agent_saw(self):
-        # One shared sign-in, two projects: the account is switched while the other project is working.
+        # Even an account change in a temporary fixture invalidates observed controls.
         self.where = dict(projectId="p", role="producer", shared=True)
         other = dict(projectId="q", role="project-manager", shared=True, fromAgent=True, screenshot=False)
         self.sign_in()
         page = self.home("?poll=1")
         link = self.ref(page, "Lire l'article")
-        self.assertTrue(self.manager.dispatch({"action": "open", **other, "url": self.site.origin + "/article"})["ok"])
+        self.assertIn("Guest", self.manager.dispatch({"action": "open", **other, "url": self.site.origin + "/article"})["text"])
         self.site.switch_to = "bob"
+        worker = self.manager._workers[("@anonymous/p", "producer")]
+        session = worker._sessions[b._profile_key("p", "producer")]
         deadline = time.time() + 15
         while self.site.polled_as != "bob" and time.time() < deadline:
-            self.manager.dispatch({"action": "wait", **other, "waitMs": 200})
+            worker.executor.submit(lambda: session.active_page().wait_for_timeout(200)).result()
         self.assertEqual(self.site.polled_as, "bob")
         self.assertTrue(self.agent("click", ref=link).get("staleSnapshot"))
         self.site.switch_to = ""
@@ -826,7 +962,7 @@ class OwnerControl(unittest.TestCase):
         self.assertTrue(self.ok("click", ref=self.ref(fresh, "Lire l'article"))["url"].endswith("/article"))
         self.assertFalse([r for r in self.site.reads if "attente" in r])
 
-        # The creator clicking in the preview while an agent is busy, without pausing.
+        # Clicking the preview during active automation also takes control.
         page = self.home()
         search = self.ref(page, "Rechercher")
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
@@ -835,7 +971,8 @@ class OwnerControl(unittest.TestCase):
             queued = pool.submit(self.agent, "type", ref=search, text="en attente", submit=True)
             time.sleep(0.3)
             started = time.monotonic()
-            self.owner("click", xNorm=0.9, yNorm=0.9)
+            stopped = self.owner("click", xNorm=0.9, yNorm=0.9, anonymous=True)
+            self.assertTrue(stopped["pausedByUser"])
             self.assertLess(time.monotonic() - started, 2.0)
             for res in (running.result(), queued.result()):
                 self.assertFalse(res["ok"], res)
@@ -843,75 +980,43 @@ class OwnerControl(unittest.TestCase):
         self.assertFalse([r for r in self.site.reads if "attente" in r])
         self.assertEqual(self.site.effects, [])
 
-    def test_queued_takeover_reports_the_pause_state_when_its_result_returns(self):
+    def test_stop_cancels_old_work_without_leaving_the_tab_paused(self):
         self.sign_in()
         page = self.home()
         search = self.ref(page, "Rechercher")
-        worker = self.manager._workers[("p", "producer")]
-        pause_file = worker._pause_file(worker._profile_dir("p", "producer"))
-        self.assertFalse(pause_file.exists())
+        worker = self.manager._workers[("@anonymous/p", "producer")]
 
         wait_started = threading.Event()
-        pause_requested = threading.Event()
-        takeover_created = threading.Event()
-        pause_written = threading.Event()
-        raw_results = []
         original_still_agent = b._ProfileWorker._still_agent
-        original_handle = b._ProfileWorker._handle
 
         def signal_wait(worker, req, pause):
             if req.get("fromAgent") and req.get("action") == "wait":
                 wait_started.set()
             return original_still_agent(worker, req, pause)
 
-        def defer_pause_file(worker, req):
-            pause_requested.set()
-
-        def hold_takeover_result(worker, req):
-            result = original_handle(worker, req)
-            if req.get("fromAgent") and req.get("action") == "type" and result.get("error") == b.TAKEOVER:
-                raw_results.append(dict(result))
-                takeover_created.set()
-                if not pause_written.wait(5):
-                    raise TimeoutError("Owner pause was not written.")
-            return result
-
         enter(self, patch.object(b._ProfileWorker, "_still_agent", signal_wait))
-        enter(self, patch.object(b._ProfileWorker, "pause_now", defer_pause_file))
-        enter(self, patch.object(b._ProfileWorker, "_handle", hold_takeover_result))
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             with self.manager._changed:
                 self.assertTrue(self.manager._changed.wait_for(lambda: worker.pending == 0, timeout=5))
             running = pool.submit(self.agent, "wait", waitMs=8000)
             self.assertTrue(wait_started.wait(5))
             queued = pool.submit(self.agent, "type", ref=search, text="en attente", submit=True)
             with self.manager._changed:
-                self.assertTrue(self.manager._changed.wait_for(lambda: worker.pending >= 2, timeout=5))
-            owner = pool.submit(self.owner, "set_paused", paused=True)
-            try:
-                self.assertTrue(pause_requested.wait(5))
-                self.assertTrue(takeover_created.wait(5))
-                self.assertFalse(raw_results[0]["pausedByUser"])
-                pause_file.touch()
-                pause_written.set()
-
-                queued_result = queued.result(timeout=5)
-                owner_result = owner.result(timeout=5)
-                running_result = running.result(timeout=5)
-            finally:
-                pause_file.touch()
-                pause_written.set()
+                self.assertTrue(self.manager._changed.wait_for(lambda: worker.pending >= 2, timeout=2))
+            owner_result = self.owner("stop", anonymous=True)
+            queued_result = queued.result(timeout=5)
+            running_result = running.result(timeout=5)
 
         self.assertFalse(queued_result["ok"], queued_result)
         self.assertEqual(queued_result["error"], b.TAKEOVER)
-        self.assertTrue(queued_result["pausedByUser"], queued_result)
+        self.assertFalse(queued_result["pausedByUser"], queued_result)
         self.assertTrue(queued_result["staleSnapshot"], queued_result)
         self.assertFalse(running_result["ok"], running_result)
-        self.assertTrue(owner_result["pausedByUser"], owner_result)
+        self.assertFalse(owner_result["pausedByUser"], owner_result)
+        self.assertGreater(owner_result["page_generation"], page["page_generation"])
         self.assertEqual(self.site.effects, [])
         self.assertFalse([result for result in self.site.reads if "en attente" in result])
-        self.owner("set_paused", paused=False)
+        self.assertIn("alice", self.ok("snapshot")["text"])
 
     def test_access_the_creator_took_back_stays_taken_back(self):
         self.sign_in()
@@ -931,36 +1036,37 @@ class OwnerControl(unittest.TestCase):
         for action in ("reset_profile", "pop_out", "sign_in", "dock", "sleep"):
             self.assertFalse(self.agent(action)["ok"], action)
         self.owner("set_paused", paused=False)
-        self.assertIn("alice", self.home()["text"])
+        self.assertIn("alice", self.owner("open", url=self.site.origin + "/home")["text"])
         # Clearing the profile ends the sign-in, and the agent is a guest again.
         self.owner("reset_profile")
         self.assertIn("Guest", self.ok("open", url=self.site.origin + "/home")["text"])
         self.assertEqual(self.site.effects, [])
 
     def test_what_the_creator_types_to_sign_in_is_never_shown_to_an_agent(self):
-        page = self.owner("open", url=self.site.origin + "/signin")
-        self.owner("type", ref=self.ref(page, "User"), text="alice@example.test")
-        self.owner("type", ref=self.ref(page, "Password"), text="correct-horse-battery")
-        seen = json.dumps([self.ok("snapshot"), self.agent("status"), self.agent("tabs")], ensure_ascii=False)
+        self.owner("open", url=self.site.origin + "/signin")
+        self.owner_fixture_input(User="alice@example.test", Password="correct-horse-battery")
+        owner = self.owner("snapshot")
+        self.assertTrue(owner["auth_redacted"])
+        self.assertNotIn("imageBase64", owner)
+        seen = json.dumps([owner, self.ok("snapshot"), self.agent("status"), self.agent("tabs")])
         self.assertNotIn("correct-horse-battery", seen)
         self.assertNotIn("alice@example.test", seen)
-        self.assertIn("••••", seen)
 
     def test_ten_project_tab_groups_share_a_sign_in_and_none_can_act(self):
         self.where = dict(projectId="home", role="creator-manager", shared=True)
-        self.sign_in()
+        self.sign_in(seed_agent=False)
         for i in range(10):
             self.where = dict(projectId=f"p{i}", role="producer", shared=True)
-            page = self.home(f"?p={i}")
+            page = self.owner("open", url=self.site.origin + f"/home?p={i}")
+            self.assertIn("alice", page["text"])
             self.assertEqual([tab["url"] for tab in page["tabs"]], [self.site.origin + f"/home?p={i}"])
-            for name in ("Publicar", "OK", "Abmelden"):
-                self.held(self.agent("click", ref=self.ref(page, name)))
-            self.held(self.agent("click", ref=self.ref(page, "Mehr")), stopped_in_flight=True)
-            page = self.home(f"?p={i}")
-            self.assertIn("alice", self.ok("click", ref=self.ref(page, "Lire l'article"))["text"])
+            public = self.ok("open", url=self.site.origin + f"/home?p={i}")
+            self.assertIn("Guest", public["text"])
+            self.held(self.agent("click", ref=self.ref(public, "Publicar")))
+            self.assertIn("Guest", self.ok("click", ref=self.ref(public, "Lire l'article"))["text"])
         self.where = dict(projectId="p9", role="social-manager", shared=True)
         social = self.ok("open", url=self.site.origin + "/home")
-        self.assertTrue(self.agent("click", ref=self.ref(social, "Lire l'article")).get("needsUser"))
+        self.assertIn("Guest", self.ok("click", ref=self.ref(social, "Lire l'article"))["text"])
         self.assertEqual(self.site.effects, [])
 
     def test_a_profile_nobody_signed_in_to_is_still_usable_for_public_research(self):
@@ -978,7 +1084,8 @@ class OwnerControl(unittest.TestCase):
         self.held(self.agent("click", ref=self.ref(page, "Fichier")))
         self.held(self.agent("select", ref=self.ref(page, "Langue"), value="de"), stopped_in_flight=True)
         page = self.ok("open", url=self.site.origin + "/signin")
-        self.held(self.agent("type", ref=self.ref(page, "Password"), text="guess"))
+        self.assertTrue(page["auth_redacted"])
+        self.held(self.agent("type", ref="e2", text="guess"))
         self.assertEqual(self.site.effects, [])
         self.assertEqual(self.site.signins, [])
 
