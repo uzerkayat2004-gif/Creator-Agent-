@@ -1,24 +1,28 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+
 import '../../data/workspace.dart';
 import '../../data/workspace_contracts.dart';
 import '../../engine/agent_controller.dart';
 import '../../tools/creator_toolkit.dart';
+import '../../tools/tool_catalog.g.dart';
 import '../video_view.dart';
 import 'review.dart';
+import 'review_timeline.dart';
+
+part 'review_drafts.dart';
 
 /// The one binding point for TimelineStore and deliverables. Use the same
 /// project output root as production. No editing on load or on job updates.
 ReviewStore productionReviewStore(AgentController ctrl, ReviewScope scope) =>
     WorkspaceReviewStore(ctrl, scope);
 
-/// Supply these two functions from the production service. The reader maps
-/// TimelineStore.load(itemId, version).toJson() through ReviewTimeline.fromJson
-/// and advertises only supported operations per deliverable. The writer must
-/// recheck permissions and version atomically before committing an operation.
-typedef ReviewEdits = ({
-  Future<List<ReviewVariant>> Function(ReviewScope scope) variants,
+/// Destination-specific operations supplied by the delivery service. It
+/// rechecks grants, source hashes and revision before editing or packaging.
+typedef ReviewDelivery = ({
+  Set<ReviewAction> Function(String variantId) actions,
   Future<ReviewResult> Function(ReviewCommand command) write,
 });
 
@@ -42,11 +46,16 @@ ReviewScope? reviewScope(Data job) {
 }
 
 class WorkspaceReviewStore implements ReviewStore {
-  WorkspaceReviewStore(this.ctrl, this.scope, {this.edits});
+  WorkspaceReviewStore(this.ctrl, this.scope, {this.timeline, this.delivery});
 
   final AgentController ctrl;
   final ReviewScope scope;
-  final ReviewEdits? edits;
+  final ReviewTimelineStore? timeline;
+  bool get _managerAvailable =>
+      timeline != null &&
+      ctrl.bridge != null &&
+      toolCatalog.containsKey('ca_timeline');
+  final ReviewDelivery? delivery;
   Workspace get ws => ctrl.workspace;
   Directory get root =>
       (ctrl.bridge?.toolkit ?? CreatorToolkit(dataDir: ctrl.dataDir))
@@ -125,8 +134,11 @@ class WorkspaceReviewStore implements ReviewStore {
       cancelled: cancelled,
       revision: (
         current.currentRevisionId,
+        current.updatedAt,
         data['revisionId'],
         data['version'],
+        data['timelineVersion'],
+        data['previewPath'],
       ),
       progress: fraction?.clamp(0, 1).toDouble(),
       decision: question,
@@ -154,12 +166,13 @@ class WorkspaceReviewStore implements ReviewStore {
     if (command.scope != scope) throw StateError('Wrong item');
     final statusNow = status();
     final requested = command.variant;
-    if (requested != null && edits != null) {
+    if (requested != null) {
       final variants = await load();
       final latest = variants.where((v) => v.id == requested.id).singleOrNull;
       if (latest == null ||
           latest.accountRef != requested.accountRef ||
           latest.destination != requested.destination ||
+          latest.draftDigest != requested.draftDigest ||
           latest.current.id != requested.current.id ||
           latest.current.number != requested.current.number ||
           !latest.actions.contains(command.action)) {
@@ -186,11 +199,27 @@ class WorkspaceReviewStore implements ReviewStore {
         }
       }
       status();
-      return edits!.write(command);
+      if (command.action == ReviewAction.feedback) return _note(command);
+      if (requested.id == _mainCut) {
+        if (command.action == ReviewAction.preview) {
+          return _manager(command);
+        }
+        return timeline!.apply(command);
+      }
+      if (requested.draftDigest != null &&
+          (command.action == ReviewAction.approve ||
+              command.action == ReviewAction.export && delivery == null)) {
+        return _reviewDraft(command);
+      }
+      if (command.action == ReviewAction.cover && delivery == null) {
+        return _selectCover(command);
+      }
+      return delivery!.write(command);
     }
-    if (requested != null || !statusNow.controls.contains(command.action)) {
+    if (!statusNow.controls.contains(command.action)) {
       throw StateError('Refresh this review');
     }
+    if (_managerAvailable) return _manager(command);
     switch (command.action) {
       case ReviewAction.pause:
         ctrl.work.pause(job);
@@ -210,14 +239,46 @@ class WorkspaceReviewStore implements ReviewStore {
     return const ReviewResult();
   }
 
+  Future<ReviewResult> _manager(ReviewCommand command) async {
+    if (ctrl.allPaused &&
+        !{ReviewAction.cancel, ReviewAction.pause}.contains(command.action)) {
+      return const ReviewResult(
+        message: 'Turn off Pause all work in Settings first.',
+      );
+    }
+    final thread = HomeWork.isHome(scope.projectId)
+        ? 'home'
+        : '${scope.projectId}/0';
+    final result = await ctrl.bridge!.dispatch(
+      'ca_timeline',
+      {
+        'action': command.action.name,
+        'projectId': scope.projectId,
+        'itemId': scope.itemId,
+        'jobId': scope.jobId,
+        if (command.variant case final variant?)
+          'version': variant.current.number,
+      },
+      {
+        'agentId': routeForThread(thread).agentId,
+        'sessionKey': ws.sessionKeyFor(thread),
+      },
+    );
+    if (result['ok'] != true) throw StateError('Job unavailable');
+    return ReviewResult(
+      question: plain(result['question']),
+      message: plain(result['message']),
+    );
+  }
+
   @override
   Future<List<ReviewVariant>> load() async {
-    if (edits case final service?) {
-      // Resolve the original item and job again after every controller update.
-      status();
-      return service.variants(scope);
-    }
+    status();
     final variants = <ReviewVariant>[];
+    final draft = _post;
+    final channels = draft == null
+        ? <String>[]
+        : FounderDrafts.draftChannels(draft);
     for (final entry in item.activeVariantIds.entries) {
       final variant = ws.contentVariant(entry.value);
       if (variant == null ||
@@ -239,21 +300,87 @@ class WorkspaceReviewStore implements ReviewStore {
           .where((r) => r.id == variant.currentRevisionId)
           .firstOrNull;
       if (current == null) continue;
+      if (current.content['postId'] != null &&
+          current.content['postId'] != draft?['id']) {
+        continue;
+      }
       final before = revisions
           .where((r) => r.id == current.parentRevisionId)
           .firstOrNull;
+      final channel = channels
+          .where((c) => c.toLowerCase() == entry.key.toLowerCase())
+          .singleOrNull;
+      if (channel != null) channels.remove(channel);
       variants.add(
+        await _destination(
+          variant.id,
+          channel ?? entry.key,
+          channel == null ? null : draft,
+          current,
+          before,
+        ),
+      );
+    }
+    for (final channel in channels) {
+      variants.add(
+        await _destination(
+          'draft:${draft!['id']}:$channel',
+          channel,
+          draft,
+          null,
+          null,
+        ),
+      );
+    }
+    final main = timeline?.read(scope);
+    if (main != null) {
+      final parent = main['basedOn'] as int?;
+      final before = parent == null ? null : timeline!.read(scope, parent);
+      final number = main['version'] as int;
+      variants.insert(
+        0,
         ReviewVariant(
-          id: variant.id,
-          destination: plain(entry.key, 'Private draft'),
-          current: await _version(current),
-          before: before == null ? null : await _version(before),
-          accountRef: current.content['accountRef'] as String? ?? '',
-          accountLabel: plain(current.content['accountLabel']),
+          id: _mainCut,
+          destination: 'Main cut',
+          current: _cut(main),
+          before: before == null ? null : _cut(before),
+          pinned: timeline!.pinned(scope.itemId) == number,
+          feedback: _feedback(_mainCut, 'timeline:$number', null, ''),
+          actions: {
+            ReviewAction.feedback,
+            if (_managerAvailable) ReviewAction.preview,
+            ReviewAction.pin,
+            ReviewAction.revise,
+            if (parent != null) ReviewAction.undo,
+            ReviewAction.redo,
+          },
         ),
       );
     }
     return variants;
+  }
+
+  static const _mainCut = 'timeline:main';
+
+  ReviewVersion _cut(Data data) {
+    final number = data['version'] as int;
+    final currentJob = job;
+    final output = currentJob['timelineVersion'] == number
+        ? currentJob['previewPath'] ?? currentJob['videoPath']
+        : null;
+    final path = localFile(output);
+    final cues = ReviewTimeline.fromJson(data);
+    return ReviewVersion(
+      id: 'timeline:$number',
+      number: number,
+      timeline: cues,
+      changed: plain(data['reason']),
+      durationMs: cues.chapters.lastOrNull?.endMs ?? 0,
+      video: path != null && isVideoFile(path) ? path : null,
+      description: path == null && !_managerAvailable
+          ? 'Request a preview of this cut in chat.'
+          : '',
+    );
   }
 
   /// Only allow finished files from this item's production tree. Legacy
@@ -268,7 +395,11 @@ class WorkspaceReviewStore implements ReviewStore {
     )) {
       return File(value).existsSync() ? value : null;
     }
-    final parts = value.split('/');
+    final prefix = '${dir.path}${Platform.pathSeparator}';
+    final relative = value.startsWith(prefix)
+        ? value.substring(prefix.length).replaceAll(Platform.pathSeparator, '/')
+        : value;
+    final parts = relative.split('/');
     if (parts.length < 3 ||
         parts.first != 'production' ||
         parts[1] != scope.itemId ||
@@ -296,12 +427,52 @@ class WorkspaceReviewStore implements ReviewStore {
         : null;
   }
 
-  Future<ReviewVersion> _version(ContentRevision revision) async {
-    final content = revision.content;
+  Future<ReviewVersion> _version(
+    ContentRevision? revision, {
+    Data? draft,
+    String? channel,
+    int? previous,
+  }) async {
+    final content = revision?.content ?? const <String, dynamic>{};
     final covers = <ReviewImage>[], slides = <ReviewImage>[];
     String? video;
     var missingMedia = false;
-    for (final row in revision.outputManifest) {
+    final paths = <String>{};
+    final visual = content['visual'] is Map
+        ? content['visual'] as Map
+        : content;
+    final files = visual['files'];
+    final assets = visual['assets'];
+    final metadata = <String, Map>{
+      if (revision != null)
+        for (final row in revision.outputManifest)
+          if (row['path'] is String) row['path'] as String: row,
+    };
+    if (assets is List) {
+      for (final asset in assets.whereType<Map>()) {
+        if (asset['path'] case final String path) {
+          metadata[path] = {...?metadata[path], ...asset};
+        }
+      }
+    }
+    for (final row in [
+      if (files is List)
+        for (final file in files.whereType<String>())
+          {
+            'kind': visual['kind'] == 'cover' ? 'cover' : 'slide',
+            'path': file,
+            if (metadata[file] case final asset?) ...{
+              'alt': asset['alt'],
+              'sha256': asset['sha256'],
+              if (asset['kind'] == 'cover') 'kind': 'cover',
+              'rightsStatus': asset['rightsStatus'],
+            },
+          },
+      ...?revision?.outputManifest,
+      if (draft != null && previous == null)
+        for (final f in ws.draftFiles(draft, channel!))
+          {...f, 'kind': f['role'] == 'cover' ? 'cover' : 'image'},
+    ]) {
       final kind = row['kind'];
       if (!const {
         'video',
@@ -315,8 +486,22 @@ class WorkspaceReviewStore implements ReviewStore {
         continue;
       }
       final path = localFile(row['path']);
-      if (path == null) {
+      final expected =
+          row['sha256'] ?? revision?.checksumForAsset('${row['path']}');
+      if (path == null ||
+          const {
+            'revoked',
+            'unknown',
+            'denied',
+            'expired',
+            'not confirmed',
+          }.contains(row['rightsStatus'] ?? row['rights']) ||
+          (expected != null &&
+              (await sha256.bind(File(path).openRead()).first).toString() !=
+                  expected)) {
         missingMedia = true;
+      } else if (!paths.add(path)) {
+        continue;
       } else if (isVideoFile(path)) {
         video ??= path;
       } else if (isImageFile(path)) {
@@ -348,11 +533,24 @@ class WorkspaceReviewStore implements ReviewStore {
         missingMedia = true;
       }
     }
+    // Do not expose a second manifest entry for a rejected asset or shift
+    // indexes when an earlier slide is missing.
+    if (missingMedia) {
+      covers.clear();
+      slides.clear();
+      video = null;
+    }
+    final words = draft?[channel] as List?;
+    final n = previous ?? words?.length;
     return ReviewVersion(
-      id: revision.id,
-      number: revision.version,
-      changed: plain(revision.changeNotes),
-      copy: plain(content['text'] ?? content['copy']),
+      id: revision?.id ?? '${draft!['id']}:$channel:$n',
+      number: revision?.version ?? n!,
+      changed: plain(revision?.changeNotes),
+      copy: plain(
+        words != null && n != null
+            ? words[n - 1]
+            : content['text'] ?? content['copy'],
+      ),
       title: plain(content['title']),
       description: plain(content['description']),
       video: video,

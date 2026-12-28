@@ -396,6 +396,11 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
               spacing: 8,
               runSpacing: 6,
               children: [
+                if (has(ReviewAction.preview))
+                  FilledButton(
+                    onPressed: _submit(ReviewAction.preview),
+                    child: const Text('Make preview'),
+                  ),
                 if (has(ReviewAction.pin) || variant.pinned)
                   TextButton.icon(
                     icon: Icon(

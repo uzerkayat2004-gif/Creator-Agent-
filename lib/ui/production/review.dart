@@ -32,6 +32,7 @@ enum ReviewAction {
   redo,
   approve,
   export,
+  preview,
 }
 
 /// An adapter must recheck the scope and current revision before writing.
@@ -103,6 +104,7 @@ class ReviewVariant {
     required this.current,
     this.accountRef = '',
     this.accountLabel = '',
+    this.draftDigest,
     this.before,
     this.actions = const {},
     this.approved = false,
@@ -110,6 +112,7 @@ class ReviewVariant {
     this.feedback = const [],
   });
   final String id, destination, accountRef, accountLabel;
+  final String? draftDigest;
   final ReviewVersion current;
   final ReviewVersion? before;
   final bool approved, pinned;

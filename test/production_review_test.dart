@@ -7,6 +7,7 @@ import 'package:creator_agent/ui/appearance.dart';
 import 'package:creator_agent/ui/production/review.dart';
 import 'package:creator_agent/ui/production/review_page.dart';
 import 'package:creator_agent/ui/production/review_store.dart';
+import 'package:creator_agent/ui/production/review_timeline.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -124,7 +125,8 @@ class TestReview implements ReviewStore {
             accountRef: 'channel-1',
             current: film(2),
             before: film(1),
-            actions: ReviewAction.values.skip(4).toSet(),
+            actions: ReviewAction.values.skip(4).toSet()
+              ..remove(ReviewAction.preview),
           ),
           const ReviewVariant(
             id: 'post',
@@ -454,11 +456,8 @@ void main() {
         final store = WorkspaceReviewStore(
           p.app,
           key,
-          edits: (
-            variants: (s) {
-              expect(s, key);
-              return remote.load();
-            },
+          delivery: (
+            actions: (id) => {ReviewAction.export, ReviewAction.pin},
             write: remote.apply,
           ),
         );
@@ -472,7 +471,7 @@ void main() {
         final stale = ReviewVariant(
           id: current.id,
           destination: current.destination,
-          current: current.before!,
+          current: const ReviewVersion(id: 'older', number: 1),
           accountRef: current.accountRef,
         );
         for (final target in [stale, wrongAccount]) {
@@ -488,12 +487,224 @@ void main() {
           ReviewCommand(key, ReviewAction.pin, variant: current),
         );
         expect(remote.commands.single.variant!.id, current.id);
+        final alternate = await picture.copy('${dir.path}/alternate.png');
+        final ordered = ['$folder/alternate.png', '$folder/image.png'];
+        void saveVisual(String kind, {String? rights, String? hash}) {
+          p.ws.commitRevision(
+            itemId: item.id,
+            variantId: variant.id,
+            content: {
+              'visual': {
+                'files': ordered,
+                'kind': kind,
+                'assets': [
+                  {'path': ordered.last, 'alt': 'Second'},
+                  {
+                    'path': ordered.first,
+                    'alt': 'First',
+                    'rightsStatus': ?rights,
+                    'sha256': ?hash,
+                  },
+                ],
+                'layoutPath': '$folder/layout.json',
+                'checks': [],
+                'pdfPath': '$folder/slides.pdf',
+              },
+            },
+          );
+        }
+
+        saveVisual('carousel');
+        final deck = (await legacy.load()).single.current;
+        expect(deck.slides.map((s) => s.alt), ['First', 'Second']);
+        expect(deck.slides.first.path, alternate.resolveSymbolicLinksSync());
+        saveVisual('cover');
+        final covers = (await legacy.load()).single;
+        await legacy.apply(
+          ReviewCommand(key, ReviewAction.cover, variant: covers, cover: 1),
+        );
+        final selected = (await legacy.load()).single;
+        expect(selected.current.cover, 1);
+        expect(selected.before!.id, covers.current.id);
+        saveVisual('carousel', rights: 'revoked');
+        expect((await legacy.load()).single.current.slides, isEmpty);
+        saveVisual('carousel', hash: 'incorrect');
+        expect((await legacy.load()).single.current.missingMedia, isTrue);
       } finally {
         p.close();
         p.root.deleteSync(recursive: true);
       }
     },
   );
+
+  test('TimelineStore binding saves only a resolved request and moves the main cursor', () async {
+    final p = WorkProfile(
+      (Directory(
+        'build',
+      )..createSync()).createTempSync('review-cursor-').absolute,
+    );
+    try {
+      final item = p.ws.startBrief(p.ws.homeWork, 'Arches');
+      final job = p.ws.createGoal(
+        projectId: item.workspaceId,
+        title: item.title,
+        steps: [],
+      );
+      job.addAll({'work': true, 'itemId': item.id, 'phase': 'preview_ready'});
+      final key = reviewScope(job)!;
+      final saved = <int, Data>{
+        1: {
+          ...timeline,
+          'schema': 'creator-timeline',
+          'schemaVersion': 1,
+          'projectId': item.workspaceId,
+          'itemId': item.id,
+          'version': 1,
+        },
+      };
+      var cursor = 1;
+      int? pin;
+      final binding = TimelineBinding<Data>(
+        load: (id, [v]) {
+          expect(id, item.id);
+          return saved[v ?? cursor];
+        },
+        toJson: (value) => value,
+        versions: (id) => saved.keys.toList(),
+        save: (value) => saved[++cursor] = {...value, 'version': cursor},
+        parse: (value, text) => text == 'trim the start'
+            ? (
+                timeline: <String, dynamic>{
+                  ...value,
+                  'basedOn': cursor,
+                  'reason': 'Shortened the opening.',
+                },
+                question: null,
+              )
+            : (timeline: null, question: 'Which take?'),
+        pin: (id, n) => pin = n,
+        readPin: (id) => pin,
+        undo: (id) => saved[--cursor],
+        redo: (id) => saved[++cursor],
+      );
+      final store = WorkspaceReviewStore(p.app, key, timeline: binding);
+      Future<ReviewResult> act(ReviewAction action, [String text = '']) async =>
+          store.apply(
+            ReviewCommand(
+              key,
+              action,
+              variant: (await store.load()).single,
+              text: text,
+            ),
+          );
+      expect(
+        (await act(ReviewAction.revise, 'replace it')).question,
+        'Which take?',
+      );
+      expect(saved, hasLength(1));
+      await act(ReviewAction.revise, 'trim the start');
+      final revised = (await store.load()).single;
+      expect(revised.current.changed, 'Shortened the opening.');
+      expect(revised.before!.number, 1);
+      await act(ReviewAction.pin);
+      expect(pin, 2);
+      await act(ReviewAction.undo);
+      expect(cursor, 1);
+      await act(ReviewAction.redo);
+      expect(cursor, 2);
+      expect((await store.load()).single.pinned, isTrue);
+    } finally {
+      p.close();
+      p.root.deleteSync(recursive: true);
+    }
+  });
+
+  for (final home in [true, false]) {
+    test(
+      'real ${home ? "Main Chat" : "project"} drafts keep decisions, private notes and exports scoped',
+      () async {
+        final p = WorkProfile(
+          (Directory(
+            'build',
+          )..createSync()).createTempSync('review-post-').absolute,
+        );
+        try {
+          final project = home
+              ? p.ws.homeWork
+              : p.ws.create('History', 'Arches', 0);
+          final item = p.ws.startBrief(project, 'The keystone');
+          final post = p.ws.saveDrafts(
+            source: 'Keystones',
+            drafts: {
+              'X': 'The final stone',
+              'LinkedIn': 'The team lifted together.',
+            },
+            origin: 'private work',
+            key: home ? 'home' : '${item.workspaceId}/0',
+            projectId: home ? null : item.workspaceId,
+            itemId: home ? null : item.id,
+            emitBubble: false,
+          );
+          post['workItemId'] = item.id;
+          p.ws.setDraftAccount(post, 'X', 'Workshop');
+          final job = p.ws.createGoal(
+            projectId: item.workspaceId,
+            title: item.title,
+            steps: [],
+          );
+          job.addAll({
+            'work': true,
+            'itemId': item.id,
+            'phase': 'ready_for_review',
+            'postId': post['id'],
+          });
+          final key = reviewScope(job)!;
+          final store = WorkspaceReviewStore(p.app, key);
+          final variants = await store.load();
+          expect(variants.map((v) => v.destination), ['X', 'LinkedIn']);
+          final x = variants.first;
+          expect(x.accountRef, 'Workshop');
+          expect(x.current.copy, 'The final stone');
+          await store.apply(
+            ReviewCommand(key, ReviewAction.approve, variant: x),
+          );
+          expect(p.ws.draftReview(post, 'X'), 'approved');
+          expect(p.ws.draftReview(post, 'LinkedIn'), 'review');
+          await store.apply(
+            ReviewCommand(
+              key,
+              ReviewAction.feedback,
+              variant: x,
+              text: 'Keep it quiet.',
+            ),
+          );
+          final review = await store.load();
+          expect(review.first.feedback, ['Keep it quiet.']);
+          expect(review.last.feedback, isEmpty);
+          await store.apply(
+            ReviewCommand(key, ReviewAction.export, variant: x),
+          );
+          final files = Directory('${p.app.dataDir}/exports')
+              .listSync(recursive: true)
+              .whereType<File>();
+          final exported = files.map((f) => f.readAsStringSync()).join();
+          expect(exported, contains('The final stone'));
+          expect(exported, isNot(contains('LinkedIn')));
+          expect(exported, isNot(contains('Keep it quiet.')));
+          p.ws.setDraftAccount(post, 'X', 'Second account');
+          await expectLater(
+            store.apply(ReviewCommand(key, ReviewAction.approve, variant: x)),
+            throwsStateError,
+          );
+          expect((await store.load()).first.feedback, isEmpty);
+          expect(p.ws.draftReview(post, 'X'), 'changed');
+        } finally {
+          p.close();
+          p.root.deleteSync(recursive: true);
+        }
+      },
+    );
+  }
 
   for (final home in [true, false]) {
     testWidgets(

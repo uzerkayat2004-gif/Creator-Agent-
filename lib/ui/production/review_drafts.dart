@@ -1,0 +1,160 @@
+part of 'review_store.dart';
+
+extension _DraftReview on WorkspaceReviewStore {
+  Data? get _post {
+    final postId = job['postId'];
+    return ws
+        .rows('posts')
+        .where(
+          (p) =>
+              p['discarded'] != true &&
+              (p['projectId'] ?? HomeWork.id) == scope.projectId &&
+              (p['workItemId'] ?? p['itemId']) == scope.itemId &&
+              (p['itemId'] == null || p['itemId'] == scope.itemId) &&
+              (postId == null || p['id'] == postId),
+        )
+        .singleOrNull;
+  }
+
+  Future<ReviewVariant> _destination(
+    String id,
+    String name,
+    Data? draft,
+    ContentRevision? revision,
+    ContentRevision? parent,
+  ) async {
+    final row = (draft?['versions'] as Map?)?[name] as Map?;
+    final account = row?['account'] ?? revision?.content['accountRef'] ?? '';
+    final current = await _version(revision, draft: draft, channel: name);
+    final count = (draft?[name] as List?)?.length ?? 0;
+    final before = parent != null
+        ? await _version(parent)
+        : count > 1
+        ? await _version(null, draft: draft, channel: name, previous: count - 1)
+        : null;
+    final digest = draft == null ? null : ws.draftDigest(draft, name);
+    final textOnly =
+        draft != null &&
+        ws.draftFiles(draft, name).isEmpty &&
+        current.video == null &&
+        current.slides.isEmpty &&
+        current.covers.isEmpty;
+    return ReviewVariant(
+      id: id,
+      destination: plain(name, 'Private draft'),
+      current: current,
+      before: before,
+      accountRef: '$account',
+      accountLabel: plain(row?['account'] ?? revision?.content['accountLabel']),
+      draftDigest: digest,
+      approved: draft == null
+          ? revision?.approvalState == PublicationState.approvedPrivate
+          : ws.draftReview(draft, name) == 'approved',
+      feedback: _feedback(id, current.id, digest, '$account'),
+      actions: {
+        ReviewAction.feedback,
+        if (draft != null &&
+            name == plain(name) &&
+            draft['needsRecheck'] != true)
+          ReviewAction.approve,
+        if (delivery != null)
+          ...delivery!.actions(id)
+        else ...{
+          if (textOnly && name == plain(name)) ReviewAction.export,
+          if (draft == null && current.covers.length > 1) ReviewAction.cover,
+        },
+      },
+    );
+  }
+
+  List<String> _feedback(
+    String id,
+    String revision,
+    String? digest,
+    String account,
+  ) => [
+    for (final note
+        in (job['privateReviewNotes'] as List? ?? const []).whereType<Map>())
+      if (note['variantId'] == id &&
+          note['revisionId'] == revision &&
+          note['digest'] == digest &&
+          note['accountRef'] == account)
+        plain(note['text'], 'Private note saved.'),
+  ];
+
+  ReviewResult _note(ReviewCommand command) {
+    final variant = command.variant!;
+    final text = command.text.trim();
+    if (text.isEmpty ||
+        ws.containsProtectedContent(text) ||
+        ws.carriesForgotten(text)) {
+      throw StateError('Note unavailable');
+    }
+    // Keep this off the draft fields exposed to tools and exported packages.
+    final notes = (job['privateReviewNotes'] ??= <Data>[]) as List;
+    notes.add(<String, dynamic>{
+      'variantId': variant.id,
+      'revisionId': variant.current.id,
+      'digest': variant.draftDigest,
+      'accountRef': variant.accountRef,
+      'positionMs': ?command.positionMs,
+      'slide': ?command.slide,
+      'text': text,
+    });
+    ws.save();
+    return const ReviewResult(message: 'Private note saved.');
+  }
+
+  ReviewResult _reviewDraft(ReviewCommand command) {
+    final draft = _post!;
+    final variant = command.variant!;
+    final channel = variant.destination;
+    if (ws.draftDigest(draft, channel) != variant.draftDigest ||
+        draft['needsRecheck'] == true) {
+      throw StateError('Draft changed');
+    }
+    if (command.action == ReviewAction.approve) {
+      ws.reviewDraft(draft, channel, keep: true);
+      return const ReviewResult(message: 'Kept this version privately.');
+    }
+    if (ws.draftFiles(draft, channel).isNotEmpty) {
+      throw StateError('Media needs a package');
+    }
+    final folder = ws.exportDrafts(
+      draft,
+      '${ctrl.dataDir}${Platform.pathSeparator}exports',
+      channels: [channel],
+    );
+    final manifest = jsonDecode(
+      File('${folder.path}${Platform.pathSeparator}contents.json')
+          .readAsStringSync(),
+    );
+    if (manifest['posted'] != false ||
+        (manifest['versions'] as List).single['destination'] != channel) {
+      throw StateError('Export mismatch');
+    }
+    return const ReviewResult(
+      message: 'Saved this draft in your private exports.',
+    );
+  }
+
+  ReviewResult _selectCover(ReviewCommand command) {
+    final variant = command.variant!;
+    final previous = ws
+        .revisionsForVariant(variant.id)
+        .singleWhere((r) => r.id == variant.current.id);
+    if (ws.contentVariant(variant.id)?.currentRevisionId != previous.id) {
+      throw StateError('Cut changed');
+    }
+    ws.commitRevision(
+      itemId: scope.itemId,
+      variantId: variant.id,
+      content: {...previous.content, 'selectedCover': command.cover},
+      baseRevisionId: previous.id,
+      assetChecksums: previous.assetChecksums,
+      outputManifest: previous.outputManifest,
+      changeNotes: 'Selected cover ${command.cover! + 1}.',
+    );
+    return const ReviewResult(message: 'Cover saved.');
+  }
+}
