@@ -5,12 +5,14 @@ import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/data/workspace_contracts.dart';
 import 'package:creator_agent/engine/phase1_contracts.dart';
 import 'package:creator_agent/engine/production/direction.dart';
+import 'package:creator_agent/engine/production/timeline_store.dart';
 import 'package:creator_agent/platform/runtime_paths.dart';
 import 'package:creator_agent/tools/skill.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'private_work_support.dart';
 import 'phase1_joined_test.dart' as founder;
+import 'private_work_support.dart';
+import 'production_joined_test.dart' show RealToolkit;
 
 void main() {
   late Directory root;
@@ -208,6 +210,7 @@ void main() {
     }
     const allowed = {
       'ca_analyze_footage',
+      'ca_timeline',
       'ca_render_hyperframes',
       'ca_web_search',
     };
@@ -291,18 +294,15 @@ void main() {
   });
 
   test(
-    'export reaches the selected item and stops at private handoff',
+    'export stops at the selected item when packaging is unavailable',
     () async {
       final item = p.ws.startBrief(project(), 'Harbour at dusk');
-      final calls = <DesiredOutcome>[];
-      p.app.work.executeDirection = (job, direction) async {
-        expect(direction.itemId, item.id);
-        calls.add(direction.outcome);
-        return (complete: true, message: 'Simulated handoff');
-      };
       await p.say('Bundle this for my editor', project: project());
       await p.settle();
-      expect(calls, [DesiredOutcome.export]);
+      expect(p.job['itemId'], item.id);
+      expect(p.job['direction']['outcome'], 'export');
+      expect(p.job['phase'], 'blocked');
+      expect(p.job['reason'], contains('packaging service'));
       expect(p.ws.rows('publications'), isEmpty);
       expect(p.toolkit.calls, isEmpty);
     },
@@ -438,23 +438,34 @@ void main() {
     },
   );
 
-  test('waiting preview survives restart, rechecks real media then calls only the preview handoff', () async {
-    await p.say(
-      'Can you prepare a proof cut from my footage?',
-      project: project(),
-    );
-    expect(p.app.work.jobs, hasLength(1));
-    await p.settle();
-    final id = p.job['id'];
-    expect(p.job['phase'], 'needs_footage', reason: '${p.job['reason']}');
-    final pid = project()['id'] as String;
-    p.restart();
-    expect(project()['id'], pid);
-    expect(p.job['id'], id);
-    final media = File('${root.path}/new take.mp4');
-    final made = await Process.run(RuntimePaths.pythonExe()!, [
-      '-c',
-      r'''
+  test(
+    'waiting preview survives restart, rechecks real media and renders once',
+    () async {
+      await p.say(
+        'Can you prepare a 4-second proof cut from my footage?',
+        project: project(),
+      );
+      expect(p.app.work.jobs, hasLength(1));
+      await p.settle();
+      final id = p.job['id'];
+      expect(p.job['phase'], 'needs_footage', reason: '${p.job['reason']}');
+      expect(p.job['missingRoles'], ['main']);
+      expect(p.job['reason'], contains('4.0 seconds'));
+      expect(
+        p.job['reason'],
+        contains(p.job['direction']['beats'].first['action']),
+      );
+      expect(p.job['attempts'], 1);
+      expect(p.toolkit.rendered, isFalse);
+      final beats = jsonEncode(p.job['direction']['beats']);
+      final pid = project()['id'] as String;
+      p.restart();
+      expect(project()['id'], pid);
+      expect(p.job['id'], id);
+      final media = File('${root.path}/new take.mp4');
+      final made = await Process.run(RuntimePaths.pythonExe()!, [
+        '-c',
+        r'''
 import os, sys, subprocess
 sys.path.insert(0, "toolkit")
 from creator_toolkit import find_bin, video_encoder
@@ -467,40 +478,80 @@ subprocess.run([
     "-c:v", video_encoder(ffmpeg)["name"], "-c:a", "aac", sys.argv[1],
 ], check=True)
 ''',
-      media.path,
-    ]);
-    expect(made.exitCode, 0, reason: '${made.stderr}');
-    var calls = 0;
-    p.app.work.executeDirection = (job, d) async {
-      expect(job['directionTools'], contains('ca_analyze_footage'));
-      expect(d.outcome, DesiredOutcome.preview);
-      expect(job['missingRoles'], isEmpty);
-      expect(job['roughEditPlan']['decisions'], hasLength(1));
-      calls++;
-      return (complete: true, message: 'Simulated preview handoff');
-    };
-    p.ws.recordAttachment(
-      name: 'new take.mp4',
-      path: media.path,
-      projectId: pid,
-    );
-    final attachment = 'Attached file: new take.mp4 (${media.path}).';
-    await p.say(attachment, project: project());
-    expect(calls, 0);
-    expect(p.job['phase'], 'needs_footage');
-    await p.say('Use my own recording for the main track', project: project());
-    await p.settle();
-    expect(p.job['id'], id);
-    expect(calls, 1, reason: '${p.job['reason']}');
-    expect(p.job['phase'], 'preview_ready');
-    expect(p.toolkit.rendered, isFalse);
-    await p.say(
-      'Inspect these clips for technical problems',
-      project: project(),
-    );
-    await p.settle();
-    expect(p.job['direction']['outcome'], 'analyzeOnly');
-    expect(p.job['status'], 'awaiting_review', reason: '${p.job['reason']}');
-    expect(calls, 1);
-  });
+        media.path,
+      ]);
+      expect(made.exitCode, 0, reason: '${made.stderr}');
+      p.close();
+      final toolkit = RealToolkit(root.path);
+      p.toolkit = toolkit;
+      p.open();
+      p.ws.recordAttachment(
+        name: 'new take.mp4',
+        path: media.path,
+        projectId: pid,
+      );
+      final attachment = 'Attached file: new take.mp4 (${media.path}).';
+      await p.say(attachment, project: project());
+      expect(toolkit.calls, isEmpty);
+      expect(p.job['phase'], 'needs_footage');
+      await p.say(
+        'Use my own recording for the main track',
+        project: project(),
+      );
+      await p.settle();
+      expect(p.job['id'], id);
+      expect(
+        p.job['phase'],
+        'preview_ready',
+        reason: '${p.job['reason']} ${toolkit.replies}',
+      );
+      expect(p.job['attempts'], 1);
+      expect(p.app.work.jobs, hasLength(1));
+      expect(
+        p.job['directionTools'],
+        containsAll(['ca_analyze_footage', 'ca_timeline']),
+      );
+      expect(p.job['direction']['outcome'], 'preview');
+      expect(p.job['direction']['beats'], isNotEmpty);
+      expect(jsonEncode(p.job['direction']['beats']), beats);
+      expect(p.job['timelineCues'], isNotEmpty);
+      expect(p.job['missingRoles'], isEmpty);
+      expect(p.job['roughEditPlan']['decisions'], hasLength(1));
+      expect(p.job['roughEditPlan']['analyzeOnly'], false);
+      final store = TimelineStore(toolkit.workspaceOutputDir(pid));
+      final timeline = store.load(p.job['itemId'])!;
+      expect(timeline.planVersion, p.job['direction']['planVersion']);
+      expect(timeline.frames, 120);
+      expect(p.job['timelineCues'].last['end'], timeline.frames);
+      expect(toolkit.count('timeline_render'), 1);
+      expect(toolkit.count('timeline_check'), 1);
+      expect(p.job['checked']['decoded'], true);
+      expect(p.job['checked']['audio'], true);
+      expect(p.job['checked']['width'], 720);
+      expect(p.job['checked']['height'], 404);
+      final measured = toolkit.replies['timeline_check']!.single['measured'];
+      expect(measured['decodedFrames'], timeline.frames);
+      expect(measured['frameError'], 0);
+      expect(p.job['checked']['durationSec'], closeTo(4, 1 / 30));
+      expect(p.ws.approvals, isEmpty);
+      expect(p.ws.rows('publications'), isEmpty);
+      await p.say(
+        'Inspect these clips for technical problems',
+        project: project(),
+      );
+      await p.settle();
+      expect(p.job['direction']['outcome'], 'analyzeOnly');
+      expect(p.job['planVersion'], timeline.planVersion);
+      expect(p.job['status'], 'awaiting_review', reason: '${p.job['reason']}');
+      expect(toolkit.count('timeline_render'), 1);
+      await p.say('Assemble a first pass from these clips', project: project());
+      await p.settle();
+      expect(p.job['direction']['outcome'], 'roughCut');
+      expect(p.job['phase'], 'preview_ready', reason: '${p.job['reason']}');
+      expect(p.job['attempts'], 1);
+      expect(p.job['timelineVersion'], timeline.version);
+      expect(p.job['quality'], 'preview');
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
 }
