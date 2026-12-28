@@ -240,7 +240,7 @@ EvidencePlan planEvidence(
       EvidenceStep('ca_web_search', {'query': q, 'maxResults': 8}, 'broader_wording'),
     ], topic: topic);
   }
-  final words = has(r'\b(?:complain\w*|saying|comments?|asking|frustrat\w*|reactions?|sentiment|hate|think)\b') && !has(r'\btrend');
+  final words = has(r'\b(?:complain\w*|saying|(?<!most )comments?|asking|frustrat\w*|(?<!most )reactions?|sentiment|hate|think)\b') && !has(r'\btrend');
   final social = [for (final n in networks) if (_socialNetworks.contains(n)) n];
   final onlyOther = networks.isNotEmpty && social.isEmpty;
   final label = intent.format == 'long_video' ? 'long form' : intent.format == 'carousel' ? 'carousel' : '';

@@ -64,7 +64,8 @@ final _winner = RegExp(
   '|\\b$_platform$_content (?:then|followed by|>|over|ahead of) $_platform\\b'
   '|\\b$_platform$_content (?:\\w+ ){0,2}(?:finish\\w*|came|c[ao]me[sn]?|end\\w*|sits?|is|was|were) (?:\\w+ ){0,2}(?:ahead|first|on top|out on top|top)\\b'
   '|\\b$_platform$_content (?:\\w+ ){0,2}(?:took|takes|taking|claim\\w*|grab\\w*|earn\\w*|gets?|got|deserves?|has|holds?) (?:the |home )*(?:gold|crown|trophy|title|top|first|win|victory|lead|podium|medal)\\b'
-  '|\\b(?:crown|gold|gold medal|trophy|victory|win|podium|title)\\b[^.!?\\n]{0,30}\\b(?:to|by|for|is|was|belongs?)\\b[^.!?\\n]{0,12}\\b$_platform\\b',
+  '|\\b$_platform$_content (?:\\w+ ){0,2}(?:takes|took|gets?|got|wins|claims?|is|was|were|has|had) (?:\\w+ ){0,3}(?:prize|victor|honou?rs)\\b'
+  '|\\b(?:crown|gold|gold medal|trophy|victory|win|podium|title|prize|victor)\\b[^.!?\\n]{0,30}\\b(?:to|by|for|is|was|belongs?)\\b[^.!?\\n]{0,12}\\b$_platform\\b',
   caseSensitive: false,
 );
 final _rank = RegExp(
@@ -96,7 +97,7 @@ final _prize = RegExp(r'\b(?:the crown|took gold|gold medal|podium|(?<!in the )f
 
 /// Says one post did best by a measure that can be checked.
 final _top = RegExp(
-  r'\bmost[- ](?:viewed|watched|liked|commented|shared|popular|successful|viral)\b|\b(?:won|wins|winner|number one|came first|took (?:the )?(?:gold|crown|lead|first|top)|top spot|(?<!in the )first place|1st place)\b|\b(?:leads|led|leading)\b(?! with| to| into| off)|#1\b|\b(?:highest|biggest|largest) (?:view|like|comment|share|play|score|number|count|total)|\bthe crown\b',
+  r'\bmost[- ](?:viewed|watched|liked|commented|shared|popular|successful|viral)\b|\b(?:won|wins|winner|number one|came first|took (?:the )?(?:gold|crown|lead|first|top)|top spot|(?<!in the )first place|1st place)\b|\b(?:leads|led|leading)\b(?! with| to| into| off)|#1\b|\b(?:highest|biggest|largest|higher|bigger|larger) (?:view|like|comment|share|play|score|number|count|total)|\bthe crown\b',
   caseSensitive: false,
 );
 final _over = RegExp(r'\b(?:beat|beats|beating|outperform\w*|more \w+ than|ahead of|higher than|bigger than|better than|more than|topped|tops|exceed\w*|surpass\w*|over)\b', caseSensitive: false);
@@ -198,13 +199,49 @@ CheckedReply checkClaims(String reply, ClaimRules rules) {
   final links = {for (final f in rules.facts) if (f.url.isNotEmpty) postId(f.url), for (final m in _postLink.allMatches(rules.known)) postId(m[0]!)};
   final wishes = rules.comments ? _words(rules.names.join(' ')) : const <String>{};
 
+  /// Quoted or linked titles that share less than half their words with
+  /// anything found.
+  bool inventedTitle(String s) => [for (final m in RegExp(r'''["\u201c]([^"\u201d\n]{4,})["\u201d]|\[([^\]\n]{4,})\]\(''').allMatches(s)) _words(m[1] ?? m[2]!)].any((t) => t.length > 1 && t.intersection(evidence).length * 2 < t.length);
+
+  final said = rules.comments ? [for (final f in rules.facts) if ((f.names.firstOrNull ?? '').isEmpty) f.text] : const <String>[];
+  String flat(String s) => [for (final m in RegExp(r'[\p{L}\p{N}]+', unicode: true).allMatches(s.toLowerCase())) m[0]!].join(' ');
+  final flatSaid = [for (final s in said) flat(s)], flatKnown = '${flat(rules.names.join(' '))} ${flat(rules.known)}';
+
+  /// A quotation nobody wrote.
+  bool misquoted(String s) {
+    for (final m in RegExp(r'["\u201c]([^"\u201d\n]{6,})["\u201d]').allMatches(s)) {
+      for (final part in m[1]!.split(RegExp(r'\u2026|\.\.\.|\[[^\]]*\]'))) {
+        final words = flat(part);
+        if (words.split(' ').length > 2 && !flatKnown.contains(words) && !flatSaid.any((x) => x.contains(words))) return true;
+      }
+    }
+    return false;
+  }
+
+  /// "Three of four comments ask for a map" when fewer do.
+  bool overcounted(String s) {
+    if (said.isEmpty) return false;
+    final part = RegExp('\\b(\\d+|${smallNumbers.keys.join('|')}) (?:(?:out )?of (?:the |these |those )?(\\d+|${smallNumbers.keys.join('|')}) )?(?:\\w+ )?(?:comments?|commenters?|viewers?|people|users?)\\b', caseSensitive: false).firstMatch(s);
+    final all = RegExp(r'\b(?:every|each|all|everyone|everybody|nobody|unanimous\w*)\b', caseSensitive: false).hasMatch(s), most = RegExp(r'\b(?:most|majority)\b', caseSensitive: false).hasMatch(s);
+    if (part == null && !all && !most) return false;
+    num? read(String? x) => x == null ? null : num.tryParse(x) ?? smallNumbers[x.toLowerCase()];
+    final some = read(part?[1]), total = read(part?[2]);
+    if (total != null && total != said.length) return true;
+    final wish = _wish(s);
+    if (wish.isEmpty) return some != null && some > said.length;
+    final agree = [for (final c in said) if (_words(c).any((x) => wish.any((w) => _related(w, x)))) c].length;
+    if (all && total == null) return agree < said.length;
+    if (most) return agree * 2 <= said.length;
+    return some != null && some > agree;
+  }
+
   bool backed(Figure f, String text, List<ClaimFact> facts) {
     if (told.any((k) => k.value == f.value && sameMeasure(k.kind, f.kind) && k.derived == f.derived)) return true;
     if (rules.saved.contains(f.value) && !f.derived) return true;
     if (!rules.checked && anyTold.contains(f.value)) return true;
     // "I read 12 comments" counts what was looked at.
     final untitled = rules.facts.where((x) => (x.names.firstOrNull ?? '').isEmpty).length;
-    if (rules.comments && f.value > 0 && {rules.facts.length, untitled, rules.facts.length - untitled}.contains(f.value) && RegExp(r'\b(?:i|we|these|this|the|sample|based on|from|across|of)\b', caseSensitive: false).hasMatch(text) && namedFacts(text, facts).isEmpty) return true;
+    if (rules.comments && f.kind == 'comments' && f.value > 0 && {rules.facts.length, untitled, rules.facts.length - untitled}.contains(f.value) && RegExp(r'\b(?:i|we|these|this|the|sample|based on|from|across|of)\b', caseSensitive: false).hasMatch(text) && namedFacts(text, facts).isEmpty) return true;
     return figureBacked(f, text, facts);
   }
 
@@ -236,7 +273,9 @@ CheckedReply checkClaims(String reply, ClaimRules rules) {
     final on = _platformsIn(said);
     final there = about ?? (on.length == 1 && rules.platforms.length > 1 ? [for (final f in rules.facts) if (f.group == on.single) f] : rules.facts);
     final named = rules.checked && namedFacts(said, there).isNotEmpty;
-    final figures = cells ?? performanceFigures(said, bare: named);
+    // Example wording in quotation marks reports nothing.
+    final spoken = rules.checked ? said : said.replaceAllMapped(RegExp(r'''["\u201c](?:i|we) [^"\u201d\n]*["\u201d]''', caseSensitive: false), (m) => ' ' * m[0]!.length);
+    final figures = cells ?? performanceFigures(spoken, bare: named);
     final advice = _advice.hasMatch(said);
     if (rules.privateFigure?.hasMatch(said) ?? false) return true;
     // A percentage is a result only next to something that has results.
@@ -250,12 +289,13 @@ CheckedReply checkClaims(String reply, ClaimRules rules) {
     final plainAdvice = (advice || _command.hasMatch(said)) && !named && !_now.hasMatch(said) && !_rank.hasMatch(said);
     if (!plainAdvice && claimed.any((f) => !backed(f, said, there))) return true;
     if (_postLink.allMatches(said).any((m) => !links.contains(postId(m[0]!)))) return true;
+    if (rules.comments && !advice && !_command.hasMatch(said) && (misquoted(said) || overcounted(said))) return true;
     if (rules.comments && rules.names.isNotEmpty && _feeling.hasMatch(said) && !advice) {
       final wish = _wish(said);
       if (wish.isNotEmpty && !wish.any((w) => wishes.any((x) => _related(w, x)))) return true;
     }
     if (said.endsWith('?') || _open.hasMatch(said)) return false;
-    if (rules.ownResults) return rules.facts.isEmpty && RegExp(r'\b(?:great|well|badly|poorly|up|down|grew|growing|fell|dropped|strong|weak|best|worst)\b', caseSensitive: false).hasMatch(said) && !advice;
+    if (rules.ownResults) return rules.facts.every((f) => f.measures.isEmpty) && RegExp(r'\b(?:great|well|badly|poorly|up|down|grew|growing|fell|dropped|strong|weak|best|worst)\b', caseSensitive: false).hasMatch(said) && !advice;
     if (rules.platforms.length > 1 && _winner.hasMatch(said)) {
       winner = true;
       return true;
@@ -275,6 +315,7 @@ CheckedReply checkClaims(String reply, ClaimRules rules) {
     }
     if (wrongOrder(said, there)) return true;
     final ranked = _rank.hasMatch(said) || _compared.hasMatch(said);
+    if (!rules.comments && (ranked || _top.hasMatch(said)) && inventedTitle(said)) return true;
     if (!rules.comments && _prize.hasMatch(said) && !advice && namedFacts(said, there, loosely: true).isEmpty) return true;
     if (!rules.comments && (ranked || item && !_general.hasMatch(said) || _now.hasMatch(said)) && stranger(said)) return true;
     if (on.isNotEmpty && rules.platforms.length > 1) {
@@ -285,6 +326,7 @@ CheckedReply checkClaims(String reply, ClaimRules rules) {
     return ranked && rules.confirmed.isEmpty;
   }
 
+  final lines = reply.split('\n'), misranked = rules.checked && !rules.comments ? _misranked(lines, rules.facts) : const <int>{};
   final out = <String>[];
   var code = false, suggesting = false;
   List<String>? columns;
@@ -311,7 +353,11 @@ CheckedReply checkClaims(String reply, ClaimRules rules) {
     return false;
   }
 
-  for (final line in reply.split('\n')) {
+  for (final (i, line) in lines.indexed) {
+    if (misranked.contains(i)) {
+      withheld.add(line.trim());
+      continue;
+    }
     if (line.trimLeft().startsWith('```')) {
       code = !code;
       if (!code && out.isNotEmpty && out.last.trimLeft().startsWith('```') && withheld.isNotEmpty) {
@@ -371,6 +417,36 @@ CheckedReply checkClaims(String reply, ClaimRules rules) {
   }
   if (withheld.isEmpty) return CheckedReply(reply, const []);
   return CheckedReply(_tidy(out), withheld, crossPlatformWinner: winner);
+}
+
+/// The lines of a numbered ranking whose order its own figures contradict,
+/// with the line that calls it a ranking.
+Set<int> _misranked(List<String> lines, List<ClaimFact> facts) {
+  final out = <int>{}, number = RegExp(r'^\s*\d+[.)]\s');
+  for (var i = 0; i < lines.length; i++) {
+    if (!number.hasMatch(lines[i]) || i > 0 && number.hasMatch(lines[i - 1])) continue;
+    var title = i - 1;
+    while (title >= 0 && lines[title].trim().isEmpty) {
+      title--;
+    }
+    final head = title < 0 ? '' : lines[title].toLowerCase();
+    if (!RegExp(r'\b(?:rank\w*|top|most|highest|leaderboard|best|by (?:views|likes|comments|score|shares)|in order|lowest|fewest)\b').hasMatch(head)) continue;
+    final up = RegExp(r'\b(?:fewest|lowest|least|smallest) (?:to|first)\b|\bascending\b').hasMatch(head);
+    final word = RegExp(unitWords, caseSensitive: false).firstMatch(head)?[0];
+    final kind = word == null || measureOf(word).isEmpty ? 'views' : measureOf(word);
+    final values = <num>[];
+    var end = i;
+    for (; end < lines.length && (number.hasMatch(lines[end]) || lines[end].startsWith(RegExp(r'\s+\S')) || lines[end].trim().isEmpty); end++) {
+      if (!number.hasMatch(lines[end])) continue;
+      final fact = namedFacts(lines[end], facts).firstOrNull?.fact;
+      final value = fact?.measures[kind]?.firstOrNull ?? (word == null ? fact?.measures.values.firstOrNull?.firstOrNull : null);
+      if (value != null) values.add(value);
+    }
+    if ([for (var k = 1; k < values.length; k++) up ? values[k] < values[k - 1] : values[k] > values[k - 1]].contains(true)) {
+      out.addAll([title, for (var k = i; k < end; k++) if (lines[k].trim().isNotEmpty) k]);
+    }
+  }
+  return out;
 }
 
 /// Drops a heading, list opening or table header left with nothing under it.

@@ -315,6 +315,7 @@ extension TurnProof on AgentController {
       for (final r in rows)
         ClaimFact(
           names: ['${r['title'] ?? ''}', rowMaker(r)],
+          text: rowText(r),
           url: rowUrl(r),
           group: '${r['platform'] ?? networkOfUrl(rowUrl(r))}',
           measures: measured('${r['title'] ?? ''}. ${rowText(r)}', rowMeasures(r)),

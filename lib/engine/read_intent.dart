@@ -385,6 +385,8 @@ bool _asksMeaning(String sentence) {
   return RegExp(
     r"\bwhat (?:is|are|was) (?:an?|the (?:difference|meaning|definition|point|purpose)) (?!list\b|rundown\b|roundup\b)|\bwhat's an? |\bwhat (?:do|does|did) (?:\w+ ){0,6}mean\b|\b(?:meaning|definition) of\b|\bdifference between\b"
     r"|\bexplain (?:the (?:term|word|idea|concept|meaning|difference)|what .{0,30}\b(?:is|are|means?)\b)|\bhow (?:can|do|should|would|could) (?:i|you|we) (?:explain|describe|define|storyboard|phrase|say|word)\b|\bdefine\b"
+    r"|\bhow would you (?!compare\b|rank\b|rate\b)\w+\b"
+    r"|\b(?:suggest|write|give (?:me|us)|come up with|think of|draft|invent|pick) (?:me |us )?(?:an? |some |a few |\d+ )?(?:\w+ )?(?:slogans?|names?|titles?|taglines?|mottos?|bios?|jokes?|poems?|greetings?|jingles?|nicknames?|captions?|riddles?)\b"
     r"|\bwhich (?:word|phrase|wording|spelling|term)\b|\b(?:metaphor|analogy|synonym|pun|rhyme|storyboard|fictional|imaginary|made[- ]up|pretend|hypothetical)\b|\bwhat makes\b|\bhow (?:do|does) (?:\w+ ){1,4}(?:get|become|work|make money)\b",
   ).hasMatch(sentence);
 }
@@ -404,13 +406,13 @@ bool asksPublicResults(String text) {
     final places = {...namedDestinations(m[0]!), if (w.contains('reddit')) 'reddit'};
     final many = any(_publicPlural), subject = places.isNotEmpty || many || any(const {'niche', 'market', 'algorithm', 'audience'});
     if (!subject) continue;
-    final asks = c.asks || RegExp(r'^(?:what|which|who|where|how)\b').hasMatch(w.join(' ')) || _in(w.first, _tellVerbs) || _in(w.first, _researchVerbs) ||
+    final asks = c.asks || RegExp(r'^(?:what|which|who|whose|where|how)\b').hasMatch(w.join(' ')) || _in(w.first, _tellVerbs) || _in(w.first, _researchVerbs) ||
         RegExp(r"\b(?:can|could|would|will) you\b|\b(?:i|we) (?:want|need|would like|'d like|wonder|am wondering)\b|\b(?:curious|wondering|roundup|rundown|breakdown|comparison|leaderboard|ranking) \b|\bversus\b|\bvs\b|\b(?:let's|lets|let us|please) (?:compare|rank|see|look|check)\b").hasMatch(low);
     if (!asks || _asksMeaning(m[0]!.toLowerCase())) continue;
     if (RegExp(r"\bhow (?:do|can|should|could|would|to) (?:i|we|you|one|to|a|an)?\b(?! .{0,40}\b(?:compare|comparing|stack up|doing)\b)|\bwhat makes\b|\bwhy (?:do|does|are|is) .{0,40}\b(?:go|get|become)\b|\b(?:tips|advice|ideas?|suggestions?|brainstorm\w*|explain (?:how|why|what))\b|\b(?:would|might|could) (?!you\b)|\bwill (?!you\b)|\b(?:should|shall) (?:i|we)\b").hasMatch(low)) continue;
     if (RegExp(r"\b(?:my|our|mine|ours|these|those|the two|both|her|his|their) (?:\w+ ){0,3}(?:videos?|posts?|drafts?|shorts?|reels?|clips?|titles?|hooks?|thumbnails?|versions?|captions?|ideas?|scripts?|covers?|intros?)\b").hasMatch(low)) continue;
     final timed = any(_freshWords) || RegExp(r'\b(?:so far|yesterday|tonight|still|anymore|this (?:year|season|quarter|morning)|last (?:year|quarter)|past (?:year|day)|hours)\b|\b20[2-9]\d\b').hasMatch(low);
-    final measured = any(_performed) || RegExp(r'\bmost (?:views|likes|shared|shares|comments|followers|upvotes|upvoted|plays|saves|saved|reactions|reposts|impressions|talked about|successful)\b').hasMatch(low);
+    final measured = any(_performed) || RegExp(r'\bmost (?:views|viewers|eyeballs|attention|traffic|clicks|likes|shared|shares|comments|followers|upvotes|upvoted|plays|saves|saved|reactions|reposts|impressions|talked about|successful)\b').hasMatch(low);
     final several = places.length > 1 && RegExp(r'\b(?:compare\w*|comparison|versus|vs|against|or|stack up|side by side|rank\w*|which)\b').hasMatch(low);
     if (measured && !RegExp(r'\bpopular (?:opinion|culture|belief)\b').hasMatch(low)) return true;
     // "Best" and "working" are about now only with a time and more than one
