@@ -640,6 +640,7 @@ extension _WorkspaceViews on _DeskState {
       'Monitor this topic',
       (c, update) => [
         const Text('Optional public checks run only while this device is on.'),
+        const SizedBox(height: 8),
         DropdownButtonFormField<ResearchPlatform>(
           initialValue: platform,
           decoration: const InputDecoration(labelText: 'Network'),
