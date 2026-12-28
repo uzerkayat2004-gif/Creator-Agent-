@@ -416,6 +416,32 @@ extension TopicWatches on AgentController {
     final address = seed.channel?.address;
     final projectId = '${monitor['projectId']}';
     if (viaMonid) {
+      final research = bridge?.research;
+      final channel = address == null
+          ? null
+          : ResearchResource.parse(ResearchPlatform.youtube, address);
+      if (research != null && (address == null || channel != null)) {
+        final request = watchlistRequest(
+          operationId: requestId,
+          caller: ResearchCaller(
+            roleId: ResearchCaller.ownerRole,
+            threadKey: 'home',
+            projectId: projectId,
+          ),
+          projectId: projectId,
+          itemId: monitor['itemId']?.toString(),
+          channel: channel,
+          query: address == null ? seed.query : null,
+          origin: manual ? ResearchOrigin.manual : ResearchOrigin.scheduled,
+        );
+        final answer = await research.dispatcher.dispatch(request);
+        final result = VideoLookup.research(
+          answer,
+          allowFallback: research.dispatcher.gate.check(request) == null,
+        );
+        if (result == null) throw const DeviceWorkStopped();
+        return result;
+      }
       final result = await monid.lookup(
         address == null
             ? '/free/youtube/search'
@@ -553,7 +579,7 @@ extension TopicWatches on AgentController {
             manual: manual,
             viaMonid: viaMonid,
           );
-          if (result.answered) break;
+          if (result.answered || !result.allowFallback) break;
         }
         if (_disposed || allPaused || monitor['enabled'] != true) {
           throw const DeviceWorkStopped();

@@ -74,23 +74,23 @@ substitutes another.
 
 ## Watches
 
-`PublicVideo`, `VideoLookup` and `LookupStatus` exist only on Phase 1, so the
-adapter targets their serialized shape and names, and neither is changed.
+`PublicVideo`, `VideoLookup` and `LookupStatus` are the Phase 1 watch types.
+The compatibility runner adapts typed Monid results before handing them to
+the same delivery path.
 
 | Research side | Phase 1 side |
 | --- | --- |
-| `watchRow` for a YouTube video | same keys as `PublicVideo.toJson` |
+| `watchRow` for a YouTube video | `PublicVideo` fields, including an optional handle for matching |
 | `watchRow` otherwise | own `platform` and `kind`; `id` is `platform:canonicalId` |
 | `watchStatusName` | a `LookupStatus` name; `disconnected` and `unsupported` become `denied` |
 | `cancelled` | null: not an attempt, nothing marked checked |
 | `ResearchResponse.retryAfter`, `retrievedAt` | `VideoLookup.retryAfter`, `retrievedAt` |
-| `newWatchRows` | existing `lastSeenIds`; bare video IDs still match |
+| `newWatchlistRows` | deduplicates adapted results; the runner still uses `lastSeenIds` to suppress repeats |
 
-Still needed in the integration layer: Phase 1 `topic_watches.dart` reads
-`PublicVideo` objects from `VideoLookup`. YouTube watches can stay on that path.
-Watches on other networks need it to accept `watchRow` maps in the outbox and
-brief text, which should name the row's own network. No scheduler or retry loop
-is added here.
+`topic_watches.dart` uses the existing watch's request ID and consent settings
+for typed YouTube search and channel uploads. The direct YouTube fallback,
+call budget, retries, outbox and check-in schedule are still owned by the
+watch runner. The runner remains YouTube-only.
 
 ## Checkpoint B: providers and wiring
 
@@ -138,9 +138,9 @@ Shared files touched:
 
 ### Still on their own paths
 
-- `creator_schedule.dart` watches (base and Phase 1) call `MonidClient` or the
-  `youtube_search` helper directly. `watchlistRequests` and `newWatchlistRows`
-  are ready for them; nothing calls these yet.
+- YouTube watches still use the direct YouTube helper when the existing
+  fallback policy allows it; they retain the legacy Monid adapter when the
+  typed service is absent.
 - Phase 1's `ca_youtube_*` changes, if any, must be merged with the routing in
   `creator_bridge.dart`.
 

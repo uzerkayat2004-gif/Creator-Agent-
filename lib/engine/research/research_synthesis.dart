@@ -157,21 +157,43 @@ List<ResearchRequest> watchlistRequests({
   for (final channel in {
     for (final c in channels) '${c.platform.name}:${c.id}': c,
   }.values)
-    ResearchRequest(
+    watchlistRequest(
       operationId: '$requestId:${channel.platform.name}:${channel.id}',
-      purpose: ResearchPurpose.watch,
       caller: caller,
       projectId: projectId,
-      need: ResearchNeed(
-        platform: channel.platform,
-        operation: ResearchOperation.uploads,
-        resource: channel,
-      ),
-      maxAge: ResearchRequest.freshMaxAge,
+      channel: channel,
       origin: origin,
       cancellation: cancellation,
     ),
 ];
+
+ResearchRequest watchlistRequest({
+  required String operationId,
+  required ResearchCaller caller,
+  required String projectId,
+  required ResearchOrigin origin,
+  ResearchResource? channel,
+  String? query,
+  String? itemId,
+  ResearchCancellation? cancellation,
+}) => ResearchRequest(
+  operationId: operationId,
+  purpose: ResearchPurpose.watch,
+  caller: caller,
+  projectId: projectId,
+  itemId: itemId,
+  need: ResearchNeed(
+    platform: channel?.platform ?? ResearchPlatform.youtube,
+    operation: channel == null
+        ? ResearchOperation.search
+        : ResearchOperation.uploads,
+    resource: channel,
+    query: query,
+  ),
+  maxAge: ResearchRequest.freshMaxAge,
+  origin: origin,
+  cancellation: cancellation,
+);
 
 /// Rows not seen before across a watchlist, in Phase 1's watch row shape.
 List<Map<String, dynamic>> newWatchlistRows(

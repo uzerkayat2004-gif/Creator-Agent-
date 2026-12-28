@@ -587,6 +587,7 @@ void main() {
 
     final requests = <String>[];
     var status = 200;
+    String? runBody;
     Future<(int, String)> transport(
       String method,
       Uri uri,
@@ -602,7 +603,7 @@ void main() {
       return (
         status,
         status == 200
-            ? File(
+            ? runBody ?? File(
                 'test/fixtures/monid/real_run_youtube_search.json',
               ).readAsStringSync()
             : jsonEncode({'retryAfter': 900}),
@@ -612,6 +613,7 @@ void main() {
     setUp(() {
       requests.clear();
       status = 200;
+      runBody = null;
       restart(transport: transport);
       app.vault.write(MonidClient.keyName, 'test-key');
       app.monid.setScheduledEnabled(true);
@@ -624,6 +626,70 @@ void main() {
       expect(tools.calls, isEmpty);
       expect(monitor['newResultCount'], greaterThan(0));
       expect(monitor['coverage'], 'Monid free YouTube search');
+    });
+
+    test('typed watch evidence reaches the brief with its original fields', () async {
+      const id = 'typedVideo1';
+      runBody = jsonEncode({
+        'status': 'COMPLETED',
+        'providerResponse': {'httpStatus': 200},
+        'output': {
+          'results': [
+            {
+              'video_id': id,
+              'title': 'Typed public video',
+              'channel': {'name': 'Artist History', 'handle': '@RomanStudio'},
+              'duration_seconds': 42,
+            },
+            {'video_id': id, 'title': 'Duplicate'},
+            {'video_id': 'otherVideo1', 'channel': 'Other channel'},
+          ],
+        },
+      });
+      final monitor = watch(topic: '', channels: ['RomanStudio'], monidOnly: true);
+      final firstCheck = DateTime(2026, 12, 1, 3);
+      await at(firstCheck);
+      expect(requests.single, startsWith('/free/youtube/search '));
+      expect(monitor['lastOutcome'], 'ok');
+      expect(monitor['lastSeenIds'], [id]);
+      expect((pending().single['items'] as List).single, {
+        'provider': 'Monid',
+        'platform': 'youtube',
+        'id': id,
+        'url': 'https://www.youtube.com/watch?v=$id',
+        'retrievedAt': firstCheck.toIso8601String(),
+        'title': 'Typed public video',
+        'channel': 'Artist History',
+        'durationSec': 42,
+      });
+      expect(tools.calls, isEmpty);
+
+      clock = firstCheck.add(const Duration(minutes: 1));
+      await app.runMonitorNow(monitor);
+      expect(requests, hasLength(1), reason: 'The provider result was cached.');
+      expect(monitor['newResultCount'], 0);
+      expect(pending(), hasLength(1));
+    });
+
+    test('a channel watch uses typed uploads but never without consent', () async {
+      runBody = jsonEncode({
+        'status': 'COMPLETED',
+        'providerResponse': {'httpStatus': 200},
+        'output': {'videos': []},
+      });
+      final monitor = watch(topic: '', channels: ['@RomanStudio'], monidOnly: true);
+      app.monid.setScheduledEnabled(false);
+      await at(DateTime(2026, 12, 1, 3));
+      expect(requests, isEmpty);
+      expect(monitor['lastOutcome'], 'denied');
+
+      app.monid.setScheduledEnabled(true);
+      await at(DateTime(2026, 12, 2, 3));
+      expect(requests.single, startsWith('/free/youtube/channel-videos '));
+      expect(requests.single, contains('"channel":"@RomanStudio"'));
+      expect(monitor['lastOutcome'], 'empty');
+      expect(tools.calls, isEmpty);
+      expect(pending(), isEmpty);
     });
 
     test('a rate limit falls back to the direct lookup within the budget', () async {

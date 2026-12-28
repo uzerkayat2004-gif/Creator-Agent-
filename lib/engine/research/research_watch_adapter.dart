@@ -47,6 +47,7 @@ Map<String, dynamic> watchRow(ResearchEvidence e) => isYouTubeVideo(e)
         'retrievedAt': e.observedAt.toIso8601String(),
         'title': ?e.title,
         'channel': ?e.author,
+        'channelHandle': ?e.channelHandle,
         'publishedAt': ?e.publishedAt?.toIso8601String(),
         'durationSec': ?e.durationSec,
         'views': ?e.metric('views')?.round(),
