@@ -632,6 +632,23 @@ extension _AppDialogs on _DeskState {
             u(() {});
           },
         ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Learn from earlier chats'),
+          subtitle: Text(
+            'On: chats already on this device are read once, here, for choices you made. Nothing is sent. Off: only new messages count.',
+            style: small,
+          ),
+          value: ws.data['learnFromEarlier'] != false,
+          onChanged: !ws.learnEnabled
+              ? null
+              : (v) {
+                  ws.data['learnFromEarlier'] = v;
+                  if (v) ws.learnFromHistory();
+                  refresh();
+                  u(() {});
+                },
+        ),
         Text(
           'These work on their own. /note saves a line on this device and sends nothing. Starting a message with "off the record" sends it once and keeps it out of recall and learning. Private words block any message or reply that holds them. Hiding an exchange keeps it here for you but out of recall, search, handoffs and exports. Forgetting a memory erases its words everywhere here, including the chat lines that held them, and starts your chats fresh with the AI. Use /remember for a lasting instruction or /recall to look up past conversations. Google or OpenAI may still keep older messages in your account.',
           style: caption,
@@ -714,10 +731,29 @@ extension _AppDialogs on _DeskState {
                         !ws.ownerConfirmed(m) &&
                         ws.kindOf(m) != 'measurement')
                       statusBadge(
-                        ws.kindOf(m) == 'audience_request'
+                        m['inferred'] == true
+                            ? m['strength'] == 'usual'
+                                  ? 'learned from ${m["evidenceCount"]} stories'
+                                  : 'suggestion only · ${m["evidenceCount"]} stories'
+                            : ws.kindOf(m) == 'audience_request'
                             ? 'from audience'
                             : 'not confirmed by you',
                         color: muted,
+                      ),
+                    if (m['paused'] == true) statusBadge('paused', color: muted),
+                    if (m['status'] == 'active')
+                      IconButton(
+                        tooltip: m['paused'] == true
+                            ? 'Use this again'
+                            : 'Pause. Kept, but not used until you resume it',
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(m['paused'] == true ? Icons.play_arrow_outlined : Icons.pause_outlined, size: 17),
+                        onPressed: () {
+                          ws.pauseMemory(m['id'].toString(), paused: m['paused'] != true);
+                          ws.save();
+                          refresh();
+                          u(() {});
+                        },
                       ),
                     IconButton(
                       tooltip: 'Why this. ${memoryActionEffects["why"]}',
