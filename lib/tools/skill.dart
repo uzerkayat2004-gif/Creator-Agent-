@@ -1,4 +1,5 @@
 import '../data/workspace.dart' show resolveLegacyCommandOrMention;
+import '../engine/turn_policy.dart' show unquoted;
 import 'skill_catalog.g.dart';
 
 /// A reviewed playbook. It can only narrow what a reply may do: [blocks] takes
@@ -49,6 +50,11 @@ List<Skill> _matchingSkills(String agentId, String text) {
 List<Skill> skillsFor(String agentId, String text) =>
     _matchingSkills(agentId, text).take(maxActiveSkills).toList();
 
+bool matchesFootageSkill(String agentId, String text) =>
+    _matchingSkills(agentId, text).any(
+      (skill) => skill.id == 'footage-analysis' || skill.id == 'visual-rights-director',
+    );
+
 /// Tools these playbooks rule out. A mandatory playbook's blocks always hold.
 /// Any other block is lifted only when another matching playbook needs that
 /// tool, because the creator asked for that work too.
@@ -64,5 +70,19 @@ Set<String> blockedBy(List<Skill> skills) {
 
 /// Every restriction that applies to this message, from all matching
 /// playbooks, including those beyond the [maxActiveSkills] shown to the model.
-Set<String> skillBlocks(String agentId, String text) =>
-    blockedBy(_matchingSkills(agentId, text));
+Set<String> skillBlocks(String agentId, String text) {
+  final own = unquoted(text);
+  final matching = _matchingSkills(agentId, own);
+  final blocks = blockedBy(matching);
+  if (RegExp(
+    r"\b(analy[sz]e only|for analysis only|no render(?:ing)?|without rendering|(?:don.t|do not|never) render)\b",
+    caseSensitive: false,
+  ).hasMatch(own)) {
+    for (final skill in skillCatalog) {
+      if (skill.id == 'footage-analysis' && skill.roles.contains(agentId)) {
+        blocks.addAll(skill.blocks);
+      }
+    }
+  }
+  return blocks;
+}

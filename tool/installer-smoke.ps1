@@ -24,6 +24,7 @@ $appRequired = @(
     'docs\QUICKSTART.md',
     'data\toolkit\browser_service.py',
     'data\toolkit\creator_toolkit.py',
+    'data\toolkit\footage_analyzer.py',
     'data\runtime-ref.json'
 )
 $runtimeRequired = @(

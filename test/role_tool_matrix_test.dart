@@ -100,6 +100,7 @@ class _Place {
   final String? pid;
   final String mark;
   late String task, milestone, post, media, pdf, note, shared;
+  String? itemId;
 }
 
 class _World {
@@ -172,6 +173,9 @@ class _World {
         ws.sessionKeyFor('$pid/$i');
       }
       place.milestone = ws.step(project, '$mark milestone')!['id'];
+      place.itemId = ws
+          .createContentItem(workspaceId: pid!, title: '$mark item')
+          .id;
       ws.addProjectSource(
         project,
         title: '$mark source',
@@ -360,6 +364,11 @@ Map<String, dynamic> _args(String tool, _Place t, {bool withProject = true}) {
     'ca_tts_generate' => {...pid, 'text': 'Hello'},
     'ca_transcribe_audio' || 'ca_extract_frames' => {...pid, 'path': t.media},
     'ca_media_probe' => {'path': t.media},
+    'ca_analyze_footage' => {
+      ...pid,
+      'itemId': t.itemId ?? 'missing-item',
+      'assets': <Map<String, dynamic>>[],
+    },
     'ca_generate_cover' => {...pid, 'title': 'Cover'},
     'ca_assemble_timeline' => {
       ...pid,
@@ -477,9 +486,9 @@ void main() {
   tearDown(() => root.deleteSync(recursive: true));
 
   test(
-    'The contract has 66 tools and 8 roles, and each has sample arguments',
+    'The contract has 67 tools and 8 roles, and each has sample arguments',
     () {
-      expect(contract.length, 66);
+      expect(contract.length, 67);
       final w = _World(root);
       for (final tool in contract.keys) {
         expect(() => _args(tool, w.own), returnsNormally, reason: tool);
@@ -494,7 +503,7 @@ void main() {
   for (final agent in _agents) {
     final manager = agent == 'creator-manager';
     test(
-      '$agent: 66 tools x own, foreign, global, missing, archived and revoked targets',
+      '$agent: 67 tools x own, foreign, global, missing, archived and revoked targets',
       () async {
         var ran = 0, allowed = 0, refused = 0;
         final sameAnswer = <String, Map<String, String>>{};

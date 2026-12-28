@@ -147,6 +147,7 @@ class VisualRightsEntry {
     this.attribution,
     this.license,
     this.rightsEvidence,
+    this.evidenceRef,
     this.restrictions = const [],
     this.alternatives = const [],
   });
@@ -159,6 +160,7 @@ class VisualRightsEntry {
     attribution: json['attribution'] as String?,
     license: json['license'] as String?,
     rightsEvidence: json['rightsEvidence'] as String?,
+    evidenceRef: json['evidenceRef'] as String?,
     restrictions: _strings(json['restrictions']),
     alternatives: _strings(json['alternatives']),
   );
@@ -170,6 +172,7 @@ class VisualRightsEntry {
   final String? attribution;
   final String? license;
   final String? rightsEvidence;
+  final String? evidenceRef;
   final List<String> restrictions;
   final List<String> alternatives;
 
@@ -181,6 +184,7 @@ class VisualRightsEntry {
     'attribution': attribution,
     'license': license,
     'rightsEvidence': rightsEvidence,
+    'evidenceRef': evidenceRef,
     'restrictions': restrictions,
     'alternatives': alternatives,
   };
@@ -1082,11 +1086,13 @@ class FootageAnalysisService {
     String? transcriptPath,
     RightsStatus rightsStatus = RightsStatus.unknownReviewRequired,
     CancelToken? cancelToken,
+    void Function()? checkScope,
   }) async {
     final scope = (projectId: projectId, itemId: _safeId(itemId, 'itemId'));
     _safeId(assetId, 'assetId');
     if (shotRole.trim().isEmpty) throw ArgumentError('Shot role is required.');
     cancelToken?.throwIfCancelled();
+    checkScope?.call();
     final scopeToken = _scopeTokens.putIfAbsent(scope, CancelToken.new);
     final project = _projectDir(projectId);
     final dir = _itemDir(project, itemId);
@@ -1152,6 +1158,7 @@ class FootageAnalysisService {
         'Footage changed during analysis; retry with the current input.',
       );
     }
+    checkScope?.call();
     final liveDir = _itemDir(_projectDir(projectId), itemId);
     final current = _inventory(liveDir, scope);
     final old = current.assets
@@ -1265,6 +1272,7 @@ class FootageAnalysisService {
     String? attribution,
     String? license,
     String? primaryRightsEvidence,
+    String? evidenceRef,
     RightsStatus? documentedStatus,
     bool competitorClip = false,
     List<String> restrictions = const [],
@@ -1295,6 +1303,7 @@ class FootageAnalysisService {
       attribution: attribution,
       license: license,
       rightsEvidence: primaryRightsEvidence,
+      evidenceRef: evidenceRef,
       restrictions: restrictions,
       alternatives: alternatives,
     );
@@ -1306,21 +1315,57 @@ class FootageAnalysisService {
     required Iterable<String> requiredShotRoles,
     Timebase timebase = const Timebase(30, 1),
     bool analyzeOnly = true,
+    bool reuseUnchanged = false,
   }) {
     final scope = (projectId: projectId, itemId: _safeId(itemId, 'itemId'));
     final dir = _itemDir(_projectDir(projectId), itemId);
+    final current = _inventory(dir, scope);
+    final roles = requiredShotRoles
+        .map((role) => role.trim())
+        .where((role) => role.isNotEmpty)
+        .toSet()
+        .toList();
+    final prior = _loadPlan(dir, scope);
+    if (reuseUnchanged &&
+        prior != null &&
+        prior.timebase.toString() == timebase.toString() &&
+        prior.analyzeOnly == analyzeOnly &&
+        _pretty(prior.shotRoles) == _pretty(roles)) {
+      return prior;
+    }
+    if (!_recordFile(dir, 'inventory.json').existsSync()) {
+      _writeRecord(dir, 'inventory.json', _pretty(current.toJson()));
+    }
     return _savePlan(
       dir,
-      _inventory(dir, scope),
-      requiredShotRoles
-          .map((role) => role.trim())
-          .where((role) => role.isNotEmpty)
-          .toSet()
-          .toList(),
+      current,
+      roles,
       timebase,
       analyzeOnly,
-      (_loadPlan(dir, scope)?.planVersion ?? 0) + 1,
+      (prior?.planVersion ?? 0) + 1,
     );
+  }
+
+  FootageJson artifactPaths(RoughEditPlan plan) {
+    final scope = (
+      projectId: plan.projectId,
+      itemId: _safeId(plan.itemId, 'itemId'),
+    );
+    final dir = _itemDir(_projectDir(scope.projectId), scope.itemId);
+    final version = plan.planVersion;
+    String path(String filename) {
+      final file = _recordFile(dir, filename);
+      if (!file.existsSync()) {
+        throw StateError('A footage artifact was not saved.');
+      }
+      return file.path;
+    }
+
+    return {
+      'inventoryPath': path('inventory.json'),
+      'path': path('edit_plan_v$version.json'),
+      'shotSheetPath': path('shot_sheet_v$version.md'),
+    };
   }
 
   RoughEditPlan _savePlan(
