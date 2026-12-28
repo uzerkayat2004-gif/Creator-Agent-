@@ -172,6 +172,7 @@ abstract final class CapabilityPolicy {
   }
 
   static const _lookup = {
+    'ca_state_goal',
     'ca_list_tools',
     'ca_list_projects',
     'ca_find_project',

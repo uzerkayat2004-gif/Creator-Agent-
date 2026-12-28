@@ -113,6 +113,15 @@ Iterable<String> _stems(String w) sync* {
   if (w.endsWith('s') && w.length > 3) yield w.substring(0, w.length - 1);
 }
 
+/// Whether [text] names something that can be made, or points at one. Accents
+/// are ignored, since video, post and carousel are near the same in many languages.
+bool namesPiece(String text) {
+  const plain = {'á': 'a', 'à': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a', 'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e', 'í': 'i', 'ì': 'i', 'î': 'i', 'ï': 'i', 'ó': 'o', 'ò': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o', 'ú': 'u', 'ù': 'u', 'û': 'u', 'ü': 'u', 'ç': 'c', 'ñ': 'n'};
+  final low = text.toLowerCase().split('').map((c) => plain[c] ?? c).join();
+  final words = RegExp(r"[\p{L}\p{N}']+", unicode: true).allMatches(low).map((m) => m[0]!).toList();
+  return namedFormat(low) != null || _namesThing(words);
+}
+
 bool _namesThing(List<String> words) => words.any((w) => _in(w, _things));
 
 class _Clause {
@@ -301,6 +310,12 @@ final _agree = RegExp(
   r"^(?:(?:ok|okay|k|yes|yeah|yep|yup|sure|great|perfect|cool|alright|fine|absolutely|definitely|love it|sounds good|sounds great|go ahead|go for it|do it|do that|let's do (?:it|that|this)|lets do (?:it|that|this)|works for me|agreed|deal|please do|that works|make it so|yes please|please|thanks|exactly|good|nice)[ ,.!]*)+$",
   caseSensitive: false,
 );
+
+/// A bare yes, with nothing else asked.
+bool agreesOnly(String text) {
+  final own = normalizeCreatorText(text).trim();
+  return own.length <= 90 && _agree.hasMatch(own);
+}
 
 /// What the manager's last message offered to do, if it ended by offering.
 CreatorGoal? _offered(Workspace ws, String threadKey) {
@@ -538,7 +553,7 @@ CreatorIntent readIntent(Workspace workspace, String text, {required String thre
     contentClass: _contentClass(own),
     destinations: destinations,
     format: format,
-    itemId: goal == CreatorGoal.make && item != null && !said(r'\b(?:first|second|third|fourth|last|latest|it|this|that)\b') ? null : item,
+    itemId: goal == CreatorGoal.make && item != null && !said(r'\b(?:first|second|third|fourth|last|latest|it|this(?! (?:time|week|month|morning|evening|year|once))|that)\b') ? null : item,
     stopAt: stopAt ?? (refusedMake && goal != CreatorGoal.make ? 'discussion' : null),
     private: private,
     oneOff: said(r"\b(?:this time|just (?:this )?once|only (?:for )?today|today only|only this (?:one|time)|for this one|(?:only|just|text only|no \w+) today|for now)\b") && !said(r'\b(?:from now on|always|every time|going forward)\b'),

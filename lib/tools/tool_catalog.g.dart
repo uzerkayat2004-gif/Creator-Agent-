@@ -1,7 +1,7 @@
 // Generated from contracts/tools/tools.json by tool/generate_tools.dart. Do not edit.
 import 'tool_spec.dart';
 
-const toolContractVersion = '0.16.9-tools.5';
+const toolContractVersion = '0.16.9-tools.6';
 
 const toolCatalog = <String, ToolSpec>{
   'ca_list_tools': ToolSpec(
@@ -43,6 +43,14 @@ const toolCatalog = <String, ToolSpec>{
     effect: ToolEffect.write,
     roles: ['creator-manager'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['name'], 'properties': {'name': {'type': 'string', 'minLength': 1, 'maxLength': 120}, 'goal': {'type': 'string', 'maxLength': 2000}, 'kind': {'type': 'string', 'enum': ['YouTube Short', 'Founder story', 'Channel review', 'General', 'Live stream', 'Daily content', 'Reels / TikTok', 'Long video']}}},
+  ),
+  'ca_state_goal': ToolSpec(
+    id: 'ca_state_goal',
+    label: 'Start what the creator asked',
+    description: 'Tell the app what the creator\'s current message asks for when you understand it and the app has not already acted: a different wording, a slip or another language. Call it before reading any outside page. The app checks it against the creator\'s own words and then starts, sets up, revises, saves, pauses, cancels or resumes the private work itself. It never publishes. Do not use it for questions, stories or feelings.',
+    effect: ToolEffect.write,
+    roles: ['creator-manager', 'project-manager'],
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['goal', 'quote'], 'properties': {'goal': {'type': 'string', 'enum': ['make', 'revise', 'setup', 'save', 'status', 'pause', 'cancel', 'resume']}, 'quote': {'type': 'string', 'minLength': 1, 'maxLength': 600, 'description': 'The creator\'s exact words that ask for it, copied from the current message.'}, 'about': {'type': 'string', 'maxLength': 200, 'description': 'The subject, in the creator\'s exact words.'}, 'format': {'type': 'string', 'enum': ['short_video', 'long_video', 'carousel', 'thread', 'article', 'image', 'audio', 'text']}, 'item': {'type': 'string', 'maxLength': 200, 'description': 'The saved item it concerns, by title or id.'}, 'project': {'type': 'string', 'maxLength': 200, 'description': 'The project the creator named, from Main Chat only.'}}},
   ),
   'ca_add_milestone': ToolSpec(
     id: 'ca_add_milestone',
