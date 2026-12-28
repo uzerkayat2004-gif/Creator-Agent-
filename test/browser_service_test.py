@@ -78,6 +78,42 @@ class Scheduler(unittest.TestCase):
         self.assertFalse(calls[1][2].exists())
         self.assertTrue((owner / "ca_paused").exists())
 
+    def test_account_storage_wire_paths_and_anonymous_override(self):
+        account = {"storageKind": "connectionDedicated", "storageKey": "acct_key",
+                   "storagePath": "account-profiles/0123456789abcdef/acct_key",
+                   "connectionId": "connection", "provider": "youtube", "expectedChannelId": "channel",
+                   "revocationGeneration": 2, "lockId": "lock_acct_key", "tabGroupWorkspaceId": "project",
+                   "tabGroupRole": "producer"}
+        captured = []
+
+        def observe(worker, req):
+            captured.append((worker.identity, req.copy(), worker._storage(req["projectId"], req["role"])))
+            return {"ok": True}
+
+        with patch.object(b._ProfileWorker, "_handle", observe):
+            run = lambda **kwargs: self.manager.dispatch({"action": "status", **kwargs})
+            self.assertTrue(run(**account)["ok"])
+            self.assertTrue(run(storageKind="legacyShared", storageKey="legacy_shared",
+                                storagePath="shared-browser/site-data")["ok"])
+            self.assertTrue(run(storageKind="legacyWorkspaceRole", storageKey="legacy",
+                                storagePath="browser-profiles/project/producer", projectId="project",
+                                role="producer")["ok"])
+            for invalid in ("../account-profiles/acct_key", "/account-profiles/0123456789abcdef/acct_key",
+                            "C:\\account-profiles\\0123456789abcdef\\acct_key",
+                            ".config/chromium/Default", "account-profiles/0123456789abcdef/other"):
+                self.assertFalse(run(**{**account, "storagePath": invalid})["ok"])
+            self.assertTrue(run(**account, actor="agent", projectId="public")["ok"])
+            self.assertTrue(run(**account, anonymous=True)["ok"])
+        self.assertEqual(captured[0][2], self.root / account["storagePath"])
+        self.assertEqual(captured[0][1]["projectId"], "project")
+        self.assertEqual(captured[0][1]["role"], "producer")
+        self.assertEqual(captured[1][2], self.root / "shared-browser" / "site-data")
+        self.assertEqual(captured[2][2], self.root / "browser-profiles" / "project" / "producer")
+        for identity, req, storage in captured[3:]:
+            self.assertTrue(identity[0].startswith("@anonymous/"))
+            self.assertNotIn("connectionId", req)
+            self.assertFalse(storage.is_relative_to(self.root))
+
     def test_takeover_cancels_queued_work_and_release_is_explicit(self):
         began, queued = threading.Event(), threading.Event()
         target = {"projectId": "p", "role": "producer"}

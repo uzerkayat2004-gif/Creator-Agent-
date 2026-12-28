@@ -399,6 +399,36 @@ JS_SIGNATURES = r"""() => Object.fromEntries([...document.querySelectorAll('[dat
    e.getAttribute('href') || '', e.getAttribute('formaction') || '', (e.form && e.form.getAttribute('action')) || ''].join('|')]))"""
 OWNER_CONTROL = ("set_paused", "takeover", "release_control", "pop_out", "sign_in", "dock", "reset_profile", "stop")
 OWNER_INPUT = ("click", "type", "press", "select", "scroll", "open", "new_tab", "switch_tab", "close_tab", "back", "forward", "reload")
+_STORAGE_FIELDS = ("storageKind", "storageKey", "storagePath", "connectionId", "provider",
+                   "expectedChannelId", "revocationGeneration", "lockId", "tabGroupWorkspaceId",
+                   "tabGroupRole", "persistSession", "allowCredentialEntry")
+_PRODUCTION_PATH = re.compile(
+    r"/(?:google/chrome/user data|microsoft/edge/user data|bravesoftware/brave-browser/user data|"
+    r"chromium/user data|mozilla/firefox/profiles|opera software/opera|application support/google/chrome|"
+    r"application support/microsoft edge|\.config/(?:google-chrome|chromium)|\.mozilla/firefox)(?:/|$)", re.I)
+
+
+def _wire_storage(data_dir, req):
+    kind, key, raw = (req.get(field) for field in ("storageKind", "storageKey", "storagePath"))
+    if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", key) or not isinstance(raw, str):
+        raise ValueError("Invalid browser storage spec.")
+    parts = raw.replace("\\", "/").split("/")
+    workspace, role = req["projectId"], req["role"]
+    if kind == "legacyShared" and parts == ["shared-browser", "site-data"]:
+        identity = ("@shared", "@shared")
+    elif kind == "legacyWorkspaceRole" and list(map(os.path.normcase, parts)) == ["browser-profiles", workspace, role]:
+        identity = (workspace, role)
+    elif (kind == "connectionDedicated" and len(parts) == 3 and parts[0] == "account-profiles"
+          and re.fullmatch(r"[0-9a-f]{16}", parts[1]) and parts[2] == key
+          and isinstance(req.get("connectionId"), str) and req["connectionId"].strip()):
+        identity = ("@account", os.path.normcase("/".join(parts[1:])))
+    else:
+        raise ValueError("Invalid browser storage path.")
+    root = data_dir.resolve()
+    target = root.joinpath(*parts)
+    if target.resolve() != target or _PRODUCTION_PATH.search(target.as_posix()):
+        raise ValueError("Unsafe browser storage path.")
+    return identity
 _AUTH_PATH = re.compile(r"/(?:oauth2?|callback|signin|sign-in|login|log-in|challenge|verify|mfa|2fa|magic-link|reset-password)(?:/|$)", re.I)
 _PRIVATE_QUERY = re.compile(r"token|secret|password|credential|signature|^(code|state|auth|key|session|sig|otp|ticket|samlresponse)$", re.I)
 _TRACKING_QUERY = re.compile(r"^(utm_.*|fbclid|gclid)$", re.I)
@@ -759,13 +789,26 @@ class BrowserManager:
         identity = (os.path.normcase(project), os.path.normcase(role))
         req = {**req, "projectId": identity[0], "role": identity[1]}
         anonymous = (automated or req.get("anonymous") is True or req.get("isolated") is True
+                     or req.get("storageKind") == "anonymousEphemeral"
                      or role.lower() == "researcher"
                      or str(req.get("actor_role", "")).strip().lower() == "researcher")
         if anonymous:
             req = {**req, "anonymous": True, "isolated": True, "shared": False}
-            for field in ("profile", "profile_key", "profileKey", "storage_dir", "project_id"):
+            for field in (*_STORAGE_FIELDS, "profile", "profile_key", "profileKey", "storage_dir", "project_id"):
                 req.pop(field, None)
             identity = ("@anonymous/" + identity[0], identity[1])
+        elif any(field in req for field in ("storageKind", "storagePath", "storageKey")):
+            for target, source in (("projectId", "tabGroupWorkspaceId"), ("role", "tabGroupRole")):
+                if source in req:
+                    value = req[source]
+                    if not isinstance(value, str) or value != _safe_segment(value):
+                        return {"ok": False, "error": "Invalid browser tab group."}
+                    req[target] = os.path.normcase(value)
+            project, role = req["projectId"], req["role"]
+            try:
+                identity = _wire_storage(self.data_dir, req)
+            except (ValueError, OSError, RuntimeError):
+                return {"ok": False, "error": "Invalid browser storage spec or path."}
         elif req.get("profile_key") is not None:
             profile = req["profile_key"]
             if not isinstance(profile, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", profile):
@@ -908,13 +951,15 @@ class _ProfileWorker:
         self.identity = identity
         self.shared = identity == ("@shared", "@shared")
         self.connection = identity[1] if identity[0] == "@connection" else None
-        self.grouped = self.shared or self.connection is not None
+        self.account = identity[1] if identity[0] == "@account" else None
+        self.grouped = self.shared or self.connection is not None or self.account is not None
         self.anonymous = identity[0].startswith("@anonymous/")
         self._temporary = None
-        self.shared_root = (data_dir / "browser-connections" / self.connection
+        self.shared_root = (data_dir / "account-profiles" / self.account if self.account else
+                            data_dir / "browser-connections" / self.connection
                             if self.connection else data_dir / "shared-browser")
         self.data_dir = data_dir
-        self.profiles_root = ((self.shared_root / "tabs") if self.shared or self.connection else
+        self.profiles_root = ((self.shared_root / "tabs") if self.grouped else
                               (data_dir / "browser-profiles")).resolve()
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="browser")
         self.pending = 0
@@ -948,7 +993,8 @@ class _ProfileWorker:
         return False
 
     def _storage(self, project_id: str, role: str) -> Path:
-        storage = self.shared_root / "site-data" if self.grouped else self._profile_dir(project_id, role)
+        storage = (self.shared_root if self.account else self.shared_root / "site-data"
+                   if self.grouped else self._profile_dir(project_id, role))
         if self.connection and not storage.resolve().is_relative_to(self.data_dir.resolve() / "browser-connections"):
             raise ValueError("Invalid browser connection storage.")
         return storage
@@ -2064,16 +2110,25 @@ class _ProfileWorker:
             self._set_action(key, sess, f"Typed into [{ref.lstrip('[]')}]")
         elif action == "press":
             k = str(req.get("key") or "Enter").strip()
-            if k not in ("Enter", "Tab", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "PageDown", "PageUp", "Backspace", "Space"):
+            text = req.get("key_text") if not from_agent else None
+            keys = ("Enter", "Tab", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight",
+                    "PageDown", "PageUp", "Backspace", "Space")
+            owner_keys = ("Delete", "Home", "End", "Shift+Tab")
+            if text is not None and (not isinstance(text, str) or not 1 <= len(text) <= 8 or not text.isprintable()):
+                return {"ok": False, "error": "Unsupported keyboard input."}
+            if text is None and k not in keys and (from_agent or k not in owner_keys):
                 return {"ok": False, "error": f"Unsupported key '{k}'."}
             if from_agent and k in ("Enter", "Space"):
                 focused = pg.locator(":focus").first
                 if focused.count():
                     self._judge(req, focused, hosts, pg.url, "enter" if k == "Enter" else "click")
             self._still_agent(req, pause_file)
-            pg.keyboard.press(k)
-            pg.wait_for_timeout(350)
-            self._set_action(key, sess, f"Pressed {k}")
+            if text is not None:
+                pg.keyboard.insert_text(text)
+            else:
+                pg.keyboard.press(k)
+            pg.wait_for_timeout(45 if pane else 350)
+            self._set_action(key, sess, "Keyboard input")
         elif action == "select":
             ref = str(req.get("ref") or "").strip()
             val = str(req.get("value") or "")

@@ -32,6 +32,7 @@ class SignInCard extends StatefulWidget {
 
 class _SignInCardState extends State<SignInCard> {
   Timer? _timer;
+  BrowserCancellation? _watchRequest;
   bool _open = false, _busy = false, _tried = false;
   String _error = '';
 
@@ -71,8 +72,13 @@ class _SignInCardState extends State<SignInCard> {
   Future<void> _watch() async {
     if (_busy || !_open) return;
     _busy = true;
+    final cancellation = _watchRequest = BrowserCancellation();
     try {
-      final status = await widget.client.call({..._who, 'action': 'status'});
+      final status = await widget.client.callCancellable({
+        ..._who,
+        'action': 'status',
+      }, cancellation: cancellation);
+      if (!mounted || cancellation.isCancelled) return;
       if (status['ok'] != true || status['signInOpen'] == true) return;
       _timer?.cancel();
       final check = await widget.client.call({
@@ -87,6 +93,7 @@ class _SignInCardState extends State<SignInCard> {
         _tried = true;
       });
     } finally {
+      _watchRequest = null;
       _busy = false;
     }
   }
@@ -94,19 +101,19 @@ class _SignInCardState extends State<SignInCard> {
   @override
   void dispose() {
     _timer?.cancel();
+    _watchRequest?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final saved = widget.saved && !_open;
-    final everyone = widget.client.shared;
     final text = _error.isNotEmpty
         ? _error
         : _open
         ? 'Sign in to the account you want in the window that opened, then close it.'
         : saved
-        ? 'Saved on this PC for ${everyone ? 'all your agents' : 'this agent'}. You will not be asked again.'
+        ? 'Saved on this PC for your browser. You will not be asked again while this sign-in is saved. To resume browser work, choose Release control in the Browser pane.'
         : _tried
         ? 'No $_name sign-in was found. Try again and close the window after you are signed in.'
         : 'Opens a normal browser window. You type your password there, not in this chat.';
