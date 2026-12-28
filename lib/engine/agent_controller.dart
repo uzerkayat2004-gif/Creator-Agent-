@@ -22,6 +22,7 @@ import 'evidence_rows.dart' hide evidenceRows, rowSeconds;
 import 'desktop_request.dart';
 import '../platform/gateway_client.dart';
 import 'provider.dart';
+import 'production/production_job.dart';
 import 'intent.dart';
 import 'upgrade_backup.dart';
 import '../data/operations.dart';
@@ -264,6 +265,18 @@ class AgentController extends ChangeNotifier {
       onSave: () => notifyListeners(),
       onDelegate: _handleDelegation,
       onStatedGoal: _onStatedGoal,
+      onTimeline: (thread, args, current) async {
+        final run = _activeRuns[thread];
+        final item = workspace.itemForThread(thread);
+        if (run == null || run.automated || run.intent?.private != false ||
+            (run.evidence?.readOutside ?? false) || item?.id != args['itemId'] ||
+            ProductionJob.actionFor(run.asked) != args['action']) {
+          return {'ok': false, 'error': 'Ask the creator which change to make on the active cut.'};
+        }
+        return work.production.command(thread, args,
+            requestId: run.userMessageId, text: run.asked,
+            current: () => current() && identical(_activeRuns[thread], run));
+      },
       computer: computer,
       assignmentItem: assignmentItem ?? workspace.itemForThread,
       answering: (thread) => _activeRuns[thread]?.automated == false ? _activeRuns[thread]?.userMessageId : null,
@@ -1735,7 +1748,8 @@ class AgentController extends ChangeNotifier {
           _watchReply(text, threadKey, project) ??
           (isBusy(threadKey) || project?['closed'] == true
               ? null
-              : await work.reply(
+              : await work.production.reply(text, threadKey, project, messageId) ??
+                await work.reply(
                   text,
                   threadKey,
                   project,

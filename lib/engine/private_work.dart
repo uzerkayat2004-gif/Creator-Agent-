@@ -29,6 +29,8 @@ final class _WorkStop implements Exception {
 /// combined question, and carrying on with the same job afterwards.
 class PrivateWork {
   PrivateWork(this.ctrl);
+  late final production = ProductionJob(this, launch: _launch,
+      notify: ctrl._goalChanged, disposed: () => ctrl._disposed);
   final AgentController ctrl;
   Workspace get ws => ctrl.workspace;
 
@@ -438,6 +440,7 @@ class PrivateWork {
   /// Stops [job] when a rule or preference behind it no longer stands, and
   /// works out again how it should be made. True when it was stopped.
   bool recheck(Data job) {
+    if (job['timelineJob'] == true) return false; // Rechecked against the version at each media step.
     if (job['needsRecheck'] != true &&
         !_ruleGone(job) &&
         briefStillStands(ws, _briefOf(job), now: ctrl.timeNow())) {
@@ -554,6 +557,7 @@ class PrivateWork {
   Future<Data> _perform(Data job) async {
     if (job['status'] != 'running' || ctrl._disposed || recheck(job)) return job;
     job['attempts'] = (job['attempts'] as int? ?? 0) + 1;
+    if (job['timelineJob'] == true) return production.perform(job);
     final run = _WorkRun(this, job);
     final result = await _runWorkspaceGoal(
       ctrl,
@@ -667,6 +671,7 @@ class PrivateWork {
 
   void stop(Data job) {
     if (!_open.contains(job['status']) && job['status'] != 'failed') return;
+    production.cancel(job);
     job['status'] = 'cancelled';
     job['reason'] = 'Stopped by you. The sources, plan and finished files are kept.';
     job.remove('gate');
@@ -675,17 +680,18 @@ class PrivateWork {
     for (final step in (job['steps'] as List).whereType<Map>()) {
       if (step['status'] == 'running') step['status'] = 'pending';
     }
-    unawaited(ctrl.engine.chatAbort(_session(job)));
+    if (job['timelineJob'] != true) unawaited(ctrl.engine.chatAbort(_session(job)));
     ws.save();
     ctrl._goalChanged();
   }
 
   void pause(Data job) {
     if (!_open.contains(job['status'])) return;
+    production.cancel(job);
     job['status'] = 'paused';
     job['pausedBy'] = 'you';
     job['reason'] = 'Paused by you.';
-    unawaited(ctrl.engine.chatAbort(_session(job)));
+    if (job['timelineJob'] != true) unawaited(ctrl.engine.chatAbort(_session(job)));
     ws.save();
     ctrl._goalChanged();
   }
