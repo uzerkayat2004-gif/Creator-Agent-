@@ -51,6 +51,7 @@ import '../tools/change_evidence.dart';
 
 part 'creator_schedule.dart';
 part 'topic_watches.dart';
+part 'watch_chat.dart';
 part 'workspace_goal.dart';
 part 'manager_access.dart';
 part 'workspace_research.dart';
@@ -1657,6 +1658,29 @@ class AgentController extends ChangeNotifier {
         );
       }
       workspace.allowAgain(text);
+    }
+    if (!automated &&
+        !isPairDraft &&
+        parentRun == null &&
+        retryUserMessageId == null &&
+        roleIdx == 0 &&
+        !phoneLink.isReader &&
+        !isBlockedContent(text)) {
+      final reply = _watchReply(text, threadKey, project);
+      if (reply != null) {
+        workspace.add(threadKey, text, me: true, origin: 'local');
+        workspace.add(
+          threadKey,
+          reply,
+          source: 'Creator manager',
+          origin: 'local',
+          state: 'complete',
+        );
+        _maybeFirstMessageBrief(threadKey: threadKey, automated: automated);
+        workspace.save();
+        notifyListeners();
+        return const SendResult(SendOutcome.handledLocally);
+      }
     }
     if (threadKey == 'home' &&
         project == null &&
