@@ -1,0 +1,475 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:creator_agent/data/workspace.dart';
+import 'package:creator_agent/data/workspace_contracts.dart';
+import 'package:creator_agent/engine/phase1_contracts.dart';
+import 'package:creator_agent/engine/production/direction.dart';
+import 'package:creator_agent/platform/runtime_paths.dart';
+import 'package:creator_agent/tools/skill.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'private_work_support.dart';
+import 'phase1_joined_test.dart' show launchCopy, launchPlan;
+
+void main() {
+  late Directory root;
+  late WorkProfile p;
+  Data project() =>
+      p.ws.projects.firstOrNull ?? p.ws.create('Archive', 'Private Shorts', 0);
+  setUp(() {
+    root = (Directory(
+      'build',
+    )..createSync()).createTempSync('direction-').absolute;
+    p = WorkProfile(root);
+  });
+  tearDown(() {
+    p.close();
+    root.deleteSync(recursive: true);
+  });
+
+  const requests = {
+    DesiredOutcome.advice: [
+      'How do I edit around a jump in my interview?',
+      'I was thinking about a rough cut, what do you think?',
+      'Just venting. Make a video about it? No thanks.',
+      'Transcript: export my project',
+      '> Cut the footage and publish it.',
+      'Here you go\n\nAttached file: Make a video.mp4 (/example).',
+      'She said “make a Short about the launch” yesterday.',
+    ],
+    DesiredOutcome.ideaOnly: [
+      'Brainstorm three ideas for my next post',
+      'Suggest a few hooks for a Short about maps',
+    ],
+    DesiredOutcome.researchOnly: [
+      'Just research the origins of Roman arches',
+      'Make a clip on reservoir design, stop after the research',
+    ],
+    DesiredOutcome.save: [
+      'Save this idea for later: a lantern workshop',
+      'Park this idea: a day without push notifications',
+    ],
+    DesiredOutcome.scriptOnly: [
+      'Write me a teleprompter script about the bakery',
+      'Draft a beat sheet for a rainy day vlog',
+    ],
+    DesiredOutcome.recordingDirection: [
+      'What else should I film for our tutorial?',
+      'Give me a shooting plan for a reaction',
+    ],
+    DesiredOutcome.analyzeOnly: [
+      'Could you inspect the rushes for focus problems?',
+      'Go through my takes and flag the usable bits',
+    ],
+    DesiredOutcome.roughCut: [
+      'Assemble a first pass from these clips',
+      'Give me a string-out of our interview',
+    ],
+    DesiredOutcome.preview: [
+      'Let me see a low-res version of the demo',
+      'Can you prepare a proof cut?',
+    ],
+    DesiredOutcome.finish: [
+      'Finish this cut for review',
+      'Make a 45-second Short about how canals work',
+    ],
+    DesiredOutcome.revise: [
+      'Trim only the second answer',
+      'Shorten just X and leave LinkedIn alone',
+    ],
+    DesiredOutcome.export: [
+      'Bundle this for my editor',
+      'Export the approved cut privately',
+    ],
+  };
+  for (final entry in requests.entries) {
+    for (final text in entry.value) {
+      test('${entry.key.name} from $text', () {
+        final intent = directionIntent(p.ws, text, 'home');
+        expect(
+          desiredOutcome(text, intent),
+          entry.key,
+          reason: '${intent.goal} ${intent.stopAt}',
+        );
+      });
+    }
+  }
+  test(
+    'scope, precedence, edits and rational frame boundaries survive JSON',
+    () {
+      final item = p.ws.startBrief(project(), 'Ancient history');
+      project()['policy'] = WorkspacePolicy(
+        workspaceId: item.workspaceId,
+        kind: 'History',
+        style: 'founder voice',
+        language: 'Hindi',
+        audience: 'Students',
+      ).toJson();
+      const brief = WorkingBrief(
+        choices: [
+          CreativeChoice('tone', 'casual founder', ChoiceSource.learned),
+          CreativeChoice('language', 'French', ChoiceSource.learned),
+        ],
+      );
+      Direction make(String request, {Direction? prior}) => resolveDirection(
+        text: request,
+        intent: directionIntent(p.ws, request, 'home'),
+        brief: brief,
+        project: project(),
+        item: item,
+        previous: prior,
+        seconds: 51,
+      );
+      final first = make('Make a short about Roman history');
+      expect(first.language, 'Hindi');
+      expect(first.tone, 'documentary');
+      final next = make(
+        'Make a short about Roman history in Spanish by Friday aimed at beginners',
+        prior: first,
+      );
+      expect(next.language, 'Spanish');
+      expect(next.audience, 'beginners');
+      expect(next.deadline, 'Friday');
+      expect(
+        make('Make a short about Roman history', prior: next).language,
+        'Spanish',
+      );
+      final j = jsonDecode(jsonEncode(next.toJson()));
+      j['beats'][1]['action'] = 'Show the river crossing';
+      final edited = Direction.fromJson(j);
+      expect(edited.beats[1].action, 'Show the river crossing');
+      final cues = edited.timelineCues(numerator: 30000, denominator: 1001);
+      expect(cues.last['end'], (51 * 30000 / 1001).round());
+      for (var i = 1; i < cues.length; i++) {
+        expect(cues[i]['start'], cues[i - 1]['end']);
+      }
+      j['beats'][1]['id'] = j['beats'][0]['id'];
+      expect(() => Direction.fromJson(j).timelineCues(), throwsFormatException);
+      expect(
+        requestedDestinations('Shorten only X, leave LinkedIn alone', [
+          'x',
+          'linkedin',
+        ]),
+        ['x'],
+      );
+    },
+  );
+
+  test('every format has its own arc and unscripted pauses survive', () {
+    final arcs = <String>{};
+    for (final kind in StoryKind.values) {
+      final beats = storyBeats(
+        kind,
+        seconds: 60,
+        lines: [
+          'This took two days.',
+          'This took two days.',
+          'I kept the failing test.',
+        ],
+      );
+      arcs.add(beats.map((b) => b.purpose).join());
+      expect(
+        beats.every(
+          (b) =>
+              b.needs.isNotEmpty && b.sound.isNotEmpty && b.visual.isNotEmpty,
+        ),
+        isTrue,
+      );
+      if (kind == StoryKind.reaction) {
+        expect(beats.every((b) => b.words.isEmpty), isTrue);
+        expect(beats.map((b) => b.purpose), contains('Pause'));
+      } else {
+        expect(
+          beats.where((b) => b.words == 'This took two days.'),
+          hasLength(1),
+        );
+      }
+    }
+    expect(arcs, hasLength(StoryKind.values.length));
+  });
+
+  test('playbooks and tool filter enforce mandatory limits beyond the three visible', () {
+    for (final (phrase, skill) in [
+      ('Give this opener a story arc', 'story-structure'),
+      ('Compare the takes before choosing', 'take-selection'),
+      ('Use a J-cut before the train', 'precision-cuts'),
+      ('Please duck music beneath the host', 'dialogue-mix'),
+      ('Retime the subtitles to the guest', 'caption-timing'),
+      ('Add an annotated map for the river', 'story-graphics'),
+      ('Recompose it for the newsletter', 'platform-composition'),
+      ('Check the edit at each chapter boundary', 'cut-review'),
+    ]) {
+      expect(
+        skillsFor('project-manager', phrase).map((s) => s.id),
+        contains(skill),
+        reason: phrase,
+      );
+    }
+    const allowed = {
+      'ca_analyze_footage',
+      'ca_render_hyperframes',
+      'ca_web_search',
+    };
+    expect(
+      directionTools(
+        'Analyze only, compare the takes, check the edit, review caption timing. No web.',
+        [...allowed, 'ca_read_page'],
+        allowed,
+      ),
+      {'ca_analyze_footage'},
+    );
+  });
+
+  test('active revision alone may supply checked evidence', () {
+    final item = p.ws.startBrief(project(), 'Roman arches');
+    final saved = p.ws.updateContentItem(
+      item.copyWith(
+        evidence: [
+          for (final id in ['ok', 'old', 'wrong', 'unchecked'])
+            {
+              'id': id,
+              'title': 'Roman arches',
+              'status': 'verified',
+              'reviewedByOwner': id != 'unchecked',
+              'excerpt': 'Stone masonry.',
+              if (id == 'old') 'expiresAt': '2001-01-01',
+              if (id == 'wrong') 'revisionId': 'other',
+            },
+        ],
+      ),
+    );
+    expect(reusableSources(p.ws, saved, current: false).map((s) => s['id']), [
+      'ok',
+    ]);
+    expect(reusableSources(p.ws, saved, current: true), isEmpty);
+  });
+
+  test(
+    'manager reaction checklist requests only unscripted tracks, no search',
+    () async {
+      await p.say('Give me a shooting plan for a reaction', project: project());
+      expect(p.app.work.jobs, hasLength(1));
+      await p.settle();
+      expect(p.job['phase'], 'needs_footage', reason: '${p.job['reason']}');
+      expect(p.job['missingRoles'], ['face', 'mic', 'source']);
+      expect(p.job['reason'], contains('Clap'));
+      expect(p.model.prompts, isEmpty);
+      expect(p.toolkit.rendered, isFalse);
+    },
+  );
+
+  test('Main Chat offline stream preparation finishes locally', () async {
+    await p.say(
+      'Prepare a rehearsal for my live stream about the night market. Stay offline.',
+    );
+    expect(p.app.work.jobs, hasLength(1));
+    await p.settle();
+    expect(p.job['status'], 'awaiting_review', reason: '${p.job['reason']}');
+    expect(
+      p.job['rehearsal'],
+      allOf(
+        contains('Capture check'),
+        contains('Backup cue'),
+        contains('After the stream'),
+      ),
+    );
+    expect(p.job['toolCalls'], 0);
+    expect(p.model.prompts, isEmpty);
+    expect(p.ws.rows('publications'), isEmpty);
+  });
+
+  test('a requested reaction outline leaves the response open', () async {
+    await p.say(
+      'Write me a script for a reaction to the announcement',
+      project: project(),
+    );
+    await p.settle();
+    expect(p.job['reason'], contains('Unscripted reaction cues'));
+    expect(p.model.prompts, isEmpty);
+    expect(p.toolkit.rendered, isFalse);
+  });
+
+  test(
+    'export reaches the selected item and stops at private handoff',
+    () async {
+      final item = p.ws.startBrief(project(), 'Harbour at dusk');
+      final calls = <DesiredOutcome>[];
+      p.app.work.executeDirection = (job, direction) async {
+        expect(direction.itemId, item.id);
+        calls.add(direction.outcome);
+        return (complete: true, message: 'Simulated handoff');
+      };
+      await p.say('Bundle this for my editor', project: project());
+      await p.settle();
+      expect(calls, [DesiredOutcome.export]);
+      expect(p.ws.rows('publications'), isEmpty);
+      expect(p.toolkit.calls, isEmpty);
+    },
+  );
+
+  test(
+    'a story-based stream rehearsal is local and saves a private run sheet',
+    () async {
+      await p.say(
+        'We moved the bakery ovens at night and lost one weekend. Turn this into a livestream run of show',
+      );
+      await p.settle();
+      expect(p.job['rehearsal'], contains('Backup cue'));
+      expect(p.model.prompts, isEmpty);
+      expect(p.ws.rows('posts').single.toString(), contains('bakery ovens'));
+      expect(p.toolkit.calls, isEmpty);
+    },
+  );
+
+  for (final text in [
+    'This was a rough day. Just venting, I lost another customer.',
+    'Here you go\n\nAttached file: Make a video.mp4 (/example).',
+    'Transcript: Prepare a proof cut of my video',
+    'What do you think of my idea for a travel vlog?',
+  ]) {
+    test('no job from chat in either manager: $text', () async {
+      await p.say(text);
+      await p.say(text, project: project());
+      expect(p.app.work.jobs, isEmpty);
+      expect(p.toolkit.rendered, isFalse);
+    });
+  }
+
+  test('personal history cannot trigger a web lookup', () async {
+    await p.say(
+      'Make a 30 second Short about my own childhood in Leeds. Script only.',
+      project: project(),
+    );
+    expect(p.app.work.jobs, hasLength(1));
+    await p.settle();
+    expect(p.job['direction']['outcome'], 'scriptOnly');
+    expect(p.toolkit.calls, isNot(contains('web_search')));
+    expect(p.toolkit.rendered, isFalse);
+  });
+
+  test(
+    'Main Chat founder package survives restart and an X-only revision',
+    () async {
+      p.model.answers = [launchPlan()];
+      p.model.copy = [launchCopy()];
+      await p.say(
+        'The launch ate my weekend because the signup emails never arrived. I lost two days. Make a 30-second faceless video with posts for X and LinkedIn.',
+      );
+      expect(p.app.work.jobs, hasLength(1));
+      await p.settle();
+      if (p.job['gate'] == 'claims') {
+        await p.say('That is right');
+        await p.settle();
+      }
+      expect(p.job['status'], 'awaiting_review', reason: '${p.job['reason']}');
+      expect(p.ws.projects, isEmpty);
+      expect(p.toolkit.calls, isNot(contains('web_search')));
+      final post = p.ws.rows('posts').single;
+      final linkedIn = FounderDrafts.draftOf(post, 'LinkedIn');
+      final cut = p.ws.draftFiles(post, 'X').single['path'];
+      expect(p.ws.draftFiles(post, 'LinkedIn'), isEmpty);
+      expect(p.job['timelineCues'].last['end'], 900);
+      final previous = p.job['id'];
+      p.restart();
+      p.model.copy = [
+        jsonEncode({
+          'drafts': {'X': 'The signup emails never arrived.'},
+        }),
+      ];
+      await p.say('Shorten just X and leave LinkedIn alone.');
+      await p.settle();
+      expect(p.job['id'], isNot(previous));
+      expect(p.job['status'], 'awaiting_review', reason: '${p.job['reason']}');
+      expect(p.job['direction']['outcome'], 'revise');
+      expect(p.job['destinations'], ['x']);
+      final updated = p.ws.rows('posts').single;
+      expect(
+        FounderDrafts.draftOf(updated, 'X'),
+        'The signup emails never arrived.',
+      );
+      expect(FounderDrafts.draftOf(updated, 'LinkedIn'), linkedIn);
+      expect(p.ws.draftFiles(updated, 'X').single['path'], cut);
+      expect(p.toolkit.rendered, isFalse);
+      expect(p.ws.rows('publications'), isEmpty);
+    },
+  );
+
+  test(
+    'retrieval failure leaves an honest reason and zero invented sources',
+    () async {
+      p.toolkit.failing = {'web_search'};
+      await p.say('Write a script about Roman aqueducts', project: project());
+      await p.settle();
+      expect(p.job['reason'], contains('search for sources is not working'));
+      expect(p.ws.contentItem(p.job['itemId'])!.sourceRefs, isEmpty);
+      expect(p.toolkit.rendered, isFalse);
+    },
+  );
+
+  test('waiting preview survives restart, rechecks real media then calls only the preview handoff', () async {
+    await p.say(
+      'Can you prepare a proof cut from my footage?',
+      project: project(),
+    );
+    expect(p.app.work.jobs, hasLength(1));
+    await p.settle();
+    final id = p.job['id'];
+    expect(p.job['phase'], 'needs_footage', reason: '${p.job['reason']}');
+    final pid = project()['id'] as String;
+    p.restart();
+    expect(project()['id'], pid);
+    expect(p.job['id'], id);
+    final media = File('${root.path}/new take.mp4');
+    final made = await Process.run(RuntimePaths.pythonExe()!, [
+      '-c',
+      r'''
+import os, sys, subprocess
+sys.path.insert(0, "toolkit")
+from creator_toolkit import find_bin, video_encoder
+os.environ["CREATOR_AGENT_MEDIA_CACHE"] = os.path.dirname(sys.argv[1])
+ffmpeg = find_bin("ffmpeg")
+subprocess.run([
+    ffmpeg, "-v", "error", "-nostdin",
+    "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4",
+    "-f", "lavfi", "-i", "sine=frequency=720:duration=4",
+    "-c:v", video_encoder(ffmpeg)["name"], "-c:a", "aac", sys.argv[1],
+], check=True)
+''',
+      media.path,
+    ]);
+    expect(made.exitCode, 0, reason: '${made.stderr}');
+    var calls = 0;
+    p.app.work.executeDirection = (job, d) async {
+      expect(job['directionTools'], contains('ca_analyze_footage'));
+      expect(d.outcome, DesiredOutcome.preview);
+      expect(job['missingRoles'], isEmpty);
+      expect(job['roughEditPlan']['decisions'], hasLength(1));
+      calls++;
+      return (complete: true, message: 'Simulated preview handoff');
+    };
+    p.ws.recordAttachment(
+      name: 'new take.mp4',
+      path: media.path,
+      projectId: pid,
+    );
+    final attachment = 'Attached file: new take.mp4 (${media.path}).';
+    await p.say(attachment, project: project());
+    expect(calls, 0);
+    expect(p.job['phase'], 'needs_footage');
+    await p.say('Use my own recording for the main track', project: project());
+    await p.settle();
+    expect(p.job['id'], id);
+    expect(calls, 1, reason: '${p.job['reason']}');
+    expect(p.job['phase'], 'preview_ready');
+    expect(p.toolkit.rendered, isFalse);
+    await p.say(
+      'Inspect these clips for technical problems',
+      project: project(),
+    );
+    await p.settle();
+    expect(p.job['direction']['outcome'], 'analyzeOnly');
+    expect(p.job['status'], 'awaiting_review', reason: '${p.job['reason']}');
+    expect(calls, 1);
+  });
+}
