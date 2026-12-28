@@ -110,6 +110,7 @@ class MonidClient {
 
   bool get disabled => _state['disabled'] != null;
   String? get disabledReason => _state['disabled']?.toString();
+  bool get ready => vault.read(keyName)?.trim().isNotEmpty == true && !disabled;
 
   bool get scheduledEnabled => _state['allowScheduled'] == true;
 
@@ -506,7 +507,7 @@ class MonidClient {
     final (status, body) = await _request('POST', '/v1/run', key, {
       'provider': 'sft',
       'endpoint': endpoint,
-      'input': input,
+      'input': {'body': input},
     });
     final response = _decodeMap(body);
     if (response == null && status == 402) {

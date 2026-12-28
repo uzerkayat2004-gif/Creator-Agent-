@@ -16,8 +16,10 @@ void main() {
   late MonidClient client;
   final requests = <Uri>[];
   final requestMethods = <String>[];
+  final runRequests = <Map<String, dynamic>>[];
   var listedPaid = false;
   var missingPrice = false;
+  var realFreeInspectFixture = false;
   var chargedCost = 0.0;
   var asyncRun = false;
   var failPost = false;
@@ -31,8 +33,10 @@ void main() {
       ..write(MonidClient.keyName, 'monid_test_SYNTHETIC123');
     requests.clear();
     requestMethods.clear();
+    runRequests.clear();
     listedPaid = false;
     missingPrice = false;
+    realFreeInspectFixture = false;
     chargedCost = 0;
     asyncRun = false;
     failPost = false;
@@ -52,6 +56,21 @@ void main() {
             expect(headers['authorization'], 'Bearer monid_test_SYNTHETIC123');
             if (url.path == '/v1/inspect') {
               final endpoint = (body as Map)['endpoint'] as String;
+              if (realFreeInspectFixture) {
+                return (
+                  HttpStatus.ok,
+                  jsonEncode({
+                    'provider': 'sft',
+                    'endpoint': endpoint,
+                    'price': {
+                      'type': 'PER_CALL',
+                      'amount': {'value': 0, 'currency': 'USD'},
+                    },
+                    'tags': ['free'],
+                    'offer': {'label': 'Free tier'},
+                  }),
+                );
+              }
               final response = <String, dynamic>{
                 'provider': 'sft',
                 'endpoint': endpoint,
@@ -66,6 +85,9 @@ void main() {
                 'tags': listedPaid ? [] : ['free'],
               };
               return (HttpStatus.ok, jsonEncode(response));
+            }
+            if (url.path == '/v1/run') {
+              runRequests.add(Map<String, dynamic>.from(body as Map));
             }
             if (url.path.startsWith('/v1/runs/')) {
               return (
@@ -107,6 +129,26 @@ void main() {
             );
           },
     );
+  });
+
+  test('real Free tier inspect fixture clears the zero-price gate', () async {
+    realFreeInspectFixture = true;
+    final result = await client.inspect(
+      '/free/youtube/search',
+      useCache: false,
+    );
+    expect(result.outcome, MonidOutcome.ok);
+  });
+
+  test('ready requires a non-empty key and an enabled client', () {
+    expect(client.ready, isTrue);
+    client.setEnabled(false);
+    expect(client.ready, isFalse);
+    client.setEnabled(true);
+    vault.write(MonidClient.keyName, '   ');
+    expect(client.ready, isFalse);
+    vault.delete(MonidClient.keyName);
+    expect(client.ready, isFalse);
   });
 
   tearDown(() {
@@ -221,6 +263,11 @@ void main() {
       }
       final result = await client.lookup(endpoint, input);
       expect(result.outcome, MonidOutcome.empty, reason: 'endpoint $endpoint');
+      expect(runRequests.last, {
+        'provider': 'sft',
+        'endpoint': endpoint,
+        'input': {'body': input},
+      }, reason: 'endpoint $endpoint');
     }
     expect(requests.where((uri) => uri.path == '/v1/run'), hasLength(17));
   });

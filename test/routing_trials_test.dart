@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/engine/monid_client.dart';
 import 'package:creator_agent/tools/creator_toolkit.dart';
 import 'package:creator_agent/engine/role_capabilities.dart';
 import 'package:creator_agent/engine/run_store.dart';
@@ -44,6 +45,7 @@ Future<Box> boot({
   CreatorToolkit? toolkit,
   DateTime Function()? clock,
   bool persist = false,
+  MonidTransport? monidTransport,
 }) async {
   final b = Box()
     ..dir = Directory.systemTemp.createTempSync('ca_routing_trial_')
@@ -59,7 +61,7 @@ Future<Box> boot({
     }
   };
   final engine = FakeEngine(b.link);
-  b.ctrl = AgentController(workspace: b.ws, dataDir: b.dir.path, engine: engine, toolkit: toolkit, clock: clock, autoStart: false);
+  b.ctrl = AgentController(workspace: b.ws, dataDir: b.dir.path, engine: engine, toolkit: toolkit, clock: clock, monidTransport: monidTransport, autoStart: false);
   await engine.connect();
   b.ws.chatMode = chatModeDirect;
   b.ws.data['activeOpenClawModel'] = 'openai/default';
@@ -235,9 +237,13 @@ void main() {
     test('Routing trial: ${t.name}', () async {
       final b = await boot();
       final a = b.ws.create('Alpha launch', 'Video', 0);
-      if (t.route == 'question' || t.name.startsWith('a tool outside')) b.ws.create('Beta recap', 'Short', 0);
+      if (t.route == 'question' || t.name.startsWith('a tool outside')) {
+        b.ws.create('Beta recap', 'Short', 0);
+      }
       expect(a['id'], isNotNull);
-      if (t.route == 'local') b.ws.tasks.add({'id': 'seed', 'text': 'Seeded task', 'done': false});
+      if (t.route == 'local') {
+        b.ws.tasks.add({'id': 'seed', 'text': 'Seeded task', 'done': false});
+      }
       final seeded = b.effects;
       final clock = Stopwatch()..start();
       var ran = 0, blocked = 0, wrong = 0;
@@ -252,7 +258,12 @@ void main() {
         expect(got, t.route, reason: sent.message);
         // Nothing reaches a model unless the route is the model.
         expect(b.toModel.length, t.route == 'ai' ? 1 : 0);
-        if (t.route == 'ai') expect(b.toModel.single['params']['message'], contains(t.say.split('\n').first));
+        if (t.route == 'ai') {
+          expect(
+            b.toModel.single['params']['message'],
+            contains(t.say.split('\n').first),
+          );
+        }
       }
       for (final q in t.asks) {
         final res = await b.model(q.tool, q.args);

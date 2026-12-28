@@ -33,6 +33,27 @@ final class AssignmentService {
 
   String _timestamp() => DateTime.now().toUtc().toIso8601String();
 
+  String _researchItemTitle(String source) {
+    final firstSentence = source.trim().split(RegExp(r'[.!?\n]')).first;
+    final about = RegExp(
+      r'\babout\s+(.+)$',
+      caseSensitive: false,
+    ).firstMatch(firstSentence);
+    var topic = about?.group(1) ?? firstSentence;
+    topic = topic
+        .replaceAll(
+          RegExp(
+            r'\b(use monid|monid|find|search|research|recent|latest|trending|youtube|you\.?tube|shorts?|tiktok|reddit|public|evidence|sources?)\b',
+            caseSensitive: false,
+          ),
+          ' ',
+        )
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (topic.isEmpty) topic = 'Public evidence';
+    return clip('$topic Shorts research', 60);
+  }
+
   void recoverInterrupted() {
     var changed = false;
     for (final record in workspace.delegations) {
@@ -157,8 +178,64 @@ final class AssignmentService {
         error: 'The assignment purpose is private or removed.',
       );
     }
-    final itemKey = itemId ?? workspace.itemForThread(caller.thread)?.id;
-    final item = itemKey == null ? null : workspace.contentItem(itemKey);
+    final purposeText = purpose?.trim().isNotEmpty == true
+        ? purpose!.trim()
+        : instruction.trim();
+    final existing = byRequestId(requestId);
+    if (existing != null) {
+      final existingItem = workspace.contentItem(existing.itemId);
+      final sameRequest =
+          existing.projectId == projectId &&
+          existing.targetThread == '$projectId/$targetRole' &&
+          existing.originThread == caller.thread &&
+          existing.record['instruction'] == instruction.trim() &&
+          existing.record['purpose'] == purposeText &&
+          jsonEncode(existing.record['constraints'] ?? const []) ==
+              jsonEncode(constraints) &&
+          (itemId == null || existing.itemId == itemId) &&
+          (revision == null || existing.revisionId == revision);
+      if (!sameRequest) {
+        return (
+          request: null,
+          error: 'That request ID is already used by another assignment.',
+        );
+      }
+      if (existingItem == null ||
+          existingItem.archived ||
+          existingItem.workspaceId != projectId) {
+        return (
+          request: null,
+          error: 'Choose the exact active item in this project.',
+        );
+      }
+      return (request: existing, error: null);
+    }
+
+    ContentItem? item;
+    if (itemId != null) {
+      item = workspace.contentItem(itemId);
+    } else {
+      item = workspace.itemForThread(caller.thread);
+      if (item == null) {
+        final activeItems = workspace.itemsForWorkspace(projectId);
+        if (activeItems.length == 1) {
+          item = activeItems.single;
+          workspace.focusContent(projectId, item.id);
+        } else if (activeItems.length > 1) {
+          return (
+            request: null,
+            error:
+                'Which item should I use: ${clip(activeItems[0].title, 60)}, ${clip(activeItems[1].title, 60)}?',
+          );
+        } else {
+          item = workspace.startBrief(
+            project,
+            _researchItemTitle(purposeText),
+            stop: 'research_only',
+          );
+        }
+      }
+    }
     if (item == null || item.archived || item.workspaceId != projectId) {
       return (
         request: null,
@@ -203,21 +280,6 @@ final class AssignmentService {
           ),
         )
         .toString();
-    final existing = byRequestId(requestId);
-    if (existing != null) {
-      final sameRequest =
-          existing.record['contentHash'] == contentHash &&
-          existing.projectId == projectId &&
-          existing.targetThread == '$projectId/$targetRole' &&
-          existing.originThread == caller.thread;
-      if (!sameRequest) {
-        return (
-          request: null,
-          error: 'That request ID is already used by another assignment.',
-        );
-      }
-      return (request: existing, error: null);
-    }
     final now = _timestamp();
     final record = <String, dynamic>{
       'schemaVersion': assignmentSchemaVersion,
@@ -249,6 +311,12 @@ final class AssignmentService {
               'ca_youtube_search',
               'ca_youtube_channel',
               'ca_youtube_transcript',
+              'ca_social_search',
+              'ca_social_post',
+              'ca_social_comments',
+              'ca_social_channel',
+              'ca_social_channel_posts',
+              'ca_social_transcript',
               'ca_reddit_search',
               'ca_x_search',
               'ca_feed_fetch',

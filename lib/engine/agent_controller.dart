@@ -147,12 +147,18 @@ class AgentController extends ChangeNotifier {
     AccountBroker? accountBroker,
     this.elevenLabsBaseUrl,
     this.elevenLabsTransport,
+    MonidTransport? monidTransport,
   }) : clock = clock ?? DateTime.now, // Saved keys were always kept in this folder, so it stays their home.
        vault = SecretVault('$dataDir${Platform.pathSeparator}vault')
          ..importFrom(SecretVault('$dataDir${Platform.pathSeparator}openclaw')),
        engine = engine ?? CreatorEngine(dataDir: dataDir) {
     gateway = GatewayClient(vault: vault);
-    monid = MonidClient(vault: vault, workspace: workspace, dataDir: dataDir);
+    monid = MonidClient(
+      vault: vault,
+      workspace: workspace,
+      dataDir: dataDir,
+      transport: monidTransport,
+    );
     unawaited(
       MonidKeyImporter().run(
         appVault: vault,
@@ -850,7 +856,12 @@ class AgentController extends ChangeNotifier {
     // as enforced.
     final kept = inherited?.guidance ?? '';
     if (kept.isNotEmpty) ctx.add('Limits the creator set for this task: $kept');
-    final plan = routeCreatorTurn(text, agentId, followUp: isFollowUp);
+    final plan = routeCreatorTurn(
+      text,
+      agentId,
+      followUp: isFollowUp,
+      monidReady: monid.ready,
+    );
     final wantsTools = plan.needsTools || _needsToolGuidance(text);
     if (!forcePair && plan.guidance.isNotEmpty) ctx.add(plan.guidance);
     if (!forcePair) {
@@ -2113,7 +2124,12 @@ class AgentController extends ChangeNotifier {
       run.story = text.split('\n\nLesson:').first.replaceFirst('Story:\n', '');
       run.projectId = project?['id']?.toString();
     }
-    final plan = routeCreatorTurn(text, route.agentId, followUp: isFollowUp);
+    final plan = routeCreatorTurn(
+      text,
+      route.agentId,
+      followUp: isFollowUp,
+      monidReady: monid.ready,
+    );
     // A handed-on task keeps the limits of the reply that handed it on.
     run.limits = plan.limits.and(
       _activeRuns.values

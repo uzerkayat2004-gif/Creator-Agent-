@@ -26,11 +26,12 @@ ToolRoute routeCreatorTurn(
   String input,
   String agent, {
   bool followUp = false,
+  bool monidReady = false,
 }) {
   final limits = TurnLimits.parse(input);
   if (limits.noTools || limits.offlineOnly) return ToolRoute(const [], limits.guidance, limits);
   final own = unquoted(input).replaceAll(RegExp(r'[ \t]+'), ' ').trim();
-  final plan = _route(own, agent, followUp);
+  final plan = _route(own, agent, followUp, monidReady);
   if (!limits.any) return plan;
   return ToolRoute(
     [for (final t in plan.tools) if (limits.refuses(t) == null) t],
@@ -39,7 +40,7 @@ ToolRoute routeCreatorTurn(
   );
 }
 
-ToolRoute _route(String input, String agent, bool followUp) {
+ToolRoute _route(String input, String agent, bool followUp, bool monidReady) {
   final text = input.trim().toLowerCase();
   bool has(String pattern) => RegExp(pattern).hasMatch(text);
   bool allowed(String tool) => canRoleUseTool(agent, tool);
@@ -193,7 +194,7 @@ ToolRoute _route(String input, String agent, bool followUp) {
     );
   }
   if (has(
-    r'\b(research|trends?|trending|competitors?|verify|latest|search|look up|fact.?check|today|news|find out|sources?)\b',
+    r'\b(research|trends?|trending|competitors?|verify|latest|search|look up|fact.?check|today|news|find out|sources?|monid)\b',
   )) {
     if (agent == 'creator-manager' && has(r'\bproject\b')) {
       return plan(
@@ -212,8 +213,37 @@ ToolRoute _route(String input, String agent, bool followUp) {
         : has(r'\brss\b')
         ? 'ca_feed_fetch'
         : 'ca_web_search';
+    final saveSource = agent == 'researcher'
+        ? 'ca_propose_sources'
+        : 'ca_add_source';
+    if (has(r'\bmonid\b') && !monidReady) {
+      return plan(
+        '$source ca_web_search ca_web_fetch ca_browser_open $saveSource',
+        'Monid is not connected; say so in one line and use the free direct tools. Prefer matching source tools, read primary sources, and cite retrieved URLs.',
+      );
+    }
+    final platformResearch = has(
+      r'\b(youtube|you\.?tube|shorts?|tiktok|reddit)\b',
+    );
+    if (monidReady && (platformResearch || has(r'\bmonid\b'))) {
+      final network = has(r'\btiktok\b')
+          ? 'TikTok'
+          : has(r'\breddit\b')
+          ? 'Reddit'
+          : 'YouTube';
+      return plan(
+        'ca_social_search ca_social_post ca_social_transcript ca_social_comments $source ca_web_search ca_web_fetch ca_browser_open $saveSource',
+        'Use Monid tools automatically for public $network evidence; infer the network from the request (default YouTube) and do not ask the creator first. Fall back to direct free tools if Monid returns a limit or error. Read primary sources and cite retrieved URLs.',
+      );
+    }
+    if (monidReady) {
+      return plan(
+        'ca_social_search $source ca_web_search ca_web_fetch ca_browser_open $saveSource',
+        'Use Monid public search alongside web search for relevant evidence. Default Monid to YouTube when no network is specified. Read primary sources and cite retrieved URLs.',
+      );
+    }
     return plan(
-      '$source ca_web_search ca_web_fetch ca_browser_open ${agent == 'researcher' ? 'ca_propose_sources' : 'ca_add_source'}',
+      '$source ca_web_search ca_web_fetch ca_browser_open $saveSource',
       'Prefer matching source tools. Run independent searches together. Read primary sources, cite retrieved URLs and escalate dynamic pages to the browser.',
     );
   }
