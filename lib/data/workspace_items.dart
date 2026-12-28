@@ -134,6 +134,17 @@ extension WorkspaceItems on Workspace {
     return updated;
   }
 
+  /// Makes a saved revision of this item the one later changes build on.
+  void setCurrentRevision(String itemId, String revisionId) {
+    final item = _requireActiveItem(itemId);
+    if (item.currentRevisionId == revisionId) return;
+    if (!_revisions.any((r) => r['id'] == revisionId && r['itemId'] == itemId)) {
+      throw ArgumentError('That version belongs to another item');
+    }
+    _put(_items, item.copyWith(currentRevisionId: revisionId, updatedAt: now()).toJson());
+    save();
+  }
+
   void _unlinkItemFromAssets(String itemId) {
     for (final row in _assets.toList()) {
       if (!(row['linkedItemIds'] as List).contains(itemId)) continue;

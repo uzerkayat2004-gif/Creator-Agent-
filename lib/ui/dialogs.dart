@@ -252,7 +252,13 @@ extension _AppDialogs on _DeskState {
       ];
     });
     if (yes != true || !mounted) return;
-    final p = ws.create(name, goal, selected ?? Workspace.infer('$name $goal'));
+    final p = setUpProject(
+      ws,
+      name: name,
+      goal: goal,
+      kind: selected ?? Workspace.infer('$name $goal'),
+      fromChat: false,
+    ).project;
     if (p['closed'] == true) {
       reopen(p);
       return;
@@ -274,7 +280,7 @@ extension _AppDialogs on _DeskState {
       (c, u) => [
         Text(p['name'], style: label),
         gap,
-        field('Brief', (s) => goal = s, initial: goal, lines: 3),
+        field('Brief', (s) => goal = s, initial: goal, lines: 8),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Researcher'),
@@ -290,13 +296,7 @@ extension _AppDialogs on _DeskState {
         ),
         FilledButton(
           onPressed: () {
-            p['goal'] = goal.trim();
-            ws.add(
-              '${p["id"]}/0',
-              'Brief updated · $goal',
-              source: 'Project log',
-              origin: 'system',
-            );
+            updateProjectBrief(ws, p, goal);
             refresh();
             Navigator.pop(c);
           },
@@ -632,6 +632,23 @@ extension _AppDialogs on _DeskState {
             u(() {});
           },
         ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Learn from earlier chats'),
+          subtitle: Text(
+            'On: chats already on this device are read once, here, for choices you made. Nothing is sent. Off: only new messages count.',
+            style: small,
+          ),
+          value: ws.data['learnFromEarlier'] != false,
+          onChanged: !ws.learnEnabled
+              ? null
+              : (v) {
+                  ws.data['learnFromEarlier'] = v;
+                  if (v) ws.learnFromHistory();
+                  refresh();
+                  u(() {});
+                },
+        ),
         Text(
           'These work on their own. /note saves a line on this device and sends nothing. Starting a message with "off the record" sends it once and keeps it out of recall and learning. Private words block any message or reply that holds them. Hiding an exchange keeps it here for you but out of recall, search, handoffs and exports. Forgetting a memory erases its words everywhere here, including the chat lines that held them, and starts your chats fresh with the AI. Use /remember for a lasting instruction or /recall to look up past conversations. Google or OpenAI may still keep older messages in your account.',
           style: caption,
@@ -705,6 +722,8 @@ extension _AppDialogs on _DeskState {
                     ),
                     if (ws.accountOf(m) != null)
                       statusBadge('${m["account"]} only', color: muted),
+                    if (m['series'] != null)
+                      statusBadge('${m["series"]} series only', color: muted),
                     if (m['status'] != 'active')
                       statusBadge(m['status'].toString(), color: muted),
                     if (m['status'] == 'active' &&
@@ -714,10 +733,29 @@ extension _AppDialogs on _DeskState {
                         !ws.ownerConfirmed(m) &&
                         ws.kindOf(m) != 'measurement')
                       statusBadge(
-                        ws.kindOf(m) == 'audience_request'
+                        m['inferred'] == true
+                            ? m['strength'] == 'usual'
+                                  ? 'learned from ${m["evidenceCount"]} stories'
+                                  : 'suggestion only · ${m["evidenceCount"]} stories'
+                            : ws.kindOf(m) == 'audience_request'
                             ? 'from audience'
                             : 'not confirmed by you',
                         color: muted,
+                      ),
+                    if (m['paused'] == true) statusBadge('paused', color: muted),
+                    if (m['status'] == 'active')
+                      IconButton(
+                        tooltip: m['paused'] == true
+                            ? 'Use this again'
+                            : 'Pause. Kept, but not used until you resume it',
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(m['paused'] == true ? Icons.play_arrow_outlined : Icons.pause_outlined, size: 17),
+                        onPressed: () {
+                          ws.pauseMemory(m['id'].toString(), paused: m['paused'] != true);
+                          ws.save();
+                          refresh();
+                          u(() {});
+                        },
                       ),
                     IconButton(
                       tooltip: 'Why this. ${memoryActionEffects["why"]}',
@@ -812,8 +850,20 @@ extension _AppDialogs on _DeskState {
                                 value: 'all',
                                 child: Text('Every account'),
                               ),
+                            for (final s in ws.seriesNames)
+                              if (s.toLowerCase() != ws.seriesOf(m))
+                                PopupMenuItem(value: 's:$s', child: Text('Only the $s series')),
+                            if (m['series'] != null)
+                              const PopupMenuItem(value: 's:', child: Text('Every series')),
                           ],
                           onSelected: (v) async {
+                            if (v.startsWith('s:')) {
+                              ws.limitMemoryToSeries(m['id'].toString(), v.substring(2));
+                              ws.save();
+                              refresh();
+                              u(() {});
+                              return;
+                            }
                             var name = v == 'all'
                                 ? ''
                                 : v.startsWith('a:')
@@ -1811,7 +1861,11 @@ extension _AppDialogs on _DeskState {
         workspace: ws,
         project: p,
         initialTab: initialTab,
-        onChanged: refresh,
+        onChanged: () {
+          refresh();
+          // A checked source or added clip may be what the work waited for.
+          ctrl.work.advance();
+        },
         onAssembleVideo: video,
         onRenderHyperframes: () => unawaited(_triggerQuickRoleAction(p, 5)),
         onGenerateVoiceover: () => unawaited(_triggerQuickRoleAction(p, 4)),
@@ -2285,7 +2339,7 @@ extension _AppDialogs on _DeskState {
               onPressed: () async {
                 final yes = await confirm(
                   'Restore this backup?',
-                  '${restoreLabel(point)}. Creator Agent switches to it the next time it starts.',
+                  '${restoreLabel(point)}. Creator Agent switches to it the next time it starts. Things you asked it to forget stay forgotten.',
                   'Restore',
                 );
                 if (!yes) return;

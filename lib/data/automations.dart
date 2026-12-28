@@ -29,8 +29,14 @@ const _weekdayNames = [
 extension Automations on Workspace {
   bool get paused => data['allPaused'] == true;
 
-  /// The 17:00 prompt runs only when the creator turned it on.
+  /// The founder check-in runs only when the creator turned it on.
   bool get eveningPrompt => data['ideaPrompt'] == true;
+
+  Data get founderCheckIn => (data['checkIn'] ??= <String, dynamic>{}) as Data;
+  int get checkInTime => (founderCheckIn['time'] as num?)?.toInt() ?? 17 * 60;
+
+  /// At most once in this many days.
+  int get checkInEvery => ((founderCheckIn['every'] as num?)?.toInt() ?? 1).clamp(1, 30);
 
   /// Drafting privately from verified material when the creator stays silent
   /// needs its own explicit rule.
@@ -46,8 +52,8 @@ extension Automations on Workspace {
       name: 'Morning check-in',
       purpose: 'One report of yesterday: the channel numbers on record, progress, blockers and one next step.',
       trigger:
-          'Every day at $dailyTime, your local time, outside quiet hours. The weekly review joins it on ${_weekdayNames[(weeklyDay - 1) % 7]} and the monthly review from day $monthlyDay.',
-      scope: 'Records saved on this device. Nothing is fetched.',
+          'With your first Main Chat message of the day, at whatever time that is. The weekly review joins it on ${_weekdayNames[(weeklyDay - 1) % 7]} and the monthly review from day $monthlyDay.',
+      scope: 'Records saved on this device, and public posts on the topics of up to two active projects.',
       prerequisites: 'The daily brief is on, work is not paused and this device holds the workspace.',
       actions:
           'Adds one message to Main chat. Nothing is drafted, sent or posted.',
@@ -59,11 +65,11 @@ extension Automations on Workspace {
       id: 'evening',
       name: 'Evening prompt',
       purpose: 'Asks for one real moment from the day, or offers one idea that has evidence behind it.',
-      trigger: 'Every day from 17:00, your local time, outside quiet hours.',
+      trigger: '${checkInEvery == 1 ? 'Every day' : 'At most every $checkInEvery days'} from ${clockLabel(checkInTime)}, your local time, outside quiet hours.',
       scope: 'Audience requests, saved lessons and work finished in the last two days. Your profile goals guide the wording and are never used as an event.',
       prerequisites: 'You turned the evening prompt on and work is not paused.',
       actions: privateDraftRule
-          ? 'Adds one message to Main chat. If you do not answer, saves one private note from verified recent work. Nothing is posted.'
+          ? 'Adds one message to Main chat. If you do not answer, saves one private draft from a story you saved earlier. A topic you chose may also be looked up with a free search. Nothing is posted.'
           : 'Adds one message to Main chat. Nothing is drafted, saved as a story or posted.',
       budget: 'One a day. No AI use.',
       recurrence: 'Daily until you turn it off.',
@@ -93,7 +99,29 @@ extension Automations on Workspace {
       recurrence: 'Once.',
       on: ((data['waitingRetry'] as Map?) ?? const {}).isNotEmpty,
     ),
-    for (final s in creatorSchedules)
+    for (final s in creatorSchedules.where((s) => s['kind'] == 'monitor'))
+      (
+        id: 'schedule:${s["id"]}',
+        name:
+            'Watch · ${[s["topic"], ...(s["channels"] is List ? s["channels"] as List : const [])].map((v) => '${v ?? ''}').where((v) => v.isNotEmpty).join(' · ')}',
+        purpose: 'Looks for new public videos on this topic or channel.',
+        trigger:
+            '${s["cadence"] == 'weekly' ? 'Every week' : 'Every day'} at ${clockLabel((s["minute"] as num?)?.toInt() ?? 0)}, your local time, while the app is open.',
+        scope:
+            'Public YouTube results for ${find('${s["projectId"]}')?["name"] ?? "its project"}.',
+        prerequisites:
+            'The project is open, its Researcher is on and work is not paused.',
+        actions: s['delivery'] == 'notify'
+            ? 'Saves new results and tells you once about recent ones, outside its quiet hours.'
+            : 'Saves new results for your next brief.',
+        budget:
+            'At most ${s["callBudget"] ?? 4} public lookups a check. No AI use.',
+        recurrence: 'Repeats until you pause or remove it.',
+        on: s['enabled'] == true,
+      ),
+    for (final s in creatorSchedules.where(
+      (s) => s['kind'] != 'monitor' && s['minute'] is num,
+    ))
       (
         id: 'schedule:${s["id"]}',
         name: '${s["name"]}',

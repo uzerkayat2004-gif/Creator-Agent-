@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contract": "0.16.6-tools.4",
+  "contract": "0.16.9-tools.6",
   "tools": [
     {
       "id": "ca_list_tools",
@@ -127,7 +127,7 @@
     {
       "id": "ca_create_project",
       "label": "Create project",
-      "description": "Create a Creator Agent project idempotently (returns existing record if the name matches).",
+      "description": "Set up a project the creator has clearly agreed to. The app carries over the agreed plan from the chat. Returns the existing record when it is already set up.",
       "effect": "write",
       "roles": [
         "creator-manager"
@@ -156,8 +156,77 @@
               "Channel review",
               "General",
               "Live stream",
-              "Daily content"
+              "Daily content",
+              "Reels / TikTok",
+              "Long video"
             ]
+          }
+        }
+      }
+    },
+    {
+      "id": "ca_state_goal",
+      "label": "Start what the creator asked",
+      "description": "Tell the app what the creator's current message asks for when you understand it and the app has not already acted: a different wording, a slip or another language. Call it before reading any outside page. The app checks it against the creator's own words and then starts, sets up, revises, saves, pauses, cancels or resumes the private work itself. It never publishes. Do not use it for questions, stories or feelings.",
+      "effect": "write",
+      "roles": [
+        "creator-manager",
+        "project-manager"
+      ],
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "goal",
+          "quote"
+        ],
+        "properties": {
+          "goal": {
+            "type": "string",
+            "enum": [
+              "make",
+              "revise",
+              "setup",
+              "save",
+              "status",
+              "pause",
+              "cancel",
+              "resume"
+            ]
+          },
+          "quote": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 600,
+            "description": "The creator's exact words that ask for it, copied from the current message."
+          },
+          "about": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "The subject, in the creator's exact words."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "short_video",
+              "long_video",
+              "carousel",
+              "thread",
+              "article",
+              "image",
+              "audio",
+              "text"
+            ]
+          },
+          "item": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "The saved item it concerns, by title or id."
+          },
+          "project": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "The project the creator named, from Main Chat only."
           }
         }
       }
@@ -387,8 +456,8 @@
     },
     {
       "id": "ca_record_draft",
-      "label": "Save private draft pair",
-      "description": "Save genuinely distinct private X and LinkedIn drafts with repetition checking. Never publishes.",
+      "label": "Save private drafts",
+      "description": "Save private drafts of one story for exactly the destinations the creator asked for: one, a few or a new kind of place. X uses xText, LinkedIn uses linkedInText, everything else goes in drafts. Put slides, scenes, chapters or segments in parts. Never publishes. Add reading for the creator's message.",
       "effect": "write",
       "roles": [
         "creator-manager",
@@ -399,9 +468,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "source",
-          "xText",
-          "linkedInText"
+          "source"
         ],
         "properties": {
           "source": {
@@ -426,6 +493,128 @@
           "angle": {
             "type": "string",
             "maxLength": 4000
+          },
+          "format": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "drafts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "channel",
+                "text"
+              ],
+              "properties": {
+                "channel": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 12000
+                },
+                "parts": {
+                  "type": "array",
+                  "maxItems": 60,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "scene": {
+                        "type": "string"
+                      },
+                      "framing": {
+                        "type": "string"
+                      },
+                      "seconds": {
+                        "type": "number"
+                      },
+                      "audio": {
+                        "type": "string"
+                      },
+                      "needs": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "reading": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ],
+            "description": "Your reading of the creator's own message you are answering, by meaning and in any language: what kind of story it tells and the choices its words make. A classification only.",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "founder_setback",
+                  "founder_win",
+                  "founder_story",
+                  "product_demo",
+                  "history_story",
+                  "tutorial",
+                  "personal",
+                  "other"
+                ]
+              },
+              "once": {
+                "type": "boolean",
+                "description": "True when they said it is only for this time."
+              },
+              "choices": {
+                "type": "array",
+                "maxItems": 12,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "dimension",
+                    "value"
+                  ],
+                  "properties": {
+                    "dimension": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "value": {
+                      "type": "string",
+                      "maxLength": 40,
+                      "description": "One of the fixed values, seconds for duration, or not_stated."
+                    },
+                    "only_for": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "avoid": {
+                      "type": "boolean"
+                    },
+                    "words": {
+                      "type": "string",
+                      "maxLength": 300,
+                      "description": "The creator's exact words that make this choice."
+                    }
+                  }
+                },
+                "description": "Only what they plainly asked for, never your own idea or someone else's words. format: text, thread, short_video, long_video, carousel, image, article, story, shot_list; presence: faceless, on_camera; voice: narration, reaction, none; visual_style: picture_led, screen_recording, animation; captions: plain, animated, on, none; tone, length, emoji, hashtags, call_to_action, perspective, destination, duration."
+              }
+            }
           }
         }
       }
@@ -433,7 +622,7 @@
     {
       "id": "ca_revise_draft",
       "label": "Revise one draft",
-      "description": "Add a new version of one channel of a private draft. The other channel and all older versions stay unchanged. Read the draft first and pass the version number you edited. Never publishes.",
+      "description": "Add a new version of one channel of a private draft. Every other channel and all older versions stay unchanged. Read the draft first and pass the version number you edited. Never publishes. Pass baseVersion 0 to add a channel this story does not have yet. Leave text out to only record a corrected story, a clip for a shot list scene, or where and when the creator wants it posted. That stays a wish: nothing is posted.",
       "effect": "write",
       "roles": [
         "creator-manager",
@@ -445,9 +634,7 @@
         "additionalProperties": false,
         "required": [
           "postId",
-          "channel",
-          "text",
-          "baseVersion"
+          "channel"
         ],
         "properties": {
           "postId": {
@@ -457,24 +644,126 @@
           },
           "channel": {
             "type": "string",
-            "enum": [
-              "X",
-              "LinkedIn"
-            ]
+            "minLength": 1,
+            "maxLength": 60
           },
           "text": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 5000
+            "maxLength": 12000
           },
           "baseVersion": {
             "type": "integer",
-            "minimum": 1,
+            "minimum": 0,
             "maximum": 10000
           },
           "reason": {
             "type": "string",
             "maxLength": 500
+          },
+          "correctedSource": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 12000
+          },
+          "wantedAccount": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "wantedAt": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "remindAt": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "clip": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "scene": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "reading": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ],
+            "description": "Your reading of the creator's own message you are answering, by meaning and in any language: what kind of story it tells and the choices its words make. A classification only.",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "founder_setback",
+                  "founder_win",
+                  "founder_story",
+                  "product_demo",
+                  "history_story",
+                  "tutorial",
+                  "personal",
+                  "other"
+                ]
+              },
+              "once": {
+                "type": "boolean",
+                "description": "True when they said it is only for this time."
+              },
+              "choices": {
+                "type": "array",
+                "maxItems": 12,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "dimension",
+                    "value"
+                  ],
+                  "properties": {
+                    "dimension": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "value": {
+                      "type": "string",
+                      "maxLength": 40,
+                      "description": "One of the fixed values, seconds for duration, or not_stated."
+                    },
+                    "only_for": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "avoid": {
+                      "type": "boolean"
+                    },
+                    "words": {
+                      "type": "string",
+                      "maxLength": 300,
+                      "description": "The creator's exact words that make this choice."
+                    }
+                  }
+                },
+                "description": "Only what they plainly asked for, never your own idea or someone else's words. format: text, thread, short_video, long_video, carousel, image, article, story, shot_list; presence: faceless, on_camera; voice: narration, reaction, none; visual_style: picture_led, screen_recording, animation; captions: plain, animated, on, none; tone, length, emoji, hashtags, call_to_action, perspective, destination, duration."
+              }
+            }
+          },
+          "restoreVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Put an earlier version's words back as a new version."
+          },
+          "account": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "The account this one version is for."
+          },
+          "skipUntil": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Leave this one version out until this date."
           }
         }
       }
@@ -542,7 +831,7 @@
     {
       "id": "ca_memory_save",
       "label": "Save memory item",
-      "description": "Store a preference, decision, or lesson. Superseded preferences move to historical status. What you save is your note until the creator confirms it; an audience comment or your own inference is never the creator's decision.",
+      "description": "Store a preference, decision, or lesson. Superseded preferences move to historical status. What you save is your note until the creator confirms it; an audience comment or your own inference is never the creator's decision. With only reading and no text it saves no memory: it notes what the creator's message is and returns how they usually make that kind.",
       "effect": "write",
       "roles": [
         "creator-manager",
@@ -557,10 +846,7 @@
       "input": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "category",
-          "text"
-        ],
+        "required": [],
         "properties": {
           "category": {
             "type": "string",
@@ -621,6 +907,69 @@
           "account": {
             "type": "string",
             "maxLength": 80
+          },
+          "reading": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ],
+            "description": "Your reading of the creator's own message you are answering, by meaning and in any language: what kind of story it tells and the choices its words make. A classification only.",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "founder_setback",
+                  "founder_win",
+                  "founder_story",
+                  "product_demo",
+                  "history_story",
+                  "tutorial",
+                  "personal",
+                  "other"
+                ]
+              },
+              "once": {
+                "type": "boolean",
+                "description": "True when they said it is only for this time."
+              },
+              "choices": {
+                "type": "array",
+                "maxItems": 12,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "dimension",
+                    "value"
+                  ],
+                  "properties": {
+                    "dimension": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "value": {
+                      "type": "string",
+                      "maxLength": 40,
+                      "description": "One of the fixed values, seconds for duration, or not_stated."
+                    },
+                    "only_for": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "avoid": {
+                      "type": "boolean"
+                    },
+                    "words": {
+                      "type": "string",
+                      "maxLength": 300,
+                      "description": "The creator's exact words that make this choice."
+                    }
+                  }
+                },
+                "description": "Only what they plainly asked for, never your own idea or someone else's words. format: text, thread, short_video, long_video, carousel, image, article, story, shot_list; presence: faceless, on_camera; voice: narration, reaction, none; visual_style: picture_led, screen_recording, animation; captions: plain, animated, on, none; tone, length, emoji, hashtags, call_to_action, perspective, destination, duration."
+              }
+            }
           }
         }
       }
@@ -896,6 +1245,8 @@
       "description": "Fetch recent Shorts or videos from a public YouTube @handle or channel URL via yt-dlp.",
       "effect": "network",
       "roles": [
+        "creator-manager",
+        "project-manager",
         "researcher",
         "analyst"
       ],
@@ -928,6 +1279,8 @@
       "description": "Extract public captions/transcript text from a YouTube video URL via yt-dlp (no API key).",
       "effect": "network",
       "roles": [
+        "creator-manager",
+        "project-manager",
         "researcher",
         "producer"
       ],
@@ -1797,6 +2150,10 @@
             "type": "string",
             "maxLength": 4000
           },
+          "captionsPath": {
+            "type": "string",
+            "maxLength": 4000
+          },
           "fps": {
             "type": "integer",
             "minimum": 8,
@@ -1821,6 +2178,9 @@
                 "caption": {
                   "type": "string",
                   "maxLength": 4000
+                },
+                "diagram": {
+                  "type": "object"
                 }
               },
               "additionalProperties": false
@@ -2565,11 +2925,14 @@
       "label": "Public social search",
       "description": "Search public YouTube, Reddit and TikTok (through Monid) or Instagram, X and Threads (through Treg Free), or Google keyword trends. The app picks the provider; never ask the creator which. To compare several networks in one answer, list the others in alsoNetworks. This never runs a paid provider.",
       "effect": "network",
-      "roles": ["project-manager", "researcher"],
+      "roles": ["creator-manager", "project-manager", "researcher"],
       "input": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["network", "query"],
+        "required": [
+          "network",
+          "query"
+        ],
         "properties": {
           "network": {"type": "string", "enum": ["youtube", "reddit", "tiktok", "instagram", "x", "threads", "google-trends"]},
           "alsoNetworks": {"type": "array", "maxItems": 5, "items": {"type": "string", "enum": ["youtube", "reddit", "tiktok", "instagram", "x", "threads"]}},
@@ -2585,14 +2948,28 @@
       "label": "Monid public post details",
       "description": "Read one public YouTube video, Reddit post or TikTok video through Monid's free API.",
       "effect": "network",
-      "roles": ["project-manager", "researcher"],
+      "roles": ["creator-manager", "project-manager", "researcher"],
       "input": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["network", "id"],
+        "required": [
+          "network",
+          "id"
+        ],
         "properties": {
-          "network": {"type": "string", "enum": ["youtube", "reddit", "tiktok"]},
-          "id": {"type": "string", "minLength": 3, "maxLength": 500}
+          "network": {
+            "type": "string",
+            "enum": [
+              "youtube",
+              "reddit",
+              "tiktok"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500
+          }
         }
       }
     },
@@ -2601,15 +2978,33 @@
       "label": "Monid public post comments",
       "description": "Read comments from a public YouTube, Reddit or TikTok post through Monid's free API. Commenter names are discarded.",
       "effect": "network",
-      "roles": ["project-manager", "researcher"],
+      "roles": ["creator-manager", "project-manager", "researcher"],
       "input": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["network", "id"],
+        "required": [
+          "network",
+          "id"
+        ],
         "properties": {
-          "network": {"type": "string", "enum": ["youtube", "reddit", "tiktok"]},
-          "id": {"type": "string", "minLength": 3, "maxLength": 500},
-          "limit": {"type": "integer", "minimum": 1, "maximum": 25}
+          "network": {
+            "type": "string",
+            "enum": [
+              "youtube",
+              "reddit",
+              "tiktok"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25
+          }
         }
       }
     },
@@ -2618,14 +3013,28 @@
       "label": "Monid public channel profile",
       "description": "Read a public YouTube or TikTok creator channel, or a relevant public Reddit creator profile, through Monid's free API.",
       "effect": "network",
-      "roles": ["project-manager", "researcher"],
+      "roles": ["creator-manager", "project-manager", "researcher"],
       "input": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["network", "handle"],
+        "required": [
+          "network",
+          "handle"
+        ],
         "properties": {
-          "network": {"type": "string", "enum": ["youtube", "reddit", "tiktok"]},
-          "handle": {"type": "string", "minLength": 1, "maxLength": 500}
+          "network": {
+            "type": "string",
+            "enum": [
+              "youtube",
+              "reddit",
+              "tiktok"
+            ]
+          },
+          "handle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
         }
       }
     },
@@ -2634,11 +3043,14 @@
       "label": "Public channel and page posts",
       "description": "Read public YouTube channel videos, TikTok creator videos or subreddit posts (through Monid), or LinkedIn member or company posts and Facebook page posts (through Treg Free; give the full profile or page link as handle).",
       "effect": "network",
-      "roles": ["project-manager", "researcher"],
+      "roles": ["creator-manager", "project-manager", "researcher"],
       "input": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["network", "handle"],
+        "required": [
+          "network",
+          "handle"
+        ],
         "properties": {
           "network": {"type": "string", "enum": ["youtube", "reddit", "tiktok", "linkedin", "facebook"]},
           "handle": {"type": "string", "minLength": 2, "maxLength": 500},
@@ -2653,15 +3065,31 @@
       "label": "Monid public transcript",
       "description": "Read a public YouTube or TikTok transcript through Monid's free API.",
       "effect": "network",
-      "roles": ["project-manager", "researcher"],
+      "roles": ["creator-manager", "project-manager", "researcher"],
       "input": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["network", "id"],
+        "required": [
+          "network",
+          "id"
+        ],
         "properties": {
-          "network": {"type": "string", "enum": ["youtube", "tiktok"]},
-          "id": {"type": "string", "minLength": 11, "maxLength": 500},
-          "language": {"type": "string", "pattern": "^[A-Za-z]{2}$"}
+          "network": {
+            "type": "string",
+            "enum": [
+              "youtube",
+              "tiktok"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 11,
+            "maxLength": 500
+          },
+          "language": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{2}$"
+          }
         }
       }
     },

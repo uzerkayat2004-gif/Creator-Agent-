@@ -9,6 +9,8 @@ import 'creator_toolkit.dart';
 import 'footage_tool.dart';
 import 'change_evidence.dart';
 import 'retry_policy.dart';
+import '../engine/project_brief.dart';
+import '../engine/phase1_contracts.dart';
 import '../engine/run_store.dart';
 import '../engine/account_broker.dart';
 import '../engine/assignment_service.dart';
@@ -24,6 +26,7 @@ import 'tool_spec.dart';
 import '../engine/turn_policy.dart';
 import '../data/quality_gate.dart';
 import '../data/shared_folder.dart';
+import '../data/memory_brief.dart';
 import '../data/workspace.dart';
 import '../data/workspace_contracts.dart';
 
@@ -53,12 +56,14 @@ class CreatorBridgeServer {
     this.allowTools,
     this.limit,
     this.assignmentItem,
+    this.answering,
     this.accountBroker,
     this.accountActor,
     this.assignments,
     this.monid,
     this.research,
     required String dataDir,
+    this.onStatedGoal,
     this.onSave,
     this.onDelegate,
     this.runs,
@@ -74,6 +79,8 @@ class CreatorBridgeServer {
 
   final Workspace workspace;
   final ContentItem? Function(String thread)? assignmentItem;
+  /// The creator's message a chat is answering now, if there is one.
+  final String? Function(String thread)? answering;
   final AccountBroker? accountBroker;
   final AccountActor? Function(String thread)? accountActor;
   final AssignmentService? assignments;
@@ -91,6 +98,7 @@ class CreatorBridgeServer {
   /// Why the reply in progress in this chat may not use a tool, or null.
   final String? Function(String thread, String tool, Map<String, dynamic> args)?
   limit;
+  final Future<Map<String, dynamic>> Function(String thread, Map<String, dynamic> args)? onStatedGoal;
   final void Function()? onSave;
   final DelegateHandler? onDelegate;
 
@@ -929,6 +937,29 @@ class CreatorBridgeServer {
     };
     final guard = ScopeGuard(workspace);
     final callerThread = who.thread;
+    String? ownMessage() => answering != null
+        ? answering!(callerThread)
+        : workspace.messages(callerThread).where((m) => m['me'] == true && m['automated'] != true).lastOrNull?['id']?.toString();
+    // The model's reading of the message it answers, and the way this creator
+    // usually makes that kind of thing.
+    Map<String, dynamic> readingFor(Map<String, dynamic> args) {
+      if (args['reading'] == null) return const {};
+      final messageId = ownMessage();
+      final read = workspace.takeReading(callerThread, messageId, args['reading']);
+      if (read['used'] != true) return {'reading': read};
+      final said = workspace.findMessageById(callerThread, messageId!);
+      final brief = resolveBrief(workspace, said == null ? '' : workspace.wordsOf(said), const CreatorIntent(goal: CreatorGoal.make), projectId: args['projectId']?.toString() ?? who.projectId);
+      final usual = [
+        for (final c in brief.choices)
+          if (c.source == ChoiceSource.learned || c.source == ChoiceSource.explicitRule)
+            {'choice': c.dimension, 'value': c.value, 'only_for': ?c.destination, 'from': c.source == ChoiceSource.learned ? 'usual choice' : 'creator rule'},
+      ];
+      return {
+        'reading': read,
+        if (usual.isNotEmpty) 'theirUsualWay': usual,
+        if (usual.isNotEmpty) 'note': 'Follow this where the creator did not ask for something else now. It is style only, never permission to start, publish or spend.',
+      };
+    }
     final callerRoleIdx = who.role;
     final inferredAgentId = who.agentId;
     final isGlobalManager = who.isManager;
@@ -1090,12 +1121,25 @@ class CreatorBridgeServer {
         }
         final goal = (args['goal']?.toString() ?? '').trim();
         final kindStr = args['kind']?.toString();
-        final kindIdx = kindStr != null && kinds.contains(kindStr)
-            ? kinds.indexOf(kindStr)
-            : Workspace.infer('$name $goal');
-        final p = workspace.create(name, goal, kindIdx);
-        workspace.save();
-        return {'ok': true, 'project': _projectSummary(p)};
+        final made = setUpProject(
+          workspace,
+          name: name,
+          goal: goal,
+          kind: kindStr != null && kinds.contains(kindStr)
+              ? kinds.indexOf(kindStr)
+              : null,
+        );
+        return {
+          'ok': true,
+          'created': made.created,
+          'project': _projectSummary(made.project),
+        };
+
+      case 'ca_state_goal':
+        final act = onStatedGoal;
+        return act == null
+            ? {'ok': false, 'error': 'This cannot be started here.'}
+            : await act(callerThread, args);
 
       case 'ca_add_milestone':
         final p = resolveProjectArg();
@@ -1238,13 +1282,12 @@ class CreatorBridgeServer {
 
       case 'ca_record_draft':
         final source = (args['source']?.toString() ?? '').trim();
-        final xText = (args['xText']?.toString() ?? '').trim();
-        final linkedInText = (args['linkedInText']?.toString() ?? '').trim();
         final pid = args['projectId']?.toString() ?? scopedProjectId;
-        if (source.isEmpty || xText.isEmpty || linkedInText.isEmpty) {
+        final plan = workspace.plannedDrafts(args, callerThread);
+        if (source.isEmpty || plan.texts.isEmpty) {
           return {
             'ok': false,
-            'error': 'source, xText, and linkedInText are required.',
+            'error': 'source and at least one draft are required.',
           };
         }
         if (pid != null && !canAccessProject(pid)) {
@@ -1270,26 +1313,33 @@ class CreatorBridgeServer {
                 ? null
                 : 'A similar idea was drafted outside this project recently.');
         final key = callerThread;
-        final post = workspace.post(
-          source,
-          xText,
-          linkedInText,
-          inferredAgentId,
-          key,
+        final read = readingFor(args);
+        final earlier = workspace.earlierAngles(source, projectId: pid);
+        final post = workspace.saveDrafts(
+          source: source,
+          drafts: plan.texts,
+          parts: plan.parts,
+          format: args['format']?.toString(),
+          origin: inferredAgentId,
+          key: key,
           projectId: pid,
           angle: args['angle']?.toString(),
+          messageId: ownMessage(),
         );
         workspace.save();
         return {
           'ok': true,
           'postId': post['id'],
+          ...read,
           'similarRecentAngle': repeat,
+          ...workspace.draftReport(post, plan.dropped),
+          if (earlier.isNotEmpty) 'earlierAngles': earlier,
           'publishing': 'off_private_draft_only',
         };
 
       case 'ca_revise_draft':
-        final channel = args['channel'].toString();
-        final text = args['text'].toString().trim();
+        final channel = FounderDrafts.draftLabel('${args['channel']}');
+        var text = '${args['text'] ?? ''}'.trim();
         final post = workspace
             .rows('posts')
             .where((p) => p['id'] == args['postId'])
@@ -1299,11 +1349,39 @@ class CreatorBridgeServer {
           return {'ok': false, 'error': 'Draft not found.'};
         }
         if (archived(post['projectId']) case final no?) return no;
+        final noted = workspace.noteOnDraft(post, channel, args, callerThread);
+        if (noted['ok'] == false) return noted;
+        final read = readingFor(args);
+        final back = (args['restoreVersion'] as num?)?.toInt();
+        if (back != null) {
+          final had = post[channel] as List? ?? const [];
+          if (back < 1 || back >= had.length) {
+            return {'ok': false, 'error': 'There is no earlier version $back of the $channel draft.', 'versions': had.length};
+          }
+          text = '${had[back - 1]}';
+        }
+        if (args['account'] != null) {
+          final brief = resolveBrief(workspace, '${post['source']}', const CreatorIntent(goal: CreatorGoal.revise), projectId: post['projectId']?.toString(), accountId: '${args['account']}');
+          noted['thisAccountsStyle'] = [
+            for (final c in brief.choices)
+              if (c.recordId != null && workspace.accountOf(workspace.memoryById(c.recordId!) ?? const {}) != null)
+                {'choice': c.dimension, 'value': c.value, 'only_for': ?c.destination},
+          ];
+        }
+        if (text.isEmpty && noted.isNotEmpty) return {...noted, ...read};
         if (text.isEmpty || channel == 'X' && text.length > 1000) {
           return {
             'ok': false,
             'error': 'Draft text is empty or too long for $channel.',
           };
+        }
+        if (!FounderDrafts.draftChannels(post).contains(channel)) {
+          if (args['baseVersion'] != 0) {
+            return {'ok': false, 'error': 'There is no $channel version. Pass baseVersion 0 to add one.'};
+          }
+          workspace.addDraftVersion(post, channel, text);
+          workspace.save();
+          return {'ok': true, 'postId': post['id'], 'channel': channel, 'version': 1, 'publishing': 'off_private_draft_only'};
         }
         final versions = post[channel] as List;
         if (args['baseVersion'] != versions.length) {
@@ -1330,6 +1408,8 @@ class CreatorBridgeServer {
           'postId': post['id'],
           'channel': channel,
           'version': versions.length,
+          'restored': ?back,
+          ...read,
           'publishing': 'off_private_draft_only',
         };
 
@@ -1351,8 +1431,9 @@ class CreatorBridgeServer {
                 'at',
                 'source',
                 'angle',
-                'X',
-                'LinkedIn',
+                ...FounderDrafts.draftChannels(post),
+                'versions',
+                'exclusions',
                 'editNotes',
                 'revisions',
               ])
@@ -1379,10 +1460,14 @@ class CreatorBridgeServer {
                 'source': clip(p['source'].toString(), 200),
                 'origin': p['origin'],
                 'angle': p['angle'],
-                'xVersions': (p['X'] as List).length,
-                'linkedInVersions': (p['LinkedIn'] as List).length,
-                'x': clip((p['X'] as List).last.toString(), 300),
-                'linkedIn': clip((p['LinkedIn'] as List).last.toString(), 300),
+                if (p['X'] is List) 'xVersions': (p['X'] as List).length,
+                if (p['LinkedIn'] is List) 'linkedInVersions': (p['LinkedIn'] as List).length,
+                if (p['X'] is List) 'x': clip(FounderDrafts.draftOf(p, 'X'), 300),
+                if (p['LinkedIn'] is List) 'linkedIn': clip(FounderDrafts.draftOf(p, 'LinkedIn'), 300),
+                'versions': {
+                  for (final c in FounderDrafts.draftChannels(p))
+                    c: {'version': (p[c] as List).length, 'status': workspace.draftStatus(p, c), if (c != 'X' && c != 'LinkedIn') 'text': clip(FounderDrafts.draftOf(p, c), 300)},
+                },
               },
             )
             .toList();
@@ -1433,6 +1518,12 @@ class CreatorBridgeServer {
         if (pid != null && !canAccessProject(pid)) {
           return {'ok': false, 'error': 'Access denied outside project scope.'};
         }
+        final read = readingFor(args);
+        if ((args['text']?.toString() ?? '').trim().isEmpty) {
+          return read.isEmpty
+              ? {'ok': false, 'error': 'text is required.'}
+              : {'ok': true, ...read};
+        }
         if (workspace.isOneOffRequest(args['text']?.toString() ?? '')) {
           return {
             'ok': false,
@@ -1474,6 +1565,7 @@ class CreatorBridgeServer {
         workspace.save();
         return {
           'ok': true,
+          ...read,
           'memory': rec,
           'note': 'Saved as your note. It is not the creator\'s decision until the creator confirms it.',
         };
@@ -2181,7 +2273,7 @@ class CreatorBridgeServer {
           'render_hyperframes',
           renderArgs,
           projectId: p?['id']?.toString() ?? scopedProjectId,
-          timeout: const Duration(seconds: 180),
+          timeout: const Duration(seconds: 420),
         );
         if (!goalJob && res['ok'] == true && p != null && res['path'] != null) {
           workspace.addArtifact(

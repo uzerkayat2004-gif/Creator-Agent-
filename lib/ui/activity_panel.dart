@@ -426,6 +426,12 @@ class _ActivityPanelState extends State<ActivityPanel> {
                     child: goalProgressCard(
                       goal: g,
                       onRun: null,
+                      onStop: widget.controller.work.canStop(g)
+                          ? () => widget.controller.work.stop(g)
+                          : null,
+                      onContinue: widget.controller.work.canContinue(g)
+                          ? () => widget.controller.work.resume(g)
+                          : null,
                       openLabel: g['itemId'] is String && widget.onOpenItem != null ? 'Open item' : 'Open',
                       onOpen: () {
                         final itemId = g['itemId'];

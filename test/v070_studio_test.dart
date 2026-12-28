@@ -17,7 +17,7 @@ void main() {
   test(
     'Updated contract assigns all 67 ca_* tools with strict role isolation',
     () {
-      expect(creatorContractVersion, '0.16.6-tools.4');
+      expect(creatorContractVersion, '0.16.9-tools.6');
       final allAssigned = roleToolAllowlist.values.expand((e) => e).toSet();
       expect(allAssigned.length, 67);
       for (final t in const [

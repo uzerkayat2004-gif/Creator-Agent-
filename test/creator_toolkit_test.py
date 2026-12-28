@@ -58,6 +58,18 @@ class Revision(unittest.TestCase):
         self.assertEqual([c["start"] for c in after], [0, 4, 8])
         self.assertEqual([c["caption"] for c in after], [c["caption"] for c in before])
 
+    def test_a_finished_video_has_no_working_aids(self):
+        shots = [
+            {"durationSec": 5, "caption": "Three arches", "narration": "Three arches", "diagram": {"type": "steps", "labels": ["Cut", "Place", "Lock"]}},
+            {"durationSec": 5, "caption": "Dry feet", "narration": "They kept the river out."},
+            {"durationSec": 5, "caption": "Still open", "narration": "People cross it today."},
+        ]
+        page, _ = kit._build_hyperframes_html("Bridge", shots)
+        self.assertNotRegex(page, r"(?i)scene\s*\d|progress|timer|\d+(\.\d+)?s\s*/\s*\d")
+        self.assertIn("Lock", page)
+        layouts = set(re.findall(r'<section[^>]*class="([^"]*)"', page))
+        self.assertGreater(len(layouts), 1, "Scenes do not all look the same.")
+
     def test_exact_public_source_does_not_follow_redirects(self):
         source = "https://source.example/approved"
         with patch.object(kit, "is_safe_public_url", return_value=(True, source)) as validate:
@@ -125,6 +137,199 @@ class MediaExecutables(unittest.TestCase):
             self.assertFalse(result["ok"])
             self.assertFalse(result["decodeOk"])
             self.assertIn("truncated packet", result["decodeError"])
+
+
+def _real_ffmpeg():
+    """An FFmpeg without libx264 when one is given, else the usual one."""
+    return os.environ.get("CREATOR_AGENT_TEST_FFMPEG") or kit.find_bin("ffmpeg")
+
+
+class EncoderSelection(unittest.TestCase):
+    """Selection against encoder lists, with the encode itself faked."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.ffmpeg = self.root / "ffmpeg"
+        self.ffmpeg.write_bytes(b"one")
+        env = patch.dict(os.environ, {"CREATOR_AGENT_MEDIA_CACHE": str(self.root / "cache")})
+        env.start()
+        self.addCleanup(env.stop)
+        self.probed = []
+
+    def choose(self, listed, working, **kwargs):
+        def probe(_ffmpeg, name, _settings):
+            self.probed.append(name)
+            return name in working, "" if name in working else "Error opening encoder"
+
+        with patch.object(kit, "_listed_encoders", return_value=set(listed)):
+            with patch.object(kit, "_probe_encoder", side_effect=probe):
+                return kit.video_encoder(str(self.ffmpeg), **kwargs)
+
+    WINDOWS = [
+        "libopenh264", "h264_amf", "h264_d3d12va", "h264_mf", "h264_nvenc",
+        "h264_qsv", "h264_vaapi", "h264_vulkan", "mpeg4",
+    ]
+
+    def test_the_bundled_windows_list_selects_openh264(self):
+        found = self.choose(self.WINDOWS, {"libopenh264", "mpeg4"})
+        self.assertEqual(found["name"], "libopenh264")
+        self.assertEqual(self.probed, ["libopenh264"])
+
+    def test_a_listed_encoder_that_cannot_encode_is_passed_over(self):
+        found = self.choose(self.WINDOWS, {"mpeg4"})
+        self.assertEqual(found["name"], "mpeg4")
+        self.assertEqual(self.probed, ["libopenh264", "h264_mf", "mpeg4"])
+
+    def test_cached_per_build_and_checked_again_when_it_changes(self):
+        self.choose(["libx264"], {"libx264"})
+        self.assertTrue(self.choose(["libx264"], {"libx264"})["cached"])
+        self.assertEqual(self.probed, ["libx264"])
+        self.ffmpeg.write_bytes(b"replaced build")
+        self.assertEqual(self.choose(self.WINDOWS, {"libopenh264"})["name"], "libopenh264")
+
+    def test_replacing_a_shared_library_also_rechecks(self):
+        self.choose(["libx264"], {"libx264"})
+        (self.root / "avcodec-62.dll").write_bytes(b"new")
+        self.assertFalse(self.choose(["libx264"], {"libx264"})["cached"])
+
+    def test_no_usable_encoder_keeps_inputs_and_names_the_stage(self):
+        source = self.root / "scene.png"
+        source.write_bytes(b"creator material")
+        with patch.object(kit, "find_bin", return_value=str(self.ffmpeg)):
+            with patch.object(kit, "_listed_encoders", return_value={"libopenh264"}):
+                with patch.object(kit, "_probe_encoder", return_value=(False, "cannot open")):
+                    result = kit.assemble_timeline(
+                        {"scenes": [{"path": str(source), "durationSec": 1}]}, self.root
+                    )
+        self.assertFalse(result["ok"])
+        self.assertEqual((result["stage"], result["code"]), ("scene 1", "no_video_encoder"))
+        self.assertNotIn(str(self.root), json.dumps(result))
+        self.assertEqual(source.read_bytes(), b"creator material")
+
+    def test_messages_never_carry_local_folders(self):
+        text = r"[vost @ 00000207ce97a500] Error opening output file E:\Creator Agent\build\Outputs\cut.mp4"
+        self.assertEqual(
+            kit._safe_stderr(text), "[vost ] Error opening output file cut.mp4"
+        )
+
+
+@unittest.skipUnless(_real_ffmpeg(), "FFmpeg is not available")
+class RealEncodeWithoutX264(unittest.TestCase):
+    """Real encodes with libx264 hidden, as on the bundled Windows build."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name) / "creator's cut"
+        self.root.mkdir()
+        self.ffmpeg = _real_ffmpeg()
+        listed = kit._listed_encoders(self.ffmpeg) - {"libx264"}
+        for patcher in (
+            patch.dict(os.environ, {
+                "CREATOR_AGENT_FFMPEG": self.ffmpeg,
+                "CREATOR_AGENT_MEDIA_CACHE": str(Path(self.temp.name) / "cache"),
+            }),
+            patch.object(kit, "_listed_encoders", return_value=listed),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.srt = self.root / "captions.srt"
+        self.srt.write_text("1\n00:00:00,000 --> 00:00:01,500\nRoman bridges\n", encoding="utf-8")
+        self.audio = self.root / "voice.wav"
+        self.make("-f", "lavfi", "-i", "sine=frequency=430:duration=2", self.audio)
+        self.image = self.root / "scene.png"
+        self.make("-f", "lavfi", "-i", "color=c=teal:s=540x960", "-frames:v", "1", self.image)
+
+    def make(self, *args):
+        subprocess.run([self.ffmpeg, "-v", "error", "-y", *map(str, args)], check=True)
+
+    def check(self, result, seconds):
+        self.assertTrue(result["ok"], result)
+        self.assertNotEqual(result.get("videoEncoder"), "libx264")
+        probe = kit.media_probe({"path": result["path"]}, self.root)
+        self.assertTrue(probe["ok"], probe)
+        streams = probe["info"]["streams"]
+        video = next(s for s in streams if s["codec_type"] == "video")
+        self.assertEqual((video["width"], video["height"]), (1080, 1920))
+        self.assertTrue(any(s["codec_type"] == "audio" for s in streams))
+        self.assertAlmostEqual(float(probe["info"]["format"]["duration"]), seconds, delta=0.15)
+
+    def test_timeline_and_every_edit_export_and_decode(self):
+        cut = kit.assemble_timeline({
+            "scenes": [{"path": str(self.image), "durationSec": 1}] * 2,
+            "audioPath": str(self.audio), "srtPath": str(self.srt),
+        }, self.root)
+        self.check(cut, 2)
+        for args, seconds in (
+            ({"operation": "trim", "startSec": 0.5, "durationSec": 1}, 1),
+            ({"operation": "reframe_vertical"}, 2),
+            ({"operation": "burn_captions", "srtPath": str(self.srt)}, 2),
+            ({"operation": "normalize_audio"}, 2),
+        ):
+            with self.subTest(args["operation"]):
+                self.check(kit.video_edit({**args, "path": cut["path"]}, self.root), seconds)
+
+    def test_two_exports_in_the_same_second_stay_separate(self):
+        args = {"scenes": [{"path": str(self.image), "durationSec": 1}]}
+        with patch.object(kit.time, "time", return_value=1_800_000_000.0):
+            first = kit.assemble_timeline(args, self.root)
+            second = kit.assemble_timeline(args, self.root)
+        self.assertNotEqual(first["path"], second["path"])
+        self.assertTrue(Path(first["path"]).is_file() and Path(second["path"]).is_file())
+
+    def test_a_remembered_encoder_that_stops_working_is_replaced(self):
+        identity = kit._ffmpeg_identity(self.ffmpeg)
+        cache = kit._encoder_cache_file(identity)
+        cache.parent.mkdir(parents=True)
+        cache.write_text(json.dumps({"identity": identity, "name": "h264_mf", "tried": []}))
+        cut = kit.assemble_timeline(
+            {"scenes": [{"path": str(self.image), "durationSec": 1}]}, self.root
+        )
+        self.assertTrue(cut["ok"], cut)
+        self.assertNotEqual(cut["videoEncoder"], "h264_mf")
+
+    def test_an_unreadable_source_fails_plainly_and_leaves_no_file(self):
+        broken = self.root / "broken.mp4"
+        broken.write_bytes(b"not a video")
+        result = kit.video_edit({"operation": "trim", "path": str(broken)}, self.root)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["stage"], "trim")
+        self.assertEqual(broken.read_bytes(), b"not a video")
+        self.assertEqual([f.name for f in self.root.glob("*.mp4")], ["broken.mp4"])
+
+
+class NarrationTiming(RealEncodeWithoutX264):
+    test_timeline_and_every_edit_export_and_decode = None
+
+    def test_voice_is_fitted_padded_and_captions_move_with_it(self):
+        self.make("-f", "lavfi", "-i", "sine=frequency=430:duration=11", self.audio)
+        self.srt.write_text("1\n00:00:00,000 --> 00:00:11,000\nRoman bridges\n", encoding="utf-8")
+        out = kit.fit_narration({"path": str(self.audio), "srtPath": str(self.srt), "targetSec": 10}, self.root)
+        self.assertTrue(out["ok"], out)
+        info = kit._ffmpeg_probe(Path(out["path"]))
+        self.assertAlmostEqual(float(info["format"]["duration"]), 10, delta=0.05)
+        self.assertIn("--> 00:00:09,800", Path(out["captionsPath"]).read_text(encoding="utf-8"))
+        short = kit.fit_narration({"path": str(self.audio), "targetSec": 20}, self.root)
+        self.assertEqual(short["speed"], 1.0)
+
+    def test_too_long_or_silent_voice_is_refused(self):
+        self.make("-f", "lavfi", "-i", "sine=frequency=430:duration=11", self.audio)
+        self.assertTrue(kit.fit_narration({"path": str(self.audio), "targetSec": 5}, self.root)["tooLong"])
+        self.make("-f", "lavfi", "-i", "anullsrc=r=44100", "-t", "3", self.audio)
+        self.assertTrue(kit.fit_narration({"path": str(self.audio), "targetSec": 5}, self.root)["silent"])
+
+    def test_the_creators_own_sound_is_joined_in_scene_order(self):
+        clip, mute = self.root / "take.mp4", self.root / "mute.mp4"
+        codec = kit._encoder_choices(self.ffmpeg)[0] if hasattr(kit, "_encoder_choices") else "libopenh264"
+        video = ["-f", "lavfi", "-i", "color=c=teal:s=540x960:r=30"]
+        self.make(*video, "-i", self.audio, "-t", "2", "-c:v", codec, "-c:a", "aac", clip)
+        self.make(*video, "-t", "2", "-c:v", codec, "-an", mute)
+        out = kit.clip_audio({"scenes": [{"path": str(clip), "durationSec": 2}, {"path": str(clip), "durationSec": 3}]}, self.root)
+        self.assertTrue(out["ok"], out)
+        self.assertAlmostEqual(float(kit._ffmpeg_probe(Path(out["path"]))["format"]["duration"]), 5, delta=0.05)
+        self.assertIn("no sound", kit.clip_audio({"scenes": [{"path": str(mute), "durationSec": 2}]}, self.root)["error"])
 
 
 class ElevenLabsTts(unittest.TestCase):

@@ -18,6 +18,7 @@ import 'data/workspace_contracts.dart'
 import 'ui/agent_timeline.dart';
 import 'data/attachments.dart';
 import 'data/evidence.dart';
+import 'data/founder_checkin.dart';
 import 'ui/browser_live.dart';
 import 'ui/model_picker.dart';
 import 'ui/sign_in_card.dart';
@@ -33,6 +34,7 @@ import 'platform/app_version.dart';
 import 'platform/desktop_shell.dart';
 import 'platform/device_bridge.dart';
 import 'engine/intent.dart';
+import 'ui/home_work_strip.dart';
 import 'ui/live_sky.dart';
 import 'platform/local_weather.dart';
 import 'ui/onboarding.dart';
@@ -59,6 +61,7 @@ import 'platform/voice_call.dart';
 import 'platform/eleven_call.dart';
 import 'platform/call_audio.dart';
 import 'engine/elevenlabs.dart';
+import 'engine/project_brief.dart';
 import 'platform/voice_input.dart';
 import 'data/workspace.dart';
 import 'ui/smooth_scroll.dart';
@@ -2780,7 +2783,7 @@ class _DeskState extends State<Desk> {
       refresh();
     } else if (roleIdx == 6) {
       tell('Generating cover PNG (Pillow)…');
-      final fmt = (p['kind'] as int) == 4 ? 'landscape' : 'short';
+      final fmt = const [4, 7].contains(p['kind']) ? 'landscape' : 'short';
       final res = await ctrl.runDirectTool(
         threadKey: tk,
         tool: 'ca_generate_cover',
@@ -2847,7 +2850,7 @@ class _DeskState extends State<Desk> {
     final projDelegations = ws.delegations
         .where((d) => d['projectId'] == pid)
         .toList();
-    final hasProduction = const [0, 4, 5].contains(p['kind'] as int);
+    final hasProduction = const [0, 4, 5, 6, 7].contains(p['kind'] as int);
 
     return Material(
       color: studioRail,
@@ -3276,7 +3279,7 @@ class _DeskState extends State<Desk> {
                                   0 => 'Plan the steps',
                                   1 => 'Research live trends',
                                   2 => 'Open channel review',
-                                  3 => 'Draft X & LinkedIn',
+                                  3 => 'Draft a post',
                                   4 =>
                                     selectedItem?.shots.isEmpty ?? true
                                         ? 'Plan 5-shot script'
@@ -3290,7 +3293,15 @@ class _DeskState extends State<Desk> {
                               gap,
                               goalProgressCard(
                                 goal: activeGoal,
-                                onRun: () => unawaited(startGoalPrompt(p)),
+                                onRun: activeGoal['work'] == true
+                                    ? null
+                                    : () => unawaited(startGoalPrompt(p)),
+                                onStop: ctrl.work.canStop(activeGoal)
+                                    ? () => ctrl.work.stop(activeGoal)
+                                    : null,
+                                onContinue: ctrl.work.canContinue(activeGoal)
+                                    ? () => ctrl.work.resume(activeGoal)
+                                    : null,
                                 onOpen: hasProduction
                                     ? () => shortsPanel(p)
                                     : null,
@@ -3356,7 +3367,7 @@ class _DeskState extends State<Desk> {
                             0 => 'Plan the steps',
                             1 => 'Research live trends',
                             2 => 'Open channel review',
-                            3 => 'Draft X & LinkedIn',
+                            3 => 'Draft a post',
                             4 =>
                               ws.projectShots(p).isEmpty
                                   ? 'Plan 5-shot script'
@@ -3912,6 +3923,7 @@ class _DeskState extends State<Desk> {
                   ),
                 ),
               ),
+            if (isHome) homeWorkStrip(ctrl),
             // Autocomplete strip for `/` commands & `@` specialist mentions.
             Builder(
               builder: (ctx) {
@@ -4236,7 +4248,7 @@ class _DeskState extends State<Desk> {
   );
 
   String _draftText(Data post) =>
-      '### X\n\n${(post["X"] as List).last}\n\n### LinkedIn\n\n${(post["LinkedIn"] as List).last}';
+      [for (final c in FounderDrafts.draftChannels(post)) '### $c\n\n${FounderDrafts.draftOf(post, c)}'].join('\n\n');
 
   Widget bubble(Data m, {Data? before, bool showMessageText = true}) {
     if (showMessageText && !isHome && m['source'] == 'Project log') {
@@ -4772,7 +4784,7 @@ class _DeskState extends State<Desk> {
             padding: const EdgeInsets.only(top: 6),
             child: PeekCard(
               label: 'Draft',
-              title: 'X & LinkedIn drafts',
+              title: '${FounderDrafts.draftChannels(post).join(' & ')} draft${FounderDrafts.draftChannels(post).length == 1 ? '' : 's'}',
               subtitle: '${post["origin"]} · Private',
               text: _draftText(post),
               height: 168,
@@ -4825,6 +4837,9 @@ class _DeskState extends State<Desk> {
                 await Clipboard.setData(ClipboardData(text: bodyText));
                 tell('Copied reply.');
               },
+        onCorrect: !me || !showMessageText || m['id'] == null || m['automated'] == true || m['noRecall'] == true || state == 'sending' || ctrl.isBusy(thread)
+            ? null
+            : () => correctOwnMessage(thread, m),
         reviewTip:
             'Ask ${ctrl.otherModel?.name} to check this reply. Only this text is sent.',
         onReview:

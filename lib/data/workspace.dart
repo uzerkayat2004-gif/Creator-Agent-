@@ -9,9 +9,11 @@ import 'package:sqlite3/open.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../engine/intent.dart';
+import '../engine/read_intent.dart';
 import '../engine/public_links.dart';
 import '../ui/live_sky.dart' show sunElevation;
 import '../engine/upgrade_backup.dart';
+import 'memory_meaning.dart';
 import 'memory_vocabulary.dart';
 import 'publishing.dart' show ReleaseCoordinator;
 import 'workspace_contracts.dart';
@@ -24,6 +26,10 @@ part 'round2.dart';
 part 'attention.dart';
 part 'posting_rules.dart';
 part 'memory_records.dart';
+part 'founder_drafts.dart';
+part 'home_work.dart';
+part 'memory_learning.dart';
+part 'memory_reading.dart';
 part 'learning_cycle.dart';
 part 'automations.dart';
 part 'next_step.dart';
@@ -73,10 +79,14 @@ const kinds = [
   'General',
   'Live stream',
   'Daily content',
+  'Reels / TikTok',
+  'Long video',
 ];
 
 /// Initial visible roles by project kind. Historical roles retain their IDs.
 const teams = [
+  productRoster,
+  productRoster,
   productRoster,
   productRoster,
   productRoster,
@@ -173,6 +183,11 @@ class Workspace {
   final String? dbPath;
   late Data data;
   String? _savedContent;
+
+  /// Creator messages not yet read for preferences, and the clock that dates
+  /// what is learned from them.
+  final typed = <({String key, Data msg})>[];
+  DateTime Function() readClock = DateTime.now;
 
   static Workspace disk(String dir) {
     Directory(dir).createSync(recursive: true);
@@ -643,6 +658,7 @@ class Workspace {
       'sourceCards': ?sourceCards,
     };
     messages(key).add(msg);
+    if (me) typed.add((key: key, msg: msg));
     return msg;
   }
 
@@ -650,7 +666,11 @@ class Workspace {
       messages(key).where((m) => m['id'] == msgId).firstOrNull;
 
   Data? find(String? i) =>
-      i == null ? null : projects.where((p) => p['id'] == i).firstOrNull;
+      i == null
+      ? null
+      : i == HomeWork.id
+      ? homeWorkIfAny
+      : projects.where((p) => p['id'] == i).firstOrNull;
 
   static void initializeProjectPolicy(Data project) {
     project['policy'] ??= _mutableWorkspaceRecord(
@@ -707,6 +727,13 @@ class Workspace {
       caseSensitive: false,
     ).hasMatch(s)) {
       return 5;
+    }
+    final format = namedFormat(s);
+    if (format == 'long_video') return 7;
+    if (format == 'short_video' &&
+        namedDestinations(s).any(const {'instagram', 'tiktok'}.contains) &&
+        !namedDestinations(s).contains('youtube')) {
+      return 6;
     }
     if (RegExp(
       'short|youtube|video|film|reel',
@@ -961,6 +988,11 @@ class Workspace {
   void forgetMemory(String memoryId) {
     final m = memoryItems.where((x) => x['id'] == memoryId).firstOrNull;
     if (m == null) return;
+    recheckWorkUsing(memoryId);
+    if (forgetPattern(m)) {
+      _memoryChanged(m, 'memory_forgotten', narrows: true);
+      return;
+    }
     suppressOrigin(m);
     final linked = m['thread'] is String
         ? findMessageById(m['thread'], '${m['messageId']}')
@@ -971,7 +1003,7 @@ class Workspace {
     m['text'] = '[Removed by owner]';
     m['forgottenAt'] = now();
     data['privacyEdits'] = ((data['privacyEdits'] as num?)?.toInt() ?? 0) + 1;
-    for (final key in ['reason', 'field', 'evidence']) {
+    for (final key in ['reason', 'field', 'evidence', 'choices', 'storyClass', 'preparesPrivately']) {
       m.remove(key);
     }
     purgeForgotten();
@@ -1950,39 +1982,15 @@ class Workspace {
     String? angle,
     bool emitBubble = true,
   }) {
-    final p = <String, dynamic>{
-      'id': id(),
-      'at': now(),
-      'source': source,
-      'origin': origin,
-      'projectId': ?projectId,
-      if (angle != null && angle.trim().isNotEmpty) 'angle': clean(angle),
-      'editNotes': <Data>[],
-      'X': [x],
-      'LinkedIn': [linked],
-    };
-    rows('posts').insert(0, p);
-    indexFounderDraft(p);
-    if (projectId != null) {
-      addArtifact(
-        projectId: projectId,
-        role: 3,
-        kind: 'draft',
-        title: clip(source, 60),
-        postId: p['id'],
-        summary: 'X & LinkedIn draft pair ($origin)',
-      );
-    }
-    if (emitBubble) {
-      add(
-        key,
-        'Two private drafts · $origin',
-        post: p['id'],
-        source: 'Draft studio',
-        origin: 'local',
-      );
-    }
-    return p;
+    return saveDrafts(
+      source: source,
+      drafts: {'X': x, 'LinkedIn': linked},
+      origin: origin,
+      key: key,
+      projectId: projectId,
+      angle: angle,
+      emitBubble: emitBubble,
+    );
   }
 
   String export() {

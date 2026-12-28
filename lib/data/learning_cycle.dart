@@ -174,8 +174,7 @@ extension LearningCycle on Workspace {
           [
             p['source'],
             p['angle'],
-            ...(p['X'] as List? ?? const []).take(1),
-            ...(p['LinkedIn'] as List? ?? const []).take(1),
+            for (final c in FounderDrafts.draftChannels(p)) (p[c] as List).first,
           ].whereType<String>().any((s) => similarity(text, s) >= threshold))
         p,
   ];

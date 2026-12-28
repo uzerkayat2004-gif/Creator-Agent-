@@ -19,6 +19,7 @@ const Map<String, String> toolSummaries = {
   'ca_find_project': 'Read project details, milestones, sources, shots, covers',
   'ca_read_project_thread': 'Read a project specialist conversation transcript',
   'ca_create_project': 'Create a new project (global manager only)',
+  'ca_state_goal': 'Start, set up, revise, save or pause what the creator asked for',
   'ca_add_milestone': 'Add a completion milestone',
   'ca_toggle_milestone': 'Mark milestone complete/open',
   'ca_list_tasks': 'List open/completed tasks',

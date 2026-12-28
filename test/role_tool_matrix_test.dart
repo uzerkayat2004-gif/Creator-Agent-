@@ -117,6 +117,7 @@ class _World {
       allowDesktop: (_) => true,
       allowTools: (_) => toolsOn,
       runs: runs,
+      onStatedGoal: (_, _) async => {'ok': true},
       onDelegate:
           ({
             required fromThread,
@@ -292,6 +293,7 @@ Map<String, dynamic> _args(String tool, _Place t, {bool withProject = true}) {
     'ca_render_hyperframes' => {...pid},
     'ca_read_project_thread' => {...pid, 'role': 'Researcher'},
     'ca_create_project' => {'name': 'Fresh project'},
+    'ca_state_goal' => {'goal': 'status', 'quote': 'how is it going'},
     'ca_add_milestone' => {...pid, 'title': 'New milestone'},
     'ca_toggle_milestone' => {...pid, 'milestoneId': t.milestone},
     'ca_add_task' => {...pid, 'text': 'New task'},

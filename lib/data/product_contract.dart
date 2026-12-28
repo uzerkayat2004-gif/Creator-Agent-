@@ -78,6 +78,7 @@ extension ProductContract on Workspace {
         if ((draft[key]?.toString() ?? '').trim().isNotEmpty) key: 'creator-confirmed',
     };
     data['profile'] = next;
+    learnFromProfile();
     if ((draft['hours'] ?? '').toString().trim().isNotEmpty) {
       data['briefHoursNote'] = draft['hours'];
     }
@@ -170,7 +171,7 @@ extension ProductContract on Workspace {
 
   /// R11: a one-off request is not a standing preference.
   bool isOneOffRequest(String text) {
-    return RegExp(
+    return oneOffCue.hasMatch(text) || RegExp(
       r'\b(just this once|for this (?:email|draft|post|message)|one[- ]off|only this time|today only)\b',
       caseSensitive: false,
     ).hasMatch(text);
