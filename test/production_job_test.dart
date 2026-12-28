@@ -7,6 +7,7 @@ import 'package:creator_agent/engine/agent_controller.dart';
 import 'package:creator_agent/engine/production/production_job.dart';
 import 'package:creator_agent/engine/production/timeline.dart';
 import 'package:creator_agent/engine/production/timeline_store.dart';
+import 'package:creator_agent/tools/creator_bridge.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'private_work_support.dart';
@@ -372,6 +373,73 @@ void main() {
     expect(store.versions(item), [1, 2]);
     expect(toolkit.calls, isEmpty);
   });
+  test('scoped bridge dispatch reads the clip list then validates the edit and finishes', () async {
+    var call = 0;
+    final bridge = CreatorBridgeServer(
+      workspace: p.ws,
+      toolkit: toolkit,
+      dataDir: root.path,
+      onTimeline: (thread, args, current) => p.app.work.production.command(
+        thread,
+        args,
+        requestId: 'interactive-${call++}',
+        current: current,
+      ),
+    );
+    Future<Data> send(String action, [Data extra = const {}]) =>
+        bridge.dispatch(
+          'ca_timeline',
+          {'projectId': pid, 'itemId': item, 'action': action, ...extra},
+          {
+            'agentId': 'project-manager',
+            'sessionKey': p.ws.sessionKeyFor('$pid/0'),
+          },
+        );
+    final read = await send('read');
+    expect(read['ok'], true, reason: '$read');
+    expect(read['clips'], hasLength(4));
+    expect(jsonEncode(read), isNot(contains('mp4')));
+    final invalid = await send('edit', {
+      'version': 1,
+      'ops': [
+        {'op': 'split', 'id': 'camera', 'frame': 800},
+      ],
+    });
+    expect(invalid['ok'], false);
+    final edit = await send('edit', {
+      'version': 1,
+      'ops': [
+        {'op': 'split', 'id': 'camera', 'frame': 350},
+      ],
+    });
+    expect(edit['ok'], true, reason: '$edit');
+    expect(store.load(item)!.version, 2);
+    final finish = await send('finish', {'version': 2});
+    expect(finish['ok'], true, reason: '$finish');
+    await p.settle();
+    expect(p.job['phase'], 'ready_for_review');
+  });
+  test(
+    'direct edit interrupted before workspace save is reconciled on restart',
+    () async {
+      final j = await run('finish');
+      final current = store.load(item)!;
+      store.save(
+        current.withChanges({
+          'captionStyle': {'scale': 0.8},
+        }),
+      );
+      p.close();
+      p.open();
+      expect(p.job['id'], j['id']);
+      expect(p.job['status'], 'superseded');
+      expect(
+        p.ws.revisionsForVariant(j['variantId']).last.approvalState.name,
+        'stale',
+      );
+      expect(toolkit.count('timeline_render'), 1);
+    },
+  );
   test('different items run independently', () async {
     final other = p.ws.startBrief(project, 'Second cut').id;
     seed(other);

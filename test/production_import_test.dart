@@ -13,6 +13,7 @@ void main() {
   late FootageAnalysisService service;
   late PlanImport importer;
   late File media;
+  var duration = 20.02;
   late TimelineStore store;
   final refused = throwsA(isA<TimelineRefusal>());
   RoughEditPlan plan({
@@ -33,12 +34,13 @@ void main() {
     project = Directory('${root.path}/demo')..createSync();
     store = TimelineStore(project);
     importer = PlanImport(project);
+    duration = 20.02;
     media = File('${project.path}/Take A.mp4')..writeAsStringSync('fixture');
     service = FootageAnalysisService(
       projectsRoot: root,
       runner: (file, _, _) async => {
         'contentHash': sha256.convert(file.readAsBytesSync()).toString(),
-        'durationSec': 20.02,
+        'durationSec': duration,
         'videoCodec': 'h264',
         'hasAudio': true,
         'audioCodec': 'aac',
@@ -108,6 +110,23 @@ void main() {
     media.writeAsStringSync('changed');
     await expectLater(importer.verify(t), refused);
     await expectLater(importer.load('a', 3), refused);
+  });
+  test('fifteen minute input has contiguous chapter boundaries at fractional frame rate', () async {
+    duration = 900.0;
+    media.writeAsStringSync('long source');
+    await service.analyzeAsset(
+      projectId: 'demo',
+      itemId: 'a',
+      assetId: 'take-a',
+      path: media.path,
+      shotRole: 'reaction',
+      rightsStatus: RightsStatus.creatorOwned,
+    );
+    final cut = await importer.load('a', plan().planVersion);
+    expect(cut.chapters, hasLength(15));
+    expect(cut.chapters[14].start, (840 * 30000 / 1001).round());
+    expect(cut.frames, (900 * 30000 / 1001).floor());
+    expect(cut.clips.last.endSample, cut.sampleAt(cut.frames));
   });
   for (final change in <TimelineJson>[
     {'projectId': 'other'},

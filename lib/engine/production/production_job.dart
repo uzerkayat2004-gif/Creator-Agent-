@@ -40,6 +40,9 @@ class ProductionJob {
   static final _edit = RegExp(
     r'^(?:please |now |can you |could you )*(?:use|replace|switch|swap|pick|choose|change|make|reduce|shrink|go with|put)\b.*\b(?:take|captions?|subtitles?)\b',
   );
+  static final _structured = RegExp(
+    r'^(?:please |can you |could you )?(?:trim|split|hold|reorder|insert|align|overlay|mute|adjust|move|ripple delete|add a cutaway)\b.*\b(?:timeline|clip|shot|track|caption|frame|frames|cutaway)\b',
+  );
   static String? actionFor(String request) {
     final text = unquoted(request).trim().toLowerCase();
     final limits = TurnLimits.parse(request);
@@ -59,7 +62,7 @@ class ProductionJob {
       return text.contains('preview') ? 'preview' : 'finish';
     }
     if (action != null) return action;
-    if (_edit.hasMatch(text)) return 'edit';
+    if (_edit.hasMatch(text) || _structured.hasMatch(text)) return 'edit';
     return null;
   }
 
@@ -79,6 +82,9 @@ class ProductionJob {
     String thread,
     Data? project,
   ) {
+    // An explicit edit outside the deterministic grammar may be proposed
+    // via the scoped Manager tool and still goes through structured validation.
+    if (_structured.hasMatch(unquoted(text).trim().toLowerCase())) return null;
     final action = actionFor(text);
     if (action == null || owner.ctrl.bridge == null) return null;
     final item = ws.itemForThread(thread) ?? owner.recentItem(thread);
@@ -91,7 +97,7 @@ class ProductionJob {
         latest(item.workspaceId, item.id) == null) {
       return null;
     }
-    if (action != 'import') {
+    if (action != 'import' && !_controls.contains(action)) {
       try {
         if (!TimelineStore(toolkit.workspaceOutputDir(item.workspaceId))
             .file(item.id, 'state.json')
@@ -287,7 +293,11 @@ class ProductionJob {
           final proposal = text == null ? null : RevisionRequest.parse(t, text);
           final next =
               proposal?.timeline ??
-              (args['ops'] != null
+              (args['ops'] != null &&
+                      (text == null ||
+                          _structured.hasMatch(
+                            unquoted(text).trim().toLowerCase(),
+                          ))
                   ? RevisionRequest.structured(t, {
                       'version': args['version'],
                       'ops': args['ops'],
@@ -393,7 +403,36 @@ class ProductionJob {
     }
   }
 
-  void _invalidate(Timeline t) {
+  /// A restart can follow the state rename but precede the workspace save.
+  /// Reconcile only previously reviewed cuts without starting any new work.
+  void recoverReviews() {
+    final checked = <(String, String)>{};
+    for (final job
+        in owner.jobs
+            .where(
+              (g) =>
+                  g['timelineJob'] == true &&
+                  const {'awaiting_review', 'reviewed'}.contains(g['status']),
+            )
+            .toList()) {
+      final pid = job['workspaceId'] as String, item = job['itemId'] as String;
+      if (!checked.add((pid, item)) ||
+          ws.find(pid) == null ||
+          !safeTimelineId(pid)) {
+        continue;
+      }
+      try {
+        final current = TimelineStore(toolkit.workspaceOutputDir(pid))
+            .load(item);
+        if (current != null) _invalidate(current, recovering: true);
+      } on Object {
+        // Keep the previous review when the project drive is unavailable.
+      }
+    }
+  }
+
+  void _invalidate(Timeline t, {bool recovering = false}) {
+    var changed = false;
     for (final job in owner.jobs.where(
       (g) =>
           g['timelineJob'] == true &&
@@ -406,6 +445,7 @@ class ProductionJob {
           job['payloadKey'] == t.payloadKey(variant)) {
         continue;
       }
+      changed = true;
       job['status'] = 'superseded';
       final post = _post(job);
       final channel = job['channel'];
@@ -431,8 +471,8 @@ class ProductionJob {
         revision['approvalState'] = PublicationState.stale.toWire();
       }
     }
-    ws.save();
-    notify();
+    if (changed) ws.save();
+    if (!recovering) notify();
   }
 
   void cancel(Data job) {
@@ -499,7 +539,15 @@ class ProductionJob {
         'Select an editing or rendering request first.',
         'scope',
       );
-      if (job['timelineVersion'] != null) return await _render(job);
+      if (job['timelineJob'] == true && job['timelineVersion'] != null) {
+        requireEdit(
+          job['quality'] == (outcome == 'finish' ? 'finish' : 'preview') &&
+              outcome != 'revise',
+          'Check the saved job and its requested output.',
+          'scope',
+        );
+        return await _render(job);
+      }
       final store = TimelineStore(toolkit.workspaceOutputDir(pid));
       final importer = PlanImport(store.projectDir);
       var t = store.load(item);
@@ -552,7 +600,14 @@ class ProductionJob {
         notify();
         return job;
       }
-      final variant = (direction['variant'] ?? job['variant']) as String?;
+      final destinations = (direction['destinations'] as List? ?? const [])
+          .whereType<String>();
+      final destination = destinations.singleOrNull?.toLowerCase();
+      final layout = t.variants.keys
+          .where((v) => v.toLowerCase() == destination)
+          .singleOrNull;
+      final variant =
+          (direction['variant'] ?? job['variant'] ?? layout) as String?;
       requireEdit(
         variant == null || t.variants.containsKey(variant),
         'Which layout should I render?',
@@ -704,6 +759,15 @@ class ProductionJob {
           /* A progress report is advisory. */
         }
       });
+      if (receipt.existsSync()) {
+        final prior = jsonDecode(receipt.readAsStringSync()) as Map;
+        final output = prior['path'] as String?;
+        if (output != null &&
+            safeMediaPath(output) &&
+            !projectFile(store.projectDir, output).existsSync()) {
+          receipt.deleteSync();
+        }
+      }
       final Data result = receipt.existsSync()
           ? jsonDecode(receipt.readAsStringSync())
           : await invoke('timeline_render', {

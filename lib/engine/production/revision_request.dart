@@ -90,11 +90,16 @@ class RevisionRequest {
         final value = matches.single[1] ?? matches.single[2]!;
         final token = _numbers[value] ?? value;
         final assets = t.assets.where((a) {
-          final label = a.id.toLowerCase().replaceAll(RegExp('[ _-]'), '');
-          return label == token ||
-              label == 'take$token' ||
-              label == 'clip$token' ||
-              label.endsWith('take$token');
+          // Phase 2 also assigns opaque asset IDs. Only an explicit take
+          // label in the basename may match, never free text as an instruction.
+          final name = a.path.split('/').last.split('.').first;
+          return [a.id, name].any((value) {
+            final label = value.toLowerCase().replaceAll(RegExp('[ _-]'), '');
+            return label == token ||
+                label == 'take$token' ||
+                label == 'clip$token' ||
+                label.endsWith('take$token');
+          });
         }).toList();
         requireEdit(assets.length == 1, 'Which recording is take $value?');
         final asset = assets.single;

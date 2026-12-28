@@ -317,6 +317,18 @@ class PlanImport {
         });
       }
     }
+    // Round each minute from the origin so fractional rates never drift.
+    // A short take remains one chapter. A long lecture can reuse all other
+    // chapters after a local edit, even when the source is one continuous shot.
+    final chapters = <TimelineJson>[];
+    for (var i = 0; (i * 60 * rate).round() < end; i++) {
+      chapters.add({
+        'id': i == 0 ? 'main' : 'part-${i + 1}',
+        'title': end <= 60 * rate ? 'Main' : 'Part ${i + 1}',
+        'start': (i * 60 * rate).round(),
+        'end': ((i + 1) * 60 * rate).round().clamp(0, end),
+      });
+    }
     return Timeline.fromJson({
       'schema': 'creator-timeline',
       'schemaVersion': 1,
@@ -343,9 +355,7 @@ class PlanImport {
       'tracks': tracks.values.toList(),
       'clips': clips,
       'captions': captions,
-      'chapters': [
-        {'id': 'main', 'title': 'Main', 'start': 0, 'end': end},
-      ],
+      'chapters': chapters,
       'variants': {},
       'markers': [],
       'intents': [],
