@@ -118,7 +118,20 @@ class TimelineStore {
     }
   }
 
-  bool applied(String id, String key) => _state(id)['commandKey'] == key;
+  // A command may be delivered again after another edit or after an undo.
+  // Keep digests only, never requests or chat text.
+  bool _seen(TimelineJson state, String key) =>
+      state['commandKey'] == key ||
+      (state['applied'] as List? ?? const []).contains(timelineDigest(key));
+
+  void _remember(TimelineJson state, String? key) {
+    final previous = state.remove('commandKey') as String?;
+    final applied = (state['applied'] ??= <dynamic>[]) as List;
+    if (previous != null) applied.add(timelineDigest(previous));
+    if (key != null) applied.add(timelineDigest(key));
+  }
+
+  bool applied(String id, String key) => _seen(_state(id), key);
   int? pinned(String id) => _state(id)['pinned'];
   Timeline? load(String id, [int? version]) {
     version ??= _state(id)['current'];
@@ -151,7 +164,7 @@ class TimelineStore {
         );
         final id = timeline.itemId;
         final current = state['current'] as int?;
-        if (commandKey != null && state['commandKey'] == commandKey) {
+        if (commandKey != null && _seen(state, commandKey)) {
           return load(id, current)!;
         }
         requireEdit(
@@ -159,6 +172,7 @@ class TimelineStore {
           'The cut changed. Review the latest version first.',
           'stale_version',
         );
+        _remember(state, commandKey);
         final history = versions(id);
         final latest = history.lastOrNull ?? 0;
         Timeline proposed(int n) =>
@@ -178,37 +192,31 @@ class TimelineStore {
         } else {
           writeTimelineRecord(timelineFile(id, saved.version), saved.toJson());
         }
-        state.addAll({
-          'current': saved.version,
-          'redo': [],
-          'commandKey': commandKey,
-        });
+        state.addAll({'current': saved.version, 'redo': []});
         return saved;
       });
 
   Timeline? undo(String id, {String? commandKey}) => _write(id, (state) {
     final current = load(id);
-    if (current?.basedOn == null ||
-        commandKey != null && state['commandKey'] == commandKey) {
-      return current;
-    }
+    if (commandKey != null && _seen(state, commandKey)) return current;
+    _remember(state, commandKey);
+    if (current?.basedOn == null) return current;
     final parent = load(id, current!.basedOn);
     (state['redo'] as List).add(current.version);
-    state.addAll({'current': parent!.version, 'commandKey': commandKey});
+    state['current'] = parent!.version;
     return parent;
   });
   Timeline? redo(String id, {String? commandKey}) => _write(id, (state) {
     final redo = state['redo'] as List;
-    if (redo.isEmpty ||
-        commandKey != null && state['commandKey'] == commandKey) {
-      return load(id);
-    }
+    if (commandKey != null && _seen(state, commandKey)) return load(id);
+    _remember(state, commandKey);
+    if (redo.isEmpty) return load(id);
     final next = load(id, redo.removeLast())!;
     requireEdit(
       next.basedOn == state['current'],
       'Choose a version from this edit history.',
     );
-    state.addAll({'current': next.version, 'commandKey': commandKey});
+    state['current'] = next.version;
     return next;
   });
   void pin(String id, int? version) => _write(id, (state) {

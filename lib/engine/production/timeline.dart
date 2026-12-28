@@ -328,26 +328,33 @@ class Timeline {
   /// Version metadata and unused alternatives do not change a rendered payload.
   String payloadKey([String? variant]) {
     final used = clips.map((c) => c.assetId).toSet();
+    final selected = variants[variant];
     return timelineDigest({
       for (final key in [
         'projectId',
         'itemId',
         'rate',
         'sampleRate',
-        'canvas',
-        'tracks',
-        'clips',
         'captions',
         'chapters',
         'intents',
-        'captionStyle',
       ])
         key: data[key],
+      'canvas': selected?['canvas'] ?? canvas,
+      'captionStyle': {
+        ...?data['captionStyle'] as Map?,
+        ...?selected?['captionStyle'] as Map?,
+      },
+      'tracks': [for (final tr in tracks) tr.toJson()..remove('locked')],
+      'clips': [
+        for (final c in clips)
+          {...c.data, 'layout': selected?['layouts']?[c.id] ?? c.layout},
+      ],
       'assets': [
         for (final a in assets)
           if (used.contains(a.id)) a.data,
       ],
-      if (variant != null) 'variant': variants[variant],
+      'variant': ?variant,
     });
   }
 

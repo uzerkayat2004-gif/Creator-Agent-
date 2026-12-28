@@ -477,6 +477,7 @@ Timeline align(
 }) {
   final c = t.clip(id);
   final int delta;
+  final int sampleDelta;
   if (sourceMarker != null && targetMarker != null) {
     requireEdit(
       sourceMarker >= c.start &&
@@ -486,6 +487,7 @@ Timeline align(
       'Choose markers within both recordings.',
     );
     delta = targetMarker - sourceMarker;
+    sampleDelta = t.sampleAt(targetMarker) - t.sampleAt(sourceMarker);
   } else {
     requireEdit(
       offsetSec != null &&
@@ -497,16 +499,23 @@ Timeline align(
       'sync',
     );
     delta = (offsetSec! * t.timebase.rate).round();
+    sampleDelta = (offsetSec * t.sampleRate).round();
   }
+  TimelineClip shifted(TimelineClip row) {
+    final moved = _slice(t, row, row.start, row.end, shift: delta);
+    if (t.track(row.trackId).kind != 'audio') return moved;
+    return moved.withChanges({
+      'startSample': (row.startSample ?? t.sampleAt(row.start)) + sampleDelta,
+      'endSample': (row.endSample ?? t.sampleAt(row.end)) + sampleDelta,
+    });
+  }
+
   return _commit(
     t,
     'Align recording',
     clips: [
       for (final row in t.clips)
-        if (_linked(c, row))
-          _slice(t, row, row.start, row.end, shift: delta)
-        else
-          row,
+        if (_linked(c, row)) shifted(row) else row,
     ],
     captions: [
       for (final cue in t.captions)

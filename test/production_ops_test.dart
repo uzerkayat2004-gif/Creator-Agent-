@@ -173,6 +173,10 @@ void main() {
       align(t, 'mic', offsetSec: -1 / 3, confidence: 0.95).clip('mic').start,
       30,
     );
+    final fine = align(t, 'mic', offsetSec: 0.003125, confidence: 0.96);
+    expect(fine.clip('mic').start, 40);
+    expect(fine.clip('mic').startSample, 64150);
+    expect(fine.clip('mic').endSample, 896150);
     expect(() => align(t, 'mic', offsetSec: 1, confidence: 0.5), refused);
   });
   test('cutaway, overlay, split-screen and inset use compositing tracks', () {
@@ -196,6 +200,10 @@ void main() {
         for (final tr in t.tracks) {...tr.data, 'locked': tr.id == 'dialogue'},
       ],
     });
+    expect(locked.payloadKey(), t.payloadKey());
+    final inset = pictureInPicture(t, 'camera');
+    expect(inset.payloadKey(), isNot(t.payloadKey()));
+    expect(inset.payloadKey('square'), t.payloadKey('square'));
     expect(() => replaceTake(locked, 'camera', 'take-b'), refused);
     expect(() => split(locked, 'camera', 80), refused);
     expect(() => rippleDelete(locked, 30, 90), refused);

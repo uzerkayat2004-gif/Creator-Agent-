@@ -183,6 +183,21 @@ void main() {
     expect(p.ws.approvals, isEmpty);
     expect(p.model.prompts, isEmpty);
   });
+  test(
+    'delayed edit replay after undo neither reapplies nor forks history',
+    () async {
+      Future<Data> resize() =>
+          command('edit', key: 'edit-once', text: 'Make captions smaller');
+      expect((await resize())['version'], 2);
+      await command('undo');
+      p.close();
+      p.open();
+      expect((await resize())['version'], 1);
+      expect(store.versions(item), [1, 2]);
+      expect((await command('redo'))['version'], 2);
+      expect(store.load(item)!.data['captionStyle']['scale'], 0.85);
+    },
+  );
   test('replay, recovery in checking and approval replay reuse one file and revision', () async {
     final j = await run('finish', key: 'same');
     expect(j['phase'], 'ready_for_review', reason: '$j');
