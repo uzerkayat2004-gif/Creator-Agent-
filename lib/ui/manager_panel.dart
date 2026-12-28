@@ -84,6 +84,87 @@ extension _ManagerPanel on _DeskState {
             u(() {});
           },
         ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Founder check-in'),
+          subtitle: Text(
+            'One short question or idea from your own work. Off by default. It never posts.',
+            style: small,
+          ),
+          value: ws.eveningPrompt,
+          onChanged: (v) {
+            ws.setCheckIn(on: v);
+            refresh();
+            u(() {});
+          },
+        ),
+        if (ws.eveningPrompt) ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              OutlinedButton.icon(
+                icon: const Icon(Icons.schedule, size: 18),
+                label: Text('Ask at · ${clockLabel(ws.checkInTime)}'),
+                onPressed: () async {
+                  final t = await chooseTime(ws.checkInTime);
+                  if (t == null || !c.mounted) return;
+                  ws.setCheckIn(time: t);
+                  refresh();
+                  u(() {});
+                },
+              ),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.skip_next_outlined, size: 18),
+                label: const Text('Skip next'),
+                onPressed: () {
+                  ws.skipCheckIn(DateTime.now());
+                  tell('The next check-in is skipped.');
+                },
+              ),
+              OutlinedButton.icon(
+                icon: Icon(ws.heldReason('evening', DateTime.now(), quiet: false) == null ? Icons.pause_outlined : Icons.play_arrow_outlined, size: 18),
+                label: Text(ws.heldReason('evening', DateTime.now(), quiet: false) == null ? 'Pause' : 'Resume'),
+                onPressed: () {
+                  ws.heldReason('evening', DateTime.now(), quiet: false) == null ? ws.pauseCheckIn() : ws.resumeCheckIn();
+                  refresh();
+                  u(() {});
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final (days, name) in const [(1, 'Daily'), (3, 'Every 3 days'), (7, 'Weekly')])
+                ChoiceChip(
+                  label: Text(name),
+                  selected: ws.checkInEvery == days,
+                  onSelected: (_) {
+                    ws.setCheckIn(every: days);
+                    refresh();
+                    u(() {});
+                  },
+                ),
+            ],
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Draft privately if I do not answer'),
+            subtitle: Text(
+              'Uses one story you already cleared for sharing. Saves nothing if there is none.',
+              style: small,
+            ),
+            value: ws.privateDraftRule,
+            onChanged: (v) {
+              ws.setCheckIn(draftWhenQuiet: v);
+              refresh();
+              u(() {});
+            },
+          ),
+          gap,
+        ],
         for (final (key, name, fallback) in const [
           ('quietHoursStart', 'Quiet from', 22 * 60),
           ('quietHoursEnd', 'Quiet until', 8 * 60),

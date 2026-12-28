@@ -18,6 +18,7 @@ import 'data/workspace_contracts.dart'
 import 'ui/agent_timeline.dart';
 import 'data/attachments.dart';
 import 'data/evidence.dart';
+import 'data/founder_checkin.dart';
 import 'ui/browser_live.dart';
 import 'ui/model_picker.dart';
 import 'ui/sign_in_card.dart';
@@ -3262,7 +3263,7 @@ class _DeskState extends State<Desk> {
                                   0 => 'Plan the steps',
                                   1 => 'Research live trends',
                                   2 => 'Open channel review',
-                                  3 => 'Draft X & LinkedIn',
+                                  3 => 'Draft a post',
                                   4 =>
                                     selectedItem?.shots.isEmpty ?? true
                                         ? 'Plan 5-shot script'
@@ -3342,7 +3343,7 @@ class _DeskState extends State<Desk> {
                             0 => 'Plan the steps',
                             1 => 'Research live trends',
                             2 => 'Open channel review',
-                            3 => 'Draft X & LinkedIn',
+                            3 => 'Draft a post',
                             4 =>
                               ws.projectShots(p).isEmpty
                                   ? 'Plan 5-shot script'
@@ -4758,7 +4759,7 @@ class _DeskState extends State<Desk> {
             padding: const EdgeInsets.only(top: 6),
             child: PeekCard(
               label: 'Draft',
-              title: 'X & LinkedIn drafts',
+              title: '${FounderDrafts.draftChannels(post).join(' & ')} draft${FounderDrafts.draftChannels(post).length == 1 ? '' : 's'}',
               subtitle: '${post["origin"]} · Private',
               text: _draftText(post),
               height: 168,
