@@ -439,7 +439,7 @@ class EvidenceLedger {
     }
     if (!plan.perNetwork && v.level.index < _level.index) _level = v.level;
     if (v.level == Sufficiency.enough) _confirm(about);
-    if (tool == 'ca_social_post' && const {'enough', 'stale', 'wrong_format', 'unrelated'}.contains(v.reason) && !_pending.values.any((r) => _networkOf(r, about) == about)) {
+    if (tool == 'ca_social_post' && const {'enough', 'stale', 'wrong_format', 'unrelated', 'broken_dates', 'undated', 'length_unknown', 'loosely_related', 'no_popularity'}.contains(v.reason) && !_pending.values.any((r) => _networkOf(r, about) == about)) {
       // The one post in doubt is settled, so the confirmed ones can stand.
       if (rows.any((r) => !isUnconfirmed(r) && _networkOf(r, about) == about)) {
         plan.perNetwork ? _levels[about] = Sufficiency.enough : _level = Sufficiency.enough;
@@ -453,7 +453,10 @@ class EvidenceLedger {
     for (final r in v.rows) {
       final net = _networkOf(r, about);
       // Loose examples add nothing once there are confirmed ones.
-      if (plan.need == EvidenceNeed.trend && v.level != Sufficiency.enough && levelOf(net) == Sufficiency.enough) continue;
+      if (plan.need == EvidenceNeed.trend && v.level != Sufficiency.enough && levelOf(net) == Sufficiency.enough) {
+        if (isUnconfirmed(r)) leftOut[rowKey(r)] = (row: r, why: missingFor(r), network: net);
+        continue;
+      }
       final key = rowKey(r);
       if (_urls.add(key)) {
         rows.add(plan.perNetwork && net.isNotEmpty ? {...r, 'platform': net} : r);
@@ -500,7 +503,7 @@ class EvidenceLedger {
     if (result['ok'] != true) return Verdict(Sufficiency.none, outcome == 'malformed' ? 'malformed' : 'outage');
     if (tool == 'ca_get_metrics') {
       final days = args['days'];
-      final read = MetricsRead.parse(result, now: clock(), days: days is num && days > 0 ? days.toInt() : 7, within: _askedDays);
+      final read = MetricsRead.parse(result, now: clock(), days: days is num && days > 0 ? days.toInt() : 7, within: _askedDays, toLocal: toLocal);
       records.addAll(read.facts);
       return Verdict(Sufficiency.enough, read.recorded ? 'enough' : 'empty', gaps: [...read.gaps, 'audience retention and watch time']);
     }

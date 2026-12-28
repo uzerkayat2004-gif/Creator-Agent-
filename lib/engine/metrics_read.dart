@@ -35,7 +35,14 @@ class MetricsRead {
 
   static num? _number(Object? v) => v is num && v.isFinite && v >= 0 ? v : null;
 
-  static MetricsRead parse(Map<String, dynamic> result, {required DateTime now, int days = 7, int? within}) {
+  static MetricsRead parse(Map<String, dynamic> result, {required DateTime now, int days = 7, int? within, DateTime Function(DateTime)? toLocal}) {
+    // A reading stamped later today is today's; one from tomorrow is not real.
+    final here = (toLocal ?? (at) => at.toLocal())(now), tomorrow = DateTime.utc(here.year, here.month, here.day + 1);
+    bool ahead(DateTime at) {
+      final day = at.isUtc ? (toLocal ?? (at) => at.toLocal())(at) : at;
+      return !DateTime.utc(day.year, day.month, day.day).isBefore(tomorrow);
+    }
+
     final review = result['review'];
     final totals = <String, ({num total, String unit, num recordedDays, num missingDays, String? lastDay, num? prior})>{};
     final items = <({String item, String format, num metric, String unit, DateTime observedAt})>[];
@@ -62,7 +69,7 @@ class MetricsRead {
       }
       final unit = row['unit'] ?? 'views', last = row['lastRecordedDay'];
       final lastAt = last is String ? DateTime.tryParse(last) : null;
-      if (unit is! String || !_units.contains(unit.toLowerCase()) || last != null && lastAt == null || lastAt != null && lastAt.isAfter(now.add(const Duration(days: 1)))) {
+      if (unit is! String || !_units.contains(unit.toLowerCase()) || last != null && lastAt == null || lastAt != null && ahead(lastAt)) {
         unreadable++;
         continue;
       }
@@ -98,7 +105,7 @@ class MetricsRead {
           continue;
         }
         final metric = _number(value);
-        if (metric == null || seen.isAfter(now.add('${row['observedAt'] ?? row['day']}'.length > 10 ? const Duration(minutes: 5) : const Duration(days: 1)))) {
+        if (metric == null || ahead(seen)) {
           unreadable++;
           continue;
         }
