@@ -139,6 +139,7 @@ class WorkspaceReviewStore implements ReviewStore {
         data['version'],
         data['timelineVersion'],
         data['previewPath'],
+        data['videoPath'],
       ),
       progress: fraction?.clamp(0, 1).toDouble(),
       decision: question,
@@ -362,13 +363,38 @@ class WorkspaceReviewStore implements ReviewStore {
 
   static const _mainCut = 'timeline:main';
 
+  // An edit can start a new job. Only use an earlier picture for the
+  // exact immutable version and destination that produced it.
+  String? _pictureFor(int version) {
+    final active = job;
+    for (final candidate in ctrl.work.jobs) {
+      if (candidate['timelineVersion'] != version ||
+          candidate['variantId'] != active['variantId'] ||
+          candidate['accountRef'] != active['accountRef'] ||
+          candidate['status'] == 'failed' ||
+          candidate['status'] == 'cancelled') {
+        continue;
+      }
+      final owner = reviewScope(candidate);
+      if (owner == null ||
+          owner.projectId != scope.projectId ||
+          owner.itemId != scope.itemId) {
+        continue;
+      }
+      if (owner != scope &&
+          candidate['phase'] != ReviewPhase.ready.key &&
+          candidate['phase'] != ReviewPhase.preview.key) {
+        continue;
+      }
+      final path = localFile(candidate['previewPath'] ?? candidate['videoPath']);
+      return path != null && isVideoFile(path) ? path : null;
+    }
+    return null;
+  }
+
   ReviewVersion _cut(Data data) {
     final number = data['version'] as int;
-    final currentJob = job;
-    final output = currentJob['timelineVersion'] == number
-        ? currentJob['previewPath'] ?? currentJob['videoPath']
-        : null;
-    final path = localFile(output);
+    final path = _pictureFor(number);
     final cues = ReviewTimeline.fromJson(data);
     return ReviewVersion(
       id: 'timeline:$number',
@@ -376,7 +402,7 @@ class WorkspaceReviewStore implements ReviewStore {
       timeline: cues,
       changed: plain(data['reason']),
       durationMs: cues.chapters.lastOrNull?.endMs ?? 0,
-      video: path != null && isVideoFile(path) ? path : null,
+      video: path,
       description: path == null && !_managerAvailable
           ? 'Request a preview of this cut in chat.'
           : '',
@@ -443,6 +469,14 @@ class WorkspaceReviewStore implements ReviewStore {
         : content;
     final files = visual['files'];
     final assets = visual['assets'];
+    final checks = visual['checks'];
+    final notes = <String>{};
+    if (checks is List) {
+      for (final check in checks) {
+        final message = plain(check is Map ? check['message'] : check);
+        if (message.isNotEmpty) notes.add(message);
+      }
+    }
     final metadata = <String, Map>{
       if (revision != null)
         for (final row in revision.outputManifest)
@@ -553,6 +587,7 @@ class WorkspaceReviewStore implements ReviewStore {
       ),
       title: plain(content['title']),
       description: plain(content['description']),
+      notes: notes.toList(),
       video: video,
       timeline: timeline,
       durationMs: ((content['durationSec'] as num? ?? 0) * 1000).round(),

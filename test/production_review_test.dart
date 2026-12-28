@@ -507,7 +507,10 @@ void main() {
                   },
                 ],
                 'layoutPath': '$folder/layout.json',
-                'checks': [],
+                'checks': [
+                  {'message': 'Check the margin on slide two.'},
+                  {'message': 'visual_render failed at /private/images'},
+                ],
                 'pdfPath': '$folder/slides.pdf',
               },
             },
@@ -517,6 +520,7 @@ void main() {
         saveVisual('carousel');
         final deck = (await legacy.load()).single.current;
         expect(deck.slides.map((s) => s.alt), ['First', 'Second']);
+        expect(deck.notes, ['Check the margin on slide two.']);
         expect(deck.slides.first.path, alternate.resolveSymbolicLinksSync());
         saveVisual('cover');
         final covers = (await legacy.load()).single;
@@ -545,6 +549,18 @@ void main() {
     );
     try {
       final item = p.ws.startBrief(p.ws.homeWork, 'Arches');
+      final folder = 'production/${item.id}/renders';
+      final first = p.ws.createGoal(
+        projectId: item.workspaceId,
+        title: item.title,
+        steps: [],
+      )..addAll({
+        'work': true,
+        'itemId': item.id,
+        'phase': 'ready_for_review',
+        'timelineVersion': 1,
+        'videoPath': '$folder/first.mp4',
+      });
       final job = p.ws.createGoal(
         projectId: item.workspaceId,
         title: item.title,
@@ -588,6 +604,9 @@ void main() {
         redo: (id) => saved[++cursor],
       );
       final store = WorkspaceReviewStore(p.app, key, timeline: binding);
+      for (final name in ['first', 'second']) {
+        File('${store.root.path}/$folder/$name.mp4').createSync(recursive: true);
+      }
       Future<ReviewResult> act(ReviewAction action, [String text = '']) async =>
           store.apply(
             ReviewCommand(
@@ -603,9 +622,15 @@ void main() {
       );
       expect(saved, hasLength(1));
       await act(ReviewAction.revise, 'trim the start');
+      job.addAll({'timelineVersion': 2, 'previewPath': '$folder/second.mp4'});
       final revised = (await store.load()).single;
       expect(revised.current.changed, 'Shortened the opening.');
       expect(revised.before!.number, 1);
+      expect(revised.current.video, endsWith('second.mp4'));
+      expect(revised.before!.video, endsWith('first.mp4'));
+      first['variantId'] = 'another destination';
+      expect((await store.load()).single.before!.video, isNull);
+      first.remove('variantId');
       await act(ReviewAction.pin);
       expect(pin, 2);
       await act(ReviewAction.undo);
