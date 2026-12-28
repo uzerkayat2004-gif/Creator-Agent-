@@ -35,6 +35,11 @@ import '../platform/update_service.dart';
 import 'role_capabilities.dart';
 import 'tool_routing.dart';
 import 'turn_policy.dart';
+import 'phase1_contracts.dart';
+import 'project_brief.dart';
+import 'read_intent.dart';
+import 'turn_evidence.dart';
+import '../tools/tool_spec.dart';
 import '../data/workspace.dart';
 import '../data/workspace_contracts.dart';
 import 'run_store.dart';
@@ -54,6 +59,9 @@ part 'manager_access.dart';
 part 'workspace_research.dart';
 part 'phone_requests.dart';
 part 'change_outcome.dart';
+part 'turn_proof.dart';
+part 'message_entry.dart';
+part 'first_brief.dart';
 
 /// Tracks an in-flight reply for a single conversation thread.
 /// Kept per-thread so parallel conversations never overwrite each other's
@@ -96,6 +104,13 @@ class ActiveThreadRun {
   TurnLimits limits = TurnLimits.none;
   Set<String> blocked = const {};
   TurnBudget budget = TurnBudget();
+
+  /// The creator's own words, how they were read, and what backs the answer.
+  String asked = '';
+  CreatorIntent? intent;
+  EvidenceLedger? evidence;
+  final Set<String> finishedRunIds = {};
+  final List<({String tool, double seconds})> lengths = [];
   List<Skill> skills = const [];
   Future<void>? lastCall;
   String currentPhase = 'Preparing request';
@@ -662,7 +677,10 @@ class AgentController extends ChangeNotifier {
           state: 'sending',
           clientMessageId: requestId,
         )..['automated'] = automated);
-    _maybeFirstMessageBrief(threadKey: threadKey, automated: automated);
+    _maybeFirstMessageBrief(
+      threadKey: threadKey,
+      automated: automated || retryUserMessageId != null,
+    );
     final RunInfo saved;
     try {
       final earlier = runs.latest(requestId);
@@ -849,7 +867,7 @@ class AgentController extends ChangeNotifier {
       }
     } else if (project != null && roleIdx == 0 && !isFollowUp) {
       ctx.add(
-        'No item selected. To start content, tell the creator to type "New short: topic" or "New item: topic" here, or select an existing item. For saved channel counts, use "Allow local metrics for YouTube" (or X or LinkedIn) then "Review local metrics". Use "Revoke local metrics" to stop access.',
+        'No item is selected. When the creator asks for a piece, the app starts it; do not ask them to type a command. For saved channel counts, use "Allow local metrics for YouTube" (or X or LinkedIn) then "Review local metrics". Use "Revoke local metrics" to stop access.',
       );
     }
     // Limits from the reply that handed this task on, said in words as well
@@ -1361,6 +1379,7 @@ class AgentController extends ChangeNotifier {
       return 'project';
     }
     if (TurnLimits.parse(text).offlineOnly) return 'offline';
+    if (_entryFor(text, threadKey, project) != null) return 'here';
     if (_unclear.containsKey(threadKey)) {
       return asksRepeatTomorrow(_unclear[threadKey]!.text) ? 'repeat' : null;
     }
@@ -1490,22 +1509,20 @@ class AgentController extends ChangeNotifier {
       workspace.data['pendingMonitorBriefs'] = pending;
       workspace.save();
     }
-    if (workspace.heldReason('morning', time, quiet: false) != null ||
-        !workspace.checkIn(time, onFirstMessage: true)) {
-      return;
-    }
-    final step = workspace.rankedSteps(time).firstOrNull;
-    workspace.logAutomation(
-      'morning',
-      occurrence: day(time),
-      at: time,
-      trigger: 'The first home message of the day.',
-      checked: 'Saved channel numbers, tasks, approvals and blockers. Nothing was fetched.',
-      changed: 'Added one report to Main chat.',
-      remains: step?.say ?? '',
-      owner: step == null ? '' : step.why.join(' '),
-    );
+    if (workspace.heldReason('morning', time, quiet: false) != null) return;
+    final said = workspace.messages('home').where((m) => m['me'] == true).lastOrNull;
+    _prepareFirstBrief(time, '${said?['body'] ?? ''}');
   }
+
+  /// The day whose brief is being completed now.
+  String? _briefing;
+
+  /// Preferences for one piece of work, and the service that does it.
+  ResolveBrief? resolveBrief;
+  StartPrivateWork? startPrivateWork;
+  ControlPrivateWork? controlPrivateWork;
+  ContentItem? _savedItem;
+  final _askedChoice = <String, String>{};
 
   /// Single unified conversation dispatch pipeline used by Enter, Send button,
   /// and Ask AI button.
@@ -1555,11 +1572,12 @@ class AgentController extends ChangeNotifier {
         !phoneLink.isReader &&
         !isBusy(threadKey)) {
       final choice = text.toLowerCase().trim();
-      final isNew = const {'new short', 'new', 'create new'}.contains(choice);
+      final isNew = const {'new short', 'new', 'create new', 'a new one', 'new one', 'make a new one'}.contains(choice);
       final isRevision = const {
         'revise',
         'revise existing',
         'existing',
+        'revise it',
       }.contains(choice);
       if (isNew || isRevision) {
         final pendingProject = workspace.find(
@@ -1572,30 +1590,45 @@ class AgentController extends ChangeNotifier {
             message: 'That project is no longer active.',
           );
         }
-        final reply = isNew
-            ? () {
-                final item = workspace.startBrief(
-                  pendingProject,
-                  pendingIntake['title']?.toString() ?? '',
-                  targetDurationSec: pendingIntake['targetDurationSec'] as int?,
-                );
-                return 'Started “${item.title}” as a separate private item. Tell me what to research or plan first.';
-              }()
-            : _managerCommand(
-                this,
-                pendingProject,
-                'Revise item: ${pendingIntake['existingTitle']}',
-              );
+        final asked = pendingIntake['request']?.toString() ??
+            'Make a Short about ${pendingIntake['title']}';
+        final existing = workspace
+            .itemsForWorkspace('${pendingProject['id']}')
+            .where((i) => i.title == pendingIntake['existingTitle'])
+            .firstOrNull;
         pendingIntakes.remove(threadKey);
-        if (pendingIntakes.isEmpty) workspace.data.remove('pendingIntakes');
-        workspace.add(threadKey, text, me: true, origin: 'local');
-        workspace.add(
-          threadKey,
-          reply,
-          source: 'Project manager',
-          origin: 'local',
-          state: 'complete',
-        );
+        if (pendingIntakes.isEmpty) {
+          workspace.data.remove('pendingIntakes');
+        } else {
+          workspace.data['pendingIntakes'] = pendingIntakes;
+        }
+        _hear(text, threadKey, messageId);
+        if (isNew) {
+          final read = readIntent(workspace, asked, threadKey: threadKey);
+          _begin(
+            text: asked,
+            threadKey: threadKey,
+            requestId: messageId ?? id(),
+            intent: read,
+            brief: _workingBrief(asked, read, pendingProject),
+            project: pendingProject,
+            item: workspace.startBrief(
+              pendingProject,
+              pendingIntake['title']?.toString() ?? '',
+              targetDurationSec: pendingIntake['targetDurationSec'] as int?,
+            ),
+          );
+        } else {
+          _say(
+            threadKey,
+            _managerCommand(
+              this,
+              pendingProject,
+              'Revise item: ${existing?.id ?? pendingIntake['existingTitle']}',
+            ),
+            pendingProject,
+          );
+        }
         workspace.save();
         notifyListeners();
         return const SendResult(SendOutcome.handledLocally);
@@ -1632,14 +1665,11 @@ class AgentController extends ChangeNotifier {
           'existingTitle': question[1],
         };
       }
-      workspace.add(threadKey, text, me: true, origin: 'local');
-      workspace.add(
-        threadKey,
-        reply,
-        source: 'Project manager',
-        origin: 'local',
-        state: 'complete',
-      );
+      _hear(text, threadKey, messageId);
+      if (_startSaved(text, threadKey, project, messageId)) {
+        return const SendResult(SendOutcome.handledLocally);
+      }
+      _say(threadKey, reply, project);
       workspace.save();
       notifyListeners();
       return const SendResult(SendOutcome.handledLocally);
@@ -1689,7 +1719,7 @@ class AgentController extends ChangeNotifier {
             .toList();
         if (exact.length > 1) {
           final name = exact.first['name'].toString();
-          workspace.add(threadKey, text, me: true, origin: 'local');
+          _hear(text, threadKey, messageId);
           workspace.add(
             threadKey,
             'Which “$name” project do you mean?',
@@ -1754,14 +1784,12 @@ class AgentController extends ChangeNotifier {
             'existingTitle': question[1],
           };
         }
-        workspace.add(threadKey, text, me: true, origin: 'local');
-        workspace.add(
-          threadKey,
-          reply,
-          source: 'Project manager',
-          origin: 'local',
-          state: 'complete',
-        );
+        _hear(text, threadKey, messageId);
+        if (exact.length == 1 &&
+            _startSaved(command, threadKey, exact.single, messageId)) {
+          return const SendResult(SendOutcome.handledLocally);
+        }
+        _say(threadKey, reply, exact.first);
         workspace.save();
         notifyListeners();
         return const SendResult(SendOutcome.handledLocally);
@@ -1772,6 +1800,13 @@ class AgentController extends ChangeNotifier {
       // reaches an AI provider, whichever button sent it.
       if (TurnLimits.parse(text).offlineOnly) {
         return _answerOffline(text, threadKey, messageId);
+      }
+      if (!deviceOnly &&
+          roleIdx == 0 &&
+          retryUserMessageId == null &&
+          !phoneLink.isReader) {
+        final handled = await _enter(text, threadKey, project, messageId);
+        if (handled != null) return handled;
       }
     }
 
@@ -2056,7 +2091,13 @@ class AgentController extends ChangeNotifier {
       final existingUser = workspace.findMessageById(threadKey, clientMsgId);
       if (existingUser != null) existingUser['state'] = 'sending';
     }
-    _maybeFirstMessageBrief(threadKey: threadKey, automated: automated);
+    _maybeFirstMessageBrief(
+      threadKey: threadKey,
+      automated: automated ||
+          isPairDraft ||
+          parentRun != null ||
+          retryUserMessageId != null,
+    );
 
     final RunInfo saved;
     try {
@@ -2138,6 +2179,14 @@ class AgentController extends ChangeNotifier {
           ?.limits,
     );
     run.toolsDisabled = run.limits.noTools || run.limits.offlineOnly;
+    if (!automated && parentRun == null && !isPairDraft) {
+      run.asked = text;
+      run.intent = readIntent(workspace, text, threadKey: threadKey);
+      run.evidence = EvidenceLedger(
+        _evidenceFor(text, run.intent!, route.agentId, threadKey, project, run.limits),
+        clock: clock,
+      );
+    }
     run.accountActor = deviceOnly
         ? AccountActor.phone
         : automated || parentRun != null
@@ -2666,6 +2715,7 @@ class AgentController extends ChangeNotifier {
     // Deduplicate duplicate/out-of-order sequence numbers per run.
     if (event.seq >= 0 && event.seq <= run.lastSeq) return;
     if (event.seq >= 0) run.lastSeq = event.seq;
+    if (run.finishedRunIds.contains(event.runId)) return;
     run.runId ??= event.runId;
 
     final msg = workspace.findMessageById(
@@ -2701,6 +2751,10 @@ class AgentController extends ChangeNotifier {
 
     if (event.state == 'final') {
       final finalBody = applyChatEventBuffer(run.buffer, event).trim();
+      if (finalBody.isNotEmpty && _correctReply(run, msg, finalBody)) {
+        notifyListeners();
+        return;
+      }
       _removeActiveRun(run.threadKey);
       if (finalBody.isEmpty) {
         msg['state'] = 'error';
@@ -2737,18 +2791,8 @@ class AgentController extends ChangeNotifier {
           }
         } else {
           // Reply text is only ever shown. Tools run through [runProviderTool].
-          bridge?.computer.end(run.threadKey);
-          // The reply's own word is not proof: say which claims no step backs.
-          final unproven = unprovenClaims(finalBody, {
-            ...run.toolsUsed,
-            ...run.mediaEvidence,
-          });
-          if (unproven.isNotEmpty) {
-            msg['unproven'] = unproven;
-            runs.note(run.record!, 'unproven_claim', unproven.join('; '));
-          }
-          msg['body'] = withEvidenceWarning(finalBody, unproven);
-          msg['state'] = 'complete';
+          // The reply's own word is not proof: unbacked claims are named.
+          _finishReply(run, msg, finalBody);
         }
         workspace.data['lastSuccessfulModelAt'] = now();
         workspace.data['lastSuccessfulRoute'] = run.route;
@@ -3191,6 +3235,7 @@ class AgentController extends ChangeNotifier {
     final run = _activeRuns[thread];
     if (run == null) return null;
     return run.limits.refuses(tool, args) ??
+        _unwarranted(run, tool, args) ??
         (run.blocked.contains(tool)
             ? 'The playbook for this request does not allow $tool. Finish without it and suggest it as a next step.'
             : null);
@@ -3423,7 +3468,9 @@ class AgentController extends ChangeNotifier {
     }
     run.currentPhase = 'Reviewing tool output';
     show();
-    return capResult(_compactToolResultForLlm(tool, result));
+    return capResult(
+      _compactToolResultForLlm(tool, _judged(run, tool, args, result)),
+    );
   }
 
   Map<String, dynamic> _compactToolResultForLlm(

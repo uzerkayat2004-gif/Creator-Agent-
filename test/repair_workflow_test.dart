@@ -257,6 +257,12 @@ print(json.dumps(result))
         project = ws.find(pid)!;
       }
 
+      final started = <String>[];
+      void acceptWork() => ctrl.startPrivateWork = ({required text, required intent, required brief, required threadKey, required requestId, projectId}) async {
+        started.add(ws.contentItem(intent.itemId!)!.title);
+        return {'id': requestId, 'status': 'running'};
+      };
+      acceptWork();
       ws.recordMetric(
         channel: 'YouTube',
         on: DateTime.now(),
@@ -269,6 +275,7 @@ print(json.dumps(result))
       await say('New short: Egyptian ships');
       final b = ws.itemForThread('$pid/0')!;
       expect(b.sourceRefs, isEmpty);
+      expect(started, ['Roman bridges', 'Egyptian ships'], reason: 'a request starts the work, not only a saved item');
       final version = ws.ensureVariant(a.id, 'Private review');
       final cut = ws.commitRevision(
         itemId: a.id,

@@ -451,10 +451,10 @@ void main() {
   );
 
   test(
-    'all six project kinds use policy defaults and preserve stored choices',
+    'all project kinds use policy defaults and preserve stored choices',
     () async {
       final b = await boot();
-      const expected = [true, false, true, false, true, true];
+      const expected = [true, false, true, false, true, true, true, true];
       for (var index = 0; index < kinds.length; index++) {
         final project = b.ws.create('Default $index', '', index);
         expect(effectiveProjectRoles(b.ws, project).activeRoles, [

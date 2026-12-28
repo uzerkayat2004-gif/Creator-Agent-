@@ -2328,8 +2328,7 @@
       "label": "Monid public social search",
       "description": "Search public YouTube, Reddit or TikTok through Monid's allowlisted free API. Preferred for public YouTube, Reddit and TikTok evidence when it is connected. It does not cover Instagram, X or LinkedIn, and never runs a paid provider.",
       "effect": "network",
-      "roles": [
-        "creator-manager","project-manager", "researcher"],
+      "roles": ["creator-manager", "project-manager", "researcher"],
       "input": {
         "type": "object",
         "additionalProperties": false,
@@ -2348,8 +2347,7 @@
       "label": "Monid public post details",
       "description": "Read one public YouTube video, Reddit post or TikTok video through Monid's free API.",
       "effect": "network",
-      "roles": [
-        "creator-manager","project-manager", "researcher"],
+      "roles": ["creator-manager", "project-manager", "researcher"],
       "input": {
         "type": "object",
         "additionalProperties": false,
@@ -2365,8 +2363,7 @@
       "label": "Monid public post comments",
       "description": "Read comments from a public YouTube, Reddit or TikTok post through Monid's free API. Commenter names are discarded.",
       "effect": "network",
-      "roles": [
-        "creator-manager","project-manager", "researcher"],
+      "roles": ["creator-manager", "project-manager", "researcher"],
       "input": {
         "type": "object",
         "additionalProperties": false,
@@ -2383,8 +2380,7 @@
       "label": "Monid public channel profile",
       "description": "Read a public YouTube or TikTok creator channel, or a relevant public Reddit creator profile, through Monid's free API.",
       "effect": "network",
-      "roles": [
-        "creator-manager","project-manager", "researcher"],
+      "roles": ["creator-manager", "project-manager", "researcher"],
       "input": {
         "type": "object",
         "additionalProperties": false,
@@ -2400,8 +2396,7 @@
       "label": "Monid public channel posts",
       "description": "Read public YouTube channel videos, TikTok creator videos or subreddit posts through Monid's free API.",
       "effect": "network",
-      "roles": [
-        "creator-manager","project-manager", "researcher"],
+      "roles": ["creator-manager", "project-manager", "researcher"],
       "input": {
         "type": "object",
         "additionalProperties": false,
@@ -2420,8 +2415,7 @@
       "label": "Monid public transcript",
       "description": "Read a public YouTube or TikTok transcript through Monid's free API.",
       "effect": "network",
-      "roles": [
-        "creator-manager","project-manager", "researcher"],
+      "roles": ["creator-manager", "project-manager", "researcher"],
       "input": {
         "type": "object",
         "additionalProperties": false,

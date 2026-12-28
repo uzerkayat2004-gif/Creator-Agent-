@@ -210,6 +210,15 @@ final _privateTalk = RegExp(
 /// Whether the creator marked what they are telling as not for use.
 bool marksPrivate(String text) => _privateTalk.hasMatch(unquoted(normalizeCreatorText(text)));
 
+/// The sentences a confidence covers: the marked one and the one before it.
+List<String> confidences(String text) {
+  final all = normalizeCreatorText(text).split(RegExp(r'(?<=[.!?])\s+|\n+')).where((s) => s.trim().isNotEmpty).toList();
+  return [
+    for (final (i, s) in all.indexed)
+      if (marksPrivate(s) || i + 1 < all.length && marksPrivate(all[i + 1])) s,
+  ];
+}
+
 List<String> namedDestinations(String text) {
   final low = unquoted(normalizeCreatorText(text)).toLowerCase();
   final found = <(int, String)>[];

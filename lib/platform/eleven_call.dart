@@ -111,7 +111,7 @@ String callBriefing(Workspace ws, {String? projectId}) {
   if (decisions.isEmpty) lines.add('- None.');
   lines.add(
     ws.dailyEnabled
-        ? 'Next scheduled brief: ${ws.dailyTime}.'
+        ? 'The daily brief comes with the first Main Chat message of the day.'
         : 'Next scheduled brief: none scheduled.',
   );
   final result = lines.join('\n');

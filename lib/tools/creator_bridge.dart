@@ -8,6 +8,7 @@ import 'computer_use.dart';
 import 'creator_toolkit.dart';
 import 'change_evidence.dart';
 import 'retry_policy.dart';
+import '../engine/project_brief.dart';
 import '../engine/run_store.dart';
 import '../engine/account_broker.dart';
 import '../engine/assignment_service.dart';
@@ -1025,12 +1026,19 @@ class CreatorBridgeServer {
         }
         final goal = (args['goal']?.toString() ?? '').trim();
         final kindStr = args['kind']?.toString();
-        final kindIdx = kindStr != null && kinds.contains(kindStr)
-            ? kinds.indexOf(kindStr)
-            : Workspace.infer('$name $goal');
-        final p = workspace.create(name, goal, kindIdx);
-        workspace.save();
-        return {'ok': true, 'project': _projectSummary(p)};
+        final made = setUpProject(
+          workspace,
+          name: name,
+          goal: goal,
+          kind: kindStr != null && kinds.contains(kindStr)
+              ? kinds.indexOf(kindStr)
+              : null,
+        );
+        return {
+          'ok': true,
+          'created': made.created,
+          'project': _projectSummary(made.project),
+        };
 
       case 'ca_add_milestone':
         final p = resolveProjectArg();

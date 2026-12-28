@@ -58,6 +58,7 @@ import 'platform/voice_call.dart';
 import 'platform/eleven_call.dart';
 import 'platform/call_audio.dart';
 import 'engine/elevenlabs.dart';
+import 'engine/project_brief.dart';
 import 'platform/voice_input.dart';
 import 'data/workspace.dart';
 import 'ui/smooth_scroll.dart';

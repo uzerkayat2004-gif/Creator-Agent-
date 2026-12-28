@@ -224,7 +224,8 @@ String _managerCommand(AgentController ctrl, Data project, String text) {
     title,
     targetDurationSec: _requestedDuration(text),
   );
-  return 'Started “${item.title}” as a separate private item. Tell me what to research or plan first.';
+  ctrl._savedItem = item;
+  return 'Started “${item.title}” as a separate private item.';
 }
 
 double _topicSimilarity(String a, String b) {

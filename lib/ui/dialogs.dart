@@ -252,7 +252,13 @@ extension _AppDialogs on _DeskState {
       ];
     });
     if (yes != true || !mounted) return;
-    final p = ws.create(name, goal, selected ?? Workspace.infer('$name $goal'));
+    final p = setUpProject(
+      ws,
+      name: name,
+      goal: goal,
+      kind: selected ?? Workspace.infer('$name $goal'),
+      fromChat: false,
+    ).project;
     if (p['closed'] == true) {
       reopen(p);
       return;
@@ -274,7 +280,7 @@ extension _AppDialogs on _DeskState {
       (c, u) => [
         Text(p['name'], style: label),
         gap,
-        field('Brief', (s) => goal = s, initial: goal, lines: 3),
+        field('Brief', (s) => goal = s, initial: goal, lines: 8),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Researcher'),
@@ -290,13 +296,7 @@ extension _AppDialogs on _DeskState {
         ),
         FilledButton(
           onPressed: () {
-            p['goal'] = goal.trim();
-            ws.add(
-              '${p["id"]}/0',
-              'Brief updated · $goal',
-              source: 'Project log',
-              origin: 'system',
-            );
+            updateProjectBrief(ws, p, goal);
             refresh();
             Navigator.pop(c);
           },

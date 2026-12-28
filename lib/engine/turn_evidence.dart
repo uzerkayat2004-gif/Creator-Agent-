@@ -198,7 +198,7 @@ EvidencePlan planEvidence(
   final suggesting = intent.goal == CreatorGoal.ideaOnly && has(r'\b(?:should|could) (?:i|we)\b|\btry\b');
   if (!intent.needsFreshEvidence && !suggesting && !followUp) {
     return EvidencePlan(
-      const {CreatorGoal.conversation, CreatorGoal.saveOnly, CreatorGoal.setup}.contains(intent.goal) && routeCreatorTurn(own, agent, monidReady: monidReady).tools.every((t) => !_outside(t)) ? EvidenceNeed.supplied : EvidenceNeed.none,
+      const {CreatorGoal.saveOnly, CreatorGoal.setup}.contains(intent.goal) && routeCreatorTurn(own, agent, monidReady: monidReady).tools.every((t) => !_outside(t)) ? EvidenceNeed.supplied : EvidenceNeed.none,
     );
   }
 
@@ -343,6 +343,7 @@ class EvidenceLedger {
   /// The one app-run correction this reply may have.
   bool corrected = false;
   bool readOutside = false;
+  bool _browsing = false;
   Sufficiency level = Sufficiency.none;
   String lastReason = '';
 
@@ -365,6 +366,7 @@ class EvidenceLedger {
   Map<String, dynamic>? record(String tool, Map<String, dynamic> args, Map<String, dynamic> result) {
     final outside = _outside(tool);
     if (outside) readOutside = true;
+    if (tool.startsWith('ca_browser_')) _browsing = true;
     _tried.add(_key(tool, args));
     if (!plan.required || !(outside || tool == 'ca_get_metrics')) return null;
     final v = judge(tool, args, result);
@@ -414,6 +416,7 @@ class EvidenceLedger {
     }
     if (plan.need == EvidenceNeed.link) {
       final text = '${result['text'] ?? result['markdown'] ?? result['transcript'] ?? ''}'.trim();
+      if (tool.startsWith('ca_browser_')) return const Verdict(Sufficiency.enough, 'enough');
       return text.length > 40 ? const Verdict(Sufficiency.enough, 'enough') : const Verdict(Sufficiency.none, 'empty', gaps: ['readable text on that page']);
     }
     if (plan.need == EvidenceNeed.facts) {
@@ -494,10 +497,10 @@ class EvidenceLedger {
     final e = toolCatalog[tool]?.effect;
     final lookup = e == ToolEffect.network || e == ToolEffect.browser, desktop = e == ToolEffect.desktop;
     return switch (plan.need) {
-      EvidenceNeed.supplied || EvidenceNeed.memory when lookup || desktop => 'This can be answered from what the creator gave or already saved, so $tool was not run.',
+      EvidenceNeed.supplied || EvidenceNeed.memory when lookup && tool != 'ca_sign_in_request' => 'This can be answered from what the creator gave or already saved, so $tool was not run.',
       EvidenceNeed.item when lookup || desktop || tool == 'ca_create_project' => 'This is a change to a saved item, so $tool was not run. Use the item and its files.',
-      EvidenceNeed.localFile when lookup || desktop => 'The creator asked about their own file, so $tool was not run.',
-      EvidenceNeed.link when desktop || lookup && level == Sufficiency.enough => 'That page was already read. Answer from it.',
+      EvidenceNeed.localFile when lookup => 'The creator asked about their own file, so $tool was not run.',
+      EvidenceNeed.link when desktop || lookup && level == Sufficiency.enough && !(tool.startsWith('ca_browser_') && _browsing) => 'That page was already read. Answer from it.',
       EvidenceNeed.trend || EvidenceNeed.comments when tool.startsWith('ca_social_') && plan.networks.isNotEmpty && !plan.networks.any(const {'youtube', 'tiktok', 'reddit'}.contains) =>
         'That source does not cover ${plan.networks.first}. Use public web pages and say what cannot be seen.',
       EvidenceNeed.trend || EvidenceNeed.comments || EvidenceNeed.facts || EvidenceNeed.ownResults when desktop => 'A public question does not need the computer, so $tool was not run.',
