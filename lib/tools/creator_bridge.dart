@@ -1653,7 +1653,8 @@ class CreatorBridgeServer {
             tool,
             args,
             caller,
-            who, grant,
+            who,
+            grant,
             legacy: () => toolkit.invoke(
               'youtube_search',
               args,
@@ -1671,7 +1672,8 @@ class CreatorBridgeServer {
             tool,
             args,
             caller,
-            who, grant,
+            who,
+            grant,
             legacy: () => toolkit.invoke(
               'youtube_channel',
               args,
@@ -1689,7 +1691,8 @@ class CreatorBridgeServer {
             tool,
             args,
             caller,
-            who, grant,
+            who,
+            grant,
             legacy: () => toolkit.invoke(
               'youtube_transcript',
               args,
@@ -1707,7 +1710,8 @@ class CreatorBridgeServer {
             tool,
             args,
             caller,
-            who, grant,
+            who,
+            grant,
             legacy: () => toolkit.invoke(
               'x_search',
               args,
@@ -1725,7 +1729,8 @@ class CreatorBridgeServer {
             tool,
             args,
             caller,
-            who, grant,
+            who,
+            grant,
             legacy: () => toolkit.invoke(
               'reddit_search',
               args,
