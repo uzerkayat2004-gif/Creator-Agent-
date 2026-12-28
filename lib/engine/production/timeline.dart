@@ -304,6 +304,12 @@ class Timeline {
   late final markers = _read('markers', (j) => j);
   late final intents = _read('intents', (j) => j);
   TimelineJson get variants => data['variants'] ?? const {};
+  bool get syncUnverified => clips.any(
+    (c) =>
+        track(c.trackId).kind == 'audio' &&
+        c.assetId != null &&
+        asset(c.assetId!).data['syncUnverified'] == true,
+  );
   int get frames => chapters.last.end;
   int sampleAt(int frame) =>
       (frame * timebase.denominator * sampleRate / timebase.numerator).round();
@@ -447,6 +453,17 @@ class Timeline {
           'The selected recording lacks this stream.',
           'missing_input',
         );
+        // Phase 2 flags every muxed recording. Preserve its original common
+        // start without inferring lip sync. An alternate take gets the same
+        // check as the original selection.
+        if (audio && a.data['syncUnverified'] == true) {
+          requireEdit(
+            a.data['videoStartSec'] is num &&
+                a.data['videoStartSec'] == a.data['audioStartSec'],
+            'Which clap or marker should I use to line up picture and sound?',
+            'sync',
+          );
+        }
         final seek = c.sourceIn.split('/');
         final from = double.parse(seek.first) / double.parse(seek.last);
         final duration = audio

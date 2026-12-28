@@ -31,6 +31,8 @@ class ProductionJob {
   Workspace get ws => owner.ws;
   CreatorToolkit get toolkit => owner.ctrl.toolkit;
 
+  static const _syncNote =
+      ' Original sound timing kept. Check sync in the preview and mark a clap if it needs adjusting.';
   static const _manager = 'project-manager';
   static const _running = {'queued', 'running', 'interrupted', 'paused'};
   static const _controls = {'status', 'pause', 'resume', 'retry', 'cancel'};
@@ -278,7 +280,7 @@ class ProductionJob {
           'ok': true,
           'version': saved.version,
           'message':
-              'Imported ${saved.clips.length} clips. The cut is ready to edit.',
+              'Imported ${saved.clips.length} clips. The cut is ready to edit.${saved.syncUnverified ? _syncNote : ''}',
         };
       }
       requireEdit(
@@ -888,7 +890,7 @@ class ProductionJob {
       job['phase'] = preview ? 'preview_ready' : 'ready_for_review';
       job['status'] = 'awaiting_review';
       job['reason'] =
-          '${preview ? 'Private preview' : 'Private cut'} ready · $width × $height · ${seconds.toStringAsFixed(2)} seconds${audio ? '' : ' · no sound'}.';
+          '${preview ? 'Private preview' : 'Private cut'} ready · $width × $height · ${seconds.toStringAsFixed(2)} seconds${audio ? '' : ' · no sound'}.${t.syncUnverified ? _syncNote : ''}';
       post(job['reason'], path: file.path);
     } catch (error) {
       if (stopped()) return job;

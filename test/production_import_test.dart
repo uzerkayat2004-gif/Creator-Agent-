@@ -14,6 +14,7 @@ void main() {
   late PlanImport importer;
   late File media;
   var duration = 20.02;
+  double? audioStart;
   late TimelineStore store;
   final refused = throwsA(isA<TimelineRefusal>());
   RoughEditPlan plan({
@@ -35,6 +36,7 @@ void main() {
     store = TimelineStore(project);
     importer = PlanImport(project);
     duration = 20.02;
+    audioStart = null;
     media = File('${project.path}/Take A.mp4')..writeAsStringSync('fixture');
     service = FootageAnalysisService(
       projectsRoot: root,
@@ -43,6 +45,12 @@ void main() {
         'durationSec': duration,
         'videoCodec': 'h264',
         'hasAudio': true,
+        'videoStartSec': 0.0,
+        'audioStartSec': ?audioStart,
+        if (audioStart != null)
+          'uncertainObservations': [
+            {'kind': 'sync', 'detail': 'Unverified embedded timing.'},
+          ],
         'audioCodec': 'aac',
         'sampleRate': 44100,
         'transcriptionAvailable': false,
@@ -111,6 +119,38 @@ void main() {
     await expectLater(importer.verify(t), refused);
     await expectLater(importer.load('a', 3), refused);
   });
+  for (final offset in [0.0, 0.25]) {
+    test(
+      'Phase 2 muxed timing with $offset seconds between stream starts',
+      () async {
+        audioStart = offset;
+        media.writeAsStringSync('muxed input');
+        await service.analyzeAsset(
+          projectId: 'demo',
+          itemId: 'a',
+          assetId: 'take-a',
+          path: media.path,
+          shotRole: 'reaction',
+          rightsStatus: RightsStatus.creatorOwned,
+        );
+        final result = importer.load('a', plan().planVersion);
+        if (offset == 0) {
+          final t = await result;
+          expect(t.syncUnverified, isTrue);
+          expect(t.clips.last.sourceIn, t.clips.first.sourceIn);
+          expect(t.data['qualityFlags'].join(), contains('uncertain sync'));
+        } else {
+          await expectLater(
+            result,
+            throwsA(
+              isA<TimelineRefusal>().having((e) => e.code, 'reason', 'sync'),
+            ),
+          );
+        }
+      },
+    );
+  }
+
   test('fifteen minute input has contiguous chapter boundaries at fractional frame rate', () async {
     duration = 900.0;
     media.writeAsStringSync('long source');

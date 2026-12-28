@@ -216,6 +216,8 @@ class PlanImport {
         'attribution': ?reference?.attribution,
         'license': ?reference?.license,
         'hasAudio': a.hasAudio,
+        if (a.uncertainObservations.any((o) => o.kind == 'sync'))
+          'syncUnverified': true,
         'sampleRate': ?a.sampleRate,
         'rotationDegrees': a.rotationDegrees,
         'fps': ?a.fps?.toString(),
@@ -256,11 +258,6 @@ class PlanImport {
       );
       final a = inventory.assets.singleWhere(
         (a) => a.assetId == d.sourceAssetId,
-      );
-      requireEdit(
-        !a.uncertainObservations.any((o) => o.kind == 'sync'),
-        'Which clap or marker should I use to line up picture and sound?',
-        'sync',
       );
       final start = (d.timelineInSec * rate).round();
       end = (d.timelineOutSec * rate).round();
