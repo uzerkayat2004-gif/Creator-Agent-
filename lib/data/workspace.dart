@@ -1190,10 +1190,7 @@ class Workspace {
           : item == null ||
                 item.archived ||
                 item.workspaceId != goal['projectId'] ||
-                (goal['timelineJob'] == true
-                    ? contentVariant(goal['variantId'])?.currentRevisionId != goal['revisionId'] ||
-                        (project?['accountRef'] != goal['accountRef'])
-                    : item.currentRevisionId != goal['revisionId']) ||
+                item.currentRevisionId != goal['revisionId'] ||
                 goalInputVersion(item) != goal['inputVersion'] ||
                 (goal['legacyInputs'] == true &&
                     (project == null ||
