@@ -47,7 +47,8 @@ const Map<String, String> toolSummaries = {
   'ca_social_post': 'Read one public YouTube, Reddit, or TikTok post',
   'ca_social_comments': 'Read public post comments without commenter names',
   'ca_social_channel': 'Read a public channel or creator profile',
-  'ca_social_channel_posts': 'Read public posts from a channel, page, or subreddit',
+  'ca_social_channel_posts':
+      'Read public posts from a channel, page, or subreddit',
   'ca_social_transcript': 'Read public YouTube or TikTok transcripts',
   'ca_add_source': 'Save a source for creator verification',
   'ca_propose_sources': 'Record public source candidates in the current assignment report as unverified',
