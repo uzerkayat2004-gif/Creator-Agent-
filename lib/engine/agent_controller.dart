@@ -35,6 +35,7 @@ import '../platform/update_service.dart';
 import 'role_capabilities.dart';
 import 'tool_routing.dart';
 import 'turn_policy.dart';
+import '../data/memory_brief.dart';
 import '../data/workspace.dart';
 import '../data/workspace_contracts.dart';
 import 'run_store.dart';
@@ -215,8 +216,17 @@ class AgentController extends ChangeNotifier {
       allowTools: (thread) => _activeRuns[thread]?.toolsDisabled != true,
       limit: _limitFor,
     );
+    workspace.readClock = () => timeNow();
     _chatSub = this.engine.chatEvents.listen(_onChatEvent);
     this.engine.addListener(_onEngineChanged);
+  }
+
+  /// Every route a message can take ends here, so its choices are learned
+  /// whichever one answered it.
+  @override
+  void notifyListeners() {
+    if (!_disposed) workspace.learnTyped();
+    super.notifyListeners();
   }
 
   final Workspace workspace;
@@ -323,6 +333,7 @@ class AgentController extends ChangeNotifier {
     bootstrapping = true;
     notifyListeners();
     try {
+      workspace.learnFromHistory();
       // Delegations still marked running belong to a previous app session.
       var reconciled = false;
       for (final d in workspace.delegations) {
@@ -1067,6 +1078,8 @@ class AgentController extends ChangeNotifier {
     if (!slimFollowUp) {
       final recall = workspace.recallContext(thread, text, draft: forcePair);
       if (recall.isNotEmpty) ctx.add(recall);
+      final brief = briefContext(workspace, thread, text, draft: forcePair);
+      if (brief.isNotEmpty) ctx.add(brief);
       final profile = workspace.profile;
       final details = <String>[
         for (final key in ['name', 'channels', 'hours', 'youtube'])
@@ -1077,6 +1090,10 @@ class AgentController extends ChangeNotifier {
       if (details.isNotEmpty) {
         ctx.add('Creator profile · ${details.join(" · ")}');
       }
+    }
+    if (slimFollowUp) {
+      final brief = briefContext(workspace, thread, text);
+      if (brief.isNotEmpty) ctx.add(brief);
     }
     if (!forcePair) {
       ctx.add(
@@ -2052,6 +2069,7 @@ class AgentController extends ChangeNotifier {
         origin: 'openclaw',
         state: 'sending',
       )['automated'] = automated || isPairDraft;
+      if (isPairDraft) workspace.messages(threadKey).last['pair'] = true;
     } else {
       final existingUser = workspace.findMessageById(threadKey, clientMsgId);
       if (existingUser != null) existingUser['state'] = 'sending';

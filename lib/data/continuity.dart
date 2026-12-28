@@ -120,6 +120,7 @@ extension Continuity on Workspace {
       thread[i + 1]['noRecall'] = true;
     }
     data['privacyEdits'] = ((data['privacyEdits'] as num?)?.toInt() ?? 0) + 1;
+    unlearnMessage('${thread[i]['id']}');
   }
 
   void suppressOrigin(Data m) {
@@ -140,15 +141,33 @@ extension Continuity on Workspace {
     }
   }
 
-  // Register only explicit, short first-person preferences, never model guesses.
-  void learnFromTurn(String key, Data msg) {
+  /// Reads one of the creator's own messages for rules and choices. Short plain
+  /// statements are kept in full; from a longer or mixed message only the
+  /// creator's own sentences about how they work are. Never model guesses.
+  void learnFromTurn(String key, Data msg, {DateTime? now}) {
+    final pair = msg['pair'] == true;
+    final read = pair ? ({...msg, 'automated': false, 'body': _pairStory('${msg['body']}')}) : msg;
     if (!learnEnabled ||
-        !canRecall(msg) ||
+        !canRecall(read) ||
         msg['me'] != true ||
         msg['learnChecked'] == true) {
       return;
     }
     msg['learnChecked'] = true;
+    msg['choicesRead'] = true;
+    final before = memoryItems.length;
+    _learnStatement(key, read);
+    if (memoryItems.length > before) structureRule(memoryItems.first, at: now);
+    learnChoices(key, read, text: '${read['body']}', now: now);
+  }
+
+  /// The creator's words inside a request the draft screen composed.
+  static String _pairStory(String body) => body
+      .split('\n\nWrite genuinely distinct')
+      .first
+      .replaceAll(RegExp(r'^(?:Story|Lesson|Angle):\s*', multiLine: true), '');
+
+  void _learnStatement(String key, Data msg) {
     if (learnInstruction(key, msg)) return;
     final raw = clean(msg['body']);
     if (raw.length > 380 || raw.contains('?') || raw.contains('://')) return;

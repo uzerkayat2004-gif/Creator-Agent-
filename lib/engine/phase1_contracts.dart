@@ -66,6 +66,7 @@ class CreativeChoice {
     this.value,
     this.source, {
     this.recordId,
+    this.destination,
   });
 
   /// For example `destination`, `format`, `duration`, `voice` or `captions`.
@@ -75,6 +76,9 @@ class CreativeChoice {
 
   /// The memory record behind it, so the choice can be explained or revoked.
   final String? recordId;
+
+  /// The platform this applies to, when it is not for every version.
+  final String? destination;
 }
 
 /// The bounded, inspectable set of preferences one piece of work uses.
@@ -84,6 +88,8 @@ class WorkingBrief {
     this.explanation = '',
     this.question,
     this.startsWithoutAsking = false,
+    this.suggestions = const [],
+    this.existingWorkId,
   });
 
   final List<CreativeChoice> choices;
@@ -97,6 +103,12 @@ class WorkingBrief {
   /// True when an explicit creator rule authorizes private preparation of this
   /// kind of story without a further command.
   final bool startsWithoutAsking;
+
+  /// Likely choices with too little evidence to apply without asking.
+  final List<CreativeChoice> suggestions;
+
+  /// Saved private work for this same story, to revise or give a fresh angle.
+  final String? existingWorkId;
 
   List<Object> valuesOf(String dimension) => [
     for (final c in choices)

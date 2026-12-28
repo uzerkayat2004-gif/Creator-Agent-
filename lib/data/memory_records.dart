@@ -194,6 +194,8 @@ extension MemoryRecords on Workspace {
       ? 'measurement'
       : ownerConfirmed(m)
       ? 'owner'
+      : m['inferred'] == true
+      ? 'choices'
       : 'agent';
 
   /// The account a record is limited to, lower-cased, or null for every account.
@@ -264,6 +266,7 @@ extension MemoryRecords on Workspace {
     final status = m['status']?.toString() ?? 'active';
     if (status == 'forgotten' || status == 'proposed') return status;
     if (status != 'active') return 'history';
+    if (m['paused'] == true) return 'paused';
     final end = _time(m['effectiveUntil']) ?? _time(m['expiresAt']);
     if (end != null && end.isBefore(at)) return 'expired';
     final start = _time(m['effectiveFrom']);
@@ -614,7 +617,7 @@ extension MemoryRecords on Workspace {
         if (pid != null && recordProject != null && recordProject != pid) continue;
         if (recordProject != null && find(recordProject) == null) continue;
         final state = standingAt(m, at);
-        if (state == 'forgotten' || state == 'proposed' || state == 'upcoming') continue;
+        if (state == 'forgotten' || state == 'proposed' || state == 'upcoming' || state == 'paused') continue;
         if (state != 'current' && !history) continue;
         if (containsProtectedContent('${m["text"]} ${m["reason"] ?? ""}')) continue;
         final channel = channelOf(m);
@@ -935,6 +938,7 @@ extension MemoryRecords on Workspace {
       'owner' => 'You said this',
       'audience' => 'Your audience said this. It is not your decision',
       'measurement' => 'Measured',
+      'choices' => 'Worked out from ${m["evidenceCount"]} separate stories you chose this for. Not a rule you stated. First seen',
       _ => 'Suggested by ${m["source"]}. Not confirmed by you',
     };
     final where = m['projectId'] != null
@@ -947,6 +951,7 @@ extension MemoryRecords on Workspace {
     final state = switch (h.standing) {
       'temporary' => 'In force until ${until == null ? "you change it" : day(until)}, ahead of standing rules',
       'history' => 'No longer used${until == null ? "" : ". Replaced on ${day(until)}"}',
+      'paused' => 'Paused. Not used until you turn it back on',
       'expired' => 'Ended on ${until == null ? "an earlier day" : day(until)}',
       'overridden' => 'A narrower rule applies here first',
       _ => 'Current',
@@ -978,6 +983,8 @@ extension MemoryRecords on Workspace {
           ? 'creator'
           : saidBy(m) == 'agent'
           ? 'agent suggestion, unconfirmed'
+          : saidBy(m) == 'choices'
+          ? 'worked out from the creator’s own choices'
           : saidBy(m),
       'since': day(fromOf(m)),
       if (until != null) 'until': day(until),
@@ -1187,6 +1194,11 @@ extension MemoryRecords on Workspace {
     }
     saved['confirmed'] = true;
     old['supersededBy'] = saved['id'];
+    if (old['account'] != null) saved['account'] = old['account'];
+    if (old['slot'] != null) _learnedFrom['${old['slot']}'] = readClock().toIso8601String();
+    structureRule(saved);
+    if (old['storyClass'] != null) saved['storyClass'] ??= old['storyClass'];
+    recheckWorkUsing(id);
     _memoryChanged(saved, 'memory_corrected', narrows: true);
     return saved;
   }
@@ -1275,6 +1287,7 @@ extension MemoryRecords on Workspace {
         if (m['reason'] != null) 'reason': m['reason'],
         if (m['supersedesId'] != null) 'replaces': m['supersedesId'],
         if (m['supersededBy'] != null) 'replacedBy': m['supersededBy'],
+        if (m['inferred'] == true) 'workedOutFrom': m['evidence'],
       });
     }
     recordAudit(actor: 'creator', action: 'memory_exported', outcome: 'ok', detail: '${items.length} items');

@@ -12,6 +12,7 @@ import '../engine/intent.dart';
 import '../engine/public_links.dart';
 import '../ui/live_sky.dart' show sunElevation;
 import '../engine/upgrade_backup.dart';
+import 'memory_meaning.dart';
 import 'memory_vocabulary.dart';
 import 'publishing.dart' show ReleaseCoordinator;
 import 'workspace_contracts.dart';
@@ -24,6 +25,7 @@ part 'round2.dart';
 part 'attention.dart';
 part 'posting_rules.dart';
 part 'memory_records.dart';
+part 'memory_learning.dart';
 part 'learning_cycle.dart';
 part 'automations.dart';
 part 'next_step.dart';
@@ -173,6 +175,11 @@ class Workspace {
   final String? dbPath;
   late Data data;
   String? _savedContent;
+
+  /// Creator messages not yet read for preferences, and the clock that dates
+  /// what is learned from them.
+  final typed = <({String key, Data msg})>[];
+  DateTime Function() readClock = DateTime.now;
 
   static Workspace disk(String dir) {
     Directory(dir).createSync(recursive: true);
@@ -643,6 +650,7 @@ class Workspace {
       'sourceCards': ?sourceCards,
     };
     messages(key).add(msg);
+    if (me) typed.add((key: key, msg: msg));
     return msg;
   }
 
@@ -961,6 +969,11 @@ class Workspace {
   void forgetMemory(String memoryId) {
     final m = memoryItems.where((x) => x['id'] == memoryId).firstOrNull;
     if (m == null) return;
+    recheckWorkUsing(memoryId);
+    if (forgetPattern(m)) {
+      _memoryChanged(m, 'memory_forgotten', narrows: true);
+      return;
+    }
     suppressOrigin(m);
     final linked = m['thread'] is String
         ? findMessageById(m['thread'], '${m['messageId']}')
@@ -971,7 +984,7 @@ class Workspace {
     m['text'] = '[Removed by owner]';
     m['forgottenAt'] = now();
     data['privacyEdits'] = ((data['privacyEdits'] as num?)?.toInt() ?? 0) + 1;
-    for (final key in ['reason', 'field', 'evidence']) {
+    for (final key in ['reason', 'field', 'evidence', 'choices', 'storyClass', 'preparesPrivately']) {
       m.remove(key);
     }
     purgeForgotten();
