@@ -1,6 +1,7 @@
 import '../data/workspace.dart';
 import '../tools/tool_catalog.g.dart';
 import '../tools/tool_spec.dart';
+import 'claim_figures.dart';
 import 'evidence_rows.dart';
 import 'metrics_read.dart';
 import 'phase1_contracts.dart';
@@ -341,7 +342,7 @@ class EvidenceLedger {
   final List<Map> rows = [];
 
   /// Figures an answer about the creator's own results may repeat.
-  final List<num> figures = [], sums = [];
+  final List<ClaimFact> records = [];
 
   /// Results seen but not confirmed. They are never part of a ranking.
   final Map<String, ({Map row, String why, String network})> leftOut = {};
@@ -481,6 +482,14 @@ class EvidenceLedger {
     };
   }
 
+  /// How many days of saved results the question is about, if it says.
+  int? get _askedDays {
+    final period = plan.period;
+    if (period == null || period.vague) return null;
+    final days = period.daysBack(toLocal(clock()));
+    return days < 7 ? 7 : days;
+  }
+
   Verdict judge(String tool, Map<String, dynamic> args, Map<String, dynamic> result) {
     final outcome = '${result['outcome'] ?? ''}'.toLowerCase(), error = '${result['error'] ?? result['reason'] ?? ''}'.toLowerCase();
     if (result['needsUser'] == true || RegExp(r'captcha|challenge|log ?in|sign ?in|forbidden|access denied').hasMatch(error)) {
@@ -491,9 +500,8 @@ class EvidenceLedger {
     if (result['ok'] != true) return Verdict(Sufficiency.none, outcome == 'malformed' ? 'malformed' : 'outage');
     if (tool == 'ca_get_metrics') {
       final days = args['days'];
-      final read = MetricsRead.parse(result, now: clock(), days: days is num && days > 0 ? days.toInt() : 7);
-      figures.addAll(read.figures);
-      sums.addAll(read.sums);
+      final read = MetricsRead.parse(result, now: clock(), days: days is num && days > 0 ? days.toInt() : 7, within: _askedDays);
+      records.addAll(read.facts);
       return Verdict(Sufficiency.enough, read.recorded ? 'enough' : 'empty', gaps: [...read.gaps, 'audience retention and watch time']);
     }
     if (plan.need == EvidenceNeed.link) {
@@ -624,6 +632,8 @@ class EvidenceLedger {
     final now = clock(), here = toLocal(now), period = plan.period;
     InPeriod timing(Map r) => period == null ? InPeriod.yes : period.holds(rowSpan(r, now, toLocal), here);
     if (period != null) {
+      kept = [for (final r in kept) if (!rowDateBroken(r, now, toLocal)) r];
+      if (kept.isEmpty) return const Verdict(Sufficiency.none, 'broken_dates', gaps: ['usable publication dates']);
       final old = [for (final r in kept) if (timing(r) == InPeriod.no) r];
       for (final r in old) {
         final at = rowSpan(r, now, toLocal)!.$1, best = _newest == null ? null : rowSpan(_newest!, now, toLocal)?.$1;
@@ -834,6 +844,7 @@ class EvidenceLedger {
               'stale' => plan.period == null || plan.period!.vague ? 'nothing recent enough came back' : 'nothing published ${plan.period!.words} came back$_nearest',
               'wrong_format' => 'nothing of the length you asked about came back',
               'unrelated' || 'empty' || 'duplicate' => 'the search returned nothing relevant',
+              'broken_dates' => 'the results came back with impossible dates',
               'not_evidence' => 'I found no original or reputable source',
               _ => 'no source for this is available here',
             };

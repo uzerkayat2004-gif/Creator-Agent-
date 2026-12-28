@@ -16,6 +16,7 @@ import 'account_broker.dart';
 import 'assignment_service.dart';
 import 'capability_policy.dart';
 import 'claim_check.dart';
+import 'claim_figures.dart';
 import 'evidence_rows.dart' hide evidenceRows, rowSeconds;
 import 'desktop_request.dart';
 import '../platform/gateway_client.dart';

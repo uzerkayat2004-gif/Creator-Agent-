@@ -1,3 +1,4 @@
+import 'claim_figures.dart';
 import 'evidence_rows.dart';
 import 'read_intent.dart';
 
@@ -8,9 +9,8 @@ class ClaimRules {
     this.platforms = const [],
     this.confirmed = const {},
     this.partly = const {},
-    this.figures = const [],
-    this.figuresOn = const {},
-    this.sums = const [],
+    this.facts = const [],
+    this.saved = const [],
     this.known = '',
     this.names = const [],
     this.unconfirmedNames = const [],
@@ -27,12 +27,11 @@ class ClaimRules {
   final List<String> platforms;
   final Set<String> confirmed, partly;
 
-  /// Figures from this reply's lookups, together and by platform.
-  final List<num> figures;
-  final Map<String, List<num>> figuresOn;
+  /// What this reply's lookups returned, one entry per post or record.
+  final List<ClaimFact> facts;
 
-  /// Totals and averages of one measure on one platform.
-  final List<num> sums;
+  /// Numbers from the creator's own saved results.
+  final List<num> saved;
 
   /// What the creator said or saved. They may be told it back.
   final String known;
@@ -56,22 +55,20 @@ class CheckedReply {
 
 const _platform = r'''(?:instagram|insta|reels?|tik ?toks?|you ?tube|shorts|linked ?in|twitter|x|reddit|threads|facebook)''';
 const _content = r'''(?:'s)?(?: (?:reels?|shorts|posts?|videos?|content|clips?|carousels?))?''';
-const _unit =
-    r'(?:views?|plays?|likes?|followers?|subscribers?|subs|impressions?|comments?|shares?|saves?|upvotes?|points?|reactions?|reposts?|retweets?|clicks?|watch(?:es|ers)?|engagements?|engagement rate|reach|streams?|visualizaciones|vistas|reproducciones|me gusta|aufrufe|vues|visualizzazioni|visualiza[cç][oõ]es)';
-final _figure = RegExp(
-  r'(?<![\w.$€£₹])(\d[\d,]*(?:\.\d+)?)\s*(k|m|b|bn|mn|thousand|million|millones|millionen|millions|billion|lakhs?|crores?)?(?![\w])(\s?%|\s?x\b)?',
-  caseSensitive: false,
-);
+const _unit = unitWords;
 final _winner = RegExp(
   '\\b$_platform$_content (?:(?:clearly|easily|still|definitely|have|has|had|is|are|was|were|also|overall|by far|currently|really|just|both|all|always|came|come|did|do|does|the|a|clear|big|biggest|obvious|overall) ){0,4}'
   '(?:won|wins?|winning|winners?|beats?|beating|outperform\\w*|dominat\\w+|leads?|led|leading|ahead|out on top|on top|crush\\w*|first|best|strongest|number one|top (?:platform|performer|spot))\\b'
   '|\\b(?:winner|first place|top spot|(?:best|top|strongest|leading|number one) (?:platform|format|network|channel))\\b[^.!?\\n]{0,40}\\b$_platform\\b'
   '|\\b(?:more|better|higher|bigger|stronger|faster) [^.!?\\n]{0,40}\\bthan (?:on )?$_platform\\b'
-  '|\\b$_platform$_content (?:then|followed by|>|over|ahead of) $_platform\\b',
+  '|\\b$_platform$_content (?:then|followed by|>|over|ahead of) $_platform\\b'
+  '|\\b$_platform$_content (?:\\w+ ){0,2}(?:finish\\w*|came|c[ao]me[sn]?|end\\w*|sits?|is|was|were) (?:\\w+ ){0,2}(?:ahead|first|on top|out on top|top)\\b'
+  '|\\b$_platform$_content (?:\\w+ ){0,2}(?:took|takes|taking|claim\\w*|grab\\w*|earn\\w*|gets?|got|deserves?|has|holds?) (?:the |home )*(?:gold|crown|trophy|title|top|first|win|victory|lead|podium|medal)\\b'
+  '|\\b(?:crown|gold|gold medal|trophy|victory|win|podium|title)\\b[^.!?\\n]{0,30}\\b(?:to|by|for|is|was|belongs?)\\b[^.!?\\n]{0,12}\\b$_platform\\b',
   caseSensitive: false,
 );
 final _rank = RegExp(
-  r"\b(?:won|wins|winning|winners?|beat|beats|beating|outperform\w*|dominat\w+|number one|no\. ?1|most[- ](?:successful|popular|viewed|watched|liked|shared|viral|engaging)|best[- ]performing|top[- ]performing|highest|biggest|hottest|top (?:video|post|reel|short|clip|creator|spot|\d+)s?|came (?:first|second|out on top)|in first place|leads|leading|crushing)\b|#1\b",
+  r"\b(?:won|wins|winning|winners?|beat|beats|beating|outperform\w*|dominat\w+|number one|no\. ?1|most[- ](?:successful|popular|viewed|watched|liked|shared|viral|engaging)|best[- ]performing|top[- ]performing|highest|biggest|hottest|top (?:video|post|reel|short|clip|creator|spot|\d+)s?|came (?:first|second|out on top)|(?<!in the )first place(?! to)|1st place|runner-?up|leads|leading|crushing|the crown|took gold|gold medal|podium|topped the \w+|took the (?:lead|title|top)|(?:chart|list|table|ranking)s? (?:was|were|is|are) (?:topped|led))\b|#1\b",
   caseSensitive: false,
 );
 final _now = RegExp(
@@ -94,6 +91,60 @@ final _compared = RegExp(
   caseSensitive: false,
 );
 
+/// A prize or a rank given to somebody, whoever that is.
+final _prize = RegExp(r'\b(?:the crown|took gold|gold medal|podium|(?<!in the )first place(?! to)|1st place|topped the \w+|top spot)\b', caseSensitive: false);
+
+/// Says one post did best by a measure that can be checked.
+final _top = RegExp(
+  r'\bmost[- ](?:viewed|watched|liked|commented|shared|popular|successful|viral)\b|\b(?:won|wins|winner|number one|came first|took (?:the )?(?:gold|crown|lead|first|top)|top spot|(?<!in the )first place|1st place)\b|\b(?:leads|led|leading)\b(?! with| to| into| off)|#1\b|\b(?:highest|biggest|largest) (?:view|like|comment|share|play|score|number|count|total)|\bthe crown\b',
+  caseSensitive: false,
+);
+final _over = RegExp(r'\b(?:beat|beats|beating|outperform\w*|more \w+ than|ahead of|higher than|bigger than|better than|more than|topped|tops|exceed\w*|surpass\w*|over)\b', caseSensitive: false);
+final _under = RegExp(r'\b(?:behind|fewer \w+ than|less \w+ than|less than|fewer than|lower than|trail\w*|lost to|beaten by)\b', caseSensitive: false);
+final _hedged = RegExp(r"\b(?:not|never|\w+n't|nor|second|third|lowest|least|fewest|may|might|could|would|if|whether)\b", caseSensitive: false);
+
+/// An instruction, whose numbers are settings and not results.
+final _command = RegExp(
+  r"^\W*(?:start|open|keep|use|make|post|pick|choose|test|show|film|write|focus|cut|put|add|avoid|stick|begin|save|repeat|record|set|fill|lower|raise|reduce|increase|scale|crop|trim|slow|speed|mix|leave|try|aim|reply|cover|don't|never|always)\b",
+  caseSensitive: false,
+);
+final _suggesting = RegExp(r'\b(?:try|tries|ideas?|suggest\w*|next|steps?|tips?|plan|how to|your|shoot\w*|outline|script|experiments?|takeaways?|recommend\w*|to do|test)\b', caseSensitive: false);
+
+/// A bold line that names a part of a plan and not a result.
+final _label = RegExp(
+  r'^\W*\*\*(?:\w+ ){0,2}(?:opening|hook|intro|shots?|scenes?|ending|payoff|close|reveal|middle|build|steps?|ideas?|formats?|titles?|captions?|visuals?|sound|audio|music|script|structure|thumbnail|cover|length|setup|summary|takeaways?|suggestions?|tips?|notes?|plan|call to action|cta|why it works|what to try|try this)(?: \w+)?:?\*\*:?\W*$',
+  caseSensitive: false,
+);
+
+/// A link to one post, which only a source can give.
+final _postLink = RegExp(
+  r'https?://(?:[\w-]+\.)*(?:youtube\.com/(?:watch\?|shorts/)|youtu\.be/|tiktok\.com/[^\s)]*video/|reddit\.com/r/[^\s)]*comments/|redd\.it/|instagram\.com/(?:p|reel|tv)/|(?:x|twitter)\.com/[^\s)]*status/|linkedin\.com/(?:posts|feed/update)/|threads\.(?:net|com)/[^\s)]*post/)[^\s)>\]]*',
+  caseSensitive: false,
+);
+
+/// The part of a link that names the post.
+String postId(String url) {
+  final m = RegExp(r'(?:[?&]v=|youtu\.be/|/shorts/|/video/|/comments/|redd\.it/|/p/|/reel/|/tv/|/status/|/posts/|/update/|/post/)([\w:%-]+)').firstMatch(url);
+  return m?[1] ?? url;
+}
+
+/// Words for the same thing in a comment and in a summary of it.
+const _alike = [
+  {'caption', 'subtitle', 'text'},
+  {'audio', 'hear', 'sound', 'volume', 'loud', 'quiet', 'voice', 'microphone', 'noise', 'music', 'song', 'mute'},
+  {'slow', 'fast', 'speed', 'pace', 'quick', 'rush'},
+  {'long', 'short', 'length', 'longer', 'shorter', 'brief', 'full'},
+  {'price', 'cost', 'expensive', 'cheap', 'afford', 'money', 'budget', 'free'},
+  {'tutorial', 'explain', 'explanation', 'teach', 'step', 'guide', 'instruction', 'learn', 'process', 'show', 'demonstrate', 'demo'},
+  {'where', 'link', 'buy', 'source', 'shop', 'purchase'},
+  {'tool', 'equipment', 'gear', 'material', 'product', 'brand'},
+  {'easy', 'hard', 'difficult', 'beginner', 'simple', 'confuse', 'confusing', 'unclear', 'clear', 'clearer', 'understand', 'lost', 'follow'},
+  {'camera', 'angle', 'shot', 'close', 'closeup', 'view', 'zoom', 'shaky', 'lighting', 'dark', 'bright', 'blurry', 'see'},
+  {'ads', 'sponsor', 'advert', 'promotion', 'promo'},
+  {'love', 'amazing', 'great', 'beautiful', 'awesome', 'nice', 'enjoy', 'praise', 'best', 'relaxing', 'satisfying'},
+  {'boring', 'hate', 'bad', 'annoying', 'worst', 'terrible'},
+];
+
 /// Advice that does not say how anything is doing.
 final _general = RegExp(
   r"^\W*(?:(?:start|open|keep|use|make|post|pick|choose|test|show|film|write|focus|lead|cut|put|add|avoid|stick|ask|think|consider|share|plan|look|check|begin|save|repeat|record|do|don't|never|always)\b|(?:i|i'd|i'll|we|you|your|let's|it's|to|a good|one way|as a|in general|generally|usually)\b)",
@@ -108,36 +159,22 @@ Set<String> _words(String s) => {
     if (m[0]!.length > 2) m[0]!,
 }.difference(const {'the', 'and', 'for', 'with', 'you', 'instagram', 'youtube', 'tiktok', 'linkedin', 'reddit', 'facebook', 'threads', 'twitter', 'reels', 'shorts', 'posts', 'videos'});
 
-double _value(RegExpMatch m) {
-  final n = double.parse(m[1]!.replaceAll(',', ''));
-  final unit = (m[2] ?? '').toLowerCase();
-  if (unit.isEmpty) return n;
-  if (unit.startsWith('lakh')) return n * 1e5;
-  if (unit.startsWith('crore')) return n * 1e7;
-  if (unit == 'k' || unit == 'thousand') return n * 1e3;
-  return n * (unit.startsWith('b') ? 1e9 : 1e6);
+/// The gist of what viewers are said to want, without the words around it.
+Set<String> _wish(String s) {
+  final m = RegExp(r'\b(?:say|says|said|saying|complain\w*|hate\w*|love[sd]?|want\w*|ask\w*|request\w*|demand\w*|frustrat\w*|annoyed|prais\w*)\b(.*)$', caseSensitive: false).firstMatch(s);
+  if (m == null) return const {};
+  return {
+    for (final w in _words(m[1]!))
+      if (w.length > 3 && !const {'that', 'this', 'more', 'less', 'about', 'them', 'they', 'their', 'your', 'have', 'been', 'would', 'could', 'like', 'video', 'videos', 'just', 'very', 'really', 'much', 'many', 'with', 'from', 'some', 'when', 'what', 'which', 'were', 'being', 'part', 'parts', 'thing', 'things', 'better', 'most', 'also', 'into', 'same', 'other', 'another', 'different', 'over', 'please', 'comments', 'detail', 'details'}.contains(w)) w,
+  };
 }
 
-/// The figures in a sentence that say how something performed. Dates, lengths,
-/// list numbers and years are not among them.
-List<double> performanceFigures(String text, {bool table = false}) {
-  final out = <double>[];
-  final measured = table || RegExp('\\b$_unit\\b', caseSensitive: false).hasMatch(text);
-  for (final m in _figure.allMatches(text)) {
-    final after = text.substring(m.end), before = text.substring(0, m.start);
-    if (RegExp(r'^[\s-]*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|am|pm|px|fps|:\d)', caseSensitive: false).hasMatch(after)) continue;
-    if (m[3] != null) {
-      out.add(_value(m));
-      continue;
-    }
-    final next = RegExp('^[+\\s-]*(?:\\w+ ){0,2}?$_unit\\b', caseSensitive: false).hasMatch(after);
-    final prior = RegExp('\\b$_unit\\s*(?:count|total)?\\s*(?:[:=]|of|at|was|were|is|are|hit|reached|passed|about|over|around)?\\s*(?:about|over|around|roughly|nearly|~|≈)?\\s*\$', caseSensitive: false).hasMatch(before);
-    if (next || prior || measured && (m[2] != null || table && _value(m) >= 100)) out.add(_value(m));
-  }
-  return out;
+bool _related(String a, String b) {
+  String stem(String w) => w.length > 5 ? w.substring(0, 5) : w;
+  if (a == b || a.length > 3 && b.length > 3 && (a.startsWith(stem(b)) && b.length > 4 || b.startsWith(stem(a)) && a.length > 4 || a.startsWith(b) || b.startsWith(a))) return true;
+  bool within(Set<String> g, String w) => g.any((x) => w == x || w.startsWith(x) && w.length - x.length < 4);
+  return _alike.any((g) => within(g, a) && within(g, b));
 }
-
-bool _near(num a, num b) => a == b || b != 0 && a > 10 && (a - b).abs() / b.abs() <= 0.05;
 
 Set<String> _platformsIn(String s) => {
   ...namedDestinations(s),
@@ -157,48 +194,89 @@ CheckedReply checkClaims(String reply, ClaimRules rules) {
     return names.isNotEmpty && names.every((n) => _words(n).intersection(evidence).isEmpty);
   }
 
-  final knownFigures = [for (final m in _figure.allMatches(rules.known)) _value(m)];
+  final told = [for (final l in rules.known.split(RegExp(r'\n|(?<=[.!?])\s+'))) ...performanceFigures(l)], anyTold = numbersIn(rules.known);
+  final links = {for (final f in rules.facts) if (f.url.isNotEmpty) postId(f.url), for (final m in _postLink.allMatches(rules.known)) postId(m[0]!)};
+  final wishes = rules.comments ? _words(rules.names.join(' ')) : const <String>{};
 
-  bool backed(double n, Set<String> on) {
-    if (knownFigures.any((k) => k == n)) return true;
-    final pools = [for (final p in on) ?rules.figuresOn[p]];
-    final pool = on.isNotEmpty && rules.figuresOn.isNotEmpty ? [for (final p in pools) ...p] : rules.figures;
-    return pool.any((k) => _near(n, k)) || rules.sums.any((k) => _near(n, k));
+  bool backed(Figure f, String text, List<ClaimFact> facts) {
+    if (told.any((k) => k.value == f.value && sameMeasure(k.kind, f.kind) && k.derived == f.derived)) return true;
+    if (rules.saved.contains(f.value) && !f.derived) return true;
+    if (!rules.checked && anyTold.contains(f.value)) return true;
+    // "I read 12 comments" counts what was looked at.
+    final untitled = rules.facts.where((x) => (x.names.firstOrNull ?? '').isEmpty).length;
+    if (rules.comments && f.value > 0 && {rules.facts.length, untitled, rules.facts.length - untitled}.contains(f.value) && RegExp(r'\b(?:i|we|these|this|the|sample|based on|from|across|of)\b', caseSensitive: false).hasMatch(text) && namedFacts(text, facts).isEmpty) return true;
+    return figureBacked(f, text, facts);
   }
 
-  bool unsupported(String s, {bool table = false, bool item = false}) {
+  /// A top place or a comparison that the figures themselves contradict.
+  bool wrongOrder(String said, List<ClaimFact> facts) {
+    if (_hedged.hasMatch(said)) return false;
+    var named = namedFacts(said, facts);
+    if (named.isEmpty) named = namedFacts(said, facts, loosely: true);
+    if (named.isEmpty) return false;
+    final first = named.first, liked = RegExp(r'\b(?:lik|comment|shar|sav|scor|upvot)', caseSensitive: false).firstMatch(said)?[0];
+    final kind = liked == null ? 'views' : measureOf(liked.length < 4 ? '${liked}e' : liked);
+    num? of(ClaimFact f) => f.measures[kind.isEmpty ? 'views' : kind]?.firstOrNull ?? (liked == null ? f.measures.values.firstOrNull?.firstOrNull : null);
+    final mine = of(first.fact);
+    if (mine == null) return false;
+    if (named.length > 1) {
+      final next = named.firstWhere((n) => n.fact != first.fact), other = of(next.fact);
+      if (other == null || next.at <= first.at || next.fact.group != first.fact.group) return false;
+      final between = said.substring(first.at, next.at);
+      if (_under.hasMatch(between)) return mine > other;
+      return _over.hasMatch(between) && mine < other;
+    }
+    if (!_top.hasMatch(said)) return false;
+    return facts.any((f) => f.confirmed && f.group == first.fact.group && (of(f) ?? 0) > mine);
+  }
+
+  bool unsupported(String s, {List<Figure>? cells, List<ClaimFact>? about, bool item = false}) {
     final said = s.trim();
     if (said.isEmpty) return false;
-    final figures = performanceFigures(said, table: table), on = _platformsIn(said);
+    final on = _platformsIn(said);
+    final there = about ?? (on.length == 1 && rules.platforms.length > 1 ? [for (final f in rules.facts) if (f.group == on.single) f] : rules.facts);
+    final named = rules.checked && namedFacts(said, there).isNotEmpty;
+    final figures = cells ?? performanceFigures(said, bare: named);
     final advice = _advice.hasMatch(said);
     if (rules.privateFigure?.hasMatch(said) ?? false) return true;
+    // A percentage is a result only next to something that has results.
+    final results = named || RegExp('\\b(?:$_unit|viewers?|audience|growth|grew|engagement)\\b', caseSensitive: false).hasMatch(said) || _public.hasMatch(said) && (_now.hasMatch(said) || _rank.hasMatch(said));
+    final claimed = [for (final f in figures) if (results || !f.derived) f];
     if (!rules.checked) {
       if (advice || said.endsWith('?')) return false;
-      if (figures.isNotEmpty) return figures.any((n) => !backed(n, const {}));
+      if (claimed.isNotEmpty) return claimed.any((f) => !backed(f, said, there));
       return _rank.hasMatch(said) && _now.hasMatch(said) && _public.hasMatch(said) && !_open.hasMatch(said) && !RegExp(r'\b(?:you|your|we|our)\b', caseSensitive: false).hasMatch(said);
     }
-    if (figures.any((n) => !backed(n, on.length == 1 ? on : const {})) && !(advice && !_now.hasMatch(said) && !_rank.hasMatch(said))) return true;
+    final plainAdvice = (advice || _command.hasMatch(said)) && !named && !_now.hasMatch(said) && !_rank.hasMatch(said);
+    if (!plainAdvice && claimed.any((f) => !backed(f, said, there))) return true;
+    if (_postLink.allMatches(said).any((m) => !links.contains(postId(m[0]!)))) return true;
+    if (rules.comments && rules.names.isNotEmpty && _feeling.hasMatch(said) && !advice) {
+      final wish = _wish(said);
+      if (wish.isNotEmpty && !wish.any((w) => wishes.any((x) => _related(w, x)))) return true;
+    }
     if (said.endsWith('?') || _open.hasMatch(said)) return false;
-    if (rules.ownResults) return rules.figures.isEmpty && RegExp(r'\b(?:great|well|badly|poorly|up|down|grew|growing|fell|dropped|strong|weak|best|worst)\b', caseSensitive: false).hasMatch(said) && !advice;
+    if (rules.ownResults) return rules.facts.isEmpty && RegExp(r'\b(?:great|well|badly|poorly|up|down|grew|growing|fell|dropped|strong|weak|best|worst)\b', caseSensitive: false).hasMatch(said) && !advice;
     if (rules.platforms.length > 1 && _winner.hasMatch(said)) {
       winner = true;
       return true;
     }
     final low = said.toLowerCase();
     if (rules.unconfirmedNames.any((n) => low.contains(n.toLowerCase())) && (_rank.hasMatch(said) || _now.hasMatch(said))) return true;
-    if (rules.platforms.length > 1 && figures.length > 1 && RegExp(r'\b(?:beats?|beating|tops?|exceeds?|outperform\w*|more than|higher than|bigger than|better than|ahead of|versus|vs)\b', caseSensitive: false).hasMatch(said) &&
-        !rules.figuresOn.values.any((pool) => figures.every((n) => pool.any((k) => _near(n, k))))) {
+    if (rules.platforms.length > 1 && claimed.length > 1 && RegExp(r'\b(?:beats?|beating|tops?|exceeds?|outperform\w*|more than|higher than|bigger than|better than|ahead of|versus|vs)\b', caseSensitive: false).hasMatch(said) &&
+        !{for (final f in rules.facts) f.group}.any((g) => claimed.every((n) => figureBacked(n, said, [for (final f in rules.facts) if (f.group == g) f])))) {
       winner = true;
       return true;
     }
     if (rules.nothingFound) {
       if (_rank.hasMatch(said) || _now.hasMatch(said) && !RegExp(r'^(?:here|let)\b', caseSensitive: false).hasMatch(said)) return true;
-      if (_named.hasMatch(said) || rules.platforms.length > 1 && _winner.hasMatch(said)) return true;
+      if (_named.hasMatch(said) && !_label.hasMatch(said) || rules.platforms.length > 1 && _winner.hasMatch(said)) return true;
       if (rules.comments && _feeling.hasMatch(said)) return true;
-      return !advice && !_general.hasMatch(said) && (item || _compared.hasMatch(said) || stranger(said));
+      return !advice && !_label.hasMatch(said) && !_general.hasMatch(said) && (item || _compared.hasMatch(said) || stranger(said));
     }
+    if (wrongOrder(said, there)) return true;
     final ranked = _rank.hasMatch(said) || _compared.hasMatch(said);
-    if (!rules.comments && (ranked || item || _now.hasMatch(said)) && stranger(said)) return true;
+    if (!rules.comments && _prize.hasMatch(said) && !advice && namedFacts(said, there, loosely: true).isEmpty) return true;
+    if (!rules.comments && (ranked || item && !_general.hasMatch(said) || _now.hasMatch(said)) && stranger(said)) return true;
     if (on.isNotEmpty && rules.platforms.length > 1) {
       final missing = on.where((p) => rules.platforms.contains(p) && !rules.confirmed.contains(p) && !rules.partly.contains(p));
       if (missing.isNotEmpty && (ranked || _now.hasMatch(said))) return true;
@@ -208,11 +286,49 @@ CheckedReply checkClaims(String reply, ClaimRules rules) {
   }
 
   final out = <String>[];
-  var code = false, metricTable = false;
+  var code = false, suggesting = false;
+  List<String>? columns;
+  List<String> heads = const [];
+  List<String> split(String line) => [for (final c in line.trim().replaceAll(RegExp(r'^\||\|$'), '').split('|')) c.trim()];
+  final unitOf = RegExp('\\b$_unit\\b', caseSensitive: false);
+  String? measure(String head) => RegExp(r'\b(?:rate|ratio|per)\b|%', caseSensitive: false).hasMatch(head) ? null : switch (unitOf.firstMatch(head)?[0]) { null => null, final w => measureOf(w) };
+
+  /// Reads a row by its column titles, or by its own title when the posts are
+  /// the columns.
+  bool rowUnsupported(String line) {
+    final titles = columns ?? const <String>[], cells = split(line), down = titles.any((c) => c.isNotEmpty) ? null : measure(cells.first);
+    if (down == null) {
+      final figures = [
+        for (final (i, c) in cells.indexed)
+          ...performanceFigures(c, column: i < titles.length && titles[i].isNotEmpty ? titles[i].replaceFirst('?', '') : null),
+      ];
+      return unsupported(line, cells: figures);
+    }
+    for (final (i, c) in cells.indexed.skip(1)) {
+      final whose = i < heads.length ? [for (final n in namedFacts(heads[i], rules.facts)) n.fact] : const <ClaimFact>[];
+      if (performanceFigures(c, column: down).any((f) => !backed(f, c, whose.isEmpty ? rules.facts : whose))) return true;
+    }
+    return false;
+  }
+
   for (final line in reply.split('\n')) {
-    if (line.trimLeft().startsWith('```')) code = !code;
+    if (line.trimLeft().startsWith('```')) {
+      code = !code;
+      if (!code && out.isNotEmpty && out.last.trimLeft().startsWith('```') && withheld.isNotEmpty) {
+        out.removeLast();
+      } else {
+        out.add(line);
+      }
+      continue;
+    }
     if (code) {
-      out.add(line);
+      // A block may hold a script, so only its result figures are checked.
+      final bare = rules.checked && namedFacts(line, rules.facts).isNotEmpty;
+      if (rules.checked && performanceFigures(line, bare: bare).isNotEmpty && unsupported(line)) {
+        withheld.add(line.trim());
+      } else {
+        out.add(line);
+      }
       continue;
     }
     final table = line.trimLeft().startsWith('|');
@@ -221,20 +337,29 @@ CheckedReply checkClaims(String reply, ClaimRules rules) {
         out.add(line);
         continue;
       }
-      if (RegExp('\\b$_unit\\b', caseSensitive: false).hasMatch(line) && performanceFigures(line).isEmpty) metricTable = true;
-      if (unsupported(line, table: metricTable)) {
+      if (columns == null) {
+        heads = split(line);
+        // An empty string is a column with no measure; "?" one without a kind.
+        columns = [for (final h in heads) switch (measure(h)) { null => '', '' => '?', final k => k }];
+        if (performanceFigures(line).isEmpty) {
+          out.add(line);
+          continue;
+        }
+      }
+      if (rowUnsupported(line)) {
         withheld.add(line.trim());
       } else {
         out.add(line);
       }
       continue;
     }
-    metricTable = false;
-    final lead = RegExp(r'^\s*(?:[-*•]|\d+[.)]|#{1,6})?\s*').firstMatch(line)![0]!;
+    columns = null;
+    if (line.trimLeft().startsWith('#') || RegExp(r'^\s*\*\*[^*]+\*\*:?\s*$|:\s*$').hasMatch(line)) suggesting = _suggesting.hasMatch(line);
+    final lead = RegExp(r'^\s*(?:[-*•](?=\s)|\d+[.)](?=\s)|#{1,6}(?=\s))?\s*').firstMatch(line)![0]!;
     final kept = <String>[], numbered = RegExp(r'^\s*\d+[.)]').hasMatch(lead);
     var cut = false;
     for (final s in line.substring(lead.length).split(RegExp(r'(?<=[.!?])\s+(?=\S)'))) {
-      if (unsupported(s, item: numbered)) {
+      if (unsupported(s, item: numbered && !suggesting)) {
         withheld.add(s.trim());
         cut = true;
       } else {

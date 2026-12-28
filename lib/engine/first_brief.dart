@@ -135,6 +135,13 @@ extension FirstBrief on AgentController {
   Map<String, dynamic> _briefPlatform(String pid, String platform) =>
       ((_briefRecord(pid)['platforms'] as Map)[platform] ??= <String, dynamic>{}) as Map<String, dynamic>;
 
+  /// When a check ran. One dated later than now, after the clock was changed,
+  /// says nothing about how fresh its result is.
+  static DateTime? _pastCheck(Object? saved, DateTime now) {
+    final at = DateTime.tryParse('$saved');
+    return at == null || at.isAfter(now.add(const Duration(minutes: 5))) ? null : at;
+  }
+
   /// Which project and platform to look up this morning. Whichever has waited
   /// longest goes first, so each gets its turn and one that keeps failing
   /// cannot hold up the rest. The choice is saved with the brief, so an
@@ -152,7 +159,7 @@ extension FirstBrief on AgentController {
     if (kept is Map) kept.removeWhere((pid, _) => workspace.find('$pid') == null);
     DateTime? at(Data p, String platform, String field) {
       final seen = _briefPlatform('${p['id']}', platform);
-      return seen['topic'] == ProjectBrief.of(p).topicForSearch ? DateTime.tryParse('${seen[field]}') : null;
+      return seen['topic'] == ProjectBrief.of(p).topicForSearch ? _pastCheck(seen[field], instant) : null;
     }
 
     final never = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
@@ -171,7 +178,7 @@ extension FirstBrief on AgentController {
           final last = [for (final x in byTurn) ?x.tried].fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
           final worked = [for (final x in byTurn) ?x.seen].fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
           // Evidence from the last few hours is shown again without a lookup.
-          final fresh = byTurn.where((x) => x.worked != null && instant.difference(x.worked!).abs() < _briefFresh).lastOrNull;
+          final fresh = byTurn.where((x) => x.worked != null && instant.difference(x.worked!) < _briefFresh).lastOrNull;
           return (order: i, project: '${p['id']}', platform: fresh?.platform ?? byTurn.first.platform, fresh: fresh != null, tried: last, worked: worked);
         }(),
     ]..sort((a, b) {
@@ -215,7 +222,7 @@ extension FirstBrief on AgentController {
     final brief = ProjectBrief.of(project), topic = brief.topicForSearch;
     final last = _briefPlatform(pid, platform), where = platformNames[platform] ?? platform;
     final same = last['topic'] == topic;
-    final lastAt = same ? DateTime.tryParse('${last['at']}') : null;
+    final lastAt = same ? _pastCheck(last['at'], time) : null;
     String line(List rows, DateTime at, String gap) {
       final top = [
         for (final r in rows.whereType<Map>().take(3))
@@ -226,7 +233,7 @@ extension FirstBrief on AgentController {
       return '- **$name** · $where posts on $topic, checked $when: ${top.join(', ')}.${gap.isEmpty ? '' : ' $gap'}';
     }
 
-    if (lastAt != null && last['rows'] is List && (last['rows'] as List).isNotEmpty && time.difference(lastAt).abs() < _briefFresh) {
+    if (lastAt != null && last['rows'] is List && (last['rows'] as List).isNotEmpty && time.difference(lastAt) < _briefFresh) {
       return line(last['rows'] as List, lastAt, '${last['gap'] ?? ''}');
     }
     // The turn is used up before the lookup starts, so a crash cannot make one

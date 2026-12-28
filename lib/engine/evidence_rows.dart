@@ -138,11 +138,19 @@ String rowId(Map row) => '${row['id'] ?? row['canonicalId'] ?? ''}';
   return null;
 }
 
-/// Every figure a source reported for a post.
-Iterable<num> rowFigures(Map row) => [
-  for (final k in [..._views, ..._otherMetrics, 'comments', 'commentCount', 'shares', 'saves', 'subscribers', 'followers'])
-    ?_count(row, k),
-];
+/// Every figure a source reported for a post, by what it counts.
+Map<String, List<num>> rowMeasures(Map row) => {
+  for (final (kind, keys) in const [
+    ('views', _views),
+    ('likes', ['likes', 'likeCount', 'reactions']),
+    ('score', ['score', 'upvotes']),
+    ('comments', ['numComments', 'comments', 'commentCount']),
+    ('shares', ['shares', 'shareCount', 'reposts', 'retweets']),
+    ('saves', ['saves', 'saveCount']),
+    ('followers', ['subscribers', 'followers', 'subscriberCount', 'followerCount']),
+  ])
+    if ([for (final k in keys) ?_count(row, k)] case final all when all.isNotEmpty) kind: all,
+};
 
 const _dateKeys = [
   'publishedAt', 'postedAt', 'uploadDate', 'createdAt', 'date', 'published', 'publishedTime', 'publishedTimeText', 'timestamp', 'created_utc', 'upload_date',
@@ -157,6 +165,11 @@ Span? rowSpan(Map row, DateTime now, DateTime Function(DateTime) local) {
   }
   return null;
 }
+
+/// Whether a source gave a date that no calendar has. Such a record is broken,
+/// which is not the same as one that left its date out.
+bool rowDateBroken(Map row, DateTime now, DateTime Function(DateTime) local) =>
+    rowSpan(row, now, local) == null && _dateKeys.any((k) => RegExp(r'^\d{4}-?\d{2}-?\d{2}').hasMatch('${row[k] ?? ''}'));
 
 Span? _span(Object? v, DateTime now, DateTime Function(DateTime) local) {
   Span wholeDay(int y, int m, int d) => (DateTime(y, m, d), DateTime(y, m, d + 1).subtract(const Duration(microseconds: 1)));
@@ -173,9 +186,13 @@ Span? _span(Object? v, DateTime now, DateTime Function(DateTime) local) {
     final y = int.parse(plain[1]!), m = int.parse(plain[2]!), d = int.parse(plain[3]!), day = DateTime(y, m, d);
     return day.month == m && day.day == d ? wholeDay(y, m, d) : null;
   }
-  final date = RegExp(r'^(\d{4})-(\d{2})-(\d{2})[T ]').firstMatch(s);
-  // Dart reads 30 February as a day in March.
-  if (date != null && DateTime(int.parse(date[1]!), int.parse(date[2]!), int.parse(date[3]!)).day != int.parse(date[3]!)) return null;
+  // Dart rolls 30 February, month 13 and 24:05 over into a later date.
+  final parts = RegExp(r'^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2})(?::?(\d{2})(?::?(\d{2}))?)?)?').firstMatch(s);
+  if (parts != null) {
+    int n(int i) => int.parse(parts[i] ?? '0');
+    final day = DateTime(n(1), n(2), n(3));
+    if (day.month != n(2) || day.day != n(3) || n(4) > 23 || n(5) > 59 || n(6) > 59) return null;
+  }
   final at = DateTime.tryParse(s);
   if (at != null) {
     // Without a zone the time is taken as the creator's own.
@@ -205,10 +222,13 @@ enum InPeriod { yes, no, unknown }
 /// The time a question is about, in the creator's own calendar. "This week"
 /// starts on their Monday; "the last seven days" ends now.
 class AskedPeriod {
-  const AskedPeriod(this.words, this._range, {this.vague = false});
+  const AskedPeriod(this.words, this._range, {this.vague = false, this.parts = const []});
 
   /// How to say it back, such as "this week".
   final String words;
+
+  /// The separate periods of "last month and today".
+  final List<AskedPeriod> parts;
 
   /// A loose word such as "lately" or "trending" gives a wide limit.
   final bool vague;
@@ -218,6 +238,15 @@ class AskedPeriod {
 
   InPeriod holds(Span? published, DateTime localNow) {
     if (published == null) return InPeriod.unknown;
+    if (parts.isNotEmpty) {
+      final each = [for (final p in parts) p.holds(published, localNow)];
+      if (each.contains(InPeriod.yes)) return InPeriod.yes;
+      if (each.every((x) => x == InPeriod.no)) return InPeriod.no;
+      final all = [for (final p in parts) p.range(localNow)]..sort((a, b) => a.$1.compareTo(b.$1));
+      for (var i = 1; i < all.length; i++) {
+        if (all[i].$1.isAfter(all[i - 1].$2)) return InPeriod.unknown;
+      }
+    }
     final (from, until) = range(localNow);
     final (a, b) = published;
     // Times are kept to the second, so the current second is not the future.
@@ -273,7 +302,7 @@ class AskedPeriod {
           all.map((s) => s.$1).reduce((a, b) => a.isBefore(b) ? a : b),
           all.map((s) => s.$2).reduce((a, b) => a.isAfter(b) ? a : b),
         );
-      });
+      }, parts: found);
     }
     if (has(r'\blately\b|\brecent(?:ly)?\b|\bthese days\b|\bnowadays\b')) return AskedPeriod('recently', (n) => back(n, const Duration(days: 45)), vague: true);
     if (has(r'\b(?:now|current(?:ly)?|latest|newest|at the moment|trending|taken off|taking off|blowing up)\b')) return AskedPeriod('right now', (n) => back(n, const Duration(days: 90)), vague: true);

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/claim_check.dart';
+import 'package:creator_agent/engine/claim_figures.dart';
 import 'package:creator_agent/engine/evidence_rows.dart';
 import 'package:creator_agent/engine/metrics_read.dart';
 import 'package:creator_agent/engine/read_intent.dart';
@@ -93,7 +94,11 @@ void main() {
   group('grounded answers are left as written', () {
     final rules = ClaimRules(
       checked: true, platforms: const ['youtube'], confirmed: const {'youtube'},
-      figures: const [90231, 12400], names: const ['Pottery wheel basics Clay Lab', 'Glaze mistakes Kiln House'],
+      facts: const [
+        ClaimFact(names: ['Pottery wheel basics', 'Clay Lab'], url: 'https://youtu.be/a', group: 'youtube', measures: {'views': [90231]}),
+        ClaimFact(names: ['Glaze mistakes', 'Kiln House'], url: 'https://youtu.be/b', group: 'youtube', measures: {'views': [12400]}),
+      ],
+      names: const ['Pottery wheel basics Clay Lab', 'Glaze mistakes Kiln House'],
     );
     for (final text in [
       'Two videos stand out this week:\n\n- **[Pottery wheel basics](https://youtu.be/a)** by Clay Lab, about 90K views\n- **[Glaze mistakes](https://youtu.be/b)** by Kiln House, 12.4K views\n\nBoth open with the finished piece.',

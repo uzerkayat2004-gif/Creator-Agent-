@@ -302,30 +302,38 @@ extension TurnProof on AgentController {
         : proof!.level == level
         ? {plan.networks.firstOrNull ?? 'public'}
         : const {};
-    final figuresOn = <String, List<num>>{};
-    if (plan?.perNetwork ?? false) {
-      for (final n in plan!.networks) {
-        figuresOn[n] = [];
+    Map<String, List<num>> measured(String text, [Map<String, List<num>> also = const {}]) {
+      final out = {for (final e in also.entries) e.key: [...e.value]};
+      for (final f in performanceFigures(text)) {
+        (out[f.kind] ??= []).add(f.value);
       }
-      for (final r in rows) {
-        (figuresOn['${r['platform'] ?? networkOfUrl(rowUrl(r))}'] ??= []).addAll([...rowFigures(r), ..._figuresIn('${rowText(r)} ${r['title'] ?? ''}')]);
-      }
+      return out;
     }
+
+    final facts = <ClaimFact>[
+      ...?proof?.records,
+      for (final r in rows)
+        ClaimFact(
+          names: ['${r['title'] ?? ''}', rowMaker(r)],
+          url: rowUrl(r),
+          group: '${r['platform'] ?? networkOfUrl(rowUrl(r))}',
+          measures: measured('${r['title'] ?? ''}. ${rowText(r)}', rowMeasures(r)),
+          confirmed: !proof!.isUnconfirmed(r),
+        ),
+      if (run.seen.isNotEmpty) ClaimFact(measures: measured(run.seen), confirmed: false),
+    ];
     run.privateFigure = _privateMetric.hasMatch(reply);
-    final result = checkClaims(
+    final CheckedReply result;
+    try {
+      result = checkClaims(
       reply,
       ClaimRules(
         checked: checked,
         platforms: plan?.networks ?? const [],
         confirmed: at(Sufficiency.enough),
         partly: at(Sufficiency.partial),
-        figures: [
-          ...?proof?.figures,
-          for (final r in rows) ...[...rowFigures(r), ..._figuresIn('${rowText(r)} ${r['title'] ?? ''}')],
-          ..._figuresIn(run.seen),
-        ],
-        figuresOn: figuresOn,
-        sums: [...?proof?.sums, for (final n in {for (final r in rows) networkOfUrl(rowUrl(r))}) ..._sumsOf([for (final r in rows) if (networkOfUrl(rowUrl(r)) == n) r])],
+        facts: facts,
+        saved: [for (final m in workspace.rows('metrics')) if (m['count'] case final num n) n],
         known: _toldByCreator(run),
         names: [for (final r in rows) '${r['title'] ?? ''} ${rowText(r)} ${rowMaker(r)}', run.seen],
         unconfirmedNames: [
@@ -337,6 +345,11 @@ extension TurnProof on AgentController {
         comments: need == EvidenceNeed.comments,
       ),
     );
+    } on Object {
+      // An answer that cannot be checked is not passed off as checked.
+      runs.note(run.record!, 'claims_withheld', 'check_failed');
+      return checked ? 'I could not finish checking this answer, so I have not shown it. Please ask me again.' : reply;
+    }
     if (result.withheld.isEmpty) return reply;
     msg['withheld'] = result.withheld.length;
     runs.note(run.record!, 'claims_withheld', '${result.withheld.length}');
@@ -361,27 +374,13 @@ extension TurnProof on AgentController {
     caseSensitive: false,
   );
 
-  /// The total and average of one measure over the posts of one platform.
-  static List<num> _sumsOf(List<Map> rows) {
-    final byKind = <String, List<num>>{};
-    for (final r in rows) {
-      if (rowMetric(r) case final m?) (byKind[m.kind] ??= []).add(m.value);
-    }
-    return [
-      for (final all in byKind.values)
-        if (all.length > 1) ...[all.reduce((a, b) => a + b), all.reduce((a, b) => a + b) / all.length],
-    ];
-  }
-
-  static List<num> _figuresIn(String text) => performanceFigures(text);
-
   /// The creator's recent words here and what is saved about them.
   String _toldByCreator(ActiveThreadRun run) {
     final out = StringBuffer(run.asked);
     for (final m in workspace.messages(run.threadKey).reversed.take(60)) {
       if (m['me'] == true || m['source'] == 'Morning brief') out.write('\n${m['body']}');
     }
-    for (final kind in const ['memory', 'metrics', 'notes']) {
+    for (final kind in const ['memory', 'notes']) {
       out.write('\n${jsonEncode(workspace.rows(kind))}');
     }
     out.write('\n${jsonEncode(workspace.data['profile'] ?? const {})}');
