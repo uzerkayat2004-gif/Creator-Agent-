@@ -1488,6 +1488,13 @@ def fit_narration(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     return result
 
 
+def _scene_duration(scene: dict[str, Any]) -> float:
+    seconds = float(scene.get("durationSec", 4.0))
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise MediaStageError("timing", "Each scene needs a positive duration.", "bad_timeline")
+    return seconds
+
+
 def clip_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     """The sound of the creator's own recordings, joined in scene order."""
     ffmpeg = find_bin("ffmpeg")
@@ -1496,7 +1503,7 @@ def clip_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         return {"ok": False, "error": "There are no recordings to read."}
     cmd = [ffmpeg, "-nostdin", "-y", "-v", "error"]
     chain, total = [], 0.0
-    for i, scene in enumerate(scenes[:12]):
+    for i, scene in enumerate(scenes):
         src = Path(str(scene.get("path") or ""))
         if not src.is_file():
             return {"ok": False, "error": f"The recording for scene {i + 1} is missing."}
@@ -1504,7 +1511,7 @@ def clip_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             t.get("codec_type") == "audio" for t in _ffmpeg_probe(src).get("streams") or []
         ):
             return {"ok": False, "silent": True, "error": f"The recording for scene {i + 1} has no sound."}
-        dur = max(1.0, min(float(scene.get("durationSec") or 4.0), 20.0))
+        dur = _scene_duration(scene)
         total += dur
         cmd += ["-i", str(src)]
         chain.append(f"[{i}:a:0]aresample=44100,aformat=channel_layouts=stereo,apad,atrim=0:{dur:.3f},asetpts=PTS-STARTPTS[a{i}]")
@@ -1791,7 +1798,7 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
     scenes, blocks = [], []
     plain = ("middle", "low", "high")
     for i, s in enumerate(shots):
-        dur = max(1.5, min(float(s.get("durationSec") or 4), 15.0))
+        dur = _scene_duration(s)
         spoken = str(s.get("narration") or "").strip()
         headline = str(s.get("caption") or "").strip()
         diagram = _diagram_html(s.get("diagram"))
@@ -1922,8 +1929,6 @@ def render_hyperframes(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     audio_path = str(args.get("audioPath") or "").strip()
     fps = max(8, min(int(args.get("fps") or 12), 30))
 
-    if len(shots)>12:
-        return {"ok": False, "error": "Split the plan into cuts of 12 scenes or fewer."}
     def audio_info(path):
         probe = _ffmpeg_probe(path)
         present = probe.get("hasAudio") or any(t.get("codec_type")=="audio" for t in probe.get("streams", []))
@@ -2432,11 +2437,11 @@ def assemble_timeline(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     work = out_dir / f"timeline-{stamp}"
     work.mkdir(parents=True)
     parts: list[Path] = []
-    for idx, scene in enumerate(scenes[:12], start=1):
+    for idx, scene in enumerate(scenes, start=1):
         src = Path(str(scene.get("path") or scene.get("assetPath") or ""))
         if not src.is_file():
             return {"ok": False, "error": f"Scene {idx} is missing its asset."}
-        dur = max(1.0, min(float(scene.get("durationSec") or 4.0), 20.0))
+        dur = _scene_duration(scene)
         part = work / f"scene-{idx:02d}.mp4"
         suffix = src.suffix.lower()
         if suffix in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
@@ -2454,7 +2459,7 @@ def assemble_timeline(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         except MediaStageError as exc:
             return exc.result()
         parts.append(part)
-    total = sum(max(1.0, min(float(scene.get("durationSec") or 4.0), 20.0)) for scene in scenes[:12])
+    total = sum(_scene_duration(scene) for scene in scenes)
     concat_list = work / "concat.txt"
     concat_list.write_text("".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8")
     silent = work / "silent.mp4"
