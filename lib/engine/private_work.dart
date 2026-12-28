@@ -29,7 +29,6 @@ final class _WorkStop implements Exception {
 /// combined question, and carrying on with the same job afterwards.
 class PrivateWork {
   PrivateWork(this.ctrl);
-  DirectionExecutor? executeDirection;
   late final production = ProductionJob(this, launch: _launch,
       notify: ctrl._goalChanged, disposed: () => ctrl._disposed);
   final AgentController ctrl;
@@ -153,7 +152,8 @@ class PrivateWork {
       if (plan.destinations.isEmpty) {
         plan.destinations.addAll((before?['destinations'] as List? ?? const []).cast<String>());
       }
-      final delta = kind == 'video' && executeDirection == null ? _delta(request) : null;
+      final legacyCut = kind == 'video' && !hasSavedTimeline(ctrl.toolkit.workspaceOutputDir(pid), item!.id);
+      final delta = legacyCut ? _delta(request) : null;
       if (delta != null) {
         final (:shots, :refusal) = _retimed(item!, delta);
         if (refusal != null) return refused(refusal);
@@ -164,9 +164,9 @@ class PrivateWork {
         // Only the cut has to be made again.
         planned = true;
         change = null;
-      } else if (kind == 'video' && executeDirection == null && _requestedDuration(request) != null) {
+      } else if (legacyCut && _requestedDuration(request) != null) {
         item = ws.updateContentItem(
-          item!.copyWith(targetDurationSec: _requestedDuration(request)),
+          item.copyWith(targetDurationSec: _requestedDuration(request)),
         );
       }
     }
@@ -584,11 +584,7 @@ class PrivateWork {
   Future<Data> _perform(Data job) async {
     if (job['status'] != 'running' || ctrl._disposed || recheck(job)) return job;
     job['attempts'] = (job['attempts'] as int? ?? 0) + 1;
-    if (job['timelineJob'] == true) {
-      return production.runDirection(job, job['direction'] ?? {
-        'itemId': job['itemId'], 'accountRef': job['accountRef'], 'outcome': job['quality'],
-      });
-    }
+    if (job['timelineJob'] == true) return _runDirection(job);
     final run = _WorkRun(this, job);
     final result = await _runWorkspaceGoal(
       ctrl,
@@ -604,6 +600,10 @@ class PrivateWork {
     if (!ctrl._disposed) ws.save();
     return result;
   }
+
+  Future<Data> _runDirection(Data job) => production.runDirection(job, job['direction'] ?? {
+    'itemId': job['itemId'], 'accountRef': job['accountRef'], 'outcome': job['quality'],
+  });
 
   bool _answered(Data job) => switch (job['gate']) {
     'sources' => unchecked(job).isEmpty,

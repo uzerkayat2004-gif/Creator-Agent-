@@ -580,17 +580,25 @@ Future<Data> _runWorkspaceGoal(
     if (work != null) {
       if (job['direction'] case final Map<String, dynamic> saved) {
         final direction = Direction.fromJson(saved);
+        final savedTimeline = !work.text &&
+            const {DesiredOutcome.revise, DesiredOutcome.finish, DesiredOutcome.preview, DesiredOutcome.roughCut}.contains(direction.outcome) &&
+            hasSavedTimeline(Directory(root), current.id);
         if (usesFootage(direction, job['request']) || direction.outcome == DesiredOutcome.export ||
             direction.kind == StoryKind.reaction && direction.outcome == DesiredOutcome.scriptOnly ||
-            direction.kind == StoryKind.rehearsal || direction.outcome == DesiredOutcome.revise && work.owner.executeDirection != null && !work.text) {
+            direction.kind == StoryKind.rehearsal || savedTimeline) {
           stage('planning');
           try {
             final result = await directProduction(
               ws: ws, job: job, root: root, tool: tool, checkCurrent: checkCurrent,
               tools: directionTools(job['request'], server.toolsFor(actor, pid, current.id), grant.tools),
-              execute: work.owner.executeDirection,
+              savedTimeline: savedTimeline,
             );
             if (result != null) return result.complete ? finish(result.message) : stop(result.message);
+            if (job['phase'] == 'editing') {
+              final rendered = await work.owner._runDirection(job);
+              if (job['timelineJob'] != true && job['reason'] is String) post(job['reason']);
+              return rendered;
+            }
           } on FormatException catch (e) {
             return stop(e.message);
           }
