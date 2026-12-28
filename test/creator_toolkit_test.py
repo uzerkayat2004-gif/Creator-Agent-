@@ -162,6 +162,14 @@ def _real_ffmpeg():
     return os.environ.get("CREATOR_AGENT_TEST_FFMPEG") or kit.find_bin("ffmpeg")
 
 
+class PublishedAges(unittest.TestCase):
+    def test_a_rough_age_stays_rough(self):
+        with patch.object(kit.time, "time", return_value=1_800_000_000.0):
+            ages = {days: kit._published_ago(1_800_000_000 - days * 86400) for days in (0, 1, 13, 14, 45, 800)}
+        self.assertEqual(list(ages.values()), ["0 hours ago", "1 day ago", "13 days ago", "2 weeks ago", "1 month ago", "2 years ago"])
+        self.assertIsNone(kit._published_ago(None))
+
+
 class EncoderSelection(unittest.TestCase):
     """Selection against encoder lists, with the encode itself faked."""
 
@@ -301,12 +309,16 @@ class RealEncodeWithoutX264(unittest.TestCase):
         identity = kit._ffmpeg_identity(self.ffmpeg)
         cache = kit._encoder_cache_file(identity)
         cache.parent.mkdir(parents=True)
-        cache.write_text(json.dumps({"identity": identity, "name": "h264_mf", "tried": []}))
+        gone = next(
+            name for name, options in kit._VIDEO_ENCODERS
+            if not kit._probe_encoder(self.ffmpeg, name, options)[0]
+        )
+        cache.write_text(json.dumps({"identity": identity, "name": gone, "tried": []}))
         cut = kit.assemble_timeline(
             {"scenes": [{"path": str(self.image), "durationSec": 1}]}, self.root
         )
         self.assertTrue(cut["ok"], cut)
-        self.assertNotEqual(cut["videoEncoder"], "h264_mf")
+        self.assertNotEqual(cut["videoEncoder"], gone)
 
     def test_an_unreadable_source_fails_plainly_and_leaves_no_file(self):
         broken = self.root / "broken.mp4"
@@ -340,7 +352,7 @@ class NarrationTiming(RealEncodeWithoutX264):
 
     def test_the_creators_own_sound_is_joined_in_scene_order(self):
         clip, mute = self.root / "take.mp4", self.root / "mute.mp4"
-        codec = kit._encoder_choices(self.ffmpeg)[0] if hasattr(kit, "_encoder_choices") else "libopenh264"
+        codec = kit.video_encoder(self.ffmpeg)["name"]
         video = ["-f", "lavfi", "-i", "color=c=teal:s=540x960:r=30"]
         self.make(*video, "-i", self.audio, "-t", "2", "-c:v", codec, "-c:a", "aac", clip)
         self.make(*video, "-t", "2", "-c:v", codec, "-an", mute)

@@ -10,7 +10,7 @@ import 'support/p1_bench.dart';
 /// real controller, gates and bridge. The model's words and the outside
 /// services are scripted; which lookups run is decided by the app.
 void main() {
-  Map<String, dynamic> video(String id, String title, {int seconds = 1300, String ago = '3 days ago', int views = 90000, String channel = 'Bridge Lab'}) => {
+  Map<String, dynamic> video(String id, String title, {int seconds = 1300, String ago = '1 day ago', int views = 90000, String channel = 'Bridge Lab'}) => {
     'id': id,
     'title': title,
     'url': 'https://www.youtube.com/watch?v=$id',
