@@ -46,6 +46,16 @@ extension _DraftReview on WorkspaceReviewStore {
         current.video == null &&
         current.slides.isEmpty &&
         current.covers.isEmpty;
+    final video = current.timeline != null && current.video != null;
+    final checkedCut =
+        video &&
+        _finishedCut(id, current.id) != null &&
+        revision?.approvalState != PublicationState.stale;
+    final privateCut =
+        revision?.approvalState == PublicationState.approvedPrivate;
+    final approved = draft == null
+        ? privateCut
+        : ws.draftReview(draft, name) == 'approved' && (!video || privateCut);
     return ReviewVariant(
       id: id,
       destination: plain(name, 'Private draft'),
@@ -61,9 +71,7 @@ extension _DraftReview on WorkspaceReviewStore {
               version: main!.version,
               account: ws.find(scope.projectId)?['accountRef'] as String?,
             ),
-      approved: draft == null
-          ? revision?.approvalState == PublicationState.approvedPrivate
-          : ws.draftReview(draft, name) == 'approved',
+      approved: approved,
       feedback: _feedback(id, current.id, digest, '$account'),
       beforeFeedback: before == null
           ? const []
@@ -72,15 +80,19 @@ extension _DraftReview on WorkspaceReviewStore {
         ReviewAction.feedback,
         if (layout != null && plain(name).isNotEmpty && !_renderBusy)
           ReviewAction.finish,
-        if (draft != null &&
+        if ((checkedCut || draft != null && !video) &&
             name == plain(name) &&
             revision?.approvalState != PublicationState.stale &&
-            draft['needsRecheck'] != true)
+            draft?['needsRecheck'] != true)
           ReviewAction.approve,
         if (delivery != null)
           ...delivery!.actions(id)
         else ...{
-          if (textOnly && name == plain(name)) ReviewAction.export,
+          if (approved &&
+              (textOnly || checkedCut) &&
+              name == plain(name) &&
+              draft?['needsRecheck'] != true)
+            ReviewAction.export,
           if (draft == null && current.covers.length > 1) ReviewAction.cover,
         },
       },
@@ -156,7 +168,8 @@ extension _DraftReview on WorkspaceReviewStore {
       ws.reviewDraft(draft, channel, keep: true);
       return const ReviewResult(message: 'Kept this version privately.');
     }
-    if (ws.draftFiles(draft, channel).isNotEmpty) {
+    if (ws.draftReview(draft, channel) != 'approved' ||
+        ws.draftFiles(draft, channel).isNotEmpty) {
       throw StateError('Media needs a package');
     }
     final folder = ws.exportDrafts(

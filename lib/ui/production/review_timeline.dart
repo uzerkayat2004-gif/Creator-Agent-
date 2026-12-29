@@ -8,33 +8,118 @@ extension _TimelineReview on WorkspaceReviewStore {
     'interrupted',
   }.contains(job['status']);
 
-  Future<void> _verifyDraftVideo(ReviewVariant variant) async {
-    final record = ctrl.work.jobs
-        .where(
-          (j) =>
-              j['timelineJob'] == true &&
-              j['workspaceId'] == scope.projectId &&
-              j['itemId'] == scope.itemId &&
-              j['variantId'] == variant.id &&
-              j['revisionId'] == variant.current.id,
-        )
-        .firstOrNull;
-    if (record == null) {
-      if (variant.current.timeline != null) throw StateError('Cut unavailable');
-      return;
-    }
+  Data? _finishedCut(String variant, String revision) => ctrl.work.jobs
+      .where(
+        (j) =>
+            j['timelineJob'] == true &&
+            j['quality'] == 'finish' &&
+            j['videoSha256'] is String &&
+            const {'awaiting_review', 'reviewed'}.contains(j['status']) &&
+            j['workspaceId'] == scope.projectId &&
+            j['itemId'] == scope.itemId &&
+            j['variantId'] == variant &&
+            j['revisionId'] == revision,
+      )
+      .singleOrNull;
+
+  Future<ReviewResult> _reviewCut(
+    ReviewAction action,
+    ReviewVariant variant,
+  ) async {
+    final original = scope;
+    final record = _finishedCut(variant.id, variant.current.id)!;
+    final channel = variant.destination;
+    final draft = variant.draftDigest == null ? null : _post!;
     final cut = timelines.load(scope.itemId, record['timelineVersion'])!;
-    await PlanImport(root).verify(cut);
-    final current = timelines.load(scope.itemId)!;
     final layout = record['variant'];
-    if (!const {'awaiting_review', 'reviewed'}.contains(record['status']) ||
-        (current.data['preservedVariants']?[layout] != cut.version &&
-            current.payloadKey(layout) != record['payloadKey']) ||
-        _checkedVideo(record) != variant.current.video ||
-        ws.contentVariant(variant.id)?.currentRevisionId !=
-            variant.current.id) {
-      throw StateError('Cut changed');
+
+    bool current() {
+      if (original != scope ||
+          ctrl.phoneLink.isReader ||
+          !identical(record, _finishedCut(variant.id, variant.current.id)) ||
+          ws.contentVariant(variant.id)?.currentRevisionId !=
+              variant.current.id ||
+          record['inputVersion'] != ws.goalInputVersion(item) ||
+          _checkedVideo(record) != variant.current.video) {
+        return false;
+      }
+      final project = ws.find(scope.projectId)!;
+      final policy = WorkspacePolicy.fromLegacyProject(project);
+      if (record['policyVersion'] != policy.policyVersion ||
+          !effectiveProjectRoles(ws, project).activeRoles.contains(0) ||
+          !CapabilityGrant.forWorkspace(
+            roleId: 'project-manager',
+            policy: policy,
+            item: item,
+          ).tools.contains('ca_timeline')) {
+        return false;
+      }
+      if (draft != null &&
+          (!identical(draft, _post) ||
+              draft['needsRecheck'] == true ||
+              record['postId'] != draft['id'] ||
+              record['channel'] != channel ||
+              ws.draftDigest(draft, channel) != variant.draftDigest)) {
+        return false;
+      }
+      if (draft == null && record['channel'] != null) return false;
+      final active = timelines.load(scope.itemId)!;
+      return cut.payloadKey(layout) == record['payloadKey'] &&
+          (active.data['preservedVariants']?[layout] == cut.version ||
+              active.payloadKey(layout) == record['payloadKey']);
     }
+
+    if (!current()) throw StateError('Cut changed');
+    if (action == ReviewAction.approve) {
+      await PlanImport(root).verify(cut);
+      final hash = await sha256
+          .bind(File(variant.current.video!).openRead())
+          .first;
+      if (!current() || hash.toString() != record['videoSha256']) {
+        throw StateError('Cut changed');
+      }
+      final revision = ws
+          .rows('contentRevisions')
+          .singleWhere(
+            (row) =>
+                row['id'] == variant.current.id &&
+                row['variantId'] == variant.id &&
+                row['workspaceId'] == scope.projectId &&
+                row['itemId'] == scope.itemId &&
+                row['content']['jobId'] == record['id'] &&
+                row['content']['preview'] == variant.current.video &&
+                row['stale'] != true &&
+                const {
+                  PublicationState.privateReview,
+                  PublicationState.approvedPrivate,
+                }.contains(PublicationState.fromWire(row['approvalState'])),
+          );
+      revision['approvalState'] = PublicationState.approvedPrivate.toWire();
+      if (draft != null) ws.reviewDraft(draft, channel, keep: true);
+      ws.save();
+      return const ReviewResult(
+        message: 'Approved this cut privately. Nothing was posted.',
+      );
+    }
+    final handoff = PrivateHandoff(ws, ctrl.toolkit, current: current);
+    final result = draft == null
+        ? await handoff.exportCut(record)
+        : await handoff.export(draft, [channel]);
+    if (result['ok'] != true || !current()) {
+      throw StateError('Package unavailable');
+    }
+    final home =
+        HomeWork.isHome(scope.projectId) || record['threadKey'] == 'home';
+    ws.add(
+      home ? 'home' : '${scope.projectId}/0',
+      '$channel · Private package ready',
+      project: home ? null : scope.projectId,
+      origin: 'local',
+      source: 'Review',
+      artifactPath: projectFile(root, result['path']).path,
+    );
+    ws.save();
+    return const ReviewResult(message: 'Private package saved in chat.');
   }
 
   // All writes go through the manager so edits also reconcile prior

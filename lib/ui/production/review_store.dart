@@ -8,6 +8,7 @@ import '../../data/workspace_contracts.dart';
 import '../../engine/agent_controller.dart';
 import '../../engine/capability_policy.dart';
 import '../../engine/production/plan_import.dart';
+import '../../engine/production/private_handoff.dart';
 import '../../engine/production/timeline.dart';
 import '../../engine/production/timeline_ops.dart' show diff;
 import '../../engine/production/timeline_store.dart';
@@ -223,13 +224,15 @@ class WorkspaceReviewStore implements ReviewStore {
         }
         return _manager(command);
       }
+      if (latest.current.timeline != null &&
+          latest.current.video != null &&
+          (command.action == ReviewAction.approve ||
+              command.action == ReviewAction.export && delivery == null)) {
+        return _reviewCut(command.action, latest);
+      }
       if (requested.draftDigest != null &&
           (command.action == ReviewAction.approve ||
               command.action == ReviewAction.export && delivery == null)) {
-        if (command.action == ReviewAction.approve &&
-            latest.current.video != null) {
-          await _verifyDraftVideo(latest);
-        }
         return _reviewDraft(command);
       }
       if (command.action == ReviewAction.cover && delivery == null) {
