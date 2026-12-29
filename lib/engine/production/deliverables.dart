@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -149,6 +150,30 @@ final class Deliverables {
   Deliverables(this.workspace, this.toolkit);
   final Workspace workspace;
   final CreatorToolkit toolkit;
+
+  // POSIX file locks are process-wide. Queue duplicate calls in this isolate
+  // too, including calls from different Deliverables instances.
+  static final _exports = <String, Future<void>>{};
+
+  Future<Data> _withExportLock(File lock, Future<Data> Function() run) async {
+    final done = Completer<void>();
+    final previous = _exports[lock.path];
+    _exports[lock.path] = done.future;
+    try {
+      if (previous != null) await previous;
+      lock.parent.createSync(recursive: true);
+      final handle = lock.openSync(mode: FileMode.append);
+      try {
+        await handle.lock(FileLock.blockingExclusive);
+        return await run();
+      } finally {
+        handle.closeSync();
+      }
+    } finally {
+      done.complete();
+      if (_exports[lock.path] == done.future) _exports.remove(lock.path);
+    }
+  }
 
   /// Host-only picture review. The manager contract exposes no grant operation.
   /// Passing a null status revokes the use on this item.
@@ -446,40 +471,52 @@ final class Deliverables {
       }
     }
 
-    recheck();
-    if (timelines.isNotEmpty) await verifyCuts();
-    final result = await toolkit.invoke(
-      'package_build',
-      {
-        'projectId': project,
-        'itemId': item,
-        'variants': variants,
-        'grants': grants.values.toList(),
-        'stage': true,
-      },
-      projectId: project,
-      timeout: const Duration(minutes: 30),
-    );
-    if (result['ok'] != true) return result;
-    final path = result['path'] as String;
-    final prefix = 'production/$item/packages/';
-    if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(item) ||
-        !path.startsWith(prefix) ||
-        !RegExp(r'^[a-f0-9]{24}\.part$')
-            .hasMatch(path.substring(prefix.length))) {
+    if (!safeTimelineId(project) || !safeTimelineId(item)) {
       throw StateError('The private package could not be verified.');
     }
-    final root = toolkit.outputDirFor(project).path;
-    final staged = File('$root/$path');
-    try {
-      if (timelines.isNotEmpty) await verifyCuts();
-      recheck();
-      final finalPath = path.replaceFirst(RegExp(r'\.part$'), '.zip');
-      staged.renameSync('$root/$finalPath');
-      return {...result, 'path': finalPath};
-    } finally {
-      if (staged.existsSync()) staged.deleteSync();
-    }
+    final root = toolkit.outputDirFor(project);
+    final key = timelineDigest(['private-package-v1', post['id'], variants]);
+    final base = 'production/$item/packages/$key';
+    final lock = projectFile(root, 'production/$item/export-state/$key.lock');
+    return _withExportLock(lock, () async {
+      try {
+        recheck();
+        if (timelines.isNotEmpty) await verifyCuts();
+        final result = await toolkit.invoke(
+          'package_build',
+          {
+            'projectId': project,
+            'itemId': item,
+            'variants': variants,
+            'grants': grants.values.toList(),
+            'stage': true,
+            'exportKey': key,
+          },
+          projectId: project,
+          timeout: const Duration(minutes: 30),
+        );
+        if (result['ok'] != true) return result;
+        final path = result['path'];
+        if (path != '$base.part' && path != '$base.zip') {
+          throw StateError('The private package could not be verified.');
+        }
+        await checkMediaHash(root, path, result['sha256']);
+        if (timelines.isNotEmpty) await verifyCuts();
+        recheck();
+        final output = projectFile(root, '$base.zip');
+        if (path == '$base.part') {
+          if (output.existsSync()) {
+            throw StateError('The private package already exists.');
+          }
+          projectFile(root, path).renameSync(output.path);
+        }
+        return {...result, 'path': '$base.zip'};
+      } finally {
+        // The worker may have finished even when its response never arrived.
+        final staged = projectFile(root, '$base.part');
+        if (staged.existsSync()) staged.deleteSync();
+      }
+    });
   }
 
   Future<Data> open({

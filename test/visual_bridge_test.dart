@@ -130,6 +130,12 @@ void main() {
       expect(chosen['approval'], 'review');
       ws.reviewDraft(post, 'YouTube', keep: true);
       final exported = await ask('export', {...saved, 'revision': 3});
+      final replay = await ask('export', {...saved, 'revision': 3});
+      expect(replay['packagePath'], exported['packagePath']);
+      expect(
+        ws.messages('home').where((m) => m['body'] == 'YouTube · Private package ready'),
+        hasLength(1),
+      );
       final opened = await ask('open', {
         'itemId': first['itemId'],
         'packagePath': exported['packagePath'],

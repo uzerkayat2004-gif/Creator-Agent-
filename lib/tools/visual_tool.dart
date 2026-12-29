@@ -278,18 +278,21 @@ final class VisualTool {
         },
       );
       if (result['ok'] != true) return result;
-      workspace.add(
-        thread,
-        '$channel · Private package ready',
-        project: projectId,
-        origin: 'local',
-        source: 'Visuals',
-        artifactPath: projectFile(
-          toolkit.workspaceOutputDir(project),
-          result['path'],
-        ).path,
-      );
-      workspace.save();
+      final artifact = projectFile(
+        toolkit.workspaceOutputDir(project),
+        result['path'],
+      ).path;
+      if (!workspace.messages(thread).any((m) => m['artifactPath'] == artifact)) {
+        workspace.add(
+          thread,
+          '$channel · Private package ready',
+          project: projectId,
+          origin: 'local',
+          source: 'Visuals',
+          artifactPath: artifact,
+        );
+        workspace.save();
+      }
       return {
         'ok': true,
         'itemId': item,
