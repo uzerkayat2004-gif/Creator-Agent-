@@ -452,13 +452,89 @@ def _inputs(args, root):
     return names, selected, verified
 
 
+def _lock_receipt(receipt):
+    # A worker can outlive the host. Closing the descriptor (including on a
+    # crash) releases this lock; never remove a lock file another worker uses.
+    if os.name == "nt":
+        import msvcrt
+
+        receipt.seek(0)
+        msvcrt.locking(receipt.fileno(), msvcrt.LK_LOCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(receipt, fcntl.LOCK_EX)
+    receipt.seek(0)
+
+
 def package_build(args, out_dir):
-    folder = _folder(args, out_dir)
+    _folder(args, out_dir)
     _require(args["variants"], "missing_input", "Select at least one version.")
-    names, selected, verified = _inputs(args, out_dir)
+    request = hashlib.sha256(
+        json.dumps(args, sort_keys=True, allow_nan=False).encode()
+    ).hexdigest()
+    key = args.get("exportKey", request)
+    _require(isinstance(key, str) and re.fullmatch("[a-f0-9]{64}", key))
+    _require("exportKey" not in args or args.get("stage") is True)
+    item = args["itemId"]
+    state = scoped(out_dir, item, f"production/{item}/export-state/{key}.receipt")
+    state.parent.mkdir(parents=True, exist_ok=True)
+
+    def result(target, manifest, checksum):
+        return dict(
+            ok=True,
+            path=target.relative_to(out_dir).as_posix(),
+            manifest=manifest,
+            sha256=checksum,
+        )
+
+    with state.open("a+b") as receipt:
+        _lock_receipt(receipt)
+        base = f"production/{item}/packages/{key}"
+        final = scoped(out_dir, item, base + ".zip")
+        part = scoped(out_dir, item, base + ".part")
+        temp = scoped(out_dir, item, base + ".writing")
+        temp.unlink(missing_ok=True)
+        inputs = _inputs(args, out_dir)
+        # A completed write may have lost either the worker's reply or the
+        # host's acknowledgement after promotion. Never trust a filename alone.
+        saved = receipt.read(130)
+        for target in (final, part):
+            if not target.exists():
+                continue
+            checksum = digest(target)
+            if saved == f"{request}:{checksum}".encode():
+                with zipfile.ZipFile(target) as archive:
+                    manifest = json.loads(archive.read("manifest.json"))
+                if target == final:
+                    part.unlink(missing_ok=True)
+                return result(target, manifest, checksum)
+            _require(
+                target == part and saved.startswith(f"{request}:".encode()),
+                "stale_source",
+                "The private package changed. Check the existing file.",
+            )
+            part.unlink()
+
+        target = part if args.get("stage") else final
+        try:
+            manifest = _write_package(args, out_dir, temp, *inputs)
+            checksum = digest(temp)
+            receipt.seek(0)
+            receipt.truncate()
+            receipt.write(f"{request}:{checksum}".encode())
+            receipt.flush()
+            os.fsync(receipt.fileno())
+            temp.replace(target)
+            return result(target, manifest, checksum)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def _write_package(args, out_dir, temp, names, selected, verified):
     total = sum(file.stat().st_size for file, _ in selected.values())
     _require(
-        shutil.disk_usage(folder).free > total + 1024 * 1024,
+        shutil.disk_usage(temp.parent).free > total + 1024 * 1024,
         "disk_space",
         "Free space for the package.",
     )
@@ -470,9 +546,8 @@ def package_build(args, out_dir):
         variants=[],
         files=[],
     )
-    with tempfile.TemporaryDirectory(dir=folder) as scratch:
-        temp = Path(scratch) / "bundle.part"
-        with zipfile.ZipFile(temp, "w", allowZip64=True) as archive:
+    with temp.open("xb") as stream:
+        with zipfile.ZipFile(stream, "w", allowZip64=True) as archive:
             for key, (file, role) in selected.items():
                 if role in ("layout", "timeline"):
                     raw = file.read_bytes()
@@ -558,15 +633,8 @@ def package_build(args, out_dir):
                 "stale_source",
                 "A selected file changed during export.",
             )
-        # The workspace host can request a second, live grant check before
-        # promoting the completed file. Only that invocation owns this part.
-        target = folder / (
-            os.urandom(12).hex() + (".part" if args.get("stage") else ".zip")
-        )
-        temp.replace(target)
-        return dict(
-            ok=True, path=target.relative_to(out_dir).as_posix(), manifest=manifest
-        )
+        os.fsync(stream.fileno())
+        return manifest
 
 
 def package_open(args, out_dir):
