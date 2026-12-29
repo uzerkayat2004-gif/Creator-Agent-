@@ -672,6 +672,109 @@ def encode_picture(job, clips, cues, a, b, temp, output):
     require(int(video.get("nb_frames", 0)) == b-a, "A chapter lost frames.", "encode_failed")
 
 
+def recording_windows(job, clip, first, last):
+    """Measure the used trim in native channels, before even resampling or downmixing."""
+    path = job.sources[clip["assetId"]]
+    sound = stream(job.probes[path], "audio")
+    rate = int(sound["sample_rate"])
+    lo, _ = job.samples(clip)
+    source = round(Fraction(clip.get("sourceIn", "0")) * job.sr) + first-lo
+    seek = max(0, source//job.sr-1)
+    start = round(Fraction((source-seek*job.sr)*rate, job.sr))
+    count = round(Fraction((last-first)*rate, job.sr))
+    # Return only quarter-second statistics, not a whole long-form PCM buffer.
+    filters = (f"atrim=start_sample={start}:end_sample={start+count},"
+               f"aformat=sample_fmts=fltp,asetnsamples=n={max(1, rate//4)}:p=0,"
+               "astats=metadata=1:reset=1:measure_overall=Number_of_samples:"
+               "measure_perchannel=Min_level+Max_level+Peak_count+Flat_factor+DC_offset+RMS_level,"
+               "ametadata=print:file=-")
+    data = job.run(["-ss", seek, "-protocol_whitelist", "file", "-threads", 1, "-i", path,
+                    "-map", "0:a:0", "-af", filters, "-f", "null", "-"])
+    offset = 0
+    for window in data.decode("utf8").split("frame:")[1:]:
+        job.poll()
+        stats = [{} for _ in range(sound["channels"])]
+        for channel, name, value in re.findall(r"lavfi\.astats\.(\d+)\.(\w+)=(\S+)", window):
+            stats[int(channel)-1][name] = float(value)
+        samples = int(float(re.search(r"Overall\.Number_of_samples=(\S+)", window)[1]))
+        a = first + round(Fraction(offset*job.sr, rate))
+        offset += samples
+        b = min(last, first + round(Fraction(offset*job.sr, rate)))
+        yield a, b, samples, stats
+
+
+def recording_issue(stats, samples, channel, other_rms):
+    peak = max(abs(stats["Min_level"]), abs(stats["Max_level"]))
+    rms = stats["RMS_level"]
+    # Repeated flat extrema distinguish saturation from an isolated loud attack.
+    # Peak_count includes both extrema (possibly digital silence in a one-sided pulse).
+    flat = (stats["Peak_count"] >= max(8, samples*.001) and stats["Flat_factor"] >= 9
+            and stats["Min_level"] < -.01 and stats["Max_level"] > .01)
+    if peak >= .999 and (flat or rms > -2):
+        return "clipping", "The original recording may be clipped. Lowering the volume cannot restore it."
+    if peak > 1.05 and rms > -9:
+        return "overload", "The original recording may be overloaded."
+    if peak >= .1 and flat and stats["Peak_count"] >= samples*.01:
+        return "distortion", "Repeated flat peaks suggest distortion in the original recording."
+    if abs(stats["DC_offset"]) >= .1:
+        return "dc_offset", "A large signal offset may distort the recording. Check the mic connection."
+    if rms < -70 and other_rms > -35:
+        side = "left" if channel == 1 else "right"
+        return "missing_channel", f"The {side} channel is nearly silent. Check the mic routing."
+
+
+def source_audio_findings(job):
+    findings = []
+    for clip in job.active(job.a, job.b):
+        if clip["trackId"] not in job.audio:
+            continue
+        role = job.tracks[clip["trackId"]]["role"]
+        if role not in ("voice", "dialogue", "room"):
+            continue
+        lo, hi = job.samples(clip)
+        first, last = max(lo, job.sample(job.a)), min(hi, job.sample(job.b))
+        spans, previous = [], {}
+        loudest = -math.inf
+        for a, b, samples, channels in recording_windows(job, clip, first, last):
+            rms = max(c["RMS_level"] for c in channels)
+            loudest = max(loudest, rms)
+            for channel, stats in enumerate(channels, 1):
+                issue = recording_issue(stats, samples, channel, rms if len(channels) == 2 else -math.inf)
+                if not issue:
+                    continue
+                code, message = issue
+                key = code, channel
+                if key in previous and previous[key]["end"] == a:
+                    previous[key]["end"] = b
+                    continue
+                measured = {k: v if math.isfinite(v) else None for k, v in stats.items()}
+                if code == "missing_channel":
+                    measured["otherRmsDb"] = rms
+                previous[key] = dict(code=code, channel=channel, start=a, end=b,
+                                     message=message, measured=measured)
+                spans.append(previous[key])
+        if role != "room" and loudest < -55 and first == lo and last == hi:
+            spans.append(dict(code="quiet_source", start=first, end=last,
+                              message="The voice recording is silent or extremely quiet.",
+                              measured={"maxRmsDb": loudest if math.isfinite(loudest) else None}))
+        for span in spans:
+            if span["code"] in ("missing_channel", "quiet_source", "dc_offset"):
+                if span["end"]-span["start"] < job.sr/2:
+                    continue
+            start = min(job.b-1, max(job.a, round(span["start"]*job.rate/job.sr)))
+            end = min(job.b, max(start+1, round(span["end"]*job.rate/job.sr)))
+            if span["code"] == "quiet_source" and any(
+                    i["kind"] in ("pause", "silence") and i.get("why") and
+                    i["start"] <= start and i["end"] >= end for i in job.doc.get("intents", [])):
+                continue
+            span.update(stage="source", severity="warning", start=start, end=end,
+                        assetId=clip["assetId"], clipId=clip["id"], trackId=clip["trackId"],
+                        expected="Clear source audio",
+                        message=span["message"] + " If unintended, replace this section or record a retake.")
+            findings.append(span)
+    return findings
+
+
 def mix(job, clips, a, b, path, role=None):
     """Produce exactly the difference of absolute sample boundaries, with no AAC priming."""
     start, stop = job.sample(a), job.sample(b)
@@ -795,6 +898,7 @@ def sections(job):
 def stems(job):
     roles = sorted({job.tracks[k]["role"] for k in job.audio})
     space(job, len(roles))
+    findings = source_audio_findings(job)
     result = []
     with tempfile.TemporaryDirectory(dir=job.cache) as tmp:
         temp = Path(tmp)
@@ -810,7 +914,7 @@ def stems(job):
             job.verify()
             (temp/"stem.wav").replace(out)
             result.append({"role": role, "path": job.rel(out)})
-    return {"ok": True, "stems": result}
+    return {"ok": True, "stems": result, "sourceFindings": findings}
 
 
 def cache_entry(job, a, b, clips, cues, temp):
@@ -918,6 +1022,9 @@ def render(job):
     meta = [";FFMETADATA1"]
     chapters, parts = {}, []
     warnings = cue_warnings(job)
+    job.update("rendering", 0, total, "Checking the original recordings")
+    source_findings = source_audio_findings(job)
+    warnings.extend(sorted({f["code"] for f in source_findings}))
     with tempfile.TemporaryDirectory(dir=job.cache) as tmp:
         temp = Path(tmp)
         job.update("rendering", 0, total, "Rendering the edit")
@@ -936,7 +1043,7 @@ def render(job):
         result = join(job, temp, parts, meta)
     for rec in chapters.values():
         rec["cacheKey"] = digest(rec.pop("keys"))
-    result.update(chapters=list(chapters.values()), warnings=warnings)
+    result.update(chapters=list(chapters.values()), warnings=warnings, sourceFindings=source_findings)
     if job.receipt:
         atomic_text(job.receipt, json.dumps(result, ensure_ascii=False))
     job.update("preview_ready" if job.quality == "preview" else "ready_for_review",
@@ -1026,7 +1133,8 @@ def check(job):
     info = job.probe(path)
     video = stream(info, "video")
     audio = stream(info, "audio")
-    findings = []
+    # Reviews also run independently, including against receipts predating this check.
+    findings = source_audio_findings(job)
     measured = {"width": video.get("width"), "height": video.get("height"),
                 "hasAudio": bool(audio), "chapterCount": len(info.get("chapters", [])),
                 "durationSec": float(video.get("duration", 0))}
