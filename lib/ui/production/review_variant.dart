@@ -1,7 +1,6 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 
+import '../artwork_preview.dart';
 import '../design.dart';
 import 'review.dart';
 import 'review_player.dart';
@@ -93,8 +92,8 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
     };
   }
 
-  Widget _image(ReviewImage image) => Image.file(
-    File(image.path),
+  Widget _image(ReviewImage image) => Image(
+    image: artworkPreview(image.path),
     fit: BoxFit.contain,
     semanticLabel: image.alt,
     errorBuilder: (_, _, _) => const Center(child: Text('Picture unavailable')),

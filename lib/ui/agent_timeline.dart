@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'artwork_preview.dart';
 import 'design.dart';
 import '../data/workspace.dart';
 
@@ -782,8 +783,8 @@ Widget inlineMediaCard({
               onTap: onPlay,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 210),
-                child: Image.file(
-                  File(filePath),
+                child: Image(
+                  image: artworkPreview(filePath),
                   fit: BoxFit.cover,
                   errorBuilder: (_, _, _) => const SizedBox(
                     height: 80,

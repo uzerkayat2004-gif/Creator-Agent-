@@ -17,6 +17,7 @@ import 'engine/monid_client.dart';
 import 'data/workspace_contracts.dart'
     show ContentItem, ContentRevision, WorkspaceContractCompat, WorkspacePolicy;
 import 'ui/agent_timeline.dart';
+import 'ui/artwork_preview.dart';
 import 'data/attachments.dart';
 import 'data/evidence.dart';
 import 'data/founder_checkin.dart';
@@ -3083,8 +3084,10 @@ class _DeskState extends State<Desk> {
                                         constraints: const BoxConstraints(
                                           maxHeight: 200,
                                         ),
-                                        child: Image.file(
-                                          File(latestImg['path'].toString()),
+                                        child: Image(
+                                          image: artworkPreview(
+                                            latestImg['path'].toString(),
+                                          ),
                                           fit: BoxFit.cover,
                                         ),
                                       ),

@@ -230,6 +230,20 @@ void main() {
       expect(find.text('Export'), findsOneWidget);
       expect(p.ws.rows('publications'), isEmpty);
       expect(t.takeException(), isNull);
+      // Windows must allow moving the artwork even while its preview is live.
+      final displayed = t
+          .widgetList<Image>(find.byType(Image, skipOffstage: false))
+          .map((widget) => widget.image)
+          .whereType<FileImage>()
+          .map((image) => image.file.path)
+          .where(
+            (path) => path.startsWith(p.root.path) && path.endsWith('.png'),
+          )
+          .toSet();
+      expect(displayed, isNotEmpty);
+      for (final path in displayed) {
+        File(path).renameSync('$path.moved').renameSync(path);
+      }
       await t.pumpWidget(const SizedBox());
       await t.pump(const Duration(seconds: 21));
     });
