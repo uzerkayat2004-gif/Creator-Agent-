@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/production/private_handoff.dart';
+import 'package:creator_agent/engine/production/timeline.dart'
+    show TimelineRefusal;
 import 'package:creator_agent/engine/production/timeline_store.dart';
 import 'package:creator_agent/main.dart';
 import 'package:creator_agent/ui/appearance.dart';
@@ -199,6 +201,45 @@ Future<void> press(WidgetTester t, Finder target) async {
 }
 
 void main() {
+  test('desktop startup root reopens saved media in review', () async {
+    final local = Directory.systemTemp.createTempSync('review startup ');
+    addTearDown(() => local.deleteSync(recursive: true));
+    final base = local.resolveSymbolicLinksSync();
+    final root = desktopStorageRoot(base);
+    expect(root, '$base${Platform.pathSeparator}CreatorAgent');
+    expect(desktopStorageRoot('$base/'), root);
+    final profile = WorkProfile(Directory(root)..createSync());
+    addTearDown(profile.close);
+    final item = profile.ws.startBrief(profile.ws.homeWork, 'Saved cut');
+    final job =
+        profile.ws.createGoal(
+          projectId: item.workspaceId,
+          title: item.title,
+          steps: [],
+        )..addAll({
+          'work': true,
+          'itemId': item.id,
+          'status': 'awaiting_review',
+          'phase': 'ready_for_review',
+        });
+    final key = reviewScope(job)!;
+    final output = profile.toolkit.workspaceOutputDir(item.workspaceId);
+    TimelineStore(output).save(
+      reaction().withChanges({
+        'projectId': item.workspaceId,
+        'itemId': item.id,
+      }),
+    );
+    profile.restart();
+    final review = WorkspaceReviewStore(profile.app, key);
+    final cut = (await review.load()).first.current;
+    expect(cut.timeline!.chapters, hasLength(2));
+    expect(
+      () => projectFile(review.root, '../outside.mp4'),
+      throwsA(isA<TimelineRefusal>()),
+    );
+  });
+
   test('frame navigation uses rational time and excludes dialogue clips', () {
     final model = ReviewTimeline.fromJson(timeline);
     expect(model.shots.map((s) => s.startMs), [0, 8008]);

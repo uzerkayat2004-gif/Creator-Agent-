@@ -81,6 +81,12 @@ part 'ui/home_look.dart';
 part 'ui/workspace_history.dart';
 part 'ui/workspace_views.dart';
 
+String desktopStorageRoot(String localAppData) {
+  final separator = Platform.pathSeparator;
+  final root = localAppData.replaceAll('/', separator);
+  return [root, 'CreatorAgent'].join(root.endsWith(separator) ? '' : separator);
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   startFrameLog();
@@ -90,7 +96,7 @@ Future<void> main() async {
     dir = Platform.isAndroid
         ? await const MethodChannel('studio.creator/storage')
               .invokeMethod<String>('root')
-        : '${Platform.environment["LOCALAPPDATA"]}/CreatorAgent';
+        : desktopStorageRoot(Platform.environment['LOCALAPPDATA']!);
     if (dir == null) throw StateError('Storage unavailable');
     await SecretVault.unlock(['$dir/vault', '$dir/openclaw']);
     markStart('sign-ins ready');
