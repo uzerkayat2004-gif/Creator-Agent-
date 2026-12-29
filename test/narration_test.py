@@ -78,6 +78,11 @@ class Narration(unittest.TestCase):
         self.scenes[1]["durationSec"] += 2.75
         self.assertFalse(self.fit(path)["ok"])
 
+    def test_long_scene_bounds_match_renderer(self):
+        self.assertEqual(kit._narration_duration([{"durationSec": 60}] * 60), 3600)
+        with self.assertRaises(ValueError):
+            kit._narration_duration([{"durationSec": 60}] * 61)
+
     def test_two_reads_cover_fifteen_minutes_with_rebased_captions(self):
         filters = subprocess.check_output([kit.find_bin("ffmpeg"), "-filters"], stderr=subprocess.PIPE)
         if b" flite " not in filters:

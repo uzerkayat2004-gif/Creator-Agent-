@@ -1737,7 +1737,8 @@ class _WorkRun {
                 '${job['wordForWord'] == true ? 'Write the exact words to say.' : 'Give short talking points in their place, not a script.'} '
                 'Never invent their opinion, reaction or experience. For each scene also give "purpose", "framing" and "audio".'
           : 'Narration is read aloud by one voice. Use $least to $most words in total. '
-            'Only for a deliberate silent beat, set "intentionalPause":true, specify "seconds", and leave narration empty.',
+            'Only for a deliberate silent beat, set "intentionalPause":true, specify "seconds", and leave narration empty. '
+            'For a plan with pauses use 1.2 to 2.6 words per narrated second instead.',
       'Choose the scenes needed for this story (up to 200 per cut). Give each a duration in seconds, '
           'including fractional seconds for inserts. Match the requested total. Group long stories into chapters. '
           'The first scene is the hook. Use only facts, names and numbers found in the sources. '
@@ -1845,6 +1846,15 @@ class _WorkRun {
         },
       });
     }
+    final pauses = shots.where((s) => s['intentionalPause'] == true);
+    final silent = pauses.fold<num>(0, (n, s) => n + (s['durationSec'] as num? ?? 0));
+    if (silent >= target || pauses.length == shots.length) {
+      return (value: null, problems: ['Leave time for narration between deliberate pauses.']);
+    }
+    if (silent > 0) {
+      least = ((target - silent) * 1.2).floor();
+      most = ((target - silent) * 2.6).floor();
+    }
     if (!onCamera && (words < least || words > most)) {
       problems.add('The narration has $words words; use $least to $most.');
     }
@@ -1864,9 +1874,11 @@ class _WorkRun {
     for (final (i, s) in shots.indexed) {
       final share = s.remove('weight') as int;
       final duration = s['durationSec'] as num?;
-      elapsed += weight == 0
-          ? target * duration! / specified
-          : duration ?? (target - specified) * share / weight;
+      if (weight == 0 && s['intentionalPause'] != true) {
+        elapsed += (target - silent) * duration! / (specified - silent);
+      } else {
+        elapsed += duration ?? (target - specified) * share / weight;
+      }
       final end = (elapsed * 30).round();
       if (end <= start) {
         return (value: null, problems: ['Scene ${i + 1} would be shorter than one frame. Adjust its timing.']);

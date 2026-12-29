@@ -1474,11 +1474,15 @@ def _scale_srt(src: Path, dest: Path, factor: float) -> None:
     dest.write_text(re.sub(r"(\d{2}):(\d{2}):(\d{2})[,.](\d{3})", moved, text), encoding="utf-8")
 
 
+_MAX_NARRATION_SEC = 3600
+_MAX_READ_SEC = _MAX_NARRATION_SEC * 1.30
+
+
 def _narration_duration(scenes):
     if not isinstance(scenes, list) or not 1 <= len(scenes) <= 200:
         raise ValueError("Invalid scene count.")
     durations = [float(s["durationSec"]) for s in scenes]
-    if any(not 1/30 <= t <= 900 for t in durations) or sum(durations) > 900.001:
+    if any(not 1/30 <= t <= _MAX_NARRATION_SEC for t in durations) or sum(durations) > _MAX_NARRATION_SEC + .001:
         raise ValueError("Invalid narration duration.")
     return sum(durations)
 
@@ -1530,12 +1534,15 @@ def _voice_parts(scenes, cues, levels, spoken):
     lines = [s["narration"].split() for s in scenes if not s.get("pause")]
     script = [words(w) for line in lines for w in line]
     heard = [words(c["text"]) for c in cues]
-    if not script or len(script) > 4000 or not heard or len(heard) > 5000:
+    if not script or len(script) > 12000 or not heard or len(heard) > 15000:
         raise ValueError("Provide timed captions for the saved script.")
     if cues[-1]["end"] > spoken + .25 or any(a["end"] > b["start"] for a, b in zip(cues, cues[1:])):
         raise ValueError("Caption timing does not match the recording.")
-    matches = SequenceMatcher(None, script, heard, autojunk=False).get_matching_blocks()
-    lookup = {a+i: b+i for a, b, size in matches for i in range(size)}
+    if script == heard:
+        lookup = {i: i for i in range(len(script))}
+    else:
+        matches = SequenceMatcher(None, script, heard, autojunk=False).get_matching_blocks()
+        lookup = {a+i: b+i for a, b, size in matches for i in range(size)}
     boundaries = [0]
     offset = 0
     for line in lines:
@@ -1580,11 +1587,11 @@ def _fit_reads(ffmpeg, args, out_dir):
                 if i:
                     audio.writeframesraw(bytes(2 * rate // 5))
                 offset = audio.tell() / rate
-                if offset >= 1170:
+                if offset >= _MAX_READ_SEC:
                     raise ValueError("Combined narration is too long.")
                 pcm = subprocess.check_output([
                     ffmpeg, "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
-                    "-i", part["path"], "-vn", "-t", str(1171-offset), "-ac", "1", "-ar", str(rate),
+                    "-i", part["path"], "-vn", "-t", str(_MAX_READ_SEC + 1 - offset), "-ac", "1", "-ar", str(rate),
                     "-f", "s16le", "-",
                 ], stderr=subprocess.PIPE, timeout=90)
                 words = _srt_cues(part["srtPath"], words_per_card=1)
@@ -1594,6 +1601,7 @@ def _fit_reads(ffmpeg, args, out_dir):
                 for cue in words:
                     cues.append(dict(cue, start=offset + cue["start"], end=offset + min(cue["end"], duration)))
                 audio.writeframesraw(pcm)
+                del pcm
             spoken = audio.tell() / rate
         return _fit_scenes(ffmpeg, source, spoken, args, out_dir, cues)
 
@@ -1601,7 +1609,7 @@ def _fit_reads(ffmpeg, args, out_dir):
 def _fit_scenes(ffmpeg, src, spoken, args, out_dir, cues=None):
     scenes = args["scenes"]
     total = _narration_duration(scenes)
-    if abs(total - float(args["targetSec"])) > .001 or spoken > 1170:
+    if abs(total - float(args["targetSec"])) > .001 or spoken > _MAX_READ_SEC:
         raise ValueError("Check the scene lengths against the recording.")
     if cues is None:
         cues = _srt_cues(args["srtPath"], words_per_card=1)
@@ -1639,7 +1647,10 @@ def _fit_scenes(ffmpeg, src, spoken, args, out_dir, cues=None):
                 if room < 0 or not data:
                     raise ValueError(f"Speech does not fit scene {i+1} without clipping.")
                 lead = room//2
-                audio.writeframesraw(bytes(lead*2) + data + bytes((room-lead)*2))
+                audio.writeframesraw(bytes(lead*2))
+                audio.writeframesraw(data)
+                audio.writeframesraw(bytes((room-lead)*2))
+                del data
                 at = begin + lead/rate
                 timing.append({"scene": i+1, "sourceStartSec": start, "sourceEndSec": end,
                                "startSec": at, "speed": speed})
@@ -1668,14 +1679,14 @@ def fit_narration(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     ffmpeg = find_bin("ffmpeg")
     src = Path(str(args.get("path") or ""))
     target = float(args.get("targetSec") or 0)
-    if not ffmpeg or not src.is_file() or not 1 <= target <= 900.001:
+    if not ffmpeg or not src.is_file() or not 1 <= target <= _MAX_NARRATION_SEC + .001:
         return {"ok": False, "error": "The narration could not be timed."}
     if "scenes" in args:
         try:
             if "parts" in args:
                 return _fit_reads(ffmpeg, args, out_dir)
             spoken = float((_ffmpeg_probe(src).get("format") or {}).get("duration") or 0)
-            if not 0 < spoken <= 1170:
+            if not 0 < spoken <= _MAX_READ_SEC:
                 raise ValueError("Check the length of the narration recording.")
             return _fit_scenes(ffmpeg, src, spoken, args, out_dir)
         except ValueError as exc:

@@ -80,29 +80,39 @@ void main() {
     expect(profile.toolkit.rendered, isTrue);
   });
 
-  test('explicit fractional pause survives planning and approval', () async {
-    final plan = scriptedPlan();
-    (plan['scenes'] as List).insert(1, {
-      'visual': 'Hold on the bridge',
-      'seconds': 1.5,
-      'intentionalPause': true,
-      'narration': '',
-    });
-    profile.model.answers = [jsonEncode(plan)];
-    await profile.say(bridgeRequest);
-    await profile.settle();
-    await profile.say('I checked the sources');
-    await profile.settle();
-    expect(
-      profile.job['status'],
-      'awaiting_review',
-      reason: profile.job['reason'],
+  for (final timed in [false, true]) {
+    test(
+      'explicit fractional pause survives approval (all scenes timed: $timed)',
+      () async {
+        final plan = scriptedPlan();
+        if (timed) {
+          for (final row in plan['scenes']) {
+            row['seconds'] = 10;
+          }
+        }
+        (plan['scenes'] as List).insert(1, {
+          'visual': 'Hold on the bridge',
+          'seconds': 1.5,
+          'intentionalPause': true,
+          'narration': '',
+        });
+        profile.model.answers = [jsonEncode(plan)];
+        await profile.say(bridgeRequest);
+        await profile.settle();
+        await profile.say('I checked the sources');
+        await profile.settle();
+        expect(
+          profile.job['status'],
+          'awaiting_review',
+          reason: profile.job['reason'],
+        );
+        final shots = profile.ws.contentItem(profile.job['itemId'])!.shots;
+        expect(shots[1]['durationSec'], 1.5);
+        expect(shots[1]['intentionalPause'], true);
+        expect(shots[2]['intentionalPause'], isNull);
+      },
     );
-    final shots = profile.ws.contentItem(profile.job['itemId'])!.shots;
-    expect(shots[1]['durationSec'], 1.5);
-    expect(shots[1]['intentionalPause'], true);
-    expect(shots[2]['intentionalPause'], isNull);
-  });
+  }
 
   test(
     'Main Chat passes the long plan to the renderer after source approval',
