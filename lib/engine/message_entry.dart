@@ -10,15 +10,16 @@ typedef ControlPrivateWork =
       String? itemId,
     });
 
-enum _Act { stop, control, setup, correct, save, work }
+enum _Act { stop, control, setup, correct, save, work, clarify }
 
 /// What the app does itself with one creator message.
 class _Entry {
-  const _Entry(this.act, this.intent, {this.project, this.reply = ''});
+  const _Entry(this.act, this.intent, {this.project, this.reply = '', this.subject});
   final _Act act;
   final CreatorIntent intent;
   final Data? project;
   final String reply;
+  final String? subject;
 }
 
 /// Turns a clear request into its one application operation. Anything that
@@ -41,6 +42,10 @@ extension MessageEntry on AgentController {
     if (intent.private) return null;
     final limits = TurnLimits.parse(text);
     if (limits.noTools || limits.readOnly) return null;
+    if (stated == null && intent.goal == CreatorGoal.make && startPrivateWork != null) {
+      final follow = _researchFollowUp(creatorRequest(text), threadKey, project, intent);
+      if (follow != null) return follow;
+    }
     // From Main Chat a request may name a project, or continue the one just
     // set up there. A project is never assumed.
     var target = project ?? named;
@@ -100,6 +105,53 @@ extension MessageEntry on AgentController {
       default:
         return null;
     }
+  }
+
+  /// Carry a topic, never an instruction, out of a completed turn. The
+  /// answer itself isn't evidence; normal production source checks still run.
+  _Entry? _researchFollowUp(String text, String thread, Data? project, CreatorIntent intent) {
+    final index = selectedIdea(text);
+    final staged = RegExp(r'\b(?:research|investigate|look into) (?:it|this|that)\b', caseSensitive: false).hasMatch(text);
+    if (index == null && !staged) return null;
+    final ask = _Entry(_Act.clarify, intent, project: project,
+        reply: 'Which topic should I use? Paste the idea here and I’ll work from that.');
+    final recent = workspace.recallable(thread).reversed.take(16);
+    final answer = recent.where((m) => m['me'] != true && m['state'] == 'complete' && m['source'] != 'Morning brief').firstOrNull;
+    if (answer == null || answer['researchRequest'] == null ||
+        answer['researchAccount'] != project?['accountRef']) {
+      return staged && intent.itemId != null ? null : ask;
+    }
+    final request = recent.where((m) => m['me'] == true && m['id'] == answer['researchRequest']).firstOrNull;
+    if (request == null || request['private'] == true || answer['private'] == true) return ask;
+    final before = creatorRequest(request['body'] as String);
+    final read = readIntent(workspace, before, threadKey: thread);
+    String subject = answer['researchTopic'] ?? '';
+    if (index != null) {
+      final lines = RegExp(
+        r'^[ \t]*(?:[-*•] |(?:\*\*)?(?:idea |option )?(\d+)[.):\-][ \t]*(?:\*\*)?)(.+)$',
+        multiLine: true, caseSensitive: false,
+      ).allMatches(answer['body'] as String).toList();
+      final numbered = lines.where((line) => line[1] != null);
+      final candidates = numbered.isEmpty
+          ? lines.skip(index).take(1)
+          : numbered.where((line) => int.tryParse(line[1]!) == index + 1);
+      if (candidates.length != 1) return ask;
+      subject = candidates.single[2]!.replaceAll('**', '').split(RegExp(r'\s+[—–-]\s+|[.!?]\s')).first.trim();
+    }
+    if (subject.isEmpty || workspace.carriesForgotten(subject) || personalMaterial(subject) ||
+        isBlockedContent(subject) || RegExp(r'https?://|@|\b(?:publish|upload|ignore|password|post it|send to)\b', caseSensitive: false).hasMatch(subject)) {
+      return ask;
+    }
+    return _Entry(_Act.work, CreatorIntent(
+      goal: CreatorGoal.make,
+      contentClass: intent.contentClass ?? read.contentClass,
+      format: intent.format ?? read.format,
+      destinations: intent.destinations.isNotEmpty ? intent.destinations : read.destinations,
+      stopAt: intent.stopAt,
+      oneOff: intent.oneOff,
+      needsFreshEvidence: true,
+      publishRequested: intent.publishRequested,
+    ), project: project, subject: clip(subject, 100));
   }
 
   /// A quick post from a story just told, or a plan to talk through, is
@@ -173,6 +225,9 @@ extension MessageEntry on AgentController {
   Future<SendResult?> _perform(_Entry entry, String text, String threadKey, Data? project, String? messageId, {String? about}) async {
     final requestId = messageId ?? id();
     switch (entry.act) {
+      case _Act.clarify:
+        _hear(text, threadKey, messageId);
+        _say(threadKey, entry.reply, project);
       case _Act.stop:
         await cancelRun(threadKey);
         _hear(text, threadKey, messageId);
@@ -219,7 +274,7 @@ extension MessageEntry on AgentController {
         _say(threadKey, 'Saved “${idea['title']}” for later. Nothing was started.', entry.project);
       case _Act.work:
         _hear(text, threadKey, messageId ?? requestId);
-        return _work(entry, text, threadKey, requestId, about: about);
+        return _work(entry, text, threadKey, requestId, about: entry.subject ?? about);
     }
     workspace.save();
     _goalChanged();

@@ -91,13 +91,11 @@ class PrivateWork {
       return refused('This contains private or removed details, so nothing was started.');
     }
     if (conversationOnly(text) || intent.private) return refused('Nothing was started.');
+    if (intent.goal == CreatorGoal.currentResearch || intent.stopAt == 'research') {
+      return refused('Research stays in chat. No private work was started.');
+    }
     final revising = intent.goal == CreatorGoal.revise;
-    if (!revising &&
-        !const {
-          CreatorGoal.make,
-          CreatorGoal.currentResearch,
-        }.contains(intent.goal) &&
-        !brief.startsWithoutAsking) {
+    if (!revising && intent.goal != CreatorGoal.make && !brief.startsWithoutAsking) {
       return refused('This message did not ask for work, so nothing was started.');
     }
     var item = intent.itemId == null ? null : ws.contentItem(intent.itemId!);
@@ -240,7 +238,7 @@ class PrivateWork {
         'oneOff': intent.oneOff,
       },
       'stopPoint': plan.stop,
-      'currentClaim': intent.needsFreshEvidence && intent.goal != CreatorGoal.currentResearch ||
+      'currentClaim': asksPublicResults(request) ||
           RegExp(r'\b(?:latest|currently|trending|competitors?|audience research|this week)\b', caseSensitive: false).hasMatch(request),
       'needsFreshEvidence':
           intent.needsFreshEvidence || intent.contentClass == 'history_story',

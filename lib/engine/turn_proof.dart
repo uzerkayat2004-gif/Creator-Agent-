@@ -289,6 +289,12 @@ extension TurnProof on AgentController {
       runs.note(run.record!, 'unproven_claim', unproven.join('; '));
     }
     msg['body'] = _withLimits(run, msg, withEvidenceWarning(_backed(run, msg, reply), unproven), unchecked: unchecked);
+    if (run.intent?.goal == CreatorGoal.currentResearch && !run.automated &&
+        !run.limits.privateTalk && !personalMaterial(run.asked)) {
+      msg['researchRequest'] = run.userMessageId;
+      msg['researchTopic'] = run.evidence?.plan.topic;
+      if (run.threadKey.contains('/')) msg['researchAccount'] = workspace.find(run.threadKey.split('/').first)?['accountRef'];
+    }
     msg['state'] = 'complete';
   }
 
@@ -301,7 +307,7 @@ extension TurnProof on AgentController {
     // Wording the creator supplied or asked for is theirs, not a report.
     if (!checked &&
         (run.story != null ||
-            const {EvidenceNeed.supplied, EvidenceNeed.item, EvidenceNeed.localFile}.contains(need) ||
+            const {EvidenceNeed.item, EvidenceNeed.localFile}.contains(need) ||
             const {CreatorGoal.make, CreatorGoal.revise, CreatorGoal.setup}.contains(intent?.goal))) {
       return reply;
     }

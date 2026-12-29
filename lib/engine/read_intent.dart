@@ -235,7 +235,7 @@ List<String> namedDestinations(String text) {
     ('x', r"\btwitter\b|\btweets?\b|(?<![\w'])x(?= (?:post|thread|account|copy|version|draft|and|or|only|\+)\b|[,.!?/&]|$)|\b(?:on|for|to|just|shorten) x\b"),
     ('linkedin', r'\blinked ?in\b'),
     ('instagram', r'\binstagram\b|\binsta\b|\big\b|\breels?\b'),
-    ('youtube', r'\byou ?tube\b|\byt\b|\bshorts\b|\b(?:a|another|new|history|\d+[- ]seconds?) shorts?\b(?! (?:post|tweet|video|clip|caption|text|note|reply|message|script|story|thread|answer|update|summary|break|list|one|piece|version|\w+ (?:post|tweet|video|reel)))'),
+    ('youtube', r'\byou ?tube\b|\byt\b|\bshorts\b|\b(?:a|one|another|new|history|\d+[- ]seconds?) shorts?\b(?! (?:post|tweet|video|clip|caption|text|note|reply|message|script|story|thread|answer|update|summary|break|list|one|piece|version|\w+ (?:post|tweet|video|reel)))'),
     ('tiktok', r'\btik ?toks?\b'),
     ('threads', r'\bon threads\b'),
     ('facebook', r'\bfacebook\b'),
@@ -334,6 +334,15 @@ CreatorGoal? _offered(Workspace ws, String threadKey) {
 }
 
 const _ordinal = {'first': 0, 'second': 1, 'third': 2, 'fourth': 3, 'fifth': 4, '1st': 0, '2nd': 1, '3rd': 2};
+
+/// A reference into a list of proposals, not the project's saved items.
+int? selectedIdea(String text) {
+  final match = RegExp(
+    r'\b(?:(first|second|third|fourth|fifth|1st|2nd|3rd) (?:idea|angle|concept|option)|(?:idea|angle|concept|option) (?:number )?#?([1-9]))\b',
+  ).firstMatch(unquoted(text).toLowerCase());
+  if (match == null) return null;
+  return match[1] == null ? int.parse(match[2]!) - 1 : _ordinal[match[1]];
+}
 
 /// The saved item this message is about, within the open project. Null when it
 /// is a new one or when more than one item fits.
@@ -437,6 +446,7 @@ CreatorIntent readIntent(Workspace workspace, String text, {required String thre
   bool said(String p) => RegExp(p).hasMatch(low);
 
   var make = false, refusedMake = false, revise = false, save = false, idea = false, research = false, setup = false;
+  var aspiration = false;
   var status = false, pause = false, cancel = false, resume = false, publish = false, fresh = false, truth = false, advice = false;
 
   final technical = said(r'\b(?:windows|microphone|mic|audio input|speakers?|volume|bluetooth|wifi|wi-fi|display settings|monitor resolution|desktop)\b') && !said(r'\b(?:video|scene|draft|post|short|reel|clip)\b');
@@ -483,11 +493,21 @@ CreatorIntent readIntent(Workspace workspace, String text, {required String thre
         break;
       }
       if (ideasFirst) {
-        idea = true;
+        if (strong && selectedIdea(w.sublist(i + 1).join(' ')) != null) {
+          make = true;
+        } else {
+          idea = true;
+        }
         break;
       }
       if (about || strong && w.length > i + 1) {
-        make = true;
+        // "I want to make ..." can introduce a question. "I want you
+        // to make ..." and imperatives are instructions in their own right.
+        if (RegExp(r"\b(?:i|we)(?:'d| would)? (?:want|need|like|love|hope|plan) to$").hasMatch(w.take(i).join(' '))) {
+          aspiration = true;
+        } else {
+          make = true;
+        }
         break;
       }
     }
@@ -577,23 +597,30 @@ CreatorIntent readIntent(Workspace workspace, String text, {required String thre
   CreatorGoal? agreed;
   if (own.length <= 90 && _agree.hasMatch(own)) agreed = _offered(workspace, threadKey);
 
+  // In speech the follow-up can be unpunctuated and omit its subject.
+  if (format != null && !_asksMeaning(low) &&
+      said(r"\b(?:what(?:'s|s| is| are)?|which|how)\b[^.!?]{0,65}\b(?:trending|taking off|going viral|(?:working|performing|landing|resonating|popular)\b[^.!?]{0,28}\b(?:now|today|currently|lately|recently|this (?:week|month)|these days))\b") &&
+      !said(r"\b(?:my|our|how (?:do|can|should) i|what if)\b")) {
+    fresh = true;
+  }
+  if (truth || !private && asksPublicResults(own)) fresh = true;
+  if (aspiration && !fresh && !research && !idea && !advice && !refusedMake) make = true;
   if (refusedMake && !make) advice = true;
   if (said(r"\b(?:not yet|hold off|don't start|dont start|do not start|no production|nothing (?:gets )?(?:made|produced))\b")) {
     make = false;
     refusedMake = true;
   }
-  if (truth || !private && asksPublicResults(own)) fresh = true;
-  if (stopAt == 'research' && !refusedMake) research = true;
+  if (stopAt == 'research') research = true;
   final onlySave = said(r'\bsav(?:e|ing) only\b|\bonly save\b|\bjust save\b');
   if (onlySave) save = true;
 
   final goal = () {
     if (private && !setup) return CreatorGoal.conversation;
+    if (stopAt == 'research') return CreatorGoal.currentResearch;
     if (cancel && !make && !setup) return CreatorGoal.cancel;
     if (pause && !make && !setup && !refusedMake) return CreatorGoal.pause;
     if (setup) return CreatorGoal.setup;
     if (save && (onlySave || refusedMake || !make)) return CreatorGoal.saveOnly;
-    if (stopAt == 'research' && !make) return CreatorGoal.currentResearch;
     if (make && !(research && !clauses.any((c) => c.has(_strongMake) && c.has(_things)))) return CreatorGoal.make;
     if (revise) return CreatorGoal.revise;
     if (research || truth) return CreatorGoal.currentResearch;
@@ -618,7 +645,7 @@ CreatorIntent readIntent(Workspace workspace, String text, {required String thre
     stopAt: stopAt ?? (refusedMake && goal != CreatorGoal.make ? 'discussion' : null),
     private: private,
     oneOff: said(r"\b(?:this time|just (?:this )?once|only (?:for )?today|today only|only this (?:one|time)|for this one|(?:only|just|text only|no \w+) today|for now)\b") && !said(r'\b(?:from now on|always|every time|going forward)\b'),
-    needsFreshEvidence: !private && goal != CreatorGoal.saveOnly && (fresh || research && goal == CreatorGoal.currentResearch),
+    needsFreshEvidence: !private && goal != CreatorGoal.saveOnly && (fresh || research),
     publishRequested: publish,
   );
 }

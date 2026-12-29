@@ -42,13 +42,18 @@ String creatorRequest(String input) => unquoted(input)
     .first
     .trim();
 
-bool conversationOnly(String input) {
+bool conversationOnly(String input, {bool research = false}) {
   final text = creatorRequest(input);
   return text.isEmpty ||
       marksPrivate(text) ||
+      !research &&
+          RegExp(
+            r"\b(?:don.t start|do not start|don.t make anything|hold off on production)\b",
+            caseSensitive: false,
+          ).hasMatch(text) ||
       RegExp(
         r"^(?:here (?:it is|you go|are the files)|fyi|for reference|just sharing|file attached|attached|here.s (?:the|my) (?:file|clip|video))[.! ]*$"
-        r"|\b(?:just (?:talking|chatting|thinking out loud)|hear me out|nothing to make|only sharing|no action|don.t start|do not start|don.t make anything|hold off on production)\b"
+        r"|\b(?:just (?:talking|chatting|thinking out loud)|hear me out|nothing to make|only sharing|no action)\b"
         r"|^(?:if |suppose |imagine |what if |i wonder |i was thinking |the (?:page|transcript|website|file) (?:says|reads)[: ])",
         caseSensitive: false,
       ).hasMatch(text);
@@ -69,13 +74,18 @@ bool rehearsalRequest(String text) =>
 DesiredOutcome desiredOutcome(String input, CreatorIntent read) {
   final text = creatorRequest(input).toLowerCase();
   bool has(String p) => RegExp(p).hasMatch(text);
-  if (conversationOnly(input) ||
+  if (conversationOnly(
+        input,
+        research: read.goal == CreatorGoal.currentResearch,
+      ) ||
       read.private ||
       TurnLimits.parse(text).noTools) {
     return DesiredOutcome.advice;
   }
   if (read.goal == CreatorGoal.saveOnly) return DesiredOutcome.save;
-  if (read.stopAt == 'research') return DesiredOutcome.researchOnly;
+  if (read.stopAt == 'research' || read.goal == CreatorGoal.currentResearch) {
+    return DesiredOutcome.researchOnly;
+  }
   final action = text.replaceFirst(
     RegExp(
       r"^(?:(?:hey|ok|okay|please|now|just|only|then|can you|could you|would you|will you|i want you to|i need you to|go ahead and|let.s)[, ]+)*",
@@ -173,9 +183,6 @@ DesiredOutcome desiredOutcome(String input, CreatorIntent read) {
       )) {
     return DesiredOutcome.revise;
   }
-  if (read.goal == CreatorGoal.currentResearch) {
-    return DesiredOutcome.researchOnly;
-  }
   return read.goal == CreatorGoal.make
       ? DesiredOutcome.finish
       : DesiredOutcome.advice;
@@ -199,7 +206,10 @@ List<String> requestedDestinations(String text, List<String> fallback) {
 CreatorIntent directionIntent(Workspace ws, String input, String threadKey) {
   final own = creatorRequest(input);
   final base = readIntent(ws, own, threadKey: threadKey);
-  if (conversationOnly(input)) {
+  if (conversationOnly(
+    input,
+    research: base.goal == CreatorGoal.currentResearch,
+  )) {
     return const CreatorIntent(goal: CreatorGoal.conversation, private: true);
   }
   if (const {
@@ -262,7 +272,7 @@ CreatorIntent directionIntent(Workspace ws, String input, String threadKey) {
         DesiredOutcome.preview,
       }.contains(outcome) ||
       RegExp(
-        r'\b(?:reaction|interview|screen recording|vlog|tutorial|documentary|final cut)\b',
+        r'\b(?:reaction|interview|screen recording|vlog|tutorial|documentary|final cut|product demo(?:nstration)?|talking[- ]head)\b',
         caseSensitive: false,
       ).hasMatch(own);
   return CreatorIntent(
@@ -292,6 +302,9 @@ enum StoryKind {
   vlog,
   documentary,
   rehearsal,
+  talkingHead,
+  productDemo,
+  faceless,
 }
 
 StoryKind storyKind(String text, String? contentClass) {
@@ -309,17 +322,92 @@ StoryKind storyKind(String text, String? contentClass) {
     (r'\b(?:tutorial|how[- ]to)\b', StoryKind.tutorial),
     (r'\bvlog\b', StoryKind.vlog),
     (r'\b(?:history|historical|ancient|roman|medieval)\b', StoryKind.history),
+    (r'\bproduct demo(?:nstration)?\b', StoryKind.productDemo),
+    (r'\btalking[- ]head\b', StoryKind.talkingHead),
   ]) {
     if (RegExp(p).hasMatch(low)) return k;
   }
-  return contentClass == 'history_story'
-      ? StoryKind.history
-      : StoryKind.founder;
+  if (contentClass == 'history_story') return StoryKind.history;
+  if (RegExp(r'\b(?:faceless|without my face)\b').hasMatch(low) &&
+      !RegExp(r'\bfounder\b').hasMatch(low) &&
+      !(contentClass?.startsWith('founder_') ?? false)) {
+    return StoryKind.faceless;
+  }
+  return StoryKind.founder;
 }
 
 // Purpose, action, picture, sound, coverage.
 typedef _Cue = (String, String, String, String, String);
 const _arcs = <StoryKind, List<_Cue>>{
+  StoryKind.talkingHead: [
+    (
+      'Question',
+      'Ask one question directly into the lens',
+      'Chest-up framing',
+      'Clear voice',
+      'main',
+    ),
+    (
+      'Example',
+      'Tell one concrete example in your own words',
+      'Steady eye line',
+      'Keep natural pauses',
+      'main',
+    ),
+    (
+      'Answer',
+      'Answer the opening question in one sentence',
+      'Hold on the speaker',
+      'Room tone after the line',
+      'main',
+    ),
+  ],
+  StoryKind.productDemo: [
+    (
+      'Problem',
+      'Show the starting state before using the product',
+      'Wide view of the task',
+      'Location sound',
+      'setup',
+    ),
+    (
+      'Operation',
+      'Show the product in use without skipping the key action',
+      'Readable controls and hands',
+      'Keep action sound',
+      'demo',
+    ),
+    (
+      'Proof',
+      'Repeat the original framing to show the actual result',
+      'Matching before and after',
+      'Let the result land',
+      'result',
+    ),
+  ],
+  StoryKind.faceless: [
+    (
+      'Reveal',
+      'Start on a detail that raises a question',
+      'Tight object shot',
+      'Distinctive natural sound',
+      'detail',
+    ),
+    (
+      'Process',
+      'Show only hands or the work surface; keep faces and reflections out',
+      'Overhead view',
+      'Voice-over over action',
+      'process',
+    ),
+    (
+      'Payoff',
+      'Pull back to reveal what changed',
+      'Completed work',
+      'Hold the ambient sound',
+      'result',
+    ),
+  ],
   StoryKind.founder: [
     (
       'Result',
@@ -1125,7 +1213,11 @@ bool usesFootage(Direction d, String text) =>
       DesiredOutcome.preview,
     }.contains(d.outcome) ||
     d.outcome == DesiredOutcome.finish &&
-        (d.kind == StoryKind.reaction ||
+        (const {
+              StoryKind.reaction,
+              StoryKind.talkingHead,
+              StoryKind.productDemo,
+            }.contains(d.kind) ||
             RegExp(
               r'\b(?:footage|rushes|my clips|these clips|recordings|my takes|rough cut|the cut|this cut|the preview|this preview|attached files?)\b',
               caseSensitive: false,
@@ -1215,7 +1307,8 @@ List<String> coverageRoles(
 ) {
   if (d.kind == StoryKind.reaction) return ['face', 'mic', 'source'];
   if (prior.isNotEmpty) return prior;
-  if (d.outcome == DesiredOutcome.recordingDirection) {
+  if (d.outcome == DesiredOutcome.recordingDirection ||
+      d.kind == StoryKind.productDemo) {
     return d.beats.expand((b) => b.needs).toSet().toList();
   }
   return inventory.isEmpty ? ['main'] : inventory;
@@ -1252,16 +1345,24 @@ String shotInstructions(
         'Face — Frame your head and shoulders at eye level with soft side light. Respond naturally. Keep real pauses and use the original reaction.',
       );
     } else {
-      final action =
-          d.beats.where((b) => b.needs.contains(role)).firstOrNull?.action ??
-          shot.action;
-      final position = role == 'screen'
-          ? 'Hide notifications.'
-          : 'Hold the camera steady at eye level.';
+      final cues = d.beats.where((b) => b.needs.contains(role));
+      final action = cues.isEmpty
+          ? shot.action
+          : cues.map((b) => b.action).join('. ');
+      final duration = cues.isEmpty
+          ? shot.durationSec
+          : cues.fold<double>(0, (total, b) => total + b.durationSec);
+      final position = switch (role) {
+        'screen' => 'Hide notifications.',
+        'process' || 'detail' => 'Mount the camera above the work surface.',
+        _ when d.kind == StoryKind.productDemo =>
+          'Lock the camera at product height.',
+        _ => 'Hold the camera steady at eye level.',
+      };
       lines.add(
         '$role — ${shot.framing} $position ${shot.lighting} ${shot.microphone}',
       );
-      lines.add('$action (${shot.durationSec.toStringAsFixed(1)} seconds).');
+      lines.add('$action (${duration.toStringAsFixed(1)} seconds).');
     }
   }
   lines.add(

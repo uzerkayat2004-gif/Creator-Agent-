@@ -44,6 +44,22 @@ void main() {
     return p.job;
   }
 
+  Future<void> researchOnly(String request) async {
+    p.ws.chatMode = chatModeDirect;
+    p.ws.data['activeOpenClawModel'] = 'openai/default';
+    final thread = '${project['id']}/0';
+    await p.say(request, project: project);
+    for (var i = 0; i < 400 && p.app.isBusy(thread); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(p.app.isBusy(thread), isFalse);
+    expect(p.app.work.jobs, isEmpty);
+    expect(p.ws.itemsForWorkspace(project['id']), isEmpty);
+    expect(p.toolkit.calls, contains('web_search'));
+    expect(p.toolkit.count('tts_generate'), 0);
+    expect(p.toolkit.rendered, isFalse);
+  }
+
   test('save only and research only never render', () async {
     expect(
       await p.say('$bridgeRequest. Just save it for later', project: project),
@@ -51,22 +67,41 @@ void main() {
     );
     expect(p.app.work.jobs, isEmpty);
     expect(p.toolkit.calls, isEmpty);
-    await p.say('Make a 30-second Short about Egyptian ships, research only', project: project);
-    await p.settle();
-    expect(p.job['stopPoint'], 'research_only');
-    expect(p.toolkit.rendered, isFalse);
-    expect(p.toolkit.count('tts_generate'), 0);
+    await researchOnly('Make a 30-second Short about Egyptian ships, research only');
     expect(p.model.prompts, isEmpty);
   });
 
   test('research only on a found topic ends with sources and no video', () async {
-    await p.say('$bridgeRequest, research only', project: project);
-    await p.settle();
-    expect(p.job['status'], 'awaiting_review', reason: '${p.job['reason']}');
-    expect('${p.job['reason']}', contains('No cut was produced'));
-    expect(p.toolkit.rendered, isFalse);
+    await researchOnly('$bridgeRequest, research only');
+    final reply = p.ws.messages('${project['id']}/0').lastWhere((m) => m['me'] != true);
+    expect(reply['sourceCards'].toString(), contains('roman-bridges'));
     expect(await p.say('continue', project: project), isNot(contains('Making')));
     expect(p.toolkit.rendered, isFalse);
+  });
+
+  test('staged production checks the researched topic before making one private cut', () async {
+    await researchOnly('Research only. What do we know about Roman bridges?');
+    reopen();
+    await p.say('Research it, then make one Short.', project: project);
+    await p.settle();
+    expect(p.app.work.jobs, hasLength(1));
+    expect(p.job['gate'], 'sources', reason: '${p.job['reason']}');
+    expect(p.toolkit.count('web_fetch'), 2);
+    expect(p.model.prompts.single, contains('Roman bridges'));
+    expect(p.toolkit.count('tts_generate'), 0);
+    expect(p.toolkit.rendered, isFalse);
+    for (final s in p.ws.projectSources(project)) {
+      s['status'] = 'verified';
+      s['reviewedByOwner'] = true;
+    }
+    p.ws.save();
+    p.app.work.advance();
+    await p.settle();
+    expect(p.toolkit.rendered, isTrue);
+    expect(p.job['status'], 'awaiting_review', reason: '${p.job['reason']}');
+    reopen();
+    expect(p.app.work.jobs, hasLength(1));
+    expect(p.ws.rows('publications'), isEmpty);
   });
 
   test('a script-only request writes the plan and stops', () async {
