@@ -92,7 +92,18 @@ final class HandoffChat {
           scope?['workingItemId'] == focus &&
           (scope == null ||
               identical(scope, ws.find(pid)) && scope['closed'] != true);
-      final api = PrivateHandoff(ws, toolkit, current: stillCurrent);
+      final confirmed = RegExp(
+        r'^export extract: i verified (?:cues|captions) (\d{1,6})[-–](\d{1,6}) as (?:one|a) complete thought[.!]?$',
+        caseSensitive: false,
+      ).firstMatch(own);
+      final api = PrivateHandoff(
+        ws,
+        toolkit,
+        current: stillCurrent,
+        confirmedCues: confirmed == null
+            ? null
+            : (int.parse(confirmed[1]!), int.parse(confirmed[2]!)),
+      );
       final destinations = requestedDestinations(own, [
         ...intent.destinations,
         if (RegExp(r'\bx\b', caseSensitive: false).hasMatch(own)) 'x',
@@ -101,7 +112,7 @@ final class HandoffChat {
       ]).toSet();
       if (destinations.isEmpty &&
           RegExp(
-            r'\b(?:only|just)\b|\b(?:on|to|for)\s+(?!(?:my |the |a )?(?:editor|review|editing|me|handoff|private review)\b)',
+            r'\bonly\b|\b(?:on|to|for)\s+(?!(?:my |the |a )?(?:editor|review|editing|me|handoff|private review)\b)',
             caseSensitive: false,
           ).hasMatch(own)) {
         return note('Choose a saved destination in private review first.');
@@ -115,8 +126,9 @@ final class HandoffChat {
           final expectedItem =
               owner['workItemId'] ?? owner['itemId'] ?? owner['id'];
           if (receipt['projectId'] != expectedProject ||
-              receipt['itemId'] != expectedItem)
+              receipt['itemId'] != expectedItem) {
             return false;
+          }
           final channels = receipt['channels'] as List;
           return destinations.isEmpty ||
               channels.length == destinations.length &&
@@ -163,14 +175,17 @@ final class HandoffChat {
         r'\b(?:extract|clip)\s*#?(\d+)\b',
         caseSensitive: false,
       ).firstMatch(own);
-      final extract = int.tryParse(extractMatch?[1] ?? '');
+      final extract = confirmed == null
+          ? int.tryParse(extractMatch?[1] ?? '')
+          : 1;
       if (RegExp(
             r'\b(?:extracts?|clips?)\b',
             caseSensitive: false,
           ).hasMatch(own) &&
           extract == null) {
         return note(
-          'Which verified thought should I extract? Say “export extract 1”.',
+          'Say “export extract 1” for a verified thought, or after checking the captions, '
+          '“Export extract: I verified cues 1-2 as one complete thought”.',
         );
       }
       final videoOnly =

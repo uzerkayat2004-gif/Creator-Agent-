@@ -252,6 +252,13 @@ void main() {
             'verified': true,
             'endsThought': true,
           },
+          {
+            'id': 'c',
+            'trackId': 'cc',
+            'start': 60,
+            'end': 72,
+            'text': 'Pause.',
+          },
         ],
       }),
     );
@@ -327,6 +334,34 @@ void main() {
       File('${file.parent.path}/${extract['captions']}').readAsStringSync(),
       contains('00:00:01,250 --> 00:00:02,000'),
     );
+    expect(
+      await p.say(
+        'Export extract: I verified cues 1-4 as one complete thought',
+        project: project,
+      ),
+      contains('valid range'),
+    );
+    expect(
+      await p.say(
+        'Export extract: I verified cues 1-3 as one complete thought',
+        project: project,
+      ),
+      contains('Private package ready'),
+    );
+    expect(
+      await p.say('Reopen the package', project: project),
+      contains('Reopened'),
+    );
+    final secondFile = File(
+      p.ws
+          .messages('$pid/0')
+          .lastWhere((m) => m['artifactPath'] != null)['artifactPath'],
+    );
+    final confirmed = jsonDecode(
+      secondFile.readAsStringSync(),
+    )['variants'].single;
+    expect(confirmed['shotNotes'].single, contains('[12, 72)'));
+    expect(confirmed['shotNotes'].single, contains('Pause.'));
     project['accountRef'] = 'other';
     await expectLater(
       PrivateHandoff(p.ws, p.toolkit).exportCut(job),

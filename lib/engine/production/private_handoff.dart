@@ -17,7 +17,9 @@ part 'handoff_media.dart';
 /// Host-only entry point for private review and creator-initiated chat turns.
 /// Never accept file paths, grants, or approval decisions from model arguments.
 final class PrivateHandoff {
-  PrivateHandoff(this.ws, this.toolkit, {this.current});
+  PrivateHandoff(this.ws, this.toolkit, {this.current, this.confirmedCues});
+  // One-based, inclusive confirmation from this turn, not a saved grant.
+  final (int, int)? confirmedCues;
   final Workspace ws;
   final CreatorToolkit toolkit;
   final bool Function()? current;
