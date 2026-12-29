@@ -1,0 +1,211 @@
+import 'dart:io';
+
+import 'package:creator_agent/data/workspace.dart';
+import 'package:creator_agent/engine/production/timeline.dart';
+import 'package:creator_agent/engine/production/timeline_store.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'private_work_support.dart';
+
+class _Toolkit extends WorkToolkit {
+  _Toolkit(super.root);
+
+  @override
+  Future<Data> invoke(
+    String tool,
+    Data args, {
+    String? projectId,
+    Duration timeout = const Duration(seconds: 120),
+  }) {
+    const allowed = {
+      'timeline_render',
+      'timeline_check',
+      'media_probe',
+      'captions_export',
+      'timeline_stems',
+      'sync_find',
+      'package_build',
+      'package_open',
+    };
+    if (!allowed.contains(tool)) throw StateError('Unexpected tool $tool');
+    calls.add(tool);
+    return invokeReal(tool, args, projectId: projectId, timeout: timeout);
+  }
+}
+
+void main() {
+  test('real final cut decodes both versions and exports timed sidecars and stems', () async {
+    final root = (Directory(
+      'build',
+    )..createSync()).createTempSync('final cut ').absolute;
+    final p = WorkProfile(root)..close();
+    final kit = _Toolkit(root.path);
+    p
+      ..toolkit = kit
+      ..open();
+    addTearDown(() {
+      p.close();
+      root.deleteSync(recursive: true);
+    });
+    final ffmpeg = Platform.environment['CREATOR_AGENT_FFMPEG'] ?? 'ffmpeg';
+    final project = p.ws.create('Private cuts', 'Test pattern', 0);
+    final pid = project['id'] as String;
+    final item = p.ws.startBrief(project, 'First cut').id;
+    final store = TimelineStore(kit.workspaceOutputDir(pid));
+    final assets = <Data>[];
+    for (final name in ['picture', 'reference', 'mic']) {
+      final picture = name == 'picture';
+      final path = picture ? 'picture.mp4' : '$name.wav';
+      final file = projectFile(store.projectDir, path);
+      final made = await Process.run(ffmpeg, [
+        '-nostdin',
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        if (picture) ...[
+          'testsrc2=s=480x270:r=30:d=4',
+          '-c:v',
+          'mpeg4',
+        ] else ...[
+          'sine=frequency=770:sample_rate=48000:duration=4',
+          '-af',
+          "volume=0:enable='not(between(t,0.63,0.8)+between(t,1.7,1.9)+between(t,2.3,2.6))',adelay=${name == 'mic' ? 375 : 0}",
+        ],
+        file.path,
+      ]);
+      expect(made.exitCode, 0, reason: '${made.stderr}');
+      assets.add({
+        'id': name,
+        'path': path,
+        'kind': picture ? 'video' : 'audio',
+        'sha256': '${sha256.convert(file.readAsBytesSync())}',
+        'rightsStatus': 'creatorOwned',
+      });
+    }
+    final canvas = {'width': 480, 'height': 270};
+    store.save(
+      Timeline.fromJson({
+        'schema': 'creator-timeline',
+        'schemaVersion': 1,
+        'projectId': pid,
+        'itemId': item,
+        'version': 1,
+        'rate': '30/1',
+        'sampleRate': 48000,
+        'canvas': canvas,
+        'variants': {
+          'LinkedIn': {'canvas': canvas, 'layouts': {}},
+        },
+        'assets': assets,
+        'tracks': [
+          {'id': 'video', 'kind': 'video', 'role': 'screen', 'order': 0},
+          {'id': 'dialogue', 'kind': 'audio', 'role': 'dialogue', 'order': 1},
+          {'id': 'voice', 'kind': 'audio', 'role': 'voice', 'order': 2},
+          {'id': 'cc', 'kind': 'captions', 'role': 'captions', 'order': 3},
+        ],
+        'clips': [
+          {
+            'id': 'shot',
+            'trackId': 'video',
+            'assetId': 'picture',
+            'start': 0,
+            'end': 120,
+          },
+          {
+            'id': 'reference',
+            'trackId': 'dialogue',
+            'assetId': 'reference',
+            'start': 15,
+            'end': 105,
+          },
+          {
+            'id': 'mic',
+            'trackId': 'voice',
+            'assetId': 'mic',
+            'start': 15,
+            'end': 105,
+          },
+        ],
+        'captions': [
+          {
+            'id': 'cue',
+            'trackId': 'cc',
+            'text': 'Test & 42',
+            'start': 30,
+            'end': 75,
+          },
+        ],
+        'chapters': [
+          {'id': 'intro', 'title': 'The test', 'start': 0, 'end': 120},
+        ],
+      }),
+    );
+    final result = await p.app.work.production.command('$pid/0', {
+      'action': 'finish',
+      'projectId': pid,
+      'itemId': item,
+      'version': store.load(item)!.version,
+      'variant': 'LinkedIn',
+    }, requestId: 'finish');
+    expect(result['ok'], true, reason: '$result');
+    await p.app.work.settled(result['jobId']);
+    final job = p.job;
+    expect(job['phase'], 'ready_for_review', reason: '$job');
+    expect(job['measured']['decodedFrames'], 120);
+    expect(job['cleanMeasured']['decodedFrames'], 120);
+    expect(job['measured']['captionErrorMs'], 0);
+    expect(job['measured']['vttErrorMs'], 0);
+    final rows = (job['timelineAssets'] as List).cast<Data>();
+    File output(String label) => projectFile(
+      store.projectDir,
+      rows.singleWhere((a) => (a['id'] ?? a['role']) == label)['path'],
+    );
+    expect(
+      output('srt').readAsStringSync(),
+      contains('00:00:01,000 --> 00:00:02,500'),
+    );
+    expect(
+      output('vtt').readAsStringSync(),
+      contains('00:00:01.000 --> 00:00:02.500'),
+    );
+    expect(output('vtt').readAsStringSync(), contains('Test &amp; 42'));
+    expect(
+      output('voice').readAsBytesSync(),
+      isNot(output('dialogue').readAsBytesSync()),
+    );
+    Future<List<int>> frame(String role) async {
+      final r = await Process.run(ffmpeg, [
+        '-v',
+        'error',
+        '-ss',
+        '1.5',
+        '-i',
+        output(role).path,
+        '-frames:v',
+        '1',
+        '-vf',
+        'crop=320:100:80:160,format=gray',
+        '-f',
+        'rawvideo',
+        '-',
+      ], stdoutEncoding: null);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      return r.stdout as List<int>;
+    }
+
+    final clean = await frame('clean'), burned = await frame('video');
+    expect(clean.length, 32000);
+    expect(
+      [
+        for (var i = 0; i < clean.length; i++)
+          if ((clean[i] - burned[i]).abs() > 60) i,
+      ].length,
+      greaterThan(100),
+    );
+    expect(p.ws.approvals, isEmpty);
+    expect(p.model.prompts, isEmpty);
+  }, timeout: const Timeout(Duration(minutes: 3)));
+}

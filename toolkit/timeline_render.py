@@ -794,6 +794,13 @@ def sections(job):
 
 def stems(job):
     roles = sorted({job.tracks[k]["role"] for k in job.audio})
+    # A mix license does not necessarily allow distributing isolated audio.
+    restricted = {job.tracks[c["trackId"]]["role"] for c in job.clips
+                  if c["trackId"] in job.audio and
+                  (job.assets[c["assetId"]]["rightsStatus"] == "ccLicensed" or
+                   job.assets[c["assetId"]].get("allowExport") is False or
+                   job.assets[c["assetId"]].get("allowStems") is False)}
+    roles = [role for role in roles if role not in restricted]
     space(job, len(roles))
     result = []
     with tempfile.TemporaryDirectory(dir=job.cache) as tmp:
@@ -810,7 +817,7 @@ def stems(job):
             job.verify()
             (temp/"stem.wav").replace(out)
             result.append({"role": role, "path": job.rel(out)})
-    return {"ok": True, "stems": result}
+    return {"ok": True, "stems": result, "withheldRoles": sorted(restricted)}
 
 
 def cache_entry(job, a, b, clips, cues, temp):
@@ -1002,6 +1009,11 @@ def sync_find(job):
 
 def check_subtitles(job, path):
     blocks = re.split(r"\n\s*\n", path.read_text(encoding="utf-8-sig").strip())
+    if path.suffix == ".vtt":
+        if blocks.pop(0) != "WEBVTT":
+            return None
+        if not blocks and not job.cues:
+            return 0
     if blocks == [""] and not job.cues:
         return 0
     if len(blocks) != len(job.cues):
@@ -1128,11 +1140,13 @@ def check(job):
             seen.add(key)
     for warning in cue_warnings(job):
         finding(warning, "Review caption timing and readability.", warning, "readable", "warning")
-    if job.args.get("srtPath"):
-        error = check_subtitles(job, job.scoped(job.args["srtPath"]))
-        measured["captionErrorMs"] = error
+    for ext, key in (("srt", "captionErrorMs"), ("vtt", "vttErrorMs")):
+        if not job.args.get(ext+"Path"):
+            continue
+        error = check_subtitles(job, job.scoped(job.args[ext+"Path"]))
+        measured[key] = error
         if error is None or error*job.rate > 1000:
-            finding("captions", "Check subtitle words and timings.", error, "within one frame")
+            finding("captions", f"Check {ext.upper()} words and timings.", error, "within one frame")
     job.verify()
     return {"ok": not any(f["severity"] == "error" for f in findings),
             "measured": measured, "findings": findings}
@@ -1143,8 +1157,12 @@ def execute(command, args, root):
         if command == "sync_find":
             return sync_find(Worker(root, args))
         job = Timeline(root, args)
-        return {"timeline_render": render, "timeline_stems": stems, "timeline_check": check,
-                "captions_export": captions_export}[command](job)
+        result = {"timeline_render": render, "timeline_stems": stems, "timeline_check": check,
+                  "captions_export": captions_export}[command](job)
+        if job.receipt and command in ("timeline_stems", "captions_export"):
+            job.verify()
+            atomic_text(job.receipt, json.dumps(result, ensure_ascii=False))
+        return result
     except kit.MediaStageError as exc:
         return exc.result()
     except FileNotFoundError:

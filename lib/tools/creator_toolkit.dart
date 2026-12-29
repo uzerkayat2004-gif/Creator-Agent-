@@ -11,7 +11,7 @@ import '../engine/background_scheduler.dart';
 /// RSS, edge-tts narration, faster-whisper captions, Pillow cover design,
 /// HyperFrames HTML->MP4 rendering, and Remotion scaffolding.
 class CreatorToolkit {
-  static const timelineWork = {'timeline_render', 'timeline_stems', 'timeline_check'};
+  static const timelineWork = {'timeline_render', 'timeline_stems', 'timeline_check', 'captions_export', 'sync_find'};
 
   CreatorToolkit({
     required this.dataDir,
