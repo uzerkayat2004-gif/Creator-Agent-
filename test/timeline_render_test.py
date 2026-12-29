@@ -72,6 +72,7 @@ class WorkspaceRecovery(unittest.TestCase):
         worker = """
 import sys
 from pathlib import Path
+sys.path.insert(0, str(Path.cwd()))
 import timeline_render as tr
 with tr._workspace(Path(sys.argv[1])) as folder:
     for name in ('audio.pcm', 'final.part', 'stem.wav', 'slice.pcm'):
