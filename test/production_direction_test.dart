@@ -5,6 +5,7 @@ import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/data/workspace_contracts.dart';
 import 'package:creator_agent/engine/phase1_contracts.dart';
 import 'package:creator_agent/engine/production/direction.dart';
+import 'package:creator_agent/engine/production/plan_import.dart';
 import 'package:creator_agent/engine/production/timeline_store.dart';
 import 'package:creator_agent/platform/runtime_paths.dart';
 import 'package:creator_agent/tools/skill.dart';
@@ -514,7 +515,7 @@ void main() {
       p.restart();
       expect(project()['id'], pid);
       expect(p.job['id'], id);
-      final media = File('${root.path}/new take.mp4');
+      final media = File(RuntimePaths.join(root.path, 'new take.mp4'));
       final made = await Process.run(RuntimePaths.pythonExe()!, [
         '-c',
         r'''
@@ -603,6 +604,44 @@ subprocess.run([
       expect(p.job['attempts'], 1);
       expect(p.job['timelineVersion'], timeline.version);
       expect(p.job['quality'], 'preview');
+
+      // Only the project copy should be needed after restarting.
+      final original = media.readAsBytesSync();
+      media.deleteSync();
+      p.restart();
+      final reopened = TimelineStore(p.toolkit.workspaceOutputDir(pid));
+      final importer = PlanImport(reopened.projectDir);
+      final item = timeline.itemId;
+      final recording = reopened.load(item)!.assets.single;
+      expect(recording.path, startsWith('items/$item/recordings/'));
+      expect(recording.path, isNot(contains(r'\')));
+      final copy = projectFile(reopened.projectDir, recording.path);
+      expect(copy.readAsBytesSync(), original);
+
+      Future<Data> split(String requestId) =>
+          p.app.work.production.command('$pid/0', {
+            'projectId': pid,
+            'itemId': item,
+            'action': 'edit',
+            'version': timeline.version,
+            'ops': [
+              {'op': 'split', 'id': timeline.clips.first.id, 'frame': 60},
+            ],
+          }, requestId: requestId);
+      final edit = await split('split-recording');
+      expect(edit['ok'], true, reason: '$edit');
+      final revised = reopened.load(item)!;
+      expect(revised.basedOn, timeline.version);
+      expect(revised.clips.first.end, 60);
+      await importer.verify(revised);
+      await p.say('undo', project: project());
+      final restored = reopened.load(item)!;
+      expect(restored.version, timeline.version);
+      await importer.verify(restored);
+
+      copy.writeAsStringSync('changed');
+      expect((await split('split-changed'))['code'], 'stale_source');
+      expect(reopened.load(item)!.version, timeline.version);
     },
     timeout: const Timeout(Duration(minutes: 3)),
   );
