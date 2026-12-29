@@ -135,6 +135,7 @@ class ReviewVersion {
     this.description = '',
     this.changed = '',
     this.video,
+    this.captionsBurned = false,
     this.timeline,
     this.poster,
     this.durationMs = 0,
@@ -148,6 +149,7 @@ class ReviewVersion {
   final String id, title, copy, description, changed;
   final int number;
   final String? video, poster;
+  final bool captionsBurned;
   final int durationMs;
   final ReviewTimeline? timeline;
   final List<ReviewImage> covers, slides;

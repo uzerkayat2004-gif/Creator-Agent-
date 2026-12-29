@@ -482,6 +482,7 @@ class WorkspaceReviewStore implements ReviewStore {
       }
     }
     ReviewTimeline? cues;
+    var captionsBurned = false;
     final warnings = <String>[];
     if (revision?.approvalState == PublicationState.stale) {
       warnings.add(
@@ -507,6 +508,7 @@ class WorkspaceReviewStore implements ReviewStore {
             (render == null || _checkedVideo(render) != video)) {
           missingMedia = true;
         }
+        captionsBurned = _captionsBurned(render);
         warnings.addAll(_warnings(cut, render));
         notes.addAll(_measurements(render));
       } on TimelineRefusal {
@@ -536,6 +538,7 @@ class WorkspaceReviewStore implements ReviewStore {
       notes: notes.toList(),
       warnings: warnings,
       video: video,
+      captionsBurned: captionsBurned,
       timeline: cues,
       durationMs: ((content['durationSec'] as num? ?? 0) * 1000).round(),
       slides: slides,

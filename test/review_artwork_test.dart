@@ -3,16 +3,15 @@ import 'dart:io';
 
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/production/deliverables.dart';
+import 'package:creator_agent/main.dart';
 import 'package:creator_agent/tools/visual_tool.dart';
-import 'package:creator_agent/ui/appearance.dart';
 import 'package:creator_agent/ui/production/review.dart';
-import 'package:creator_agent/ui/production/review_links.dart';
 import 'package:creator_agent/ui/production/review_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'private_work_support.dart';
-import 'production_review_test.dart' show size, press;
+import 'production_review_test.dart' show size, press, retainPackage;
 import 'visual_bridge_test.dart' show covers;
 
 Future<Data> render(WorkProfile p, {required bool home}) async {
@@ -158,6 +157,7 @@ void main() {
         expect(opened['ok'], true, reason: '$opened');
         final manifest = opened['manifest'];
         expect(manifest['variants'].single['revision'], 2);
+        retainPackage(zip.path, home ? 'cover' : 'carousel');
         expect(
           jsonEncode(manifest),
           isNot(contains('Private first version note')),
@@ -187,23 +187,51 @@ void main() {
       final p = profile();
       final post = (await t.runAsync(() => render(p, home: home)))!;
       expect(p.app.work.jobs, isEmpty);
-      final scope = artworkScope(p.ws, post)!;
-      await t.pumpWidget(
-        MaterialApp(
-          theme: creatorTheme(),
-          home: Scaffold(body: artworkReviewLink(p.app, post, scope.projectId)),
-        ),
-      );
-      await press(t, find.text('Review artwork'));
+      await t.pumpWidget(CreatorApp(p.ws, controller: p.app));
+      await t.pump(const Duration(milliseconds: 400));
+      if (!home) {
+        await t.tap(find.text('Bridges').first);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 400));
+      }
+      await press(t, find.text('Review artwork').last);
       await t.pumpAndSettle();
       if (home) {
         expect(find.text('Cover 2'), findsOneWidget);
       } else {
         await press(t, find.byTooltip('Next slide'));
         expect(find.text('Slide 2 of 2'), findsOneWidget);
+        await t.enterText(find.byType(TextField), 'Title: New bridge');
+        await press(t, find.byTooltip('Previous slide'));
+        expect(
+          t.widget<TextField>(find.byType(TextField)).controller!.text,
+          isEmpty,
+        );
+        await press(t, find.byTooltip('Next slide'));
+        expect(find.text('Title: New bridge'), findsOneWidget);
       }
+      final change = find.text(home ? 'Cover 2' : 'Revise');
+      await t.ensureVisible(change);
+      await t.pumpAndSettle();
+      final channel = home ? 'YouTube' : 'Instagram';
+      await t.runAsync(() async {
+        await t.tap(change);
+        final clock = Stopwatch()..start();
+        while ((post[channel] as List).length < 2 &&
+            clock.elapsed < const Duration(seconds: 20)) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      });
+      await t.pumpAndSettle();
+      expect(post[channel], hasLength(2));
+      expect(find.text('Before'), findsOneWidget);
+      await press(t, find.text('Approve privately'));
+      expect(p.ws.draftReview(post, channel), 'approved');
+      expect(find.text('Export'), findsOneWidget);
+      expect(p.ws.rows('publications'), isEmpty);
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 21));
     });
   }
 }

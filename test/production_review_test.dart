@@ -8,6 +8,7 @@ import 'package:creator_agent/main.dart';
 import 'package:creator_agent/ui/appearance.dart';
 import 'package:creator_agent/ui/production/review.dart';
 import 'package:creator_agent/ui/production/review_page.dart';
+import 'package:creator_agent/ui/production/review_player.dart';
 import 'package:creator_agent/ui/production/review_store.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
@@ -167,6 +168,12 @@ class TestReview implements ReviewStore {
   }
 }
 
+void retainPackage(String path, String name) {
+  if (Platform.environment['REVIEW_CAPTURES'] != '1') return;
+  final out = Directory('build/review-captures')..createSync();
+  File(path).copySync('${out.path}/$name.zip');
+}
+
 void size(WidgetTester t, Size size) {
   t.view.devicePixelRatio = 1;
   t.view.physicalSize = size;
@@ -322,6 +329,41 @@ void main() {
       ReviewAction.export,
     ]);
     expect(store.commands.every((c) => c.variant!.current.number == 2), isTrue);
+  });
+
+  testWidgets('burned captions only repeat when the transcript is requested', (
+    t,
+  ) async {
+    Future<void> load(bool burned) async {
+      final id = burned ? 'burned' : 'clean';
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ReviewPlayer(
+              ReviewVersion(
+                id: id,
+                number: 1,
+                video: '$id.mp4',
+                captionsBurned: burned,
+                timeline: ReviewTimeline.fromJson(timeline),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pump();
+    }
+
+    final cue = find.text('How does a stone arch stay up?');
+    await load(true);
+    expect(cue, findsNothing);
+    await press(t, find.byTooltip('Show transcript'));
+    expect(cue, findsOneWidget);
+    await press(t, find.byTooltip('Hide transcript'));
+    await load(false);
+    expect(cue, findsOneWidget);
+    await load(true);
+    expect(cue, findsNothing);
   });
 
   testWidgets(
@@ -667,6 +709,7 @@ void main() {
       final initial = await mainCut();
       expect(initial.feedback, ['Keep the pause.']);
       expect(initial.current.video, firstPath);
+      expect(initial.current.captionsBurned, isTrue);
       expect(initial.current.warnings.join(), contains('Sync not verified'));
       expect(initial.current.warnings.join(), contains('uncertain words'));
       expect(initial.current.notes.join(), contains('600 frames checked'));
@@ -677,6 +720,17 @@ void main() {
       );
       final x = (await store.load()).singleWhere((v) => v.destination == 'X');
       expect(x.current.video, p.job['files'].first);
+      expect(x.current.captionsBurned, isTrue);
+      final digest = p.job['videoSha256'];
+      p.job['videoSha256'] = 'wrong digest';
+      await expectLater(
+        store.apply(
+          ReviewCommand(store.status().scope, ReviewAction.approve, variant: x),
+        ),
+        throwsStateError,
+      );
+      expect(p.ws.draftReview(post, 'X'), isNot('approved'));
+      p.job['videoSha256'] = digest;
       await expectLater(
         store.apply(
           ReviewCommand(store.status().scope, ReviewAction.export, variant: x),
@@ -716,6 +770,10 @@ void main() {
         );
         expect(opened['ok'], true, reason: '$opened');
         expect(jsonEncode(opened['manifest']), contains(p.job['videoSha256']));
+        retainPackage(
+          path,
+          variant.draftDigest == null ? 'standalone' : 'linked',
+        );
         expect(
           jsonEncode(opened['manifest']),
           isNot(contains('Keep the pause.')),

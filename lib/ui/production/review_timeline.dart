@@ -280,12 +280,16 @@ extension _TimelineReview on WorkspaceReviewStore {
       ].join(' · '),
       durationMs: (cut.frames * 1000 / cut.timebase.rate).round(),
       video: video,
+      captionsBurned: _captionsBurned(record),
       missingMedia: video == null && record?['checked'] != null,
       warnings: _warnings(cut, record),
       notes: _measurements(record),
     );
   }
 }
+
+// Older timeline jobs always burned captions and didn't record the mode.
+bool _captionsBurned(Data? job) => job != null && job['captions'] != 'clean';
 
 List<String> _warnings(Timeline cut, Data? job) {
   final warnings = <String>{
