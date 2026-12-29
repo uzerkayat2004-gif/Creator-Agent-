@@ -1,5 +1,28 @@
 part of 'agent_controller.dart';
 
+// Keep whole scenes together whenever possible. Both the bridge and the
+// provider cap each request at 5,000 characters.
+List<String> _voiceReads(List<String> lines) {
+  const limit = 5000;
+  final reads = <String>[];
+  var pending = '';
+  for (var line in lines.where((s) => s.isNotEmpty)) {
+    if (pending.isNotEmpty && pending.length + 1 + line.length > limit) {
+      reads.add(pending);
+      pending = '';
+    }
+    while (line.length > limit) {
+      final split = line.lastIndexOf(RegExp(r'\s'), limit);
+      if (split <= 0) return [];
+      reads.add(line.substring(0, split).trimRight());
+      line = line.substring(split).trimLeft();
+    }
+    pending = pending.isEmpty ? line : '$pending $line';
+  }
+  if (pending.isNotEmpty) reads.add(pending);
+  return reads;
+}
+
 bool _validTimedCaptions(String path, double durationSec) {
   try {
     final text = File(path).readAsStringSync();
@@ -423,14 +446,25 @@ Future<Data> _runWorkspaceGoal(
       );
     }
     // A finished file is used again after a stop or restart, never remade.
+    final voice = name == 'ca_tts_generate' && work != null;
     final keepKey = work == null || job['stage'] != 'production'
         ? null
-        : contentHash(jsonEncode([name, args]));
+        : contentHash(jsonEncode([name, args, if (voice && job['voiceChoice'] != null) job['voiceChoice']]));
     final saved = keepKey == null ? null : (job['finished'] as Map?)?[keepKey];
     if (saved is Map &&
         ws.mediaVersion((saved['files'] as List).cast<String>()) ==
             saved['version']) {
       return Map<String, dynamic>.from(saved['result'] as Map);
+    }
+    if (voice) {
+      if (job['voiceChoice'] != work.owner._voiceChoice) {
+        return {'ok': false, 'error': 'Voice settings changed. Confirm the selected voice before continuing.'};
+      }
+      // A lost provider reply is not permission to incur a second charge.
+      if (job['voiceInFlight'] != null) {
+        return {'ok': false, 'error': 'The previous voice request was interrupted. Check usage before authorizing another attempt.'};
+      }
+      job['voiceInFlight'] = keepKey;
     }
     final call = <String, dynamic>{
       'tool': name,
@@ -470,6 +504,7 @@ Future<Data> _runWorkspaceGoal(
         ),
       );
       checkCurrent();
+      if (voice && result['ok'] == true) job.remove('voiceInFlight');
       call['status'] = result['ok'] == true ? 'ok' : 'failed';
       if (keepKey != null && result['ok'] == true) {
         final files = [
@@ -486,6 +521,12 @@ Future<Data> _runWorkspaceGoal(
       return result;
     } catch (_) {
       call['status'] = 'failed';
+      if (voice || name == 'ca_transcribe_audio') {
+        checkCurrent();
+        return {'ok': false, 'error': voice
+            ? 'No voice reply arrived. Check usage before retrying.'
+            : 'Transcription did not complete.'};
+      }
       rethrow;
     }
   }
@@ -704,8 +745,17 @@ Future<Data> _runWorkspaceGoal(
       );
     }
     final lines = shots.map((s) => '${s['narration'] ?? ''}'.trim()).toList();
-    final narration = lines.join(' ');
-    if (lines.any((line) => line.isEmpty) ||
+    final narration = lines.where((line) => line.isNotEmpty).join(' ');
+    final narrationScenes = [
+      for (final (i, shot) in shots.indexed)
+        {
+          'durationSec': shot['durationSec'] ?? 4,
+          'narration': lines[i],
+          if (lines[i].isEmpty && shot['intentionalPause'] == true) 'pause': true,
+        },
+    ];
+    if (narration.isEmpty ||
+        narrationScenes.any((s) => s['narration'] == '' && s['pause'] != true) ||
         narration.contains(
           'Here is the verified angle backed by our research.',
         ) ||
@@ -774,6 +824,27 @@ Future<Data> _runWorkspaceGoal(
     }
     steps[index++]['status'] = 'done';
     stage('production');
+    Data needNarration(String detail) {
+      job['gate'] = 'narration';
+      if (work == null) {
+        return stop('$detail Provide approved narration with timed captions for this item.');
+      }
+      final request = [
+        '$detail I kept the script, scenes and finished work.',
+        if (work.onCamera)
+          'Attach your replacement take with microphone audio, naming its scene number, or say “Script only”.'
+        else ...[
+          'Attach your WAV or MP3 and say “Use my recording”. Pause briefly between lines.',
+          'Or choose an authorized voice in Settings and say “Use selected voice” (may use credits), or say “Script only”.',
+        ],
+        for (final (i, s) in shots.indexed)
+          '${i + 1}. (${s['durationSec']} s) ${lines[i].isEmpty ? 'Pause' : lines[i]}',
+      ].join('\n');
+      job['narrationRequest'] = request;
+      return stop(request);
+    }
+
+    final recording = job['narrationRecording'] as Map?;
     final assembled = scenePaths.every((p) => p != null);
     final preparedPaths = <String>[];
     if (preparedNarration != null) {
@@ -802,13 +873,16 @@ Future<Data> _runWorkspaceGoal(
     for (final required in [
       render,
       if (preparedNarration == null) ...[
-        if (work?.onCamera != true) 'ca_tts_generate',
-        if (ctrl.vault.read('elevenlabs-api-key') == null)
+        if (work?.onCamera != true && recording == null) 'ca_tts_generate',
+        if (recording != null || ctrl.vault.read('elevenlabs-api-key') == null)
           'ca_transcribe_audio',
       ],
       'ca_generate_cover',
     ]) {
       if (!grant.tools.contains(required)) {
+        if (required == 'ca_tts_generate' || required == 'ca_transcribe_audio') {
+          return needNarration('This workspace does not authorize ${toolCatalog[required]!.label}.');
+        }
         return stop(
           'This workspace does not authorize ${toolCatalog[required]!.label} during production.',
         );
@@ -819,7 +893,8 @@ Future<Data> _runWorkspaceGoal(
       final result = await server.toolkit.inJob(jobId, output, (command) {
         workers.add(command);
         job['workerProcesses'] = workers.length;
-      }, () => server.toolkit.invoke(name, args, projectId: pid));
+      }, () => server.toolkit.invoke(name, args, projectId: pid,
+          timeout: name == 'fit_narration' ? const Duration(minutes: 10) : const Duration(seconds: 120)));
       checkCurrent();
       return result;
     }
@@ -828,8 +903,30 @@ Future<Data> _runWorkspaceGoal(
       0,
       (sum, shot) => sum + (shot['durationSec'] as num? ?? 4),
     );
-    var tts = preparedNarration != null
-        ? null
+    if (recording != null) {
+      final path = fileFrom({'ok': true, 'path': recording['path']}, {'.wav', '.mp3'});
+      if (path == null || recording['rightsStatus'] != 'creatorOwned' ||
+          (await sha256.bind(File(path).openRead()).first).toString() != recording['sha256']) {
+        return needNarration('The approved recording is missing or changed.');
+      }
+      checkCurrent();
+    }
+    if (work != null && recording == null && !work.onCamera) {
+      job['voiceChoice'] ??= work.owner._voiceChoice;
+    }
+    final parts = <Map<String, String>>[];
+    final reads = preparedNarration != null || recording != null || work?.onCamera == true
+        ? [narration] : _voiceReads(lines);
+    if (reads.isEmpty || reads.length > 200) {
+      return needNarration('Split the script into shorter spoken lines or supply your own recording.');
+    }
+    for (final read in reads) {
+      if (preparedNarration != null) {
+        parts.add({'path': preparedNarration.audio, 'srtPath': preparedNarration.captions});
+        break;
+      }
+      final tts = recording != null
+        ? <String, dynamic>{'ok': true, 'path': recording['path']}
         : work?.onCamera == true
         ? await local('clip_audio', {
             'scenes': [
@@ -837,58 +934,56 @@ Future<Data> _runWorkspaceGoal(
                 {'path': scenePaths[i], 'durationSec': shot['durationSec']},
             ],
           })
-        : await tool('ca_tts_generate', {'projectId': pid, 'text': narration});
-    if (work != null && !work.onCamera && tts?['ok'] == true) {
-      // The voice is fitted to the scenes, so sound and picture end together.
-      final key = contentHash(jsonEncode([tts!['path'], total]));
-      final fitted = (job['finished'] as Map?)?[key];
-      if (fitted is Map &&
-          ws.mediaVersion((fitted['files'] as List).cast<String>()) ==
-              fitted['version']) {
-        tts = Map<String, dynamic>.from(fitted['result'] as Map);
-      } else {
-        tts = await local('fit_narration', {
-          'path': tts['path'],
-          'srtPath': ?tts['captionsPath'],
-          'targetSec': total,
-        });
-        final files = [
-          for (final field in ['path', 'captionsPath'])
-            if (tts[field] case final String path) path,
-        ];
-        if (tts['ok'] == true) {
-          (job['finished'] ??= <String, dynamic>{})[key] = {
-            'result': tts,
-            'files': files,
-            'version': ws.mediaVersion(files),
-          };
+        : await tool('ca_tts_generate', {'projectId': pid, 'text': read});
+      final path = fileFrom(tts, {'.mp3', '.wav'});
+      if (path == null) {
+        final detail = tts['error'] is String
+            ? SecretVault.redact('${tts['error']}')
+            : 'Check local speech capability and retry.';
+        if (work == null && tts['ok'] == true && tts['path'] is String) {
+          return stop('Voiceover failed. No valid audio in this job.', error: true);
         }
-        persist();
+        return needNarration('Narration unavailable. $detail');
       }
-    }
-    final audio = preparedNarration?.audio ?? fileFrom(tts!, {'.mp3', '.wav'});
-    if (audio == null) {
-      final detail = tts?['error'] is String
-          ? SecretVault.redact('${tts!['error']}')
-          : 'Check local speech capability and retry.';
-      return stop('Voiceover failed. $detail', error: true);
-    }
-    final canonicalCaptions = tts == null
-        ? null
-        : fileFrom(tts, {'.srt'}, field: 'captionsPath');
-    final captions =
-        preparedNarration?.captions ??
-        canonicalCaptions ??
-        fileFrom(
-          await tool('ca_transcribe_audio', {'projectId': pid, 'path': audio}),
+      final srt = fileFrom(tts, {'.srt'}, field: 'captionsPath') ?? fileFrom(
+          await tool('ca_transcribe_audio', {'projectId': pid, 'path': path}),
           {'.srt'},
           field: 'srtPath',
         );
-    if (captions == null) {
-      return stop(
-        'Timed captions could not be produced. Check transcription capability and retry.',
-        error: true,
-      );
+      if (srt == null) {
+        return needNarration('Timed captions could not be produced. Check transcription capability.');
+      }
+      parts.add({'path': path, 'srtPath': srt});
+    }
+    String? audio = parts.first['path']!;
+    String? captions = parts.first['srtPath']!;
+    if (preparedNarration == null && work?.onCamera != true &&
+        (work != null || shots.length > 1 || parts.length > 1)) {
+      final inputs = {
+        ...parts.first, if (parts.length > 1) 'parts': parts,
+        'targetSec': total, 'scenes': narrationScenes,
+      };
+      final sources = [for (final part in parts) ...part.values];
+      final key = contentHash(jsonEncode([inputs, ws.mediaVersion(sources)]));
+      final saved = (job['finished'] as Map?)?[key];
+      final Data fitted;
+      if (saved is Map &&
+          ws.mediaVersion((saved['files'] as List).cast<String>()) == saved['version']) {
+        fitted = Map<String, dynamic>.from(saved['result'] as Map);
+      } else {
+        fitted = await local('fit_narration', inputs);
+      }
+      audio = fileFrom(fitted, {'.wav'});
+      captions = fileFrom(fitted, {'.srt'}, field: 'captionsPath');
+      if (audio == null || captions == null) {
+        return needNarration(SecretVault.redact('${fitted['error'] ?? 'Check scene narration and captions.'}'));
+      }
+      (job['finished'] ??= <String, dynamic>{})[key] = {
+        'result': fitted,
+        'files': [audio, captions],
+        'version': ws.mediaVersion([audio, captions]),
+      };
+      persist();
     }
     final cut = await tool(render, {
       'projectId': pid,
@@ -908,8 +1003,11 @@ Future<Data> _runWorkspaceGoal(
           for (final shot in shots)
             {
               'durationSec': shot['durationSec'] ?? 4,
-              for (final field in ['visual', 'narration', 'caption'])
+              for (final field in ['visual', 'caption'])
                 if (shot[field] is String) field: shot[field],
+              // Long scripts already travel in full in the audio and SRT.
+              if (shot['narration'] case final String line when line.length <= 4000)
+                'narration': line,
               'diagram': ?shot['diagram'],
             },
         ],
@@ -974,7 +1072,7 @@ Future<Data> _runWorkspaceGoal(
     }
     final probe = await server.toolkit.invoke(
       'media_probe',
-      {'path': video},
+      {'path': video, 'narrationScenes': narrationScenes},
       projectId: pid,
     );
     final info = probe['info'] as Map? ?? const {};
@@ -998,6 +1096,11 @@ Future<Data> _runWorkspaceGoal(
       noveltyHit: ws.repeated(topic),
     );
     final issues = List<String>.from(quality['issues'] as List);
+    final coverage = probe['narration'] as Map?;
+    quality['narration'] = coverage;
+    if (coverage?['ok'] != true) {
+      issues.add('${coverage?['error'] ?? 'Could not verify narration in each scene.'}');
+    }
     if (probe['ok'] != true || probe['decodeOk'] != true) {
       issues.add('The bundled media decoder could not fully decode the cut.');
     }
@@ -1033,6 +1136,9 @@ Future<Data> _runWorkspaceGoal(
     quality['ok'] = issues.isEmpty;
     quality['ready'] = issues.isEmpty;
     job['qualityGate'] = quality;
+    if (probe['decodeOk'] == true && coverage?['ok'] != true) {
+      return needNarration('${coverage?['error'] ?? 'Could not verify narration in each scene.'}');
+    }
     if (quality['ok'] != true || actualDuration <= 0) {
       return stop(
         'Quality gate: ${issues.first}. Next action: correct that output and run the check again.',

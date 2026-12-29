@@ -733,6 +733,14 @@ class PrivateWork {
   /// The creator's own request to go on. Finished steps are not repeated.
   String resume(Data job) {
     if (ctrl.allPaused) return 'All work is paused. Turn off “Pause all work” in Settings first.';
+    if (job['narrationRequest'] case final String request) {
+      job['status'] = 'needs_input';
+      job['gate'] = 'narration';
+      job['reason'] = request;
+      ws.save();
+      ctrl._goalChanged();
+      return request;
+    }
     final gate = job['gate'];
     if (job['status'] == 'needs_input' && gate != null && gate != 'recheck' && !_answered(job)) {
       return '${job['reason']}';
@@ -885,6 +893,8 @@ class PrivateWork {
       if (_status.hasMatch(text)) return describe(job);
       if (_resumes(text)) return resume(job);
       switch (job['gate']) {
+        case 'narration':
+          return _narrationAnswer(job, text);
         case 'direction_footage':
           final attached = text.contains('Attached file:');
           if (attached && creatorRequest(text).isEmpty) {
@@ -1164,6 +1174,102 @@ class PrivateWork {
     return 'Thanks. Making the private cut now.';
   }
 
+  String get _voiceChoice {
+    final settings = ws.data['voice'] as Map?;
+    return contentHash(jsonEncode([
+      ctrl.vault.read('elevenlabs-api-key')?.isNotEmpty == true,
+      settings?['voiceId'], settings?['model'],
+    ]));
+  }
+
+  Future<String?> _narrationAnswer(Data job, String text) async {
+    if (job['status'] != 'needs_input' || ctrl.allPaused) return null;
+    final own = creatorRequest(text).toLowerCase().replaceFirst(RegExp(r'[.!]$'), '');
+    final attached = text.contains('Attached file:');
+    if (!attached && const {'script only', 'keep the script only', 'keep script only'}.contains(own)) {
+      final item = ws.contentItem('${job['itemId']}');
+      if (item == null || item.archived) return 'This item is no longer available.';
+      final script = [
+        'Script only. No video was made.',
+        for (final (i, s) in item.shots.indexed)
+          '${i + 1}. (${s['durationSec']} s) ${s['narration']}',
+      ].join('\n');
+      job.remove('gate');
+      job.remove('narrationRequest');
+      job.remove('pendingNarration');
+      job.addAll({'status': 'awaiting_review', 'phase': 'ready_for_review',
+        'stopPoint': 'outline_only', 'deliverableMode': 'outline', 'reason': script});
+      for (final step in (job['steps'] as List).whereType<Map>()) {
+        if (step['id'] == 'production') step['status'] = 'skipped';
+      }
+      ws.save();
+      ctrl._goalChanged();
+      return script;
+    }
+    if (job['onCamera'] == true) {
+      if (!attached || !RegExp(r'\bscene \d+\b').hasMatch(own)) return null;
+      return _footage(job, text);
+    }
+    final voice = !attached && const {'use selected voice', 'use the selected voice',
+      'use authorized voice', 'retry voice'}.contains(own);
+    if (voice) {
+      job.remove('narrationRecording');
+      job.remove('voiceInFlight');
+      job['voiceChoice'] = _voiceChoice;
+    } else {
+      final approved = const {'use my recording', 'use my recording for narration',
+        'use my narration', 'use my voice recording'}.contains(own);
+      if (!attached && !approved) return null;
+      final matches = ws.rows('attachments').where((a) =>
+          (a['projectId'] == job['workspaceId'] ||
+              a['projectId'] == null && (job['threadKey'] == 'home' || HomeWork.isHome(job['workspaceId']))) &&
+          (attached ? text.contains('(${a['path']})') : a['id'] == job['pendingNarration']?['id']) &&
+          RegExp(r'\.(?:wav|mp3)$', caseSensitive: false).hasMatch('${a['path']}')).toList();
+      if (matches.length != 1) {
+        job.remove('pendingNarration');
+        ws.save();
+        return 'Attach one WAV or MP3 here and say “Use my recording” if you own it.';
+      }
+      final source = File(matches.single['path']);
+      try {
+        if (FileSystemEntity.typeSync(source.path, followLinks: false) != FileSystemEntityType.file ||
+            source.lengthSync() == 0 || source.lengthSync() > 512 * 1024 * 1024) {
+          return 'Attach a readable WAV or MP3 up to 512 MB.';
+        }
+        final digest = (await sha256.bind(source.openRead()).first).toString();
+        if (job['gate'] != 'narration' || job['status'] != 'needs_input') return describe(job);
+        if (!approved) {
+          job['pendingNarration'] = {'id': matches.single['id'], 'sha256': digest};
+          ws.save();
+          return 'Recording received. If it is yours and I may use it, say “Use my recording”.';
+        }
+        if (!attached && digest != job['pendingNarration']?['sha256']) {
+          return 'The recording changed. Please attach it again.';
+        }
+        final root = ctrl.toolkit.workspaceOutputDir(job['workspaceId']).absolute.path;
+        final ext = source.path.toLowerCase().endsWith('.wav') ? 'wav' : 'mp3';
+        final dest = ws.resolveItemOutputFile(root, job['itemId'], 'jobs/${job['id']}/voice-$digest.$ext');
+        dest.parent.createSync(recursive: true);
+        if (!dest.existsSync()) await source.copy(dest.path);
+        if ((await sha256.bind(dest.openRead()).first).toString() != digest) {
+          return 'The recording changed. Please attach it again.';
+        }
+        if (job['gate'] != 'narration' || job['status'] != 'needs_input') return describe(job);
+        job['narrationRecording'] = {
+          'path': dest.path, 'sha256': digest, 'attachmentId': matches.single['id'],
+          'rightsStatus': 'creatorOwned',
+        };
+      } on FileSystemException {
+        return 'I could not read or save that recording. Check free space and attach it again.';
+      }
+    }
+    job.remove('pendingNarration');
+    job.remove('narrationRequest');
+    job['attempts'] = 0;
+    _launch(job);
+    return voice ? 'Continuing with the selected voice.' : 'Checking your recording against the saved scenes.';
+  }
+
   static const _clips = {'.mp4', '.mov', '.m4v', '.webm', '.mkv'};
 
   /// Puts clips the creator attached into the scenes that wait for them.
@@ -1249,13 +1355,14 @@ class PrivateWork {
       for (final (i, s) in shots.indexed)
         if (s['assetStatus'] == 'needed') i + 1,
     ];
-    if (missing.isEmpty) {
+    if (missing.isEmpty && (job['clips'] as List? ?? const []).length > taken.length) {
+      job.remove('narrationRequest');
       job['attempts'] = 0;
       _launch(job);
       notes.add('That is everything. Making the private cut now.');
     } else {
       ws.save();
-      notes.add('Still needed: scene ${missing.join(', ')}.');
+      if (missing.isNotEmpty) notes.add('Still needed: scene ${missing.join(', ')}.');
     }
     return notes.join('\n');
   }

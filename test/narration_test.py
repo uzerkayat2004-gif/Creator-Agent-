@@ -1,0 +1,115 @@
+"""Offline regression checks for the narrated short path."""
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolkit"))
+import creator_toolkit as kit
+
+
+@unittest.skipUnless(kit.find_bin("ffmpeg"), "FFmpeg required")
+class Narration(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.scenes = [
+            {"durationSec": 3.25, "narration": "One small step."},
+            {"durationSec": 1.5, "pause": True, "narration": ""},
+            {"durationSec": 3.25, "narration": "Two more steps."},
+        ]
+        self.srt = self.root / "source.srt"
+        self.srt.write_text("1\n00:00:00,000 --> 00:00:02,000\nOne small step.\n\n"
+                            "2\n00:00:02,000 --> 00:00:04,000\nTwo more steps.\n")
+
+    def source(self, expr):
+        path = self.root / "source.wav"
+        subprocess.run([kit.find_bin("ffmpeg"), "-v", "error", "-y", "-f", "lavfi",
+                        "-i", expr, "-ar", "24000", str(path)], check=True)
+        return path
+
+    def fit(self, path):
+        return kit.fit_narration({"path": str(path), "srtPath": str(self.srt),
+                                  "targetSec": 8, "scenes": self.scenes}, self.root)
+
+    def probe(self, path):
+        return kit.media_probe({"path": str(path), "narrationScenes": self.scenes},
+                               self.root)["narration"]
+
+    def test_silent_file_and_steady_tone_are_not_speech(self):
+        for expr in ("anullsrc=d=8", "sine=frequency=440:duration=8"):
+            path = self.source(expr)
+            self.assertFalse(self.probe(path)["ok"])
+            self.assertFalse(self.fit(path)["ok"])
+
+    def test_silent_last_scene_fails_even_with_valid_audio_stream(self):
+        # Varying level and then silence to simulate an interrupted stream.
+        path = self.source("anoisesrc=d=3:seed=2,tremolo=f=6:d=1,apad=whole_dur=8")
+        report = self.probe(path)
+        self.assertFalse(report["ok"])
+        self.assertFalse(report["scenes"][2]["ok"])
+        self.assertIn("3", report["error"])
+
+    def test_fit_makes_timed_break_and_keeps_every_word(self):
+        filters = subprocess.check_output([kit.find_bin("ffmpeg"), "-filters"], stderr=subprocess.PIPE)
+        if b" flite " not in filters:
+            self.skipTest("Local flite speech synthesis required")
+        path = self.source("flite=text=One small step,apad=whole_dur=2[a];"
+                           "flite=text=Two more steps,apad=whole_dur=2[b];[a][b]concat=n=2:v=0:a=1")
+        result = self.fit(path)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["durationSec"], 8)
+        report = self.probe(result["path"])
+        self.assertTrue(report["ok"], report)
+        self.assertEqual(report["scenes"][1]["activeSec"], 0)
+        self.assertGreater(report["scenes"][2]["activeSec"], .2)
+        lines = kit._srt_cues(result["captionsPath"])
+        self.assertEqual([c["text"] for c in lines], ["One small step.", "Two more steps."])
+        self.assertLessEqual(lines[0]["end"], 3.25)
+        self.assertGreaterEqual(lines[1]["start"], 4.75)
+        self.scenes[-1]["narration"] = "This was not recorded."
+        self.assertFalse(self.fit(path)["ok"])
+
+    def test_speech_cannot_be_cut_to_meet_duration(self):
+        path = self.source("anoisesrc=d=4:seed=4,tremolo=f=5:d=1")
+        self.scenes[0]["durationSec"] = .5
+        self.scenes[1]["durationSec"] += 2.75
+        self.assertFalse(self.fit(path)["ok"])
+
+    def test_two_reads_cover_fifteen_minutes_with_rebased_captions(self):
+        filters = subprocess.check_output([kit.find_bin("ffmpeg"), "-filters"], stderr=subprocess.PIPE)
+        if b" flite " not in filters:
+            self.skipTest("Local flite speech synthesis required")
+        parts, scenes = [], []
+        for index, material in enumerate(("stone", "concrete")):
+            line = (f"Roman builders used {material} to build arches over the river "
+                    "and each piece helped the next one stay in place for centuries")
+            path = self.source(f"flite=text={line},aresample=24000,apad=whole_dur=15,"
+                               "aloop=loop=29:size=360000,atrim=duration=450")
+            wav = path.rename(self.root / f"read-{index}.wav")
+            srt = wav.with_suffix(".srt")
+            cards = []
+            for i in range(30):
+                t = i * 15
+                cards.append(f"{i+1}\n00:{t//60:02}:{t%60:02},000 --> "
+                             f"00:{t//60:02}:{t%60+12:02},000\n{line}\n")
+                scenes.append({"durationSec": 15, "narration": line})
+            srt.write_text("\n".join(cards))
+            parts.append({"path": str(wav), "srtPath": str(srt)})
+        self.assertGreater(sum(len(s["narration"]) for s in scenes), 5000)
+        result = kit.fit_narration({**parts[0], "parts": parts, "scenes": scenes,
+                                    "targetSec": 900}, self.root)
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertEqual(result["durationSec"], 900)
+        self.assertEqual(len(result["coverage"]["scenes"]), 60)
+        self.assertTrue(result["coverage"]["ok"])
+        cues = kit._srt_cues(result["captionsPath"])
+        self.assertEqual(" ".join(c["text"] for c in cues), " ".join(s["narration"] for s in scenes))
+        self.assertGreaterEqual(next(c["start"] for c in cues if "concrete" in c["text"]), 450)
+        self.assertGreater(cues[-1]["end"], 885)
+
+
+if __name__ == "__main__":
+    unittest.main()
