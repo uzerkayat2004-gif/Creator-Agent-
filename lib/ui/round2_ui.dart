@@ -310,7 +310,10 @@ extension _Round2Ui on _DeskState {
             ? (updates.downloadReceived / updates.downloadTotal).clamp(0.0, 1.0)
             : null;
         return [
-          Text('Creator Agent $creatorAgentVersionLabel', style: label),
+          Text(
+            'Creator Agent $creatorAgentVersionLabel · Phase 3 Windows Test (d5f79d3)',
+            style: label,
+          ),
           Text(
             updates.updateAvailable
                 ? 'Update available · ${updates.availableVersion}'
