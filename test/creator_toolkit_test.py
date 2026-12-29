@@ -121,6 +121,33 @@ class Revision(unittest.TestCase):
             bright = [sum(p > 150 for p in pixels[i:i+4096]) for i in range(0, len(pixels), 4096)]
             self.assertGreater(min(bright[::2]), max(bright[1::2]))
 
+    def test_pause_holds_graphic_without_extending_speech_or_exposing_directions(self):
+        hold = {"durationSec": 1.5, "visual": "Hold on the curve of the arch",
+                "caption": "", "narration": ""}
+        shots = [
+            {"durationSec": 9, "caption": "Round arches", "narration": "Bridges carry weight"},
+            hold,
+            {**hold, "intentionalPause": True},
+            {**hold, "intentionalPause": True, "caption": "Closer look"},
+            {**hold, "intentionalPause": True, "diagram": {"type": "steps", "labels": ["Stone", "Pressure"]}},
+            {**hold, "durationSec": 1, "visual": "River bank", "intentionalPause": False},
+        ]
+        doc, total = kit._build_hyperframes_html("Bridge", shots)
+        self.assertEqual(total, 16)
+        self.assertNotIn(hold["visual"], doc)
+        self.assertIn("Pressure", doc)
+        scenes = json.loads(re.search(r"const SCENES = (.*?), CUES =", doc)[1])
+        cues = json.loads(re.search(r"CUES = (.*?), TOTAL =", doc)[1])
+        self.assertEqual([(s["start"], s["end"]) for s in scenes],
+                         [(0, 9), (9, 10.5), (10.5, 12), (12, 13.5), (13.5, 15), (15, 16)])
+        self.assertEqual(scenes[0]["holdUntil"], 12)
+        self.assertEqual(cues[0]["end"], 9)
+        self.assertEqual(scenes[3]["caption"], "Closer look")
+        self.assertEqual(scenes[5]["caption"], "River bank")
+        opening, length = kit._build_hyperframes_html("Bridge", [hold, shots[0]])
+        self.assertNotIn(hold["visual"], opening)
+        self.assertEqual(length, 10.5)
+
     def test_shortening_the_opening_moves_every_later_caption(self):
         """VID-04"""
         shots = [

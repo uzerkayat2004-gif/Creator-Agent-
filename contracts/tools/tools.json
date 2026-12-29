@@ -2892,6 +2892,9 @@
                   "type": "string",
                   "maxLength": 4000
                 },
+                "intentionalPause": {
+                  "type": "boolean"
+                },
                 "diagram": {
                   "type": "object"
                 }

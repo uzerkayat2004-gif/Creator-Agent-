@@ -1006,6 +1006,7 @@ Future<Data> _runWorkspaceGoal(
           for (final shot in shots)
             {
               'durationSec': shot['durationSec'] ?? 4,
+              'intentionalPause': shot['intentionalPause'] == true,
               for (final field in ['visual', 'caption'])
                 if (shot[field] is String) field: shot[field],
               // Long scripts already travel in full in the audio and SRT.

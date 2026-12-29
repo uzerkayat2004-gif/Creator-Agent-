@@ -2056,6 +2056,7 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
     bg1, bg2, fg, acc1, acc2 = themes.get(theme, themes["twilight"])
     total = 0.0
     scenes, blocks = [], []
+    last_graphic = None
     plain = ("middle", "low", "high")
     for i, s in enumerate(shots):
         dur = s.get("durationSec", 4)
@@ -2066,6 +2067,17 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
         spoken = str(s.get("narration") or "").strip()
         headline = str(s.get("caption") or "").strip()
         diagram = _diagram_html(s.get("diagram"))
+        # Older automatic cuts sent empty caption and narration without a
+        # pause flag. Keep their own cue boundaries, but hold the last graphic.
+        pause = s.get("intentionalPause", "caption" in s and "narration" in s)
+        if pause and not (spoken or headline or diagram):
+            end = round(total + dur, 9)
+            if last_graphic is not None:
+                last_graphic["holdUntil"] = end
+            blocks.append(f'<section id="s{i}"></section>')
+            scenes.append({"index": i + 1, "caption": "", "start": round(total, 9), "end": end, "words": ""})
+            total += dur
+            continue
         if diagram and _same_words(headline, spoken):
             headline = ""
         if not headline and not diagram:
@@ -2081,6 +2093,7 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
             + (f'<div class="diagram">{diagram}</div>' if diagram else "") + "</section>"
         )
         scenes.append({"index": len(scenes) + 1, "caption": headline, "start": round(total, 9), "end": round(total + dur, 9), "words": headline if _same_words(headline, spoken) else ""})
+        last_graphic = scenes[-1]
         total += dur
     if cues is None:
         cues = []
@@ -2172,13 +2185,13 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
   window.__renderAt = function(t) {{
     const now = Math.max(0, Math.min(TOTAL, t)) + 1e-8;
     SCENES.forEach((s, i) => {{
-      const on = now >= s.start && (now < s.end || i === SCENES.length - 1);
+      const on = now >= s.start && (now < (s.holdUntil ?? s.end) || i === SCENES.length - 1);
       const last = i === SCENES.length - 1;
       const brief = s.end - s.start < 1;
-      views[i].style.opacity = !on ? 0 : last || brief ? 1 : ease((s.end - now) / .25);
+      views[i].style.opacity = !on ? 0 : last || brief || s.holdUntil ? 1 : ease((s.end - now) / .25);
       if (!on) return;
       parts[i].forEach((e, n) => {{
-        const p = brief || n < 2 ? 1 : ease((now - s.start - Math.min(n * .16, (s.end - s.start) * .4)) / .45);
+        const p = brief || n < 2 ? 1 : ease((Math.min(now, s.end) - s.start - Math.min(n * .16, (s.end - s.start) * .4)) / .45);
         e.style.opacity = p;
         if (!e.ownerSVGElement) e.style.transform = `translateY(${{((1 - p) * 46).toFixed(1)}}px)`;
       }});

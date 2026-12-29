@@ -110,6 +110,9 @@ void main() {
         expect(shots[1]['durationSec'], 1.5);
         expect(shots[1]['intentionalPause'], true);
         expect(shots[2]['intentionalPause'], isNull);
+        final rendered = profile.toolkit.renderArgs!['shots'] as List;
+        expect(rendered[1]['intentionalPause'], true);
+        expect(rendered[1]['durationSec'], 1.5);
       },
     );
   }
