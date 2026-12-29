@@ -262,6 +262,58 @@ void main() {
     },
   );
 
+  for (final (request, kind, roles) in [
+    (
+      'Make a talking-head video about handling feedback',
+      'talkingHead',
+      ['main'],
+    ),
+    (
+      'Make a product demo for Instagram',
+      'productDemo',
+      ['setup', 'demo', 'result'],
+    ),
+    (
+      'Give me a shooting plan for a faceless Reel',
+      'faceless',
+      ['detail', 'process', 'result'],
+    ),
+    ('Give me a shooting plan for a tutorial', 'tutorial', <String>[]),
+  ]) {
+    test('Manager asks for real missing shots: $request', () async {
+      await p.say(request, project: kind == 'productDemo' ? project() : null);
+      expect(p.app.work.jobs, hasLength(1));
+      await p.settle();
+      expect(p.job['direction']['kind'], kind);
+      expect(p.job['phase'], 'needs_footage', reason: '${p.job['reason']}');
+      if (roles.isNotEmpty) expect(p.job['missingRoles'], roles);
+      if (kind == 'productDemo' || kind == 'faceless') {
+        expect(p.job['destinations'], ['instagram']);
+      }
+      final guide = p.job['reason'];
+      expect(
+        guide,
+        allOf(
+          contains('seconds'),
+          contains('light'),
+          contains('focus'),
+          contains('two seconds'),
+          contains('blurred'),
+          contains('Attach'),
+        ),
+      );
+      if (kind == 'talkingHead') expect(guide, contains('lens'));
+      if (kind == 'faceless') expect(guide, contains('hands'));
+      if (kind == 'productDemo') expect(guide, contains('product'));
+      expect(p.toolkit.calls, isNot(contains('web_search')));
+      expect(p.toolkit.rendered, isFalse);
+      final id = p.job['id'];
+      p.restart();
+      expect(p.job['id'], id);
+      expect(p.job['reason'], guide);
+    });
+  }
+
   test('Main Chat offline stream preparation finishes locally', () async {
     await p.say(
       'Prepare a rehearsal for my live stream about the night market. Stay offline.',
