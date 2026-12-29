@@ -68,7 +68,10 @@ class CreatorToolkit {
 
   Directory workspaceOutputDir(String? projectId) {
     final safe = (projectId ?? 'general').replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final dir = Directory('$dataDir${Platform.pathSeparator}Outputs${Platform.pathSeparator}$safe');
+    // A Windows data root may contain both separators. Keep the exact path
+    // comparison in projectFile, including its junction and symlink checks.
+    final base = Platform.isWindows ? dataDir.replaceAll('/', Platform.pathSeparator) : dataDir;
+    final dir = Directory('$base${Platform.pathSeparator}Outputs${Platform.pathSeparator}$safe');
     dir.createSync(recursive: true);
     return dir;
   }
