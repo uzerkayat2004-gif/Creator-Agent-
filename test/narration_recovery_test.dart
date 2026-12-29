@@ -163,16 +163,24 @@ void main() {
     await send('resume');
     expect(tools.count('tts_generate'), 0);
     expect(p.job['status'], 'needs_input');
+    expect(p.job['phase'], 'blocked');
     await send('Use selected voice');
     expect(p.job['id'], id);
     expect(p.app.work.jobs, hasLength(1));
     expect(p.job['status'], 'awaiting_review', reason: p.job['reason']);
+    expect(p.job['phase'], 'ready_for_review');
+    expect(p.job['gate'], isNull);
+    expect(p.job['reason'], isNull);
+    expect(p.ws.pendingApprovals.single['action'], 'review_cut');
     expect(jsonEncode(p.ws.contentItem(p.job['itemId'])!.shots), shots);
     expect(jsonEncode(p.job['copy']), copy);
     expect(p.model.prompts, isEmpty);
     expect(p.model.copyPrompts, isEmpty);
     expect(tools.count('tts_generate'), 1);
     expect(tools.count('web_search'), 0);
+    open();
+    expect(p.job['id'], id);
+    expect(p.job['phase'], 'ready_for_review');
   });
 
   test(
