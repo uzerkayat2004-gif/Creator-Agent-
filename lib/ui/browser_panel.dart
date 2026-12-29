@@ -527,7 +527,7 @@ class _AgentBrowserPanelState extends State<AgentBrowserPanel> {
         ? (_pauseReason == 'sign_in'
               ? 'Release control when sign-in is complete'
               : 'You have control')
-        : _loading || _running.isNotEmpty || widget.isAgentBusy
+        : _loading || _running.isNotEmpty || (widget.isAgentBusy && !_awake)
         ? (_running.isEmpty ? 'Working…' : _running.replaceAll('_', ' '))
         : _awake
         ? _lastAction
