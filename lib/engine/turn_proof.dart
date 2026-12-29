@@ -289,6 +289,12 @@ extension TurnProof on AgentController {
       runs.note(run.record!, 'unproven_claim', unproven.join('; '));
     }
     msg['body'] = _withLimits(run, msg, withEvidenceWarning(_backed(run, msg, reply), unproven), unchecked: unchecked);
+    if (run.intent?.goal == CreatorGoal.currentResearch && !run.automated &&
+        !run.limits.privateTalk && !personalMaterial(run.asked)) {
+      msg['researchRequest'] = run.userMessageId;
+      msg['researchTopic'] = run.evidence?.plan.topic;
+      if (run.threadKey.contains('/')) msg['researchAccount'] = workspace.find(run.threadKey.split('/').first)?['accountRef'];
+    }
     msg['state'] = 'complete';
   }
 

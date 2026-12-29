@@ -79,6 +79,31 @@ void main() {
     expect(p.toolkit.rendered, isFalse);
   });
 
+  test('staged production checks the researched topic before making one private cut', () async {
+    await researchOnly('Research only. What do we know about Roman bridges?');
+    reopen();
+    await p.say('Research it, then make one Short.', project: project);
+    await p.settle();
+    expect(p.app.work.jobs, hasLength(1));
+    expect(p.job['gate'], 'sources', reason: '${p.job['reason']}');
+    expect(p.toolkit.count('web_fetch'), 2);
+    expect(p.model.prompts.single, contains('Roman bridges'));
+    expect(p.toolkit.count('tts_generate'), 0);
+    expect(p.toolkit.rendered, isFalse);
+    for (final s in p.ws.projectSources(project)) {
+      s['status'] = 'verified';
+      s['reviewedByOwner'] = true;
+    }
+    p.ws.save();
+    p.app.work.advance();
+    await p.settle();
+    expect(p.toolkit.rendered, isTrue);
+    expect(p.job['status'], 'awaiting_review', reason: '${p.job['reason']}');
+    reopen();
+    expect(p.app.work.jobs, hasLength(1));
+    expect(p.ws.rows('publications'), isEmpty);
+  });
+
   test('a script-only request writes the plan and stops', () async {
     await p.say('$bridgeRequest. Do not render', project: project);
     await p.settle();

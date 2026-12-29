@@ -335,6 +335,15 @@ CreatorGoal? _offered(Workspace ws, String threadKey) {
 
 const _ordinal = {'first': 0, 'second': 1, 'third': 2, 'fourth': 3, 'fifth': 4, '1st': 0, '2nd': 1, '3rd': 2};
 
+/// A reference into a list of proposals, not the project's saved items.
+int? selectedIdea(String text) {
+  final match = RegExp(
+    r'\b(?:(first|second|third|fourth|fifth|1st|2nd|3rd) (?:idea|angle|concept|option)|(?:idea|angle|concept|option) (?:number )?#?([1-9]))\b',
+  ).firstMatch(unquoted(text).toLowerCase());
+  if (match == null) return null;
+  return match[1] == null ? int.parse(match[2]!) - 1 : _ordinal[match[1]];
+}
+
 /// The saved item this message is about, within the open project. Null when it
 /// is a new one or when more than one item fits.
 String? referencedItem(Workspace ws, String text, String? projectId) {
@@ -484,7 +493,11 @@ CreatorIntent readIntent(Workspace workspace, String text, {required String thre
         break;
       }
       if (ideasFirst) {
-        idea = true;
+        if (strong && selectedIdea(w.sublist(i + 1).join(' ')) != null) {
+          make = true;
+        } else {
+          idea = true;
+        }
         break;
       }
       if (about || strong && w.length > i + 1) {
@@ -586,7 +599,7 @@ CreatorIntent readIntent(Workspace workspace, String text, {required String thre
 
   // In speech the follow-up can be unpunctuated and omit its subject.
   if (format != null && said(r"\b(?:what(?:'s|s| is| are)?|which|how)\b[^.!?]{0,65}\b(?:trending|taking off|going viral|(?:working|performing|landing|resonating|popular)\b[^.!?]{0,28}\b(?:now|today|currently|lately|recently|this (?:week|month)|these days))\b") &&
-      !said(r"\b(?:my|our|how (?:do|can|should) i|what if)\b")) {
+      !said(r"\b(?:my|our|how (?:do|can|should) i|what if|what does|definition|meaning)\b")) {
     fresh = true;
   }
   if (truth || !private && asksPublicResults(own)) fresh = true;

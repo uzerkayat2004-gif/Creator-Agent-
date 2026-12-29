@@ -28,15 +28,116 @@ Future<void> _send(
       request: request,
     );
     await b.settle(thread);
-    expect(b.lastIn(thread)['via'], 'call');
+    expect(
+      b.ws.messages(thread).lastWhere((m) => m['me'] == true)['via'],
+      'call',
+    );
   } else {
     await b.say(request, thread: thread);
   }
 }
 
 void main() {
+  test(
+    'private and unscoped references cannot borrow a research list',
+    () async {
+      final b = await bench(monid: true);
+      final archive = b.ws.create('Archive', 'Platform: YouTube', 0);
+      final other = b.ws.create('Elsewhere', 'Platform: Instagram', 0);
+      b.reply = (_) => 'Ideas:\n1. Rain\n2. Fog';
+      await _send(b, _history, project: archive);
+      expect(b.lastIn('${archive['id']}/0')['body'], contains('Fog'));
+      b.log.clear();
+      await _send(b, 'Make the second idea.', project: other);
+      await _send(b, 'Make the second idea.');
+      await _send(
+        b,
+        'Just between us, make the second idea.',
+        project: archive,
+      );
+      expect(b.ctrl.work.jobs, isEmpty);
+      expect(b.calls, isEmpty);
+    },
+  );
+
+  test('a forgotten list is not used for production', () async {
+    final b = await bench(monid: true);
+    b.reply = (_) => 'Ideas:\n1. Rain\n2. Fog';
+    await _send(b, _history);
+    b.ws.hideExchange('home', b.last['id']);
+    await b.restart();
+    b.log.clear();
+    await _send(b, 'Make the second idea.');
+    expect(b.ctrl.work.jobs, isEmpty);
+    expect(b.calls, isEmpty);
+  });
   for (final inProject in [true, false]) {
     for (final voice in [false, true]) {
+      for (final request in [
+        'Make the second idea.',
+        'Research it, then make one Short.',
+        'Make a history Short about Roman bridges.',
+      ]) {
+        test('project=$inProject voice=$voice: $request', () async {
+          final b = await bench(monid: true);
+          final pid = inProject
+              ? b.ws.create('Archive', 'Platform: YouTube', 0)['id']
+              : HomeWork.id;
+          Data? project() => inProject ? b.ws.find(pid) : null;
+          final thread = inProject ? '$pid/0' : 'home';
+          if (!request.startsWith('Make a history')) {
+            b.monidRows = (_, _) => [
+              for (final id in ['aaaaaaaaaaa', 'bbbbbbbbbbb'])
+                {
+                  'id': id,
+                  'title': 'History of Roman bridges',
+                  'url': 'https://www.youtube.com/watch?v=$id',
+                  'duration': 35,
+                  'published': '1 day ago',
+                  'viewCount': 9000,
+                  'channel': 'Archive',
+                },
+            ];
+            b.reply = (_) => 'Ideas:\n1. Egyptian boats\n2. **Roman bridges** — start under the arch.';
+            await _send(
+              b,
+              request.startsWith('Research')
+                  ? 'Research only. What is trending about Roman bridges on YouTube?'
+                  : _history,
+              project: project(),
+              voice: voice,
+            );
+            expect(b.ctrl.work.jobs, isEmpty);
+            expect(b.calls, contains(_youtube));
+            await b.restart();
+            expect(b.lastIn(thread)['body'], contains('Roman bridges'));
+            b.log.clear();
+          }
+          await _send(b, request, project: project(), voice: voice);
+          expect(
+            b.ctrl.work.jobs,
+            hasLength(1),
+            reason: '${b.lastIn(thread)['body']}',
+          );
+          final job = b.ctrl.work.jobs.single;
+          await b.ctrl.work.settled(job['id']);
+          expect(job['workspaceId'], pid);
+          expect(job['direction']['kind'], 'history');
+          expect(job['direction']['outcome'], 'finish');
+          expect(job['direction']['format'], 'short_video');
+          expect(job['direction']['beats'], isNotEmpty);
+          expect(
+            b.ws.itemsForWorkspace(pid).single.title.toLowerCase(),
+            contains('roman bridges'),
+          );
+          expect(b.calls, contains('web_search'), reason: '${job['reason']}');
+          expect(b.log.first.$2.toString().toLowerCase(), contains('roman'));
+          expect(b.calls, isNot(contains('tts_generate')));
+          expect(job['status'], isNot('awaiting_review'));
+          await b.restart();
+          expect(b.ctrl.work.jobs.single['id'], job['id']);
+        });
+      }
       test(
         'research stops before intake: project=$inProject voice=$voice',
         () async {

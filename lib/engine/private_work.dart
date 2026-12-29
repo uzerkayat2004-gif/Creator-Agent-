@@ -235,7 +235,7 @@ class PrivateWork {
         'oneOff': intent.oneOff,
       },
       'stopPoint': plan.stop,
-      'currentClaim': intent.needsFreshEvidence && intent.goal != CreatorGoal.currentResearch ||
+      'currentClaim': asksPublicResults(request) ||
           RegExp(r'\b(?:latest|currently|trending|competitors?|audience research|this week)\b', caseSensitive: false).hasMatch(request),
       'needsFreshEvidence':
           intent.needsFreshEvidence || intent.contentClass == 'history_story',
