@@ -311,7 +311,7 @@ extension _Round2Ui on _DeskState {
             : null;
         return [
           Text(
-            'Creator Agent $creatorAgentVersionLabel · Phase 3 Windows Closeout (e1f8433)',
+            'Creator Agent $creatorAgentVersionLabel · Phase 3 Windows Closeout (8f5e7a5)',
             style: label,
           ),
           Text(
