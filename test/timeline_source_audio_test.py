@@ -88,6 +88,34 @@ class SourceAudio(unittest.TestCase):
         self.doc["intents"] = [dict(kind="pause", start=33, end=123, why="Wait for the reveal")]
         self.assertEqual(tr.source_audio_findings(self.job()), [])
 
+    def test_partial_pause_leaves_only_material_gaps(self):
+        self.record("0")
+        selected = dict(range=[33, 123])
+        render = tr.render(self.job(**selected))
+
+        def check_gaps(intents, expected):
+            self.doc["intents"] = intents
+            review = tr.check(self.job(videoPath=render["path"], **selected))
+            self.assertTrue(review["ok"], review)
+            for code in ("silence", "quiet_source"):
+                gaps = [f for f in review["findings"] if f["code"] == code]
+                self.assertEqual([(f["start"], f["end"]) for f in gaps], expected, code)
+                if code == "silence":
+                    self.assertEqual([f["measured"] for f in gaps], [b-a for a, b in expected])
+
+        check_gaps([dict(kind="pause", start=36, end=123, why="Wait for reveal")], [])
+        check_gaps([dict(kind="silence", start=65, end=99, why="Title"),
+                    dict(kind="pause", start=48, end=70, why="Beat"),
+                    dict(kind="black", start=99, end=123, why="Fade"),
+                    dict(kind="pause", start=33, end=48)], [(33, 48), (99, 123)])
+        check_gaps([], [(33, 123)])
+
+    def test_pause_does_not_hide_clipping(self):
+        self.record("2*sin(2*PI*440*t)")
+        self.doc["intents"] = [dict(kind="pause", start=33, end=123, why="Dramatic pause")]
+        warning, = tr.source_audio_findings(self.job())
+        self.assertEqual(warning["code"], "clipping")
+
     def test_distortion_overload_and_offset(self):
         for expr, codec, code in [
             (r"clip(sin(2*PI*440*t)\,-0.5\,0.5)", "pcm_s16le", "distortion"),

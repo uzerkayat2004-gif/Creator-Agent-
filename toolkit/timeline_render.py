@@ -723,6 +723,18 @@ def recording_issue(stats, samples, channel, other_rms):
         return "missing_channel", f"The {side} channel is nearly silent. Check the mic routing."
 
 
+def unexpected_silence(job, start, end):
+    """Keep only gaps of at least half a second after removing explained pauses."""
+    pauses = sorted((i["start"], i["end"]) for i in job.doc.get("intents", [])
+                    if i["kind"] in ("pause", "silence") and i.get("why") and interval(i, start, end))
+    for left, right in pauses:
+        if 2*(left-start) >= job.rate:
+            yield start, left
+        start = max(start, right)
+    if 2*(end-start) >= job.rate:
+        yield start, end
+
+
 def source_audio_findings(job):
     findings = []
     for clip in job.active(job.a, job.b):
@@ -763,15 +775,14 @@ def source_audio_findings(job):
                     continue
             start = min(job.b-1, max(job.a, round(span["start"]*job.rate/job.sr)))
             end = min(job.b, max(start+1, round(span["end"]*job.rate/job.sr)))
-            if span["code"] == "quiet_source" and any(
-                    i["kind"] in ("pause", "silence") and i.get("why") and
-                    i["start"] <= start and i["end"] >= end for i in job.doc.get("intents", [])):
-                continue
             span.update(stage="source", severity="warning", start=start, end=end,
                         assetId=clip["assetId"], clipId=clip["id"], trackId=clip["trackId"],
                         expected="Clear source audio",
                         message=span["message"] + " If unintended, replace this section or record a retake.")
-            findings.append(span)
+            if span["code"] == "quiet_source":
+                findings.extend(dict(span, start=a, end=b) for a, b in unexpected_silence(job, start, end))
+            else:
+                findings.append(span)
     return findings
 
 
@@ -1239,11 +1250,11 @@ def check(job):
         log = job.run([*inputs, "-vn", "-af", "silencedetect=n=-55dB:d=0.5", "-f", "null", "-"], log=True)
         silence = re.findall(r"silence_(?:start|end): ([\d.]+)", log)
         for left, right in zip(silence[::2], silence[1::2]):
-            a, b = [round(float(v)*job.rate)+job.a for v in (left, right)]
-            if not allowed("silence", a, b) and any(c["trackId"] in job.audio and interval(c, a, b)
-                                                   for c in job.clips):
-                finding("silence", "Check the gap in the soundtrack.", b-a, 0,
-                        "warning", start=a, end=b)
+            start, end = [round(float(v)*job.rate)+job.a for v in (left, right)]
+            for a, b in unexpected_silence(job, start, min(end, job.b)):
+                if any(c["trackId"] in job.audio and interval(c, a, b) for c in job.clips):
+                    finding("silence", "Check the gap in the soundtrack.", b-a, 0,
+                            "warning", start=a, end=b)
     seen = set()
     for c in job.active(job.a, job.b):
         if c["trackId"] in job.audio:
