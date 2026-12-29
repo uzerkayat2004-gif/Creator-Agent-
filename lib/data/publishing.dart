@@ -34,7 +34,11 @@ class PublishingService {
   List<Data> get queue => workspace.rows('publications');
 
   Data accountFor(String provider) {
-    final existing = accounts.where((a) => a['provider'] == provider).firstOrNull;
+    final matches = accounts.where((a) => a['provider'] == provider);
+    if (matches.length > 1) {
+      throw StateError('Choose an exact account in release review.');
+    }
+    final existing = matches.firstOrNull;
     if (existing != null) return existing;
     final row = <String, dynamic>{
       'provider': provider,
