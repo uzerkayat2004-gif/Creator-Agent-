@@ -81,7 +81,7 @@ class _Resolver {
     final refused = [for (final p in picks) if (p.exclude) p];
     if (!ws.recallEnabled) return WorkingBrief(choices: _tidy(current));
 
-    final story = ws.knownStory(text);
+    final story = ws.knownStory(text, projectId: projectId);
     final hasStory = storyClassOf(text) != null || ws.storyIn(text).trim().isNotEmpty;
     final earlier = hasStory ? null : ws.currentStory(_key, now, within: const Duration(days: 2));
     // A model's reading of the story picks the style, never the permission to
@@ -379,7 +379,7 @@ String briefContext(Workspace ws, String threadKey, String text, {bool draft = f
 /// with its tool call; until then nothing here is applied.
 String _byKind(Workspace ws, String text, String? pid) {
   if (!ws.recallEnabled || text.trim().endsWith('?') || storyClassOf(text) != null) return '';
-  if (ws.knownStory(text)?['readBy'] != null || ws.storyIn(text).isEmpty || ws.containsProtectedContent(text)) return '';
+  if (ws.knownStory(text, projectId: pid)?['readBy'] != null || ws.storyIn(text).isEmpty || ws.containsProtectedContent(text)) return '';
   final lines = <String>[];
   for (final kind in storyClassNames.keys) {
     final brief = resolveBrief(ws, text, CreatorIntent(goal: CreatorGoal.make, contentClass: kind), projectId: pid);

@@ -7,9 +7,13 @@ part of 'workspace.dart';
 extension MemoryReading on Workspace {
   static String _plain(String s) => clean(s.replaceAll('’', "'")).toLowerCase();
 
-  Data? storyOfMessage(String? messageId) => messageId == null
-      ? null
-      : creatorStories.where((s) => (s['messageIds'] as List? ?? const []).contains(messageId)).firstOrNull;
+  Data? storyOfMessage(String? messageId, {String? key}) {
+    if (messageId == null) return null;
+    final projectId = key == null ? null : PreferenceLearning._storyProject(key);
+    return creatorStories.where((s) =>
+        (key == null || s['projectId'] == projectId) &&
+        (s['messageIds'] as List? ?? const []).contains(messageId)).firstOrNull;
+  }
 
   /// The words of a message its choices are read from.
   String wordsOf(Data msg) => msg['pair'] == true ? Continuity._pairStory('${msg['body']}') : '${msg['body']}';
@@ -82,7 +86,7 @@ extension MemoryReading on Workspace {
     }
     final messageId = '${msg['id']}', kind = '${read['kind']}';
     final at = DateTime.tryParse('${msg['at']}') ?? readClock();
-    var story = storyOfMessage(messageId);
+    var story = storyOfMessage(messageId, key: key);
     if (story == null && kind != 'other' && storyIn(body).isNotEmpty) {
       story = noteStory(body, key: key, at: at, messageId: messageId, storyClass: kind);
     }
@@ -161,10 +165,10 @@ extension MemoryReading on Workspace {
       memoryItems.remove(m);
     }
 
-    final story = storyOfMessage(messageId);
+    final story = storyOfMessage(messageId, key: key);
     if (story != null && (story['messageIds'] as List).first == messageId) {
       final marks = PreferenceLearning._marks(storyIn(words));
-      final twin = marks.length < 2 ? null : creatorStories.where((s) => !identical(s, story) && PreferenceLearning._sameStory(marks, s['marks'] as List? ?? const [])).firstOrNull;
+      final twin = _matchingStory(marks, story['projectId'], except: story);
       final kept = creatorChoices.where((c) => c['storyId'] == story['id']).toList();
       if (twin != null) {
         // Heard right, this is a story that is already known.

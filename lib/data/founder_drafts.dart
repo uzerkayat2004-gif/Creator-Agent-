@@ -104,7 +104,10 @@ extension FounderDrafts on Workspace {
       if (e.value.isNotEmpty) _draftRow(p, draftLabel(e.key))['parts'] = e.value;
     }
     final at = readClock();
-    final story = knownStory(source) ?? storyOfMessage(messageId) ?? (storyIn(source).isEmpty ? currentStory(key, at) : noteStory(source, key: key, at: at));
+    final storyKey = projectId == null ? 'home' : key.startsWith('$projectId/') ? key : '$projectId/0';
+    final story = knownStory(source, projectId: projectId) ??
+        storyOfMessage(messageId, key: storyKey) ??
+        (storyIn(source).isEmpty ? currentStory(storyKey, at) : noteStory(source, key: storyKey, at: at));
     if (story != null) linkStory(story, p);
     indexFounderDraft(p);
     final what = names.length == 2 && names.toSet().containsAll(_reserved)

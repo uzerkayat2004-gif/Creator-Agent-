@@ -132,9 +132,9 @@ class PrivateWork {
     final story = revising ? '' : storyFor(request, intent, threadKey);
     final storyId = story.isEmpty
         ? null
-        : ws.noteStory(story, key: threadKey, at: ctrl.timeNow())?['id'];
+        : ws.noteStory(story, key: HomeWork.isHome(pid) ? 'home' : '$pid/0', at: ctrl.timeNow())?['id'];
     if (storyId != null && !_fresh.hasMatch(text)) {
-      final same = _jobForStory(storyId as String);
+      final same = _jobForStory(storyId as String, pid);
       if (same != null) return same;
     }
     final plan = _shape(request, intent, brief, project, story);
@@ -322,20 +322,21 @@ class PrivateWork {
 
   static final _pointsBack = RegExp(r'\b(?:it|this|that|the story|what happened)\b', caseSensitive: false);
 
-  Data? _jobForStory(String storyId) => jobs
+  Data? _jobForStory(String storyId, String workspaceId) => jobs
       .where((g) =>
+          g['workspaceId'] == workspaceId &&
           g['storyId'] == storyId &&
           (_open.contains(g['status']) || g['status'] == 'awaiting_review'))
       .firstOrNull;
 
   /// Saved or running private work for the story in this message, in one line
   /// that offers what can be done with it. Null when there is none.
-  ({String said, String? itemId})? earlierFor(String text, CreatorIntent intent, WorkingBrief brief, String threadKey) {
+  ({String said, String? itemId})? earlierFor(String text, CreatorIntent intent, WorkingBrief brief, String threadKey, {required String? projectId}) {
     if (_fresh.hasMatch(text)) return null;
     final story = storyFor(text, intent, threadKey);
     if (story.isEmpty) return null;
-    final known = ws.knownStory(story);
-    final job = known == null ? null : _jobForStory('${known['id']}');
+    final known = ws.knownStory(story, projectId: projectId);
+    final job = known == null ? null : _jobForStory('${known['id']}', projectId ?? HomeWork.id);
     if (job != null) {
       final title = ws.contentItem('${job['itemId']}')?.title ?? '${job['title']}';
       return job['status'] == 'awaiting_review'
