@@ -29,11 +29,24 @@ class TimelineOutputs {
       t.captions.any((cue) => !t.track(cue.trackId).muted);
 
   /// Part of the draft digest: changing a companion also invalidates review.
-  static void attach(Data post, String channel, Data job, Timeline t) {
+  static String bindingVersion(ConnectionBinding binding) =>
+      sha256.convert(utf8.encode(jsonEncode(binding.toJson()))).toString();
+
+  static void attach(
+    Workspace ws,
+    Data post,
+    String channel,
+    Data job,
+    Timeline t,
+  ) {
     final row = post['versions'][channel] as Data;
     final old = row['production'] as Data? ?? {};
     final assets = (job['timelineAssets'] as List).cast<Data>();
     final account = row['account'] ?? job['accountRef'] ?? 'private-local';
+    final binding = ws
+        .rows('connectionBindings')
+        .where((b) => b['id'] == account)
+        .singleOrNull;
     final selected = assets.where((a) => a['role'] == 'captions').toList();
     final useVtt = old['captions']?.toString().endsWith('.vtt') == true;
     final production = <String, dynamic>{
@@ -41,7 +54,11 @@ class TimelineOutputs {
       'timelineJobId': job['id'],
       'timelineVariant': job['variant'],
       'accountRef': account,
-      if (account == 'private-local') 'bindingVersion': 'local',
+      'bindingVersion': account == 'private-local'
+          ? 'local'
+          : binding == null
+          ? null
+          : bindingVersion(ConnectionBinding.fromJson(binding)),
       'format': old['format'] ?? post['format'] ?? 'video',
       'visibility': 'private',
       'chapters': [
@@ -122,6 +139,8 @@ class TimelineOutputs {
         job['postId'] != post['id'] ||
         job['channel'] != FounderDrafts.draftLabel(channel) ||
         job['accountRef'] != project['accountRef'] ||
+        (job['accountRef'] != null &&
+            job['accountRef'] != variant['accountRef']) ||
         job['policyVersion'] !=
             WorkspacePolicy.fromLegacyProject(project).policyVersion ||
         job['inputVersion'] !=

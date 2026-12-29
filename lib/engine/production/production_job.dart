@@ -33,7 +33,7 @@ class ProductionJob {
   CreatorToolkit get toolkit => owner.ctrl.toolkit;
 
   static const _syncNote =
-      ' Original sound timing kept. Check sync in the preview and mark a clap if it needs adjusting.';
+      ' Check sync in the preview and mark a clap if it needs adjusting.';
   static const _manager = 'project-manager';
   static const _running = {'queued', 'running', 'interrupted', 'paused'};
   static const _controls = {'status', 'pause', 'resume', 'retry', 'cancel'};
@@ -50,6 +50,10 @@ class ProductionJob {
   );
   static final _structured = RegExp(
     r'^(?:please |can you |could you )?(?:trim|split|hold|reorder|insert|align|overlay|mute|adjust|move|ripple delete|add a cutaway)\b.*\b(?:timeline|clip|shot|track|caption|frame|frames|cutaway)\b',
+  );
+  static final _sync = RegExp(
+    r'^(?:please |can you |could you )?(?:sync|align) (?:clip |track )?([a-z0-9_-]+) (?:to|with) (?:clip |track )?([a-z0-9_-]+)(?: (?:using|by) audio)?[.!?]*$',
+    caseSensitive: false,
   );
   static String? actionFor(String request) {
     final text = unquoted(request).trim().toLowerCase();
@@ -70,7 +74,11 @@ class ProductionJob {
       return text.contains('preview') ? 'preview' : 'finish';
     }
     if (action != null) return action;
-    if (_edit.hasMatch(text) || _structured.hasMatch(text)) return 'edit';
+    if (_sync.hasMatch(text) ||
+        _edit.hasMatch(text) ||
+        _structured.hasMatch(text)) {
+      return 'edit';
+    }
     return null;
   }
 
@@ -92,7 +100,10 @@ class ProductionJob {
   ) {
     // An explicit edit outside the deterministic grammar may be proposed
     // via the scoped Manager tool and still goes through structured validation.
-    if (_structured.hasMatch(unquoted(text).trim().toLowerCase())) return null;
+    if (!_sync.hasMatch(unquoted(text).trim()) &&
+        _structured.hasMatch(unquoted(text).trim().toLowerCase())) {
+      return null;
+    }
     final action = actionFor(text);
     if (action == null || owner.ctrl.bridge == null) return null;
     final item = ws.itemForThread(thread) ?? owner.recentItem(thread);
@@ -175,6 +186,78 @@ class ProductionJob {
           ).tools.contains('ca_timeline'),
       'Choose an active video item with editing enabled.',
       'scope',
+    );
+  }
+
+  Future<({Timeline timeline, Data evidence})> _alignAudio(
+    Timeline t,
+    String targetId,
+    String referenceId,
+    void Function() check,
+  ) async {
+    TimelineClip resolve(String name) {
+      bool matches(String id) => id.toLowerCase() == name.toLowerCase();
+      final exact = t.clips.where((c) => matches(c.id));
+      final clip =
+          (exact.isEmpty ? t.clips.where((c) => matches(c.trackId)) : exact)
+              .singleOrNull;
+      requireEdit(
+        clip != null && clip.assetId != null && !clip.hold,
+        'Which two recorded clip IDs should I line up?',
+        'sync',
+      );
+      return clip!;
+    }
+
+    final target = resolve(targetId), reference = resolve(referenceId);
+    requireEdit(
+      target.id != reference.id &&
+          (target.syncGroup == null || target.syncGroup != reference.syncGroup),
+      'Choose two independently movable recordings.',
+      'sync',
+    );
+    int start(TimelineClip c) => c.startSample ?? t.sampleAt(c.start);
+    Data excerpt(String key, TimelineClip c) {
+      final seek = c.sourceIn.split('/');
+      return {
+        key: t.asset(c.assetId!).path,
+        '${key}In': double.parse(seek.first) / double.parse(seek.last),
+        '${key}Duration':
+            ((c.endSample ?? t.sampleAt(c.end)) - start(c)) / t.sampleRate,
+      };
+    }
+
+    check();
+    final measured = await toolkit.invoke('sync_find', {
+      ...excerpt('reference', reference),
+      ...excerpt('target', target),
+    }, projectId: t.projectId);
+    check();
+    final lag = measured['offsetSec'], confidence = measured['confidence'];
+    requireEdit(
+      measured['ok'] == true && lag is num && confidence is num,
+      'Which clap or marker should I line up?',
+      'sync',
+    );
+    // The worker measures target minus reference in the trimmed sources.
+    final shift =
+        (start(reference) - start(target)) / t.sampleRate - (lag as num);
+    final result = align(
+      t,
+      target.id,
+      offsetSec: shift,
+      confidence: (confidence as num).toDouble(),
+    );
+    return (
+      timeline: result,
+      evidence: {
+        'method': 'audio_envelope',
+        'target': target.id,
+        'reference': reference.id,
+        'offsetSec': lag,
+        'shiftSamples': (shift * t.sampleRate).round(),
+        'confidence': confidence,
+      },
     );
   }
 
@@ -305,18 +388,63 @@ class ProductionJob {
       final t = before!;
       if (action == 'edit' || action == 'undo' || action == 'redo') {
         final Timeline? saved;
+        Data? sync;
         if (action == 'edit') {
-          final proposal = text == null ? null : RevisionRequest.parse(t, text);
+          final match = text == null
+              ? null
+              : _sync.firstMatch(unquoted(text).trim());
+          final ops = args['ops'];
+          final op = ops is List && ops.length == 1 && ops.first is Data
+              ? ops.first as Data
+              : null;
+          final audio = op?['op'] == 'align' && op!.containsKey('referenceId');
+          final structured =
+              text == null ||
+              _structured.hasMatch(unquoted(text).trim().toLowerCase());
+          Timeline? aligned;
+          if (match != null || audio) {
+            requireEdit(
+              match != null ||
+                  (op!.keys.every(const {'op', 'id', 'referenceId'}.contains) &&
+                      structured),
+              'Choose the two recordings to align.',
+              'sync',
+            );
+            void recheck() {
+              check();
+              requireEdit(
+                ws.find(pid)?['accountRef'] == account &&
+                    !owner.ctrl.allPaused &&
+                    store.load(item)?.version == t.version &&
+                    !owner.jobs.any(
+                      (g) =>
+                          g['itemId'] == item && _running.contains(g['status']),
+                    ),
+                'Review the active cut before syncing.',
+                'scope',
+              );
+            }
+
+            await importer.verify(t);
+            final result = await _alignAudio(
+              t,
+              match?[1] ?? op!['id'],
+              match?[2] ?? op!['referenceId'],
+              recheck,
+            );
+            aligned = result.timeline;
+            sync = result.evidence;
+          }
+          final proposal = text == null || aligned != null
+              ? null
+              : RevisionRequest.parse(t, text);
           final next =
+              aligned ??
               proposal?.timeline ??
-              (args['ops'] != null &&
-                      (text == null ||
-                          _structured.hasMatch(
-                            unquoted(text).trim().toLowerCase(),
-                          ))
+              (ops != null && structured
                   ? RevisionRequest.structured(t, {
                       'version': args['version'],
-                      'ops': args['ops'],
+                      'ops': ops,
                     })
                   : throw TimelineRefusal(
                       'question',
@@ -326,6 +454,11 @@ class ProductionJob {
           final updated = _preserve(t, next, excluded);
           await importer.verify(updated);
           check();
+          requireEdit(
+            ws.find(pid)?['accountRef'] == account && !owner.ctrl.allPaused,
+            'Review the active account before editing.',
+            'scope',
+          );
           saved = store.save(updated, commandKey: key);
         } else {
           saved = action == 'undo'
@@ -338,7 +471,10 @@ class ProductionJob {
           'ok': true,
           'version': saved.version,
           'diff': delta.toJson(),
-          'message': saved.version == t.version
+          'sync': ?sync,
+          'message': sync != null
+              ? 'Version ${saved.version}: moved ${sync['target']} by ${sync['shiftSamples']} samples using audio (confidence ${sync['confidence']}). Check sync in the preview.'
+              : saved.version == t.version
               ? 'Already at that version.'
               : 'Version ${saved.version} saved. ${delta.ranges.isEmpty ? 'The timing is unchanged.' : 'Changed frames ${delta.ranges.map((r) => '${r.start}–${r.end - 1}').join(', ')}.'}',
         };
@@ -1072,7 +1208,7 @@ class ProductionJob {
         );
       }
       if (post['projectId'] == t.projectId) {
-        TimelineOutputs.attach(post, channel, job, t);
+        TimelineOutputs.attach(ws, post, channel, job, t);
       }
     }
   }
