@@ -257,7 +257,7 @@ extension MessageEntry on AgentController {
     }
     if (intent.goal != CreatorGoal.revise) {
       // One story is one piece of work, however often it is told.
-      final earlier = work.earlierFor(text, intent, brief, threadKey);
+      final earlier = work.earlierFor(text, intent, brief, threadKey, projectId: _idOf(project));
       if (earlier != null) {
         if (earlier.itemId != null) _askedChoice[threadKey] = text;
         _say(threadKey, earlier.said, project);

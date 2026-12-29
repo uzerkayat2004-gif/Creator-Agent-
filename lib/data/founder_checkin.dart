@@ -145,7 +145,7 @@ extension FounderCheckIn on Workspace {
           !keepPrivateCue.hasMatch(text) &&
           !containsProtectedContent(text) &&
           !carriesForgotten(text) &&
-          knownStory(text) == null;
+          knownStory(text, projectId: c['projectId']?.toString()) == null;
     }).firstOrNull;
     if (fact == null) {
       logAutomation('evening', occurrence: '${day(time)} draft', at: time, trigger: 'You did not answer the check-in.', checked: 'Stories from the last month that you cleared for sharing.', changed: 'Nothing. No unused story is on record.', outcome: 'skipped');

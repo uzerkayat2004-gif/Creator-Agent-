@@ -45,12 +45,33 @@ extension PreferenceLearning on Workspace {
     for (final w in MemoryRecords.searchWords(withoutUrls(text))) contentHash('story|$w'),
   }.toList();
 
-  static bool _sameStory(List a, List b) {
-    if (a.length < 3 || b.length < 3) return false;
-    final x = a.toSet(), y = b.toSet();
-    final shared = x.intersection(y).length;
-    return shared >= 3 &&
-        (shared / min(x.length, y.length) >= 0.8 || shared / x.union(y).length >= 0.5);
+  static String? _storyProject(String key) => key == 'home' ? null : key.split('/').first;
+
+  Data? _matchingStory(List<String> marks, String? projectId, {Data? except}) {
+    if (marks.length < 3) return null;
+    for (final story in creatorStories) {
+      if (identical(story, except) || story['projectId'] != projectId) continue;
+      final raw = story['marks'];
+      if (raw is! List || raw.length < 3) continue;
+      // Disk records contain List<dynamic>; compare only the saved word hashes.
+      final saved = raw.whereType<String>().toSet();
+      final shared = marks.where(saved.contains).length;
+      if (shared < 3) continue;
+      final shorter = min(marks.length, saved.length);
+      final total = marks.length + saved.length - shared;
+      if (shared / shorter < 0.8 && shared / total < 0.5) continue;
+      // _marks keeps first occurrence order. A common opening alone isn't
+      // enough when both accounts go on to tell different events.
+      if (shorter - shared >= 2) {
+        var prefix = 0;
+        while (prefix < shared && marks[prefix] == raw[prefix]) {
+          prefix++;
+        }
+        if (prefix == shared) continue;
+      }
+      return story;
+    }
+    return null;
   }
 
   /// The part of a message that tells the story, without what it asks for.
@@ -69,10 +90,7 @@ extension PreferenceLearning on Workspace {
       id == null ? null : creatorStories.where((s) => s['id'] == id).firstOrNull;
 
   /// The saved story this text tells again, if any.
-  Data? knownStory(String text) {
-    final marks = _marks(storyIn(text));
-    return creatorStories.where((s) => _sameStory(marks, s['marks'] as List? ?? const [])).firstOrNull;
-  }
+  Data? knownStory(String text, {String? projectId}) => _matchingStory(_marks(storyIn(text)), projectId);
 
   static String? _low(Object? series) => series?.toString().trim().toLowerCase();
 
@@ -97,13 +115,14 @@ extension PreferenceLearning on Workspace {
     final told = storyIn(text);
     final marks = _marks(told);
     if (marks.length < 2) return null;
-    var story = creatorStories.where((s) => _sameStory(marks, s['marks'] as List? ?? const [])).firstOrNull;
+    final projectId = _storyProject(key);
+    var story = _matchingStory(marks, projectId);
     if (story == null) {
       story = <String, dynamic>{
         'id': id(),
         'at': at.toIso8601String(),
         'key': key,
-        if (key != 'home') 'projectId': key.split('/').first,
+        'projectId': ?projectId,
         'class': storyClass ?? storyClassOf(text),
         'account': ?account,
         'series': ?seriesIn(text),
@@ -120,25 +139,27 @@ extension PreferenceLearning on Workspace {
   }
 
   /// The story a short follow-up is about: the latest one here, or the latest
-  /// one this chat may see.
+  /// one in another thread of the same project.
   Data? currentStory(String key, DateTime at, {Duration within = const Duration(days: 14)}) {
-    final pid = key == 'home' ? null : key.split('/').first;
+    final pid = _storyProject(key);
     bool near(Data s) {
       final last = _time(s['usedAt']) ?? _time(s['at']);
       return last != null && !last.isAfter(at.add(const Duration(minutes: 1))) && at.difference(last) <= within;
     }
     int newer(Data a, Data b) => '${b['usedAt'] ?? b['at']}'.compareTo('${a['usedAt'] ?? a['at']}');
-    final here = creatorStories.where((s) => s['key'] == key && near(s)).toList()..sort(newer);
-    if (here.isNotEmpty) return here.first;
-    final seen = creatorStories.where((s) => (pid == null || s['projectId'] == null || s['projectId'] == pid) && near(s)).toList()..sort(newer);
-    return seen.firstOrNull;
+    final seen = creatorStories.where((s) => s['projectId'] == pid && near(s)).toList()..sort(newer);
+    return seen.where((s) => s['key'] == key).firstOrNull ?? seen.firstOrNull;
   }
 
-  Data? storyOfPost(Data post) =>
-      storyById(post['storyId']?.toString()) ??
-      creatorStories.where((s) => (s['postIds'] as List? ?? const []).contains(post['id'])).firstOrNull;
+  Data? storyOfPost(Data post) {
+    final story = storyById(post['storyId']?.toString());
+    if (story != null && story['projectId'] == post['projectId']) return story;
+    return creatorStories.where((s) => s['projectId'] == post['projectId'] &&
+        (s['postIds'] as List? ?? const []).contains(post['id'])).firstOrNull;
+  }
 
   void linkStory(Data story, Data post) {
+    if (story['projectId'] != post['projectId']) return;
     post['storyId'] = story['id'];
     final ids = (story['postIds'] ??= <dynamic>[]) as List;
     if (!ids.contains(post['id'])) ids.add(post['id']);
@@ -663,6 +684,7 @@ extension StoryWork on Workspace {
   Data? workForStory(Data story) => rows('posts')
       .where((p) =>
           p['discarded'] != true &&
+          p['projectId'] == story['projectId'] &&
           (p['storyId'] == story['id'] || (story['postIds'] as List? ?? const []).contains(p['id'])))
       .firstOrNull;
 }
