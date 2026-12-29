@@ -376,12 +376,16 @@ Future<Data> _runWorkspaceGoal(
     return job;
   }
 
-  Data finish(String reason) {
+  void markAwaitingReview() {
+    job['status'] = 'awaiting_review';
     if (work != null) {
       job['phase'] = (job['direction'] as Map?)?['outcome'] == 'preview' ? 'preview_ready' : 'ready_for_review';
     }
+  }
+
+  Data finish(String reason) {
+    markAwaitingReview();
     steps[index]['status'] = 'done';
-    job['status'] = 'awaiting_review';
     job['reason'] = reason;
     post(reason);
     persist();
@@ -1303,7 +1307,7 @@ Future<Data> _runWorkspaceGoal(
       ws.setCurrentRevision(current.id, revision.id);
     }
     // Only a delivered cut is ready; a failure above is reported instead.
-    job['status'] = 'awaiting_review';
+    markAwaitingReview();
     post(
       work == null
           ? 'Your narrated cut and covers are ready for private review in Approvals. Nothing was published.'
