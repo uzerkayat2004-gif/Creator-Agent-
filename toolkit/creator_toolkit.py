@@ -1632,6 +1632,8 @@ COVER_PALETTES = {
 def generate_cover(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     if not has_py_mod("PIL"):
         return {"ok": False, "error": "Pillow (PIL) is not installed."}
+    if "layout" in args or args.get("format") in ("square", "feed"):
+        return _private_output("generate_cover")(args, out_dir)
     from PIL import Image, ImageDraw
 
     title = str(args.get("title") or "Untitled Short").strip()
@@ -2570,6 +2572,9 @@ def _private_output(tool):
         if here not in sys.path:
             sys.path.insert(0, here)
         try:
+            if tool == "generate_cover":
+                from visual_assets import render_cover
+                return render_cover(args, out_dir)
             if tool == "visual_render":
                 from visual_assets import visual_render
                 return visual_render(args, out_dir)

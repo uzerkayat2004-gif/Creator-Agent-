@@ -928,21 +928,35 @@ Future<Data> _runWorkspaceGoal(
         error: true,
       );
     }
-    Future<String?> cover(String palette, String subtitle) async => fileFrom(
-      await tool('ca_generate_cover', {
-        'projectId': pid,
-        'title': clip(current.title, 120),
-        'subtitle': subtitle,
-        'format': 'short',
-        'palette': palette,
-      }),
-      {'.png'},
+    final options = automaticCovers(
+      title: current.title,
+      shots: shots,
+      evidence: currentEvidence(),
+      blocked: (line) => ctrl.isBlockedContent(line) || ws.carriesForgotten(line),
+      seconds: (cut['durationSec'] as num? ?? total).round(),
     );
-    final firstCover = await cover('twilight', clip(topic, 65));
+    if (options == null) {
+      return stop('Add a short, checked title or caption for the covers.');
+    }
+    Future<Data> cover(Data copy) async {
+      final result = await tool('ca_generate_cover', {
+        'projectId': pid,
+        ...copy,
+        'format': coverFormat(job['canvas']),
+      });
+      if (result['ok'] != true && result['stage'] != null &&
+          result['error'] is String) {
+        throw _GoalBlocked('Cover: ${SecretVault.redact(result['error'])}');
+      }
+      return result;
+    }
+    final firstResult = await cover(options.first);
+    final firstCover = fileFrom(firstResult, {'.png'});
     if (firstCover == null) {
       return stop('The primary cover could not be generated.', error: true);
     }
-    final altCover = await cover('crimson', 'Alternate hook');
+    final altResult = await cover(options.alternate);
+    final altCover = fileFrom(altResult, {'.png'});
     if (altCover == null || altCover == firstCover) {
       return stop(
         'A separate alternate cover could not be generated.',
@@ -1127,15 +1141,18 @@ Future<Data> _runWorkspaceGoal(
     {
       final covers = ws.itemCovers(project, current.id);
       for(final cover in covers){cover['selected']=false;}
-      for (final (path, hook) in [
-        (firstCover, clip(topic, 65)),
-        (altCover, 'Alternate hook'),
+      for (final (path, copy, result) in [
+        (firstCover, options.first, firstResult),
+        (altCover, options.alternate, altResult),
       ]) {
         covers.add({
           'id': id(),
           'path': path,
-          'title': current.title,
-          'hook': hook,
+          'title': copy['title'],
+          'hook': copy['subtitle'],
+          'palette': copy['palette'],
+          for (final key in ['altText', 'layout', 'checks', 'width', 'height'])
+            if (result[key] != null) key: result[key],
           'selected': path == firstCover,
           'at': now(),
           'itemId': current.id,

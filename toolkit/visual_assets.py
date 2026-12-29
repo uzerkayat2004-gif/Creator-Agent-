@@ -7,6 +7,7 @@ import json
 import math
 import re
 import tempfile
+import time
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -591,6 +592,79 @@ def _measure(file, size, metrics):
             minContrast=min(ratios),
             decoded=True,
         )
+
+
+def render_cover(args, out_dir):
+    """Use the same measured text layers as the editable artwork renderer."""
+    sizes = {
+        "short": (1080, 1920), "landscape": (1280, 720),
+        "square": (1080, 1080), "feed": (1080, 1350),
+    }
+    size = sizes.get(args.get("format", "short"))
+    layout = args.get("layout", "editorial")
+    _need(size and layout in ("editorial", "spotlight"), "Choose a cover layout and format.")
+    _need(not args.get("badge") and not args.get("backgroundImage"),
+          "Omit the badge and photo for this layout.")
+    title = args["title"].strip()
+    subtitle = args.get("subtitle", "").strip()
+    def key(text):
+        return " ".join(re.findall(r"[^\W_]+", text.casefold()))
+
+    _need(key(title) and (not subtitle or key(subtitle) != key(title)),
+          "Use distinct cover wording.")
+    style = {"palette": args.get("palette", "twilight")}
+    wide = size[0] > size[1]
+    # All live text stays inside the upper/lower player chrome and right rail.
+    x, width = (80, 840) if wide else (95, 750)
+    top, bottom = (95, 850) if wide else (175, 760)
+    deck = (190 if wide else 140) if subtitle else 0
+    spotlight = layout == "spotlight"
+    if spotlight:
+        layers = [
+            dict(kind="rect", box=[0, 0, 1000, 1000], color="accent"),
+            dict(kind="rect", box=[0, 0, 1000, 48], color="background"),
+        ]
+        if not wide:
+            for diameter, color in [(185, "background"), (112, "accent")]:
+                w = round(diameter * size[1] / size[0])
+                layers.append(dict(kind="ellipse", color=color,
+                                   box=[825 - w // 2, 890 - diameter // 2, w, diameter]))
+        top += deck
+    else:
+        layers = [
+            dict(kind="rect", box=[x, top - 54, 195, 16]),
+            dict(kind="rect", box=[0, 895, 1000, 105]),
+            dict(kind="polygon", points=[[640, 895], [1000, 855 if wide else 790], [1000, 895]]),
+        ]
+        bottom -= deck
+    layers.append(dict(
+        kind="text", text=title, box=[x, top, width, bottom - top],
+        color="onAccent" if spotlight else "ink", headline=True,
+        align="center" if spotlight else "left", maxSize=145,
+    ))
+    if subtitle:
+        layers.append(dict(
+            kind="text", text=subtitle, maxSize=55,
+            box=[x, top - deck if spotlight else bottom + 20, width, deck - 20],
+            color="onAccent" if spotlight else "ink",
+            align="center" if spotlight else "left", bold=False,
+        ))
+    page = dict(family="custom", title=title, layers=layers)
+    for bold in ([True, False] if subtitle else [True]):
+        _need(getattr(_pick_font(48, bold), "size", None) == 48,
+              "Install a scalable font for cover lettering.")
+    image, metrics = _paint(page, size, None, style)
+    path = out_dir / f"cover-{layout}-{time.time_ns()}.png"
+    with tempfile.TemporaryDirectory(dir=out_dir) as scratch:
+        temp = Path(scratch) / path.name
+        image.save(temp, "PNG")
+        checks = _measure(temp, size, metrics)
+        temp.rename(path)
+    return dict(
+        ok=True, path=str(path), width=size[0], height=size[1],
+        title=title, subtitle=subtitle, palette=style["palette"], checks=checks,
+        layout=page, altText=" — ".join(filter(None, [title, subtitle])),
+    )
 
 
 def visual_render(args, out_dir):
