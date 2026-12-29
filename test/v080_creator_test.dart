@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'private_work_support.dart' show offlineSpeech;
+
 class _Media extends CreatorBridgeServer {
   final Directory dir;
   _Media(Workspace ws, this.dir)
@@ -54,6 +56,8 @@ class _Media extends CreatorBridgeServer {
       if (media['ok'] != true) {
         throw StateError('No working video encoder for the test cut.');
       }
+      final speech = '${file.path}.wav';
+      await offlineSpeech('A road through the hills.', speech, media['ffmpeg'] as String);
       final rendered = Process.runSync(media['ffmpeg'] as String, [
         '-v',
         'error',
@@ -61,10 +65,10 @@ class _Media extends CreatorBridgeServer {
         'lavfi',
         '-i',
         'color=c=black:s=1080x1920:r=1:d=45',
-        '-f',
-        'lavfi',
         '-i',
-        'sine=frequency=440:duration=45',
+        speech,
+        '-af',
+        'apad',
         '-t',
         '45',
         '-c:v',

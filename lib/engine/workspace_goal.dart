@@ -704,8 +704,17 @@ Future<Data> _runWorkspaceGoal(
       );
     }
     final lines = shots.map((s) => '${s['narration'] ?? ''}'.trim()).toList();
-    final narration = lines.join(' ');
-    if (lines.any((line) => line.isEmpty) ||
+    final narration = lines.where((line) => line.isNotEmpty).join(' ');
+    final narrationScenes = [
+      for (final (i, shot) in shots.indexed)
+        {
+          'durationSec': shot['durationSec'] ?? 4,
+          'narration': lines[i],
+          if (lines[i].isEmpty && shot['intentionalPause'] == true) 'pause': true,
+        },
+    ];
+    if (narration.isEmpty ||
+        narrationScenes.any((s) => s['narration'] == '' && s['pause'] != true) ||
         narration.contains(
           'Here is the verified angle backed by our research.',
         ) ||
@@ -828,7 +837,7 @@ Future<Data> _runWorkspaceGoal(
       0,
       (sum, shot) => sum + (shot['durationSec'] as num? ?? 4),
     );
-    var tts = preparedNarration != null
+    final tts = preparedNarration != null
         ? null
         : work?.onCamera == true
         ? await local('clip_audio', {
@@ -838,35 +847,7 @@ Future<Data> _runWorkspaceGoal(
             ],
           })
         : await tool('ca_tts_generate', {'projectId': pid, 'text': narration});
-    if (work != null && !work.onCamera && tts?['ok'] == true) {
-      // The voice is fitted to the scenes, so sound and picture end together.
-      final key = contentHash(jsonEncode([tts!['path'], total]));
-      final fitted = (job['finished'] as Map?)?[key];
-      if (fitted is Map &&
-          ws.mediaVersion((fitted['files'] as List).cast<String>()) ==
-              fitted['version']) {
-        tts = Map<String, dynamic>.from(fitted['result'] as Map);
-      } else {
-        tts = await local('fit_narration', {
-          'path': tts['path'],
-          'srtPath': ?tts['captionsPath'],
-          'targetSec': total,
-        });
-        final files = [
-          for (final field in ['path', 'captionsPath'])
-            if (tts[field] case final String path) path,
-        ];
-        if (tts['ok'] == true) {
-          (job['finished'] ??= <String, dynamic>{})[key] = {
-            'result': tts,
-            'files': files,
-            'version': ws.mediaVersion(files),
-          };
-        }
-        persist();
-      }
-    }
-    final audio = preparedNarration?.audio ?? fileFrom(tts!, {'.mp3', '.wav'});
+    var audio = preparedNarration?.audio ?? fileFrom(tts!, {'.mp3', '.wav'});
     if (audio == null) {
       final detail = tts?['error'] is String
           ? SecretVault.redact('${tts!['error']}')
@@ -876,7 +857,7 @@ Future<Data> _runWorkspaceGoal(
     final canonicalCaptions = tts == null
         ? null
         : fileFrom(tts, {'.srt'}, field: 'captionsPath');
-    final captions =
+    var captions =
         preparedNarration?.captions ??
         canonicalCaptions ??
         fileFrom(
@@ -889,6 +870,32 @@ Future<Data> _runWorkspaceGoal(
         'Timed captions could not be produced. Check transcription capability and retry.',
         error: true,
       );
+    }
+    if (preparedNarration == null && work?.onCamera != true &&
+        (work != null || shots.length > 1)) {
+      final inputs = {
+        'path': audio, 'srtPath': captions, 'targetSec': total, 'scenes': narrationScenes,
+      };
+      final key = contentHash(jsonEncode([inputs, ws.mediaVersion([audio, captions])]));
+      final saved = (job['finished'] as Map?)?[key];
+      final Data fitted;
+      if (saved is Map &&
+          ws.mediaVersion((saved['files'] as List).cast<String>()) == saved['version']) {
+        fitted = Map<String, dynamic>.from(saved['result'] as Map);
+      } else {
+        fitted = await local('fit_narration', inputs);
+      }
+      audio = fileFrom(fitted, {'.wav'});
+      captions = fileFrom(fitted, {'.srt'}, field: 'captionsPath');
+      if (audio == null || captions == null) {
+        return stop(SecretVault.redact('${fitted['error'] ?? 'Check scene narration and captions.'}'));
+      }
+      (job['finished'] ??= <String, dynamic>{})[key] = {
+        'result': fitted,
+        'files': [audio, captions],
+        'version': ws.mediaVersion([audio, captions]),
+      };
+      persist();
     }
     final cut = await tool(render, {
       'projectId': pid,
@@ -960,7 +967,7 @@ Future<Data> _runWorkspaceGoal(
     }
     final probe = await server.toolkit.invoke(
       'media_probe',
-      {'path': video},
+      {'path': video, 'narrationScenes': narrationScenes},
       projectId: pid,
     );
     final info = probe['info'] as Map? ?? const {};
@@ -984,6 +991,11 @@ Future<Data> _runWorkspaceGoal(
       noveltyHit: ws.repeated(topic),
     );
     final issues = List<String>.from(quality['issues'] as List);
+    final coverage = probe['narration'] as Map?;
+    quality['narration'] = coverage;
+    if (coverage?['ok'] != true) {
+      issues.add('${coverage?['error'] ?? 'Could not verify narration in each scene.'}');
+    }
     if (probe['ok'] != true || probe['decodeOk'] != true) {
       issues.add('The bundled media decoder could not fully decode the cut.');
     }

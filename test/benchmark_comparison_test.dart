@@ -77,7 +77,10 @@ if tool == 'transcribe_audio':
     result.update(srtPath=str(path))
 if tool == 'assemble_timeline':
     result.update(width=1080, height=1920, durationSec=sum(s['durationSec'] for s in args['scenes']), hasAudio=True)
+if tool == 'fit_narration':
+    result.update(path=args['path'], captionsPath=args['srtPath'])
 if tool == 'media_probe':
+    result["narration"] = {"ok": True}
     result.update(decodeOk=True, info={'format': {'duration': '30'},
         'streams': [{'codec_type': 'video', 'width': 1080, 'height': 1920},
                     {'codec_type': 'audio'}]})

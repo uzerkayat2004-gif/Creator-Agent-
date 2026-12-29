@@ -29,7 +29,12 @@ output = pathlib.Path(req["outputDir"])
 result = {"ok": True}
 if command == "youtube_search":
     result["videos"] = [{"title": "Synthetic source", "url": "https://example.test/reference"}]
+elif command == "fit_narration":
+    path = output / "fit.wav"
+    path.write_text("mock speech")
+    result.update(path=str(path), captionsPath=args["srtPath"])
 elif command == "media_probe":
+    result["narration"] = {"ok": True}
     result.update(decodeOk=True, info={"format": {"duration": "30"},
         "streams": [{"codec_type": "video", "width": 1080, "height": 1920},
                     {"codec_type": "audio"}]})

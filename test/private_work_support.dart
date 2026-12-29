@@ -162,6 +162,31 @@ String srtFor(String text, double seconds) {
   return '${cues.join('\n\n')}\n';
 }
 
+/// Synthetic readings only; no network or provider credentials.
+Future<void> offlineSpeech(String text, String path, String ffmpeg) async {
+  if (Platform.isWindows) {
+    final made = await Process.run('powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-Command',
+      r'Add-Type -AssemblyName System.Speech; '
+      r'$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; '
+      r'$s.SetOutputToWaveFile($env:TEST_WAV); $s.Speak($env:TEST_TEXT); $s.Dispose()',
+    ], environment: {'TEST_WAV': path, 'TEST_TEXT': text});
+    if (made.exitCode != 0) throw StateError('${made.stderr}');
+    return;
+  }
+  try {
+    final made = await Process.run('espeak-ng', ['-s', '143', '-w', path, text]);
+    if (made.exitCode == 0) return;
+  } on ProcessException {
+    // Fall back to FFmpeg's local synthesizer.
+  }
+  final clean = text.replaceAll(RegExp(r'[^a-zA-Z0-9. ]'), ' ');
+  final made = await Process.run(ffmpeg, [
+    '-y', '-v', 'error', '-f', 'lavfi', '-i', 'flite=text=$clean:voice=slt', path,
+  ]);
+  if (made.exitCode != 0) throw StateError('${made.stderr}');
+}
+
 /// Public lookups and speech are synthetic. Unless [media] is false, every
 /// other step runs the real toolkit and the real media programs.
 class WorkToolkit extends CreatorToolkit {
@@ -233,13 +258,13 @@ class WorkToolkit extends CreatorToolkit {
         final seconds = _said.split(RegExp(r'\s+')).length / 2.4;
         if (!media) return {'ok': true, 'path': file('voice.mp3'), 'durationSec': seconds};
         final path = '${out.path}${Platform.pathSeparator}spoken-${_n++}.wav';
-        final made = await Process.run(await ffmpeg(), [
-          '-y', '-v', 'error', '-f', 'lavfi', '-i', //
-          'sine=frequency=220:sample_rate=24000', '-t', '$seconds', path,
-        ]);
-        return made.exitCode == 0
-            ? {'ok': true, 'path': path, 'durationSec': seconds}
-            : {'ok': false, 'error': '${made.stderr}'};
+        await offlineSpeech(_said, path, await ffmpeg());
+        final probe = await invokeReal('media_probe', {'path': path}, projectId: projectId);
+        final duration = double.parse(probe['info']['format']['duration']);
+        return {
+          'ok': true, 'path': path, 'durationSec': duration,
+          'captionsPath': file('captions.srt', srtFor(_said, duration)),
+        };
       case 'transcribe_audio':
         return {
           'ok': true,
@@ -252,13 +277,16 @@ class WorkToolkit extends CreatorToolkit {
       return result;
     }
     return switch (tool) {
-      'fit_narration' || 'clip_audio' => {'ok': true, 'path': file('fitted.wav')},
+      'fit_narration' || 'clip_audio' => {
+        'ok': true, 'path': file('fitted.wav'), 'captionsPath': ?args['srtPath'],
+      },
       'render_hyperframes' || 'assemble_timeline' => {
         'ok': true,
         'path': file('cut.mp4', '${args['shots'] ?? args['scenes']}'),
       },
       'generate_cover' => {'ok': true, 'path': file('${args['palette']}.png')},
       'media_probe' => {
+        'narration': {'ok': true},
         'ok': true,
         'decodeOk': true,
         'info': {
