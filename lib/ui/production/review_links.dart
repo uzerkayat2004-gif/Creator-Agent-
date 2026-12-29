@@ -105,73 +105,104 @@ Widget? productionStrip(AgentController ctrl, String projectId) {
   final working = ctrl.workspace.find(projectId)?['workingItemId'];
   final scope =
       items.where((i) => i.itemId == working).firstOrNull ?? items.first;
-  final status = productionReviewStore(ctrl, scope).status();
+  final store = productionReviewStore(ctrl, scope);
+  final status = store.status();
   return Builder(
-    builder: (context) => Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: pane(
-        Row(
-          children: [
-            Expanded(
-              child: InkWell(
-                onTap: () => openProductionReview(context, ctrl, scope),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      status.title,
-                      style: label.copyWith(fontSize: 13.5),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Text(
-                      [
-                        status.label,
-                        if (status.progress case final p?)
-                          '${(100 * p).round()}%',
-                      ].join(' · '),
-                      style: caption,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
+    builder: (context) {
+      Widget control(ReviewAction action, String title) => TextButton(
+        onPressed: () async {
+          try {
+            final result = await store.apply(ReviewCommand(scope, action));
+            if (!context.mounted || result.message.isEmpty || !ctrl.allPaused) {
+              return;
+            }
+            ScaffoldMessenger.maybeOf(context)
+                ?.showSnackBar(SnackBar(content: Text(result.message)));
+          } catch (_) {
+            if (!context.mounted) return;
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+              const SnackBar(
+                content: Text('Work changed. Open details to check it.'),
               ),
-            ),
-            if (items.length > 1)
-              PopupMenuButton<ReviewScope>(
-                tooltip: 'Other private work',
-                icon: const Icon(Icons.list_alt_rounded),
-                onSelected: (selected) =>
-                    openProductionReview(context, ctrl, selected),
-                itemBuilder: (_) => [
-                  for (final s in items)
-                    PopupMenuItem(
-                      value: s,
-                      child: Text(
-                        plain(
-                          ctrl.workspace.contentItem(s.itemId)?.title,
-                          'Private work',
-                        ),
-                        maxLines: 2,
+            );
+          }
+        },
+        child: Text(title),
+      );
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: pane(
+          Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: () => openProductionReview(context, ctrl, scope),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        status.title,
+                        style: label.copyWith(fontSize: 13.5),
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                    ),
-                ],
+                      Text(
+                        [
+                          status.label,
+                          if (status.progress case final p?)
+                            '${(100 * p).round()}%',
+                        ].join(' · '),
+                        style: caption,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            TextButton(
-              onPressed: () => openProductionReview(context, ctrl, scope),
-              child: Text(
-                status.phase == ReviewPhase.preview ||
-                        status.phase == ReviewPhase.ready
-                    ? 'Review'
-                    : 'Details',
+              if (!status.cancelled && !ctrl.phoneLink.isReader) ...[
+                if (status.controls.contains(ReviewAction.resume))
+                  control(ReviewAction.resume, 'Continue'),
+                if (status.controls.contains(ReviewAction.retry))
+                  control(ReviewAction.retry, 'Retry'),
+                if (status.controls.contains(ReviewAction.cancel))
+                  control(ReviewAction.cancel, 'Stop'),
+              ],
+              if (items.length > 1)
+                PopupMenuButton<ReviewScope>(
+                  tooltip: 'Other private work',
+                  icon: const Icon(Icons.list_alt_rounded),
+                  onSelected: (selected) =>
+                      openProductionReview(context, ctrl, selected),
+                  itemBuilder: (_) => [
+                    for (final s in items)
+                      PopupMenuItem(
+                        value: s,
+                        child: Text(
+                          plain(
+                            ctrl.workspace.contentItem(s.itemId)?.title,
+                            'Private work',
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                ),
+              TextButton(
+                onPressed: () => openProductionReview(context, ctrl, scope),
+                child: Text(
+                  status.phase == ReviewPhase.preview ||
+                          status.phase == ReviewPhase.ready
+                      ? 'Review'
+                      : 'Details',
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      ),
-    ),
+      );
+    },
   );
 }
