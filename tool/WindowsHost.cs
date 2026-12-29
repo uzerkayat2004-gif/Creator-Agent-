@@ -41,6 +41,8 @@ sealed class CreatorWindow : Form {
     static extern bool FlutterDesktopViewControllerHandleTopLevelWindowProc(IntPtr c, IntPtr h, int m, IntPtr w, IntPtr l, out IntPtr result);
     [DllImport("user32.dll")] static extern IntPtr SetParent(IntPtr child, IntPtr parent);
     [DllImport("user32.dll")] static extern bool MoveWindow(IntPtr h, int left, int top, int w, int height, bool repaint);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int index, int value);
     [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr h);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attr, ref int value, int size);
@@ -137,6 +139,8 @@ sealed class CreatorWindow : Form {
         if (controller == IntPtr.Zero) throw new Exception("Could not create the application window.");
         child = FlutterDesktopViewGetHWND(FlutterDesktopViewControllerGetView(controller));
         SetParent(child, Handle);
+        // Without WS_CLIPSIBLINGS a Flutter frame paints over the video above it.
+        SetWindowLong(child, -16, GetWindowLong(child, -16) | 0x04000000);
         UpdateChild();
         playerMessages = OnPlayerMessage;
         FlutterDesktopMessengerSetCallback(FlutterDesktopEngineGetMessenger(instance), "studio.creator/player", playerMessages, IntPtr.Zero);
