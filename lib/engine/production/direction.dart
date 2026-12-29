@@ -1393,7 +1393,7 @@ Future<DirectionStep?> directProduction({
   }
   if (d.outcome == DesiredOutcome.export) {
     return blocked(
-      'The private export request is saved. This build needs the packaging service to continue.',
+      'The packaging service needs a finished, privately approved version. Review the item, then ask me to export it again.',
     );
   }
   final inspection =
