@@ -65,6 +65,10 @@ def find_bin(name: str) -> str | None:
         ):
             if candidate.is_file():
                 return str(candidate)
+        if name == "piper":
+            bundled = Path(engines).parent / "piper" / "piper" / "piper.exe"
+            if bundled.is_file():
+                return str(bundled)
     hit = shutil.which(name)
     if hit:
         return hit

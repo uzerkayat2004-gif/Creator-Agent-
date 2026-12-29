@@ -24,6 +24,17 @@ def captions(shots):
 
 
 class FootageMediaTools(unittest.TestCase):
+    def test_bundled_piper_resolves_without_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            piper = Path(tmp) / "piper" / "piper" / "piper.exe"
+            piper.parent.mkdir(parents=True)
+            piper.touch()
+            with patch.dict(os.environ, {
+                "CREATOR_AGENT_ENGINES": str(Path(tmp) / "engines"),
+                "PATH": "",
+            }, clear=True):
+                self.assertEqual(kit.find_bin("piper"), str(piper))
+
     def test_probe_resolves_beside_ffmpeg_without_path(self):
         for suffix in ((".exe",) if os.name == "nt" else ("", ".exe")):
             with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as tmp:

@@ -60,8 +60,11 @@ $whisperZip = Join-Path $cache 'whisper-bin-x64.zip'
 Get-File 'https://github.com/ggerganov/whisper.cpp/releases/download/v1.7.6/whisper-bin-x64.zip' $whisperZip
 $whisperExtract = Join-Path $cache 'whisper'
 Expand-Zip $whisperZip $whisperExtract
-$whisperExe = Get-ChildItem $whisperExtract -Recurse -Include 'whisper-cli.exe','main.exe' | Select-Object -First 1
-if ($whisperExe) { Copy-Item $whisperExe.FullName (Join-Path $engines 'whisper-cli.exe') -Force }
+$whisperExe = Get-ChildItem $whisperExtract -Recurse -File -Filter 'whisper-cli.exe' | Select-Object -First 1
+if (-not $whisperExe) { throw 'Missing whisper-cli.exe in the Whisper archive' }
+foreach ($file in 'whisper-cli.exe', 'whisper.dll', 'ggml.dll', 'ggml-base.dll', 'ggml-cpu.dll') {
+    Copy-Item -LiteralPath (Join-Path $whisperExe.DirectoryName $file) -Destination $engines -Force
+}
 $modelPath = Join-Path $engines $WhisperModel
 Get-File "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$WhisperModel" $modelPath
 
@@ -70,6 +73,12 @@ $piperZip = Join-Path $cache 'piper_windows_amd64.zip'
 Get-File 'https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip' $piperZip
 $piperExtract = Join-Path $dest 'piper'
 Expand-Zip $piperZip $piperExtract
+$piperDir = Join-Path $piperExtract 'piper'
+foreach ($file in 'vcruntime140.dll', 'vcruntime140_1.dll') {
+    foreach ($target in $engines, $piperDir) {
+        Copy-Item -LiteralPath (Join-Path $pythonDir $file) -Destination $target -Force
+    }
+}
 $voice = Join-Path $engines 'en_US-lessac-medium.onnx'
 Get-File 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx' $voice
 Get-File 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json' "$voice.json"

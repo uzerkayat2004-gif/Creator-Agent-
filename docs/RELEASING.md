@@ -17,6 +17,13 @@ The Windows app checks `https://github.com/uzerkayat2004-gif/Creator-Agent-/rele
 
 ## Local Windows build
 
+Install the [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe) on build and target machines. Whisper needs the OpenMP runtime (vcomp140.dll); the embedded Python runtime alone does not supply it. After refreshing the runtime, check both engines without relying on tools on PATH:
+
+```powershell
+.\build\bundled-runtime\engines\whisper-cli.exe -h
+.\build\bundled-runtime\piper\piper\piper.exe --help
+```
+
 ```powershell
 . .\tool\environment.ps1
 .\tool\fetch-bundled-runtime.ps1
