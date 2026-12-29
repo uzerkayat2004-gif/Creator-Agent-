@@ -96,7 +96,7 @@ extension Learning on CreatorOps {
           ),
       'Check the publication time.',
     );
-    final path = u.path;
+    final path = u!.path;
     final postId = switch (j['provider']) {
       'x' => RegExp(r'^/(?:\w+|i/web)/status/(\d+)/?$').firstMatch(path)?[1],
       'youtube' =>
