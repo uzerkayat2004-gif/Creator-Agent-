@@ -135,7 +135,9 @@ final class CreatorOps {
   check(j);
   final due=_time(j['at']);
   _check(!due.isBefore(clock.subtract(const Duration(minutes:10))),'Choose a new time.');
-  _check(!jobs.any((x)=>x!=j&&same(x,j)&&{'scheduled','ready','sending','processing','uncertain'}.contains(x['state'])&&_time(x['at']).difference(due).inMinutes.abs()<10),'Another release occupies this slot.');
+  _check(!jobs.any((x)=>x!=j&&same(x,j)&&(
+   ({'scheduled','ready','sending','processing','uncertain'}.contains(x['state'])&&_time(x['at']).difference(due).inMinutes.abs()<10)||
+   ({'incident','processing','uncertain','sending','scheduled','ready','reported'}.contains(x['state'])&&x['fingerprint']==j['fingerprint']))),'Check the existing attempt or choose another slot.');
   j['approval']=_signature(j);j['expires']=_stamp(due.add(const Duration(minutes:15)));
   _event(j,'scheduled','Approved locally. Keep this PC awake.');
  }
@@ -173,8 +175,12 @@ final class CreatorOps {
       continue;
     }
     if(j['state']!='scheduled'||clock.isBefore(_time(j['at'])))continue;
+    if(_time(j['expires'])!=_time(j['at']).add(const Duration(minutes:15))){_event(j,'blocked','Review the time again.');continue;}
     if(!clock.isBefore(_time(j['expires']))){_event(j,'missed','Window closed. Choose a new time.');continue;}
     if(w.inQuietHours(w.creatorLocal(clock)))continue;
+    if(jobs.any((x)=>x!=j&&same(x,j)&&x['attemptAt']!=null&&clock.difference(_time(x['attemptAt'])).inMinutes<10)){
+      _event(j,'blocked','Another attempt was made within ten minutes.');continue;
+    }
     try{
      check(j);
      _check(j['approval']==_signature(j)&&(j['rule']==null||eligible(j)),'Approval or rule no longer applies.');

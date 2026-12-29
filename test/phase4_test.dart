@@ -43,6 +43,30 @@ test('lost response survives restart, lookup only, no live data',()async{
  expect(o.jobs.single['state'],'rehearsed');expect(lab.sent,1);expect(o.jobs.single['remote'],'lab-1');
  expect(w.rows('releases'),isEmpty);
 });
+test('recovery for processing, incident and partial acceptance',()async{
+ for(final a in ['processing','wrong','visibility','partial','missing','failed']){
+  final j=make(account:a);lab.next=a;o.decide(j,'approve');await o.tick();await o.tick();
+  expect(j['state'],switch(a){'wrong'||'visibility'=>'incident','failed'=>'failed','missing'=>'uncertain',_=>'processing'});
+  if(a=='processing'){lab.receipts[j['attempt']]!['status']='complete';await o.tick();expect(j['state'],'rehearsed');}
+  if(a=='missing'){expect(()=>o.decide(make(account:a),'approve'),throwsStateError);}
+ }
+ expect(lab.sent,6);
+});
+test('clock, conflict, fresh approval and cancel',()async{
+ final j=make(delay:10);o.decide(j,'approve');expect(()=>o.decide(make(delay:11),'approve'),throwsStateError);
+ final t=o.resolve('tomorrow at 8 pm');expect(t,DateTime.utc(2026,8,2,20));
+ expect(()=>o.resolve('tomorrow at 8'),throwsStateError);
+ o.reschedule(j,t);expect(j['approval'],isNull);o.decide(j,'approve');
+ w.data['timeZoneOffsetMinutes']=60;
+ clock=t;await o.tick();expect(j['state'],'blocked');o.decide(j,'cancel');expect(lab.sent,0);
+});
+test('revoked rule and read-only device fail closed',()async{
+ final rule=o.founderRule('a','general');
+ final j=o.prepare(post,'X',account:'a',at:clock,rule:rule['id']);expect(o.eligible(j),true);
+ o.decide(j,'approve');o.revoke(rule);await o.tick();expect(j['state'],'blocked');
+ expect(()=>CreatorOps(w,owner:()=>false).decide(j,'cancel'),throwsStateError);
+ expect(lab.sent,0);
+});
 test('missed and paused slots do not run on wake',()async{
  final j=make(delay:5);o.decide(j,'approve');o.pause('account:alice',true);
  clock=clock.add(const Duration(minutes:6));await o.tick();expect(lab.sent,0);
