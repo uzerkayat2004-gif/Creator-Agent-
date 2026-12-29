@@ -11,6 +11,9 @@ extension _DraftReview on WorkspaceReviewStore {
               (p['projectId'] ?? HomeWork.id) == scope.projectId &&
               (p['workItemId'] ?? p['itemId']) == scope.itemId &&
               (p['itemId'] == null || p['itemId'] == scope.itemId) &&
+              (postId != null ||
+                  !FounderDrafts.draftChannels(p)
+                      .every((c) => _isDesign(p, c))) &&
               (postId == null || p['id'] == postId),
         )
         .singleOrNull;
@@ -62,6 +65,9 @@ extension _DraftReview on WorkspaceReviewStore {
           ? revision?.approvalState == PublicationState.approvedPrivate
           : ws.draftReview(draft, name) == 'approved',
       feedback: _feedback(id, current.id, digest, '$account'),
+      beforeFeedback: before == null
+          ? const []
+          : _feedback(id, before.id, null, '$account', previousVersion: true),
       actions: {
         ReviewAction.feedback,
         if (layout != null && plain(name).isNotEmpty && !_renderBusy)
@@ -85,8 +91,21 @@ extension _DraftReview on WorkspaceReviewStore {
     String id,
     String revision,
     String? digest,
-    String account,
-  ) => [
+    String account, {
+    bool previousVersion = false,
+  }) => [
+    for (final note in ws.rows('privateReviewNotes'))
+      if (note['projectId'] == scope.projectId &&
+          note['itemId'] == scope.itemId &&
+          note['variantId'] == id &&
+          note['revisionId'] == revision &&
+          (previousVersion || note['digest'] == digest) &&
+          note['accountRef'] == account)
+        [
+          if (note['slide'] case final int i) 'Slide ${i + 1}',
+          if (note['positionMs'] case final int ms when ms > 0) reviewTime(ms),
+          plain(note['text'], 'Private note saved.'),
+        ].join(' · '),
     for (final record in ctrl.work.jobs)
       if (reviewScope(record) case final previous?
           when previous.projectId == scope.projectId &&
@@ -110,8 +129,9 @@ extension _DraftReview on WorkspaceReviewStore {
       throw StateError('Note unavailable');
     }
     // Keep this off the draft fields exposed to tools and exported packages.
-    final notes = (job['privateReviewNotes'] ??= <Data>[]) as List;
-    notes.add(<String, dynamic>{
+    ws.rows('privateReviewNotes').add(<String, dynamic>{
+      'projectId': scope.projectId,
+      'itemId': scope.itemId,
       'variantId': variant.id,
       'revisionId': variant.current.id,
       'digest': variant.draftDigest,

@@ -722,6 +722,7 @@ void main() {
       expect(second.current.changed, isNotEmpty);
       expect(second.current.changed, contains('Frames 240–359'));
       expect(second.feedback, isEmpty);
+      expect(second.beforeFeedback, ['Keep the pause.']);
       await expectLater(
         store.apply(
           ReviewCommand(store.status().scope, ReviewAction.finish, variant: x),

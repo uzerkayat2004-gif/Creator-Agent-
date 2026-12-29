@@ -119,6 +119,14 @@ extension _TimelineReview on WorkspaceReviewStore {
       destination: 'Main cut',
       current: current,
       before: parent == null ? null : _cut(parent),
+      beforeFeedback: parent == null
+          ? const []
+          : _feedback(
+              WorkspaceReviewStore._mainCut,
+              'timeline:${parent.version}',
+              null,
+              account,
+            ),
       pinned: timelines.pinned(scope.itemId) == main.version,
       feedback: _feedback(
         WorkspaceReviewStore._mainCut,

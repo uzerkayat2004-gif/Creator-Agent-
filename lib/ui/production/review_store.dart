@@ -6,15 +6,18 @@ import 'package:crypto/crypto.dart';
 import '../../data/workspace.dart';
 import '../../data/workspace_contracts.dart';
 import '../../engine/agent_controller.dart';
+import '../../engine/capability_policy.dart';
 import '../../engine/production/plan_import.dart';
 import '../../engine/production/timeline.dart';
 import '../../engine/production/timeline_ops.dart' show diff;
 import '../../engine/production/timeline_store.dart';
+import '../../tools/visual_tool.dart';
 import '../video_view.dart';
 import 'review.dart';
 
 part 'review_drafts.dart';
 part 'review_timeline.dart';
+part 'review_visuals.dart';
 
 /// Keep reading a review separate from requesting edits or renders.
 ReviewStore productionReviewStore(AgentController ctrl, ReviewScope scope) =>
@@ -79,6 +82,15 @@ class WorkspaceReviewStore implements ReviewStore {
 
   @override
   ReviewStatus status() {
+    if (_artworkOnly) {
+      final post = _artworkPost;
+      return ReviewStatus(
+        scope: scope,
+        title: plain(post['source'], 'Private artwork'),
+        phase: ReviewPhase.ready,
+        revision: post['updatedAt'],
+      );
+    }
     final data = job;
     final state = data['status'];
     final phase = state == 'superseded'
@@ -163,7 +175,9 @@ class WorkspaceReviewStore implements ReviewStore {
 
   @override
   Future<ReviewResult> apply(ReviewCommand command) async {
-    if (command.scope != scope) throw StateError('Wrong item');
+    if (command.scope != scope || ctrl.phoneLink.isReader) {
+      throw StateError('Wrong item or read-only device');
+    }
     final statusNow = status();
     final requested = command.variant;
     if (requested != null) {
@@ -200,6 +214,7 @@ class WorkspaceReviewStore implements ReviewStore {
       }
       status();
       if (command.action == ReviewAction.feedback) return _note(command);
+      if (latest.id.startsWith('visual:')) return _editVisual(command, latest);
       if (requested.id == _mainCut) return _manager(command);
       if (command.action == ReviewAction.finish) {
         if (requested.renderTarget == null ||
@@ -248,12 +263,14 @@ class WorkspaceReviewStore implements ReviewStore {
   @override
   Future<List<ReviewVariant>> load() async {
     status();
+    if (_artworkOnly) return _visuals(_artworkPost);
     final variants = <ReviewVariant>[];
     final main = timelines.load(scope.itemId);
     final draft = _post;
     final channels = draft == null
         ? <String>[]
-        : FounderDrafts.draftChannels(draft);
+        : (FounderDrafts.draftChannels(draft)
+            ..removeWhere((c) => _isDesign(draft, c)));
     for (final entry in item.activeVariantIds.entries) {
       final variant = ws.contentVariant(entry.value);
       if (variant == null ||
@@ -275,6 +292,7 @@ class WorkspaceReviewStore implements ReviewStore {
           .where((r) => r.id == variant.currentRevisionId)
           .firstOrNull;
       if (current == null) continue;
+      if (current.content['production']?['design'] != null) continue;
       if (current.content['postId'] != null &&
           current.content['postId'] != draft?['id']) {
         continue;
@@ -308,6 +326,13 @@ class WorkspaceReviewStore implements ReviewStore {
           null,
         ),
       );
+    }
+    for (final post in ws.rows('posts')) {
+      final visualScope = artworkScope(ws, post);
+      if (visualScope?.projectId == scope.projectId &&
+          visualScope?.itemId == scope.itemId) {
+        variants.addAll(_visuals(post));
+      }
     }
     if (main != null) variants.insert(0, _mainVariant(main));
     return variants;

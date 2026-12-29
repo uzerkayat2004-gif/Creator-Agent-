@@ -4802,6 +4802,8 @@ class _DeskState extends State<Desk> {
               ),
             ),
           ),
+        if (post != null && (isHome || project != null))
+          ?artworkReviewLink(ctrl, post, isHome ? HomeWork.id : project!['id'] as String),
         if (m['sourceCards'] is List && (m['sourceCards'] as List).isNotEmpty)
           richSourceStrip(
             cards: (m['sourceCards'] as List).cast<Data>(),

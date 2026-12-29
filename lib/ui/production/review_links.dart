@@ -24,6 +24,18 @@ void openProductionReview(
   );
 }
 
+Widget? artworkReviewLink(AgentController ctrl, Data post, String projectId) {
+  final scope = artworkScope(ctrl.workspace, post);
+  if (scope == null || scope.projectId != projectId) return null;
+  return Builder(
+    builder: (context) => TextButton.icon(
+      onPressed: () => openProductionReview(context, ctrl, scope),
+      icon: const Icon(Icons.collections_outlined),
+      label: const Text('Review artwork'),
+    ),
+  );
+}
+
 /// The newest job for an item owns the decision. Never reopen a question
 /// from an earlier attempt, or a project job in a different chat.
 Iterable<ReviewScope> _items(AgentController ctrl, String projectId) sync* {
