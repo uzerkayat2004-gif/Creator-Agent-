@@ -2174,7 +2174,7 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
     return doc, total
 
 
-def _capture_composition(page, folder: Path, fps: int, count: int) -> tuple[list[str], int]:
+def _capture_composition(page, folder: Path, fps: int, count: int) -> tuple[list[str], int, str]:
     # Long cuts hold their background. Capture only animation ranges and cue
     # changes; FFmpeg holds each static frame to the next absolute boundary.
     frames = page.evaluate("""([fps, count]) => {
@@ -2204,15 +2204,17 @@ def _capture_composition(page, folder: Path, fps: int, count: int) -> tuple[list
         page.screenshot(path=str(folder / name), type="jpeg", quality=88)
         if frames:
             end = frames[n+1] if n+1 < len(frames) else count
-            micros = round(end * 1e6 / fps) - round(idx * 1e6 / fps)
-            manifest.extend([f"file {name}", f"option framerate {fps}", f"duration {micros / 1e6:.6f}"])
+            # FFmpeg 4.4 lacks concat's per-file framerate option. Use one
+            # default JPEG tick (1/25 s) per source frame, then restore fps
+            # before converting to 30 fps so adjacent inserts stay distinct.
+            manifest.extend([f"file {name}", f"duration {(end - idx) / 25:.2f}"])
     if not frames:
-        return ["-framerate", str(fps), "-i", str(folder / "f_%05d.jpg")], count
+        return ["-framerate", str(fps), "-i", str(folder / "f_%05d.jpg")], count, ""
     # Only generated numeric frame names enter this manifest, never media paths.
-    manifest.extend([f"file {name}", f"option framerate {fps}"])
+    manifest.append(f"file {name}")
     path = folder / "frames.ffconcat"
     path.write_text("\n".join(manifest) + "\n", encoding="ascii")
-    return ["-f", "concat", "-safe", "0", "-i", str(path)], len(frames)
+    return ["-f", "concat", "-i", str(path)], len(frames), f"settb=AVTB,setpts=PTS*25/{fps},"
 
 
 def render_hyperframes(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
@@ -2275,14 +2277,14 @@ def render_hyperframes(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
                 try:
                     page = browser.new_page(viewport={"width": vw, "height": vh}, device_scale_factor=1.0 if scale >= 0.99 else 0.5)
                     page.goto(html_path.as_uri(), wait_until="load")
-                    before, captured = _capture_composition(page, Path(frames_dir), fps, frame_count)
+                    before, captured, clock = _capture_composition(page, Path(frames_dir), fps, frame_count)
                 finally:
                     browser.close()
 
             if audio_path:
                 before += ["-i", audio_path, "-map", "0:v:0", "-map", "1:a:0", "-af", "apad", "-c:a", "aac"]
             # Hold the last picture for a voice tail without moving earlier cuts.
-            timing = f"fps=30,tpad=stop_mode=clone:stop_duration={target_sec-total_sec+1}"
+            timing = clock + f"fps=30,tpad=stop_mode=clone:stop_duration={target_sec-total_sec+1}"
             before += ["-t", str(target_sec)]
             before += ["-vf", f"scale={vw}:{vh}:flags=lanczos,format=yuv420p," + timing]
             encoder = _encode(ffmpeg, "final export", before, ["-movflags", "+faststart"], mp4_path,
