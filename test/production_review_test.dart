@@ -167,6 +167,12 @@ class TestReview implements ReviewStore {
   }
 }
 
+void retainPackage(String path, String name) {
+  if (Platform.environment['REVIEW_CAPTURES'] != '1') return;
+  final out = Directory('build/review-captures')..createSync();
+  File(path).copySync('${out.path}/$name.zip');
+}
+
 void size(WidgetTester t, Size size) {
   t.view.devicePixelRatio = 1;
   t.view.physicalSize = size;
@@ -677,6 +683,16 @@ void main() {
       );
       final x = (await store.load()).singleWhere((v) => v.destination == 'X');
       expect(x.current.video, p.job['files'].first);
+      final digest = p.job['videoSha256'];
+      p.job['videoSha256'] = 'wrong digest';
+      await expectLater(
+        store.apply(
+          ReviewCommand(store.status().scope, ReviewAction.approve, variant: x),
+        ),
+        throwsStateError,
+      );
+      expect(p.ws.draftReview(post, 'X'), isNot('approved'));
+      p.job['videoSha256'] = digest;
       await expectLater(
         store.apply(
           ReviewCommand(store.status().scope, ReviewAction.export, variant: x),
@@ -716,6 +732,10 @@ void main() {
         );
         expect(opened['ok'], true, reason: '$opened');
         expect(jsonEncode(opened['manifest']), contains(p.job['videoSha256']));
+        retainPackage(
+          path,
+          variant.draftDigest == null ? 'standalone' : 'linked',
+        );
         expect(
           jsonEncode(opened['manifest']),
           isNot(contains('Keep the pause.')),
