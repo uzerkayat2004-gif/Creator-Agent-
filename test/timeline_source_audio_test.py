@@ -68,6 +68,12 @@ class SourceAudio(unittest.TestCase):
         self.assertTrue(cached["chapters"][0]["reused"])
         self.assertEqual(cached["sourceFindings"], [warning])
 
+        self.doc["assets"][0]["allowStems"] = False
+        stems = tr.stems(self.job(**selected))
+        self.assertEqual(stems["stems"], [])
+        self.assertEqual(stems["withheldRoles"], ["dialogue"])
+        self.assertEqual(stems["sourceFindings"], [warning])
+
     def test_native_channel_loss_not_mono_or_pause(self):
         self.record("0.5*sin(2*PI*440*t)|0")
         warning, = tr.source_audio_findings(self.job())
