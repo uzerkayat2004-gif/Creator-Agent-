@@ -3,7 +3,8 @@ part of 'private_handoff.dart';
 /// Resolve media exclusively from the checked output manifest. Review is
 /// revision-specific; a pin or a successful preview isn't private approval.
 final class _Cut {
-  _Cut(this.host, this.job);
+  _Cut(this.host, this.job, {this.attached = false});
+  final bool attached;
   final PrivateHandoff host;
   final Data job;
   Workspace get ws => host.ws;
@@ -19,10 +20,12 @@ final class _Cut {
 
   bool permits(Data asset) => assets.any(
     (a) =>
-        a['path'] == asset['path'] &&
-        a['sha256'] == asset['sha256'] &&
-        a['role'] == asset['role'] &&
-        a['rightsStatus'] == asset['rightsStatus'],
+        timelineDigest(a) == timelineDigest(asset) ||
+        (a['dependencies'] as List? ?? []).any(
+          (dep) =>
+              dep['allowExport'] != false &&
+              timelineDigest(dep) == timelineDigest(asset),
+        ),
   );
 
   ContentRevision check() {
@@ -51,6 +54,9 @@ final class _Cut {
     final r = ContentRevision.fromJson(revision);
     final variant = ws.contentVariant(r.variantId);
     final approved =
+        attached &&
+            timeline &&
+            r.approvalState == PublicationState.privateReview ||
         r.approvalState == PublicationState.approvedPrivate ||
         !timeline &&
             ws.approvals.any(
@@ -79,6 +85,12 @@ final class _Cut {
       final active = store.load(item);
       final label = job['variant'];
       if (job['quality'] != 'finish' ||
+          !TimelineOutputs.usable(job, store) ||
+          edit.assets.any(
+            (asset) =>
+                asset.data['allowExport'] == false &&
+                edit.clips.any((c) => c.assetId == asset.id),
+          ) ||
           job['variantId'] != r.variantId ||
           job['policyVersion'] !=
               WorkspacePolicy.fromLegacyProject(p).policyVersion ||
@@ -107,6 +119,7 @@ final class _Cut {
       job['variant'],
       job['videoSha256'],
       job['payloadKey'],
+      job['timelineAssets'],
       if (!timeline) _cover,
     ]);
     snapshot ??= key;
@@ -176,12 +189,11 @@ final class _Cut {
       return {'format': 'video', 'assets': assets};
     }
     await PlanImport(root).verify(edit);
-    final video = await _file(
-      'video',
-      paths.single,
-      expected: job['videoSha256'],
-    );
-    if (job['videoSha256'] == null) {
+    final outputs = (job['timelineAssets'] as List).cast<Data>();
+    final video = outputs.first;
+    if (job['videoSha256'] == null ||
+        job['videoSha256'] != video['sha256'] ||
+        paths.single != projectFile(root, video['path']).path) {
       throw StateError('Finish and approve the cut again to verify its media.');
     }
     final cues =
@@ -190,6 +202,7 @@ final class _Cut {
     int start = 0, end = edit.frames;
     final notes = <String>[];
     if (extract != null) {
+      await checkMediaHash(root, video['path'], video['sha256']);
       final clock = edit.timebase;
       final choices = ClipChoice.fromCues(
         assetId: r.id,
@@ -221,31 +234,59 @@ final class _Cut {
         'Extract $extract · frames [$start, $end) at ${edit.rate}: ${choice.context}',
       );
     } else {
-      assets.add(video);
-      assets.add(
-        await _file('timeline', store.timelineFile(item, edit.version).path),
-      );
+      assets.addAll(outputs);
     }
     final active = edit.clips.where(
       (c) => c.start < end && c.end > start && !edit.track(c.trackId).muted,
     );
-    final audio = active.where((c) => edit.track(c.trackId).kind == 'audio');
-    final stems =
-        audio.isNotEmpty &&
-        audio.every(
-          (c) =>
-              c.assetId != null &&
-              edit.asset(c.assetId!).rightsStatus == 'creatorOwned' &&
-              edit.asset(c.assetId!).data['allowExport'] == true,
-        );
     final cap = cues.any((c) => c.start < end && c.end > start);
+    if (extract != null) {
+      await _extract(
+        start,
+        end,
+        extract,
+        outputs.any((a) => a['role'] == 'stem'),
+      );
+    }
+    await PlanImport(root).verify(edit);
+    check();
+    return {
+      'format': 'video',
+      'assets': assets,
+      if (cap)
+        'captions': assets.firstWhere((a) => a['role'] == 'captions')['path'],
+      'shotNotes': [
+        ...notes,
+        if (extract == null)
+          for (final c in active)
+            if (edit.track(c.trackId).kind == 'video')
+              '${edit.track(c.trackId).role} · frames [${c.start}, ${c.end}) at ${edit.rate}',
+      ],
+      'chapters': [
+        for (final c in edit.chapters)
+          if (c.start < end && c.end > start)
+            {
+              'title': c.title,
+              'start': (c.start - start).clamp(0, end - start),
+              'end': (c.end - start).clamp(0, end - start),
+            },
+      ],
+      'credits': [
+        for (final id in active.map((c) => c.assetId).nonNulls.toSet())
+          if (edit.asset(id).data['attribution'] case final String credit)
+            credit,
+      ],
+    };
+  }
+
+  Future<void> _extract(int start, int end, int extract, bool stems) async {
     final args = <String, dynamic>{
       'timelinePath': store.timelineFile(item, edit.version).path,
       'variant': ?job['variant'],
-      if (extract != null) 'range': [start, end],
+      'range': [start, end],
       'quality': 'final',
     };
-    final key = timelineDigest([snapshot, start, end, stems, cap, extract]);
+    final key = timelineDigest([snapshot, start, end, stems, extract]);
     final saved = (job['handoffMedia'] ??= <String, dynamic>{}) as Data;
     final derived = <Data>[];
     Future<Data> invoke(String tool, [Data extra = const {}]) async {
@@ -272,7 +313,8 @@ final class _Cut {
         );
       }
     } else {
-      for (final mode in [if (extract != null) 'burned', if (cap) 'clean']) {
+      final captions = await invoke('captions_export');
+      for (final mode in ['burned', 'clean']) {
         final result = await invoke('timeline_render', {'captions': mode});
         final file = await _file(
           mode == 'clean' ? 'clean' : 'video',
@@ -281,8 +323,13 @@ final class _Cut {
         final checked = await invoke('timeline_check', {
           'videoPath': projectFile(root, file['path']).path,
           'captions': mode,
+          'srtPath': captions['srtPath'],
+          'vttPath': captions['vttPath'],
         });
         if (result['frames'] != end - start ||
+            checked['measured']?['decodedFrames'] != end - start ||
+            checked['measured']?['captionErrorMs'] != 0 ||
+            checked['measured']?['vttErrorMs'] != 0 ||
             (checked['findings'] as List).any(
               (f) =>
                   const {'error', 'fatal', 'blocking'}.contains(f['severity']),
@@ -291,11 +338,8 @@ final class _Cut {
         }
         derived.add(file);
       }
-      if (cap) {
-        final captions = await invoke('captions_export');
-        for (final format in ['srt', 'vtt']) {
-          derived.add(await _file('captions', captions['${format}Path']));
-        }
+      for (final format in ['srt', 'vtt']) {
+        derived.add(await _file('captions', captions['${format}Path']));
       }
       if (stems) {
         final result = await invoke('timeline_stems');
@@ -307,28 +351,5 @@ final class _Cut {
       ws.save();
     }
     assets.addAll(derived);
-    await PlanImport(root).verify(edit);
-    check();
-    return {
-      'format': 'video',
-      'assets': assets,
-      if (cap)
-        'captions': assets.firstWhere((a) => a['role'] == 'captions')['path'],
-      'shotNotes': notes,
-      'chapters': [
-        for (final c in edit.chapters)
-          if (c.start < end && c.end > start)
-            {
-              'title': c.title,
-              'start': (c.start - start).clamp(0, end - start),
-              'end': (c.end - start).clamp(0, end - start),
-            },
-      ],
-      'credits': [
-        for (final id in active.map((c) => c.assetId).nonNulls.toSet())
-          if (edit.asset(id).data['attribution'] case final String credit)
-            credit,
-      ],
-    };
   }
 }

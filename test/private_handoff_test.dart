@@ -255,7 +255,7 @@ void main() {
     final variant = opened['manifest']['variants'].single;
     expect(
       [for (final a in variant['assets']) a['role']],
-      ['video', 'timeline', 'clean', 'captions', 'captions'],
+      ['video', 'captions', 'captions', 'clean', 'timeline'],
     );
     expect(variant['captions'], endsWith('.srt'));
     expect(variant['chapters'].single['end'], 72);

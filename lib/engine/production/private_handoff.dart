@@ -9,6 +9,7 @@ import 'deliverables.dart';
 import 'format_profiles.dart';
 import 'plan_import.dart';
 import 'timeline.dart';
+import 'timeline_outputs.dart';
 import 'timeline_store.dart';
 
 part 'handoff_media.dart';
@@ -128,7 +129,7 @@ final class PrivateHandoff {
       }
       final files = ws.draftFiles(post, label);
       if (files.isNotEmpty) {
-        if (design || files.length != 1 || files.single['role'] != 'cut') {
+        if (files.length != 1 || files.single['role'] != 'cut') {
           throw StateError(
             'Link a checked cut or a rights-cleared design before export.',
           );
@@ -147,7 +148,26 @@ final class PrivateHandoff {
         if (job == null) {
           throw StateError('Review the attached cut in this item first.');
         }
-        final cut = cuts.putIfAbsent(label, () => _Cut(this, job));
+        final attached =
+            variant['timelineJobId'] == job['id'] && job['id'] != null;
+        if (attached &&
+            !TimelineOutputs.current(
+              ws,
+              TimelineStore(toolkit.workspaceOutputDir(project)),
+              post,
+              label,
+              variant,
+            )) {
+          throw StateError('Review the current cut and its permissions.');
+        }
+        if (job['timelineJob'] == true &&
+            job['videoSha256'] != file['sha256']) {
+          throw StateError('The attached cut changed. Review it again.');
+        }
+        final cut = cuts.putIfAbsent(
+          label,
+          () => _Cut(this, job, attached: attached),
+        );
         if (!identical(job, cut.job)) {
           throw StateError('Check the current cut.');
         }
@@ -157,7 +177,18 @@ final class PrivateHandoff {
               extract == null) {
             throw StateError('The attached cut changed. Review it again.');
           }
-          variant.addAll(ready);
+          if (attached && extract == null) {
+            // The reviewed draft may also contain artwork and a VTT preference.
+            variant['shotNotes'] = [
+              ...?variant['shotNotes'],
+              ...ready['shotNotes'],
+            ];
+            variant['credits'] = [...?variant['credits'], ...ready['credits']];
+          } else {
+            variant.remove('timelineJobId');
+            variant.remove('cover');
+            variant.addAll(ready);
+          }
         }
       }
       return variant;
@@ -166,7 +197,7 @@ final class PrivateHandoff {
     for (final label in labels) {
       read(label);
     }
-    if (extract != null && cuts.length != 1) {
+    if (extract != null && (cuts.length != 1 || labels.length != 1)) {
       throw StateError('Select one approved video for the extract.');
     }
     for (final entry in cuts.entries) {
@@ -178,8 +209,8 @@ final class PrivateHandoff {
       reviewedVariants: () => [for (final label in labels) read(label)],
       grantCurrent: (variant, asset) {
         final label = variant['channel'];
-        return checks[label]?.call(variant, asset) ??
-            (asset == null || cuts[label]?.permits(asset) == true);
+        if (asset != null && cuts[label]?.permits(asset) == true) return true;
+        return checks[label]?.call(variant, asset) ?? asset == null;
       },
     );
   }
@@ -197,6 +228,7 @@ final class PrivateHandoff {
           {
             'projectId': cut.project,
             'itemId': cut.item,
+            'timelineVariant': job['variant'],
             'destination': FormatProfile.forDestination(
               label,
               'video',

@@ -6,6 +6,7 @@ import '../../tools/creator_toolkit.dart';
 import 'format_profiles.dart';
 import 'plan_import.dart';
 import 'timeline.dart';
+import 'timeline_outputs.dart';
 import 'timeline_store.dart';
 
 /// Host authority. Check the current item and account when asset is null,
@@ -408,11 +409,24 @@ final class Deliverables {
     final project = variants.first['projectId'] as String;
     final item = variants.first['itemId'] as String;
     final grants = <String, Data>{};
-    final timelines = <String>{};
+    final timelines = <(String, String?)>{};
     void recheck() {
       final currentVersions = read();
+      if (currentVersions.length != variants.length) {
+        throw StateError('The selected versions changed.');
+      }
       for (final (index, v) in variants.indexed) {
         final live = currentVersions[index];
+        if (v['timelineJobId'] != null &&
+            !TimelineOutputs.current(
+              workspace,
+              TimelineStore(toolkit.workspaceOutputDir(project)),
+              post,
+              channels[index],
+              v,
+            )) {
+          throw StateError('Review the current cut and its permissions.');
+        }
         if (v['approval'] != 'approved' ||
             v['projectId'] != project ||
             v['itemId'] != item ||
@@ -424,7 +438,12 @@ final class Deliverables {
         }
         final assets = (v['assets'] as List? ?? const []).cast<Data>();
         for (final use in assets.expand(_uses)) {
-          if (use['role'] == 'timeline') timelines.add(use['path'] as String);
+          if (use['role'] == 'timeline') {
+            timelines.add((
+              use['path'] as String,
+              v['timelineVariant'] as String?,
+            ));
+          }
           if (!grantCurrent(_copy(v), _copy(use))) {
             throw StateError('Check permission for this file.');
           }
@@ -441,19 +460,15 @@ final class Deliverables {
     }
 
     Future<void> verifyCuts() async {
-      for (final path in timelines) {
+      for (final (path, layout) in timelines) {
         final store = TimelineStore(toolkit.workspaceOutputDir(project));
         final active = store.load(item);
-        final preserved = reviewedVariants == null
-            ? const <int>[]
-            : (active?.data['preservedVariants'] as Map?)?.values
-                      .whereType<int>() ??
-                  const <int>[];
-        final version = [if (active != null) active.version, ...preserved]
-            .where((n) => path == 'production/$item/timeline_v$n.json')
-            .firstOrNull;
-        final timeline = version == null ? null : store.load(item, version);
-        if (timeline == null) {
+        final pinned = layout == null
+            ? null
+            : active?.data['preservedVariants']?[layout];
+        final timeline = pinned == null ? active : store.load(item, pinned);
+        if (timeline == null ||
+            path != 'production/$item/timeline_v${timeline.version}.json') {
           throw StateError('Review the current cut before export.');
         }
         await checkMediaHash(store.projectDir, path, grants[path]!['sha256']);

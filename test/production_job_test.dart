@@ -21,6 +21,8 @@ class RenderDouble extends WorkToolkit {
   bool hasAudio = true;
   bool wrongLength = false;
   bool blocking = false;
+  bool badStem = false;
+  bool badVtt = false;
   final dimensions = <String, Data>{};
 
   @override
@@ -43,7 +45,7 @@ class RenderDouble extends WorkToolkit {
         );
         final file = TimelineStore(outputDirFor(projectId)).file(
           t.itemId,
-          'renders/${t.version}-${args['quality']}-${args['variant']}.mp4',
+          'renders/${t.version}-${args['quality']}-${args['variant']}-${args['captions']}.mp4',
         );
         file.parent.createSync(recursive: true);
         file.writeAsStringSync('simulated render');
@@ -59,15 +61,48 @@ class RenderDouble extends WorkToolkit {
         };
         writeTimelineRecord(File(args['receiptPath']), result);
         return result;
+      case 'captions_export':
+      case 'timeline_stems':
+        final t = Timeline.fromJson(
+          jsonDecode(File(args['timelinePath']).readAsStringSync()),
+        );
+        String companion(String name) {
+          final path = 'production/${t.itemId}/renders/${t.version}-${args['variant']}-$name';
+          projectFile(outputDirFor(projectId), path).writeAsStringSync(name);
+          return path;
+        }
+        return {
+          'ok': true,
+          if (tool == 'captions_export') ...{
+            'srtPath': companion('captions.srt'),
+            'vttPath': companion('captions.vtt'),
+          } else
+            'stems': [
+              for (final role in ['dialogue', 'voice'])
+                {'role': role, 'path': companion('$role.wav')},
+            ],
+        };
       case 'timeline_check':
         return {
           'ok': true,
           'findings': [
             if (blocking) {'severity': 'error'},
           ],
-          'measured': {'frames': 600},
+          'measured': {
+            'frames': 600, 'decodedFrames': 600,
+            if (args['srtPath'] != null) 'captionErrorMs': 0,
+            if (args['vttPath'] != null) 'vttErrorMs': badVtt ? 500 : 0,
+          },
         };
       case 'media_probe':
+        if ((args['path'] as String).endsWith('.wav')) {
+          return {
+            'ok': true, 'decodeOk': true,
+            'info': {'streams': [
+              {'codec_type': 'audio', 'sample_rate': '48000', 'duration': badStem ? 19 : 20},
+            ]},
+          };
+        }
         return {
           'ok': true,
           'decodeOk': decoded,
@@ -198,7 +233,7 @@ void main() {
       expect(store.load(item)!.data['captionStyle']['scale'], 0.85);
     },
   );
-  test('replay, recovery in checking and approval replay reuse one file and revision', () async {
+  test('replay and recovery reuse both renders, sidecars, stems and one revision', () async {
     final j = await run('finish', key: 'same');
     expect(j['phase'], 'ready_for_review', reason: '$j');
     await run('finish', key: 'same');
@@ -212,7 +247,11 @@ void main() {
     expect(p.job['phase'], 'ready_for_review', reason: '${p.job}');
     expect(p.job['revisionId'], revision);
     expect(p.app.work.jobs, hasLength(1));
-    expect(toolkit.count('timeline_render'), 1);
+    expect(toolkit.count('timeline_render'), 2);
+    expect(toolkit.count('timeline_stems'), 1);
+    expect(toolkit.count('captions_export'), 1);
+    expect((p.job['timelineAssets'] as List).map((a) => a['role']),
+        ['video', 'captions', 'captions', 'clean', 'stem', 'stem', 'timeline']);
     expect(p.ws.approvals, isEmpty);
     expect(p.ws.revisionsForVariant(p.job['variantId']), hasLength(1));
   });
@@ -251,7 +290,7 @@ void main() {
         'stale',
       );
       await run('finish', variant: 'LinkedIn');
-      expect(toolkit.count('timeline_render'), 2);
+      expect(toolkit.count('timeline_render'), 4);
     },
   );
   for (final action in ['pause', 'cancel']) {
@@ -316,6 +355,31 @@ void main() {
       },
     );
   }
+  for (final bad in ['stem', 'VTT']) {
+    test('defective $bad prevents final review', () async {
+      toolkit.badStem = bad == 'stem';
+      toolkit.badVtt = bad == 'VTT';
+      final job = await run('finish');
+      expect(job['phase'], 'failed');
+      expect(job['revisionId'], isNull);
+    });
+  }
+  test('clean requests never replay a burned cut; preview stays lightweight', () async {
+    await run('preview');
+    await p.say('Preview a clean video', project: project);
+    await p.settle();
+    expect(p.job['captions'], 'clean');
+    expect(toolkit.count('timeline_render'), 2);
+    expect(toolkit.count('timeline_stems'), 0);
+    expect(toolkit.count('captions_export'), 0);
+    await p.say('Finish the clean cut', project: project);
+    await p.settle();
+    expect(p.job['phase'], 'ready_for_review');
+    expect(toolkit.count('timeline_render'), 3);
+    expect(p.job['timelineAssets'].first['role'], 'clean');
+    await run('finish');
+    expect(toolkit.count('timeline_render'), 5);
+  });
   test(
     'changed recording, foreign project, account and stale grants fail closed',
     () async {
@@ -452,7 +516,7 @@ void main() {
         p.ws.revisionsForVariant(j['variantId']).last.approvalState.name,
         'stale',
       );
-      expect(toolkit.count('timeline_render'), 1);
+      expect(toolkit.count('timeline_render'), 2);
     },
   );
   test('different items run independently', () async {

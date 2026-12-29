@@ -181,7 +181,14 @@ class Render(unittest.TestCase):
 
     def test_clean_subtitle_error_and_rights(self):
         clean = self.success(captions="clean", range=[90, 240])
-        srt = self.success("captions_export", range=[90, 240])["srtPath"]
+        subs = self.success("captions_export", range=[90, 240])
+        vtt = self.root/subs["vttPath"]
+        vtt.write_text(vtt.read_text().replace("01.000", "01.500"))
+        wrong = self.run_tool("timeline_check", range=[90, 240], videoPath=clean["path"],
+                              vttPath=subs["vttPath"])
+        self.assertFalse(wrong["ok"], wrong)
+        self.assertEqual(wrong["measured"]["vttErrorMs"], 500)
+        srt = subs["srtPath"]
         path = self.root/srt
         path.write_text(path.read_text().replace("white", "red"))
         result = self.run_tool("timeline_check", range=[90, 240], videoPath=clean["path"], srtPath=srt)
@@ -189,6 +196,17 @@ class Render(unittest.TestCase):
         self.assertIn("captions", {f["code"] for f in result["findings"]})
         self.doc["assets"][0]["rightsStatus"] = "restrictedDoNotCopy"
         self.assertEqual(self.run_tool()["code"], "rights")
+
+    def test_stems_withhold_restricted_roles(self):
+        self.doc["assets"][2]["allowStems"] = False
+        self.doc["tracks"].append(dict(id="bed", kind="audio", role="room", order=2))
+        self.doc["clips"].append(dict(id="under", trackId="bed", assetId="reference.wav",
+                                      start=0, end=75))
+        receipt = self.item/"stems.json"
+        result = self.success("timeline_stems", range=[0, 75], receiptPath=str(receipt))
+        self.assertEqual(json.loads(receipt.read_text()), result)
+        self.assertEqual(result["withheldRoles"], ["dialogue"])
+        self.assertEqual([s["role"] for s in result["stems"]], ["room"])
 
     def test_recovery_and_scope(self):
         for target in ("state.json", "timeline_v1.json", "../other/receipt.json"):

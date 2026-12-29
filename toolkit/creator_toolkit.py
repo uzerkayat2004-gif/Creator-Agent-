@@ -1098,7 +1098,7 @@ def _ffmpeg_probe(file_path: Path) -> dict[str, Any]:
     ffprobe = find_bin("ffprobe")
     if ffprobe:
         r = subprocess.run(
-            [ffprobe, "-v", "error", "-show_entries", "format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate", "-of", "json", str(file_path)],
+            [ffprobe, "-v", "error", "-show_entries", "format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate,duration", "-of", "json", str(file_path)],
             capture_output=True, text=True, timeout=20,
         )
         if r.returncode == 0 and r.stdout.strip():
