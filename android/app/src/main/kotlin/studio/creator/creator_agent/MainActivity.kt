@@ -44,6 +44,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 class MainActivity : FlutterActivity() {
+    private var reviewPlayer: ReviewPlayer? = null
     private val pickRequest = 7142
     private val speechRequest = 7143
     private val notifyPermission = 7144
@@ -72,6 +73,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        reviewPlayer = ReviewPlayer(engine, File(noBackupFilesDir, "Outputs"))
         captureLink(intent)
         MethodChannel(engine.dartExecutor.binaryMessenger, "studio.creator/storage")
             .setMethodCallHandler { call, result ->
@@ -425,6 +427,7 @@ class MainActivity : FlutterActivity() {
 
     // The microphone never stays on while the app is out of sight.
     override fun onStop() {
+        reviewPlayer?.pause()
         super.onStop()
         if (recognizer != null) {
             stopCall()
@@ -435,6 +438,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        reviewPlayer?.dispose()
         stopCall()
         closeAudio()
         voice?.shutdown()

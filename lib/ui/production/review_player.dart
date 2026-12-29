@@ -1,0 +1,300 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../design.dart';
+import '../video_view.dart';
+import 'review.dart';
+
+/// The picture never scrolls. WPF owns the whole rectangle between the
+/// header and the caption band. All Flutter controls are outside it.
+class ReviewPlayer extends StatefulWidget {
+  const ReviewPlayer(this.version, {super.key});
+  final ReviewVersion version;
+
+  @override
+  State<ReviewPlayer> createState() => ReviewPlayerState();
+}
+
+class ReviewPlayerState extends State<ReviewPlayer>
+    with WidgetsBindingObserver {
+  final _picture = GlobalKey();
+  Timer? _timer;
+  int _generation = 0, _duration = 0, _at = 0;
+  int? _pendingSeek, _drag, _texture;
+  bool _open = false, _playing = false, _failed = false, _captions = true;
+  double _aspect = 16 / 9;
+  Rect? _last;
+  Future<File?>? _poster;
+  int get positionMs => _drag ?? _pendingSeek ?? _at;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _load();
+  }
+
+  void _load() {
+    final v = widget.version;
+    _duration = v.durationMs;
+    _poster = v.poster != null
+        ? Future.value(File(v.poster!))
+        : Platform.isWindows
+        ? videoPoster(v.video!)
+        : null;
+  }
+
+  @override
+  void didUpdateWidget(ReviewPlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.version.video == widget.version.video &&
+        oldWidget.version.id == widget.version.id) {
+      return;
+    }
+    final compareAt = positionMs;
+    final comparing = _open;
+    close();
+    _failed = false;
+    _at = 0;
+    _drag = null;
+    _load();
+    if (comparing) {
+      _pendingSeek = compareAt;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _pendingSeek != null && !_open) _start(play: false);
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_open && state != AppLifecycleState.resumed) {
+      unawaited(NativePlayer.send(['pause']));
+    }
+  }
+
+  @override
+  void dispose() {
+    close();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  void close() {
+    _generation++;
+    _timer?.cancel();
+    if (_open) unawaited(NativePlayer.send(['close']));
+    _open = _playing = false;
+    _texture = _pendingSeek = null;
+    _last = null;
+  }
+
+  Future<void> _start({required bool play}) async {
+    if (_open || ModalRoute.of(context)?.isCurrent == false) return;
+    final generation = ++_generation;
+    setState(() {
+      _open = true;
+      _failed = false;
+    });
+    try {
+      final answer = await NativePlayer.send(['open', widget.version.video!]);
+      if (generation != _generation) return;
+      if (answer != 'ok') return _fail();
+      if (!play) unawaited(NativePlayer.send(['pause']));
+      if (Platform.isAndroid) {
+        final texture = await NativePlayer.send(['texture']);
+        if (generation != _generation) return;
+        _texture = int.parse(texture);
+      }
+      _place();
+      var reading = false;
+      _timer = Timer.periodic(const Duration(milliseconds: 100), (timer) async {
+        if (reading) return;
+        reading = true;
+        try {
+          final fields = (await NativePlayer.send(['state'])).split('\t');
+          if (generation != _generation) return;
+          if (fields.length < 6 || fields[5] != 'ok') return _fail();
+          final duration = int.parse(fields[2]);
+          if (duration <= 0) {
+            if (timer.tick >= 150) _fail();
+            return;
+          }
+          final width = int.parse(fields[3]), height = int.parse(fields[4]);
+          setState(() {
+            _duration = duration;
+            if (width > 0 && height > 0) _aspect = width / height;
+            _playing = fields.first == '1';
+            _at = int.parse(fields[1]);
+            if (_pendingSeek case final ms?) {
+              _pendingSeek = null;
+              _seek(ms);
+            }
+          });
+        } catch (_) {
+          if (generation == _generation) _fail();
+        } finally {
+          reading = false;
+        }
+      });
+    } catch (_) {
+      if (generation == _generation) _fail();
+    }
+  }
+
+  void _fail() {
+    close();
+    setState(() => _failed = true);
+  }
+
+  void _place() {
+    if (!mounted || !_open || Platform.isAndroid) return;
+    final box = _picture.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final scale = MediaQuery.devicePixelRatioOf(context);
+    final rect = box.localToGlobal(Offset.zero) * scale & (box.size * scale);
+    if (rect == _last) return;
+    _last = rect;
+    unawaited(
+      NativePlayer.send([
+        'rect',
+        rect.left.round(),
+        rect.top.round(),
+        rect.width.round(),
+        rect.height.round(),
+      ]),
+    );
+  }
+
+  void _seek(int ms) {
+    _at = ms.clamp(0, _duration);
+    unawaited(NativePlayer.send(['seek', _at]));
+  }
+
+  void seek(int ms) {
+    if (!_open) {
+      _pendingSeek = ms;
+      _start(play: false);
+    } else {
+      setState(() => _seek(ms));
+    }
+  }
+
+  void _toggle() {
+    if (!_open) {
+      _start(play: true);
+    } else {
+      unawaited(NativePlayer.send([_playing ? 'pause' : 'play']));
+    }
+  }
+
+  Widget _frame() {
+    if (_failed) {
+      return const Center(
+        child: Text(
+          'Couldn’t play this video. Try again.',
+          style: TextStyle(color: Colors.white),
+        ),
+      );
+    }
+    if (_open) {
+      if (_texture case final texture?) {
+        return Center(
+          child: AspectRatio(
+            aspectRatio: _aspect,
+            child: Texture(textureId: texture),
+          ),
+        );
+      }
+      return const SizedBox.expand();
+    }
+    return GestureDetector(
+      onTap: _toggle,
+      child: FutureBuilder(
+        future: _poster,
+        builder: (context, snap) => snap.data == null
+            ? const Center(
+                child: Icon(
+                  Icons.movie_outlined,
+                  color: Colors.white70,
+                  size: 42,
+                ),
+              )
+            : Image.file(
+                snap.data!,
+                fit: BoxFit.contain,
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _place());
+    final cues = widget.version.timeline?.captions ?? const <ReviewCue>[];
+    final ms = positionMs;
+    return Column(
+      children: [
+        Expanded(
+          child: SizedBox(
+            key: _picture,
+            width: double.infinity,
+            child: ColoredBox(color: Colors.black, child: _frame()),
+          ),
+        ),
+        if (_captions && cues.isNotEmpty)
+          SizedBox(
+            height: 44,
+            child: Center(
+              child: SingleChildScrollView(
+                child: Text(
+                  cues
+                      .where((c) => ms >= c.startMs && ms < c.endMs)
+                      .map((c) => c.text)
+                      .join('\n'),
+                  textAlign: TextAlign.center,
+                  style: label.copyWith(fontSize: 14),
+                ),
+              ),
+            ),
+          ),
+        Row(
+          children: [
+            action(
+              _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              _playing ? 'Pause playback' : 'Play',
+              _toggle,
+            ),
+            Text(reviewTime(ms), style: caption),
+            Expanded(
+              child: Slider(
+                value: ms.clamp(0, _duration).toDouble(),
+                max: _duration > 0 ? _duration.toDouble() : 1,
+                semanticFormatterCallback: (s) => reviewTime(s.toInt()),
+                onChanged: _duration <= 0
+                    ? null
+                    : (s) => setState(() => _drag = s.round()),
+                onChangeEnd: (s) {
+                  setState(() => _drag = null);
+                  seek(s.round());
+                },
+              ),
+            ),
+            Text(reviewTime(_duration), style: caption),
+            if (cues.isNotEmpty)
+              action(
+                _captions
+                    ? Icons.closed_caption
+                    : Icons.closed_caption_outlined,
+                _captions ? 'Hide captions' : 'Show captions',
+                () => setState(() => _captions = !_captions),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
