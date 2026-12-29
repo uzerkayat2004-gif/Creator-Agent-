@@ -1565,12 +1565,46 @@ def _voice_parts(scenes, cues, levels, spoken):
                 zip(cuts, cuts[1:], boundaries, boundaries[1:]))
 
 
-def _fit_scenes(ffmpeg, src, spoken, args, out_dir):
+def _fit_reads(ffmpeg, args, out_dir):
+    """Rebase each read's captions on decoded samples, not estimated MP3 durations."""
+    parts = args["parts"]
+    if not isinstance(parts, list) or not 1 <= len(parts) <= 200:
+        raise ValueError("Invalid narration parts.")
+    rate = 48000
+    cues = []
+    with tempfile.TemporaryDirectory(dir=out_dir) as tmp:
+        source = Path(tmp) / "reads.wav"
+        with wave.open(str(source), "wb") as audio:
+            audio.setparams((1, 2, rate, 0, "NONE", ""))
+            for i, part in enumerate(parts):
+                if i:
+                    audio.writeframesraw(bytes(2 * rate // 5))
+                offset = audio.tell() / rate
+                if offset >= 1170:
+                    raise ValueError("Combined narration is too long.")
+                pcm = subprocess.check_output([
+                    ffmpeg, "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+                    "-i", part["path"], "-vn", "-t", str(1171-offset), "-ac", "1", "-ar", str(rate),
+                    "-f", "s16le", "-",
+                ], stderr=subprocess.PIPE, timeout=90)
+                words = _srt_cues(part["srtPath"], words_per_card=1)
+                duration = len(pcm) / (rate * 2)
+                if not pcm or not words or words[-1]["end"] > duration + .25:
+                    raise ValueError(f"Check narration and timed captions for part {i+1}.")
+                for cue in words:
+                    cues.append(dict(cue, start=offset + cue["start"], end=offset + min(cue["end"], duration)))
+                audio.writeframesraw(pcm)
+            spoken = audio.tell() / rate
+        return _fit_scenes(ffmpeg, source, spoken, args, out_dir, cues)
+
+
+def _fit_scenes(ffmpeg, src, spoken, args, out_dir, cues=None):
     scenes = args["scenes"]
     total = _narration_duration(scenes)
     if abs(total - float(args["targetSec"])) > .001 or spoken > 1170:
         raise ValueError("Check the scene lengths against the recording.")
-    cues = _srt_cues(args["srtPath"], words_per_card=1)
+    if cues is None:
+        cues = _srt_cues(args["srtPath"], words_per_card=1)
     levels = _voice_levels(ffmpeg, src, spoken)
     parts = _voice_parts(scenes, cues, levels, spoken)
     out = out_dir / f"narration-{time.time_ns()}.wav"
@@ -1636,17 +1670,22 @@ def fit_narration(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     target = float(args.get("targetSec") or 0)
     if not ffmpeg or not src.is_file() or not 1 <= target <= 900.001:
         return {"ok": False, "error": "The narration could not be timed."}
+    if "scenes" in args:
+        try:
+            if "parts" in args:
+                return _fit_reads(ffmpeg, args, out_dir)
+            spoken = float((_ffmpeg_probe(src).get("format") or {}).get("duration") or 0)
+            if not 0 < spoken <= 1170:
+                raise ValueError("Check the length of the narration recording.")
+            return _fit_scenes(ffmpeg, src, spoken, args, out_dir)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except (OSError, subprocess.SubprocessError, KeyError, TypeError, wave.Error):
+            return {"ok": False, "error": "Check the recording and timed captions for each scene."}
     spoken = float((_ffmpeg_probe(src).get("format") or {}).get("duration") or 0)
     peak = _audio_peak(ffmpeg, src)
     if spoken <= 0 or peak is None or peak < -50:
         return {"ok": False, "silent": True, "error": "The narration file has no audible speech."}
-    if "scenes" in args:
-        try:
-            return _fit_scenes(ffmpeg, src, spoken, args, out_dir)
-        except ValueError as exc:
-            return {"ok": False, "error": str(exc)}
-        except (OSError, subprocess.SubprocessError, KeyError, TypeError):
-            return {"ok": False, "error": "Check the recording and timed captions for each scene."}
     speed = max(1.0, spoken / max(1.0, target - 0.2))
     if speed > 1.3:
         return {"ok": False, "tooLong": True, "spokenSec": round(spoken, 2), "error": f"The narration takes {spoken:.0f} seconds, too long for {target:.0f}."}

@@ -1,5 +1,28 @@
 part of 'agent_controller.dart';
 
+// Keep whole scenes together whenever possible. Both the bridge and the
+// provider cap each request at 5,000 characters.
+List<String> _voiceReads(List<String> lines) {
+  const limit = 5000;
+  final reads = <String>[];
+  var pending = '';
+  for (var line in lines.where((s) => s.isNotEmpty)) {
+    if (pending.isNotEmpty && pending.length + 1 + line.length > limit) {
+      reads.add(pending);
+      pending = '';
+    }
+    while (line.length > limit) {
+      final split = line.lastIndexOf(RegExp(r'\s'), limit);
+      if (split <= 0) return [];
+      reads.add(line.substring(0, split).trimRight());
+      line = line.substring(split).trimLeft();
+    }
+    pending = pending.isEmpty ? line : '$pending $line';
+  }
+  if (pending.isNotEmpty) reads.add(pending);
+  return reads;
+}
+
 bool _validTimedCaptions(String path, double durationSec) {
   try {
     final text = File(path).readAsStringSync();
@@ -434,6 +457,9 @@ Future<Data> _runWorkspaceGoal(
       return Map<String, dynamic>.from(saved['result'] as Map);
     }
     if (voice) {
+      if (job['voiceChoice'] != work.owner._voiceChoice) {
+        return {'ok': false, 'error': 'Voice settings changed. Confirm the selected voice before continuing.'};
+      }
       // A lost provider reply is not permission to incur a second charge.
       if (job['voiceInFlight'] != null) {
         return {'ok': false, 'error': 'The previous voice request was interrupted. Check usage before authorizing another attempt.'};
@@ -495,9 +521,11 @@ Future<Data> _runWorkspaceGoal(
       return result;
     } catch (_) {
       call['status'] = 'failed';
-      if (voice) {
+      if (voice || name == 'ca_transcribe_audio') {
         checkCurrent();
-        return {'ok': false, 'error': 'No voice reply arrived. Check usage before retrying.'};
+        return {'ok': false, 'error': voice
+            ? 'No voice reply arrived. Check usage before retrying.'
+            : 'Transcription did not complete.'};
       }
       rethrow;
     }
@@ -865,7 +893,8 @@ Future<Data> _runWorkspaceGoal(
       final result = await server.toolkit.inJob(jobId, output, (command) {
         workers.add(command);
         job['workerProcesses'] = workers.length;
-      }, () => server.toolkit.invoke(name, args, projectId: pid));
+      }, () => server.toolkit.invoke(name, args, projectId: pid,
+          timeout: name == 'fit_narration' ? const Duration(minutes: 10) : const Duration(seconds: 120)));
       checkCurrent();
       return result;
     }
@@ -885,9 +914,18 @@ Future<Data> _runWorkspaceGoal(
     if (work != null && recording == null && !work.onCamera) {
       job['voiceChoice'] ??= work.owner._voiceChoice;
     }
-    final tts = preparedNarration != null
-        ? null
-        : recording != null
+    final parts = <Map<String, String>>[];
+    final reads = preparedNarration != null || recording != null || work?.onCamera == true
+        ? [narration] : _voiceReads(lines);
+    if (reads.isEmpty || reads.length > 200) {
+      return needNarration('Split the script into shorter spoken lines or supply your own recording.');
+    }
+    for (final read in reads) {
+      if (preparedNarration != null) {
+        parts.add({'path': preparedNarration.audio, 'srtPath': preparedNarration.captions});
+        break;
+      }
+      final tts = recording != null
         ? <String, dynamic>{'ok': true, 'path': recording['path']}
         : work?.onCamera == true
         ? await local('clip_audio', {
@@ -896,37 +934,37 @@ Future<Data> _runWorkspaceGoal(
                 {'path': scenePaths[i], 'durationSec': shot['durationSec']},
             ],
           })
-        : await tool('ca_tts_generate', {'projectId': pid, 'text': narration});
-    var audio = preparedNarration?.audio ?? fileFrom(tts!, {'.mp3', '.wav'});
-    if (audio == null) {
-      final detail = tts?['error'] is String
-          ? SecretVault.redact('${tts!['error']}')
-          : 'Check local speech capability and retry.';
-      if (work == null && tts?['ok'] == true && tts?['path'] is String) {
-        return stop('Voiceover failed. No valid audio in this job.', error: true);
+        : await tool('ca_tts_generate', {'projectId': pid, 'text': read});
+      final path = fileFrom(tts, {'.mp3', '.wav'});
+      if (path == null) {
+        final detail = tts['error'] is String
+            ? SecretVault.redact('${tts['error']}')
+            : 'Check local speech capability and retry.';
+        if (work == null && tts['ok'] == true && tts['path'] is String) {
+          return stop('Voiceover failed. No valid audio in this job.', error: true);
+        }
+        return needNarration('Narration unavailable. $detail');
       }
-      return needNarration('Narration unavailable. $detail');
-    }
-    final canonicalCaptions = tts == null
-        ? null
-        : fileFrom(tts, {'.srt'}, field: 'captionsPath');
-    var captions =
-        preparedNarration?.captions ??
-        canonicalCaptions ??
-        fileFrom(
-          await tool('ca_transcribe_audio', {'projectId': pid, 'path': audio}),
+      final srt = fileFrom(tts, {'.srt'}, field: 'captionsPath') ?? fileFrom(
+          await tool('ca_transcribe_audio', {'projectId': pid, 'path': path}),
           {'.srt'},
           field: 'srtPath',
         );
-    if (captions == null) {
-      return needNarration('Timed captions could not be produced. Check transcription capability.');
+      if (srt == null) {
+        return needNarration('Timed captions could not be produced. Check transcription capability.');
+      }
+      parts.add({'path': path, 'srtPath': srt});
     }
+    String? audio = parts.first['path']!;
+    String? captions = parts.first['srtPath']!;
     if (preparedNarration == null && work?.onCamera != true &&
-        (work != null || shots.length > 1)) {
+        (work != null || shots.length > 1 || parts.length > 1)) {
       final inputs = {
-        'path': audio, 'srtPath': captions, 'targetSec': total, 'scenes': narrationScenes,
+        ...parts.first, if (parts.length > 1) 'parts': parts,
+        'targetSec': total, 'scenes': narrationScenes,
       };
-      final key = contentHash(jsonEncode([inputs, ws.mediaVersion([audio, captions])]));
+      final sources = [for (final part in parts) ...part.values];
+      final key = contentHash(jsonEncode([inputs, ws.mediaVersion(sources)]));
       final saved = (job['finished'] as Map?)?[key];
       final Data fitted;
       if (saved is Map &&
@@ -965,8 +1003,11 @@ Future<Data> _runWorkspaceGoal(
           for (final shot in shots)
             {
               'durationSec': shot['durationSec'] ?? 4,
-              for (final field in ['visual', 'narration', 'caption'])
+              for (final field in ['visual', 'caption'])
                 if (shot[field] is String) field: shot[field],
+              // Long scripts already travel in full in the audio and SRT.
+              if (shot['narration'] case final String line when line.length <= 4000)
+                'narration': line,
               'diagram': ?shot['diagram'],
             },
         ],

@@ -78,6 +78,38 @@ class Narration(unittest.TestCase):
         self.scenes[1]["durationSec"] += 2.75
         self.assertFalse(self.fit(path)["ok"])
 
+    def test_two_reads_cover_fifteen_minutes_with_rebased_captions(self):
+        filters = subprocess.check_output([kit.find_bin("ffmpeg"), "-filters"], stderr=subprocess.PIPE)
+        if b" flite " not in filters:
+            self.skipTest("Local flite speech synthesis required")
+        parts, scenes = [], []
+        for index, material in enumerate(("stone", "concrete")):
+            line = (f"Roman builders used {material} to build arches over the river "
+                    "and each piece helped the next one stay in place for centuries")
+            path = self.source(f"flite=text={line},aresample=24000,apad=whole_dur=15,"
+                               "aloop=loop=29:size=360000,atrim=duration=450")
+            wav = path.rename(self.root / f"read-{index}.wav")
+            srt = wav.with_suffix(".srt")
+            cards = []
+            for i in range(30):
+                t = i * 15
+                cards.append(f"{i+1}\n00:{t//60:02}:{t%60:02},000 --> "
+                             f"00:{t//60:02}:{t%60+12:02},000\n{line}\n")
+                scenes.append({"durationSec": 15, "narration": line})
+            srt.write_text("\n".join(cards))
+            parts.append({"path": str(wav), "srtPath": str(srt)})
+        self.assertGreater(sum(len(s["narration"]) for s in scenes), 5000)
+        result = kit.fit_narration({**parts[0], "parts": parts, "scenes": scenes,
+                                    "targetSec": 900}, self.root)
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertEqual(result["durationSec"], 900)
+        self.assertEqual(len(result["coverage"]["scenes"]), 60)
+        self.assertTrue(result["coverage"]["ok"])
+        cues = kit._srt_cues(result["captionsPath"])
+        self.assertEqual(" ".join(c["text"] for c in cues), " ".join(s["narration"] for s in scenes))
+        self.assertGreaterEqual(next(c["start"] for c in cues if "concrete" in c["text"]), 450)
+        self.assertGreater(cues[-1]["end"], 885)
+
 
 if __name__ == "__main__":
     unittest.main()

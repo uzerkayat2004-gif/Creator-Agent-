@@ -233,10 +233,14 @@ class WorkToolkit extends CreatorToolkit {
     await before?.call(tool);
     if (failing.contains(tool)) return {'ok': false, 'error': 'Synthetic failure.'};
     final out = outputDirFor(projectId);
-    String file(String name, [String body = 'x']) =>
-        (File('${out.path}${Platform.pathSeparator}${_n++}-$name')
-              ..writeAsStringSync(body))
-            .path;
+    String file(String name, [String body = 'x']) {
+      File path;
+      do {
+        path = File('${out.path}${Platform.pathSeparator}${_n++}-$name');
+      } while (path.existsSync());
+      path.writeAsStringSync(body);
+      return path.path;
+    }
     switch (tool) {
       case 'web_search':
         return {

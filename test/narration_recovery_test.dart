@@ -13,6 +13,9 @@ class _RecoveryTools extends WorkToolkit {
 
   bool silence = false;
   String? transcript;
+  final reads = <String>[];
+  List? parts;
+  int? failAt;
 
   @override
   Future<Data> invoke(
@@ -21,7 +24,24 @@ class _RecoveryTools extends WorkToolkit {
     String? projectId,
     Duration timeout = const Duration(seconds: 120),
   }) async {
+    if (tool == 'tts_generate') {
+      reads.add(args['text']);
+      if (reads.length == failAt) {
+        return {'ok': false, 'error': 'Voice unavailable'};
+      }
+    }
+    if (tool == 'fit_narration') {
+      parts = args['parts'];
+    }
     final result = await super.invoke(tool, args, projectId: projectId);
+    if (tool == 'fit_narration' && parts != null) {
+      final script = (args['scenes'] as List)
+          .map((s) => s['narration'])
+          .join(' ');
+      final srt = File('${result['path']}.srt')
+        ..writeAsStringSync(srtFor(script, 27));
+      result['captionsPath'] = srt.path;
+    }
     if (tool == 'media_probe' &&
         silence &&
         args.containsKey('narrationScenes')) {
@@ -82,6 +102,56 @@ void main() {
     expect(p.job['timelineCues'], isNotEmpty);
     expect(p.ws.pendingApprovals, isEmpty);
   }
+
+  test(
+    'long reads resume after the last saved part, including within a scene',
+    () async {
+      await send(bridgeRequest);
+      final item = p.ws.contentItem(p.job['itemId'])!;
+      final shots = [for (final s in item.shots) Map<String, dynamic>.from(s)];
+      shots.first['narration'] = List.filled(
+        120,
+        'Roman bridges were built from stone and concrete.',
+      ).join(' ');
+      p.ws.updateContentItem(item.copyWith(shots: shots));
+      final script = shots.map((s) => s['narration']).join(' ');
+      expect(script.length, greaterThan(5000));
+      tools.failAt = 2;
+      await send('I checked the sources');
+      expect(p.job['gate'], 'narration', reason: p.job['reason']);
+      final first = tools.reads.first;
+      final id = p.job['id'];
+      open();
+      await send('Use selected voice');
+      expect(p.job['id'], id);
+      expect(p.job['status'], 'awaiting_review', reason: p.job['reason']);
+      expect(tools.reads, hasLength(1));
+      final combined = [first, ...tools.reads];
+      expect(combined.every((part) => part.length <= 5000), isTrue);
+      expect(combined.join(' '), script);
+      expect(tools.parts, hasLength(2));
+      expect(tools.count('transcribe_audio'), 1);
+      expect(tools.count('fit_narration'), 1);
+    },
+  );
+
+  test('retry captions after restart without another voice request', () async {
+    tools.failing.add('transcribe_audio');
+    await send(bridgeRequest);
+    await send('I checked the sources');
+    expect(p.job['gate'], 'narration');
+    expect(tools.count('tts_generate'), 1);
+    open();
+    tools.transcript = p.ws
+        .contentItem(p.job['itemId'])!
+        .shots
+        .map((s) => s['narration'])
+        .join(' ');
+    await send('Use selected voice');
+    expect(p.job['status'], 'awaiting_review', reason: p.job['reason']);
+    expect(tools.count('tts_generate'), 0);
+    expect(tools.count('transcribe_audio'), 1);
+  });
 
   test('voice wait survives restart; only explicit selection retries the saved job', () async {
     await waitForVoice();
