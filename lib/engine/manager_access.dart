@@ -37,11 +37,19 @@ String _requestedItemTitle(String text) => text
 
 int? _requestedDuration(String text) {
   final match = RegExp(
-    r'\b(\d{1,3})\s*(?:[- ]?(?:seconds?|secs?)|s)\b',
+    r'(?<!\.)\b(\d{1,5}(?:\.\d+)?)\s*[-–]?\s*(minutes?|mins?|seconds?|secs?|s)\b'
+    r'(?!\s+(?:insert|scene|shot|pause|intro|outro|transition)s?\b)',
     caseSensitive: false,
   ).firstMatch(text);
-  final seconds = int.tryParse(match?.group(1) ?? '');
-  return seconds != null && seconds > 0 ? seconds : null;
+  if (match == null) return null;
+  final minutes = match[2]!.toLowerCase().startsWith('m');
+  var seconds = (double.parse(match[1]!) * (minutes ? 60 : 1)).round();
+  if (minutes) {
+    final extra = RegExp(r'^\s*(?:and\s+)?(\d{1,2})\s*(?:seconds?|secs?|s)\b', caseSensitive: false)
+        .firstMatch(text.substring(match.end));
+    if (extra != null) seconds += int.parse(extra[1]!);
+  }
+  return seconds > 0 ? seconds : null;
 }
 
 String _bindingKey(String pid) => 'channel-grant-${contentHash(pid)}';

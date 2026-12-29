@@ -48,6 +48,7 @@ import '../data/memory_meaning.dart' show SegmentKind, destinationId, destinatio
 import '../data/memory_chat.dart';
 import 'phase1_contracts.dart';
 import 'production/direction.dart';
+import 'production/format_profiles.dart';
 import 'project_brief.dart';
 import 'read_intent.dart';
 import 'turn_evidence.dart';

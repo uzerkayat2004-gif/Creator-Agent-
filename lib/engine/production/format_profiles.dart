@@ -90,6 +90,51 @@ final class FormatProfile {
   };
 }
 
+/// Framing is independent of running time (e.g. a square cut of a talk).
+enum VideoCanvas {
+  portrait(FormatProfile._vertical, 'portrait 9:16'),
+  landscape(FormatProfile._wide, 'landscape 16:9'),
+  square(FormatProfile._square, 'square 1:1'),
+  feed(FormatProfile._feed, 'feed 4:5');
+
+  const VideoCanvas(this.size, this.label);
+  final (int, int) size;
+  final String label;
+  String get description => '$label (${size.$1}×${size.$2})';
+  Map<String, int> toJson() => {'width': size.$1, 'height': size.$2};
+
+  static VideoCanvas? saved(Object? data) => data is Map
+      ? values
+            .where((v) => v.size == (data['width'], data['height']))
+            .firstOrNull
+      : null;
+
+  static final _framing = RegExp(
+    r'\b(?:(landscape|horizontal|widescreen|16:9|1920x1080)|'
+    r'(portrait|vertical|9:16|1080x1920)|(square|1:1|1080x1080)|'
+    r'(4:5|1080x1350))\b',
+  );
+
+  static VideoCanvas? requested(String text) {
+    final input = text.toLowerCase().replaceAllMapped(
+      RegExp(r'(\d)\s*([:×x])\s*(?=\d)'),
+      (m) => m[1]! + (m[2] == ':' ? ':' : 'x'),
+    );
+    for (final match in _framing.allMatches(input)) {
+      final before = input.substring(0, match.start);
+      if (RegExp(
+        r"\b(?:not|no|avoid|instead of|rather than|without) (?:a |the )?$",
+      ).hasMatch(before))
+        continue;
+      if (match[1] != null) return landscape;
+      if (match[2] != null) return portrait;
+      if (match[3] != null) return square;
+      return feed;
+    }
+    return null;
+  }
+}
+
 /// A verified, self-contained thought. Boundaries are exclusive at the end
 /// and expressed in the original recording's integer timebase.
 final class ClipChoice {

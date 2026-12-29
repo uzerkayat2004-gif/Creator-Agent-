@@ -137,7 +137,8 @@ class PrivateWork {
       final same = _jobForStory(storyId as String);
       if (same != null) return same;
     }
-    final plan = _shape(request, intent, brief, project, story);
+    final before = revising ? jobs.where((g) => g['itemId'] == item!.id).firstOrNull : null;
+    final plan = _shape(request, intent, brief, project, story, previous: before);
     if (plan.kind == 'text' && plan.destinations.isEmpty && !revising) {
       plan.destinations.addAll(_destinationsIn(request));
     }
@@ -145,7 +146,6 @@ class PrivateWork {
     var kind = plan.kind;
     var planned = false;
     if (revising) {
-      final before = jobs.where((g) => g['itemId'] == item!.id).firstOrNull;
       // "Shorten just X" is about that copy. Nothing else is touched.
       final copyOnly = intent.destinations.isNotEmpty && !_aboutVideo.hasMatch(request);
       kind = before?['kind'] == 'text' || copyOnly ? 'text' : 'video';
@@ -157,7 +157,7 @@ class PrivateWork {
       if (delta != null) {
         final (:shots, :refusal) = _retimed(item!, delta);
         if (refusal != null) return refused(refusal);
-        final total = shots.fold(0, (n, s) => n + (s['durationSec'] as num).toInt());
+        final total = _shotLength(shots);
         item = ws.updateContentItem(
           item.copyWith(shots: shots, stage: 'planning', targetDurationSec: total),
         );
@@ -187,11 +187,11 @@ class PrivateWork {
       );
     }
     ws.focusContent(pid, item.id);
-    if (kind == 'video' &&
-        item.format != kinds[0] &&
+    if (kind == 'video' && (plan.format == 'long_video' || item.format == kinds[7] ||
         CapabilityPolicy.profileFor(WorkspacePolicy.fromLegacyProject(project)) ==
-            WorkspaceProfile.founderPresence) {
-      item = ws.updateContentItem(item.copyWith(format: kinds[0]));
+            WorkspaceProfile.founderPresence)) {
+      final format = kinds[plan.format == 'long_video' ? 7 : 0];
+      if (item.format != format) item = ws.updateContentItem(item.copyWith(format: format));
     }
     // A question about an older request for this item is answered by this one.
     for (final old in jobs.where(
@@ -350,7 +350,7 @@ class PrivateWork {
   }
 
   /// What will be made, from the message first and the brief after it.
-  _Shape _shape(String text, CreatorIntent intent, WorkingBrief brief, Data project, String story) {
+  _Shape _shape(String text, CreatorIntent intent, WorkingBrief brief, Data project, String story, {Data? previous}) {
     final platform = HomeWork.isHome(project) ? '' : ProjectBrief.of(project)['platform'];
     var destinations = <String>{
       ...intent.destinations.map(destinationId),
@@ -376,17 +376,29 @@ class PrivateWork {
     final onCamera = _onCamera.hasMatch(text) ||
         formats.contains('face_camera') ||
         presence == 'on_camera' && !_faceless.hasMatch(text);
-    final video = formats.contains('short_video') || formats.contains('reel') || onCamera && formats.isEmpty ||
+    final video = formats.contains('long_video') || formats.contains('short_video') ||
+        formats.contains('reel') || formats.contains('face_camera') || onCamera && formats.isEmpty ||
         const {'shot_list', 'script', 'analyzeOnly', 'roughCut', 'preview'}.contains(intent.stopAt);
     if (destinations.isEmpty && platform.isNotEmpty) {
       destinations = {for (final p in platform.split(',')) if (p.trim().isNotEmpty) destinationId(p)};
     }
+    final requested = _requestedDuration(text);
     final seconds =
-        _requestedDuration(text) ??
+        requested ??
         (brief.valuesOf('duration').firstOrNull is num
             ? (brief.valuesOf('duration').first as num).toInt()
             : null) ??
-        30;
+        (formats.contains('long_video') ? 600 : 30);
+    final explicitShort = RegExp(r'\b(?:shorts?|reels?|tiktoks?)\b', caseSensitive: false).hasMatch(text);
+    final inherit = previous != null && !explicitShort && intent.format != 'long_video';
+    final long = inherit
+        ? previous['format'] == 'long_video'
+        : formats.contains('long_video') || !explicitShort && (seconds > 180 || home == 7 && requested == null);
+    final canvas = VideoCanvas.requested(text) ??
+        (inherit ? VideoCanvas.saved(previous['canvas']) : null) ??
+        (explicitShort ? VideoCanvas.portrait : null) ??
+        (!HomeWork.isHome(project) ? VideoCanvas.requested(ProjectBrief.of(project)['format']) : null) ??
+        (long ? VideoCanvas.landscape : VideoCanvas.portrait);
     final stop = intent.goal == CreatorGoal.currentResearch || intent.stopAt == 'research'
         ? 'research_only'
         : const {'outline', 'no_render', 'script', 'shot_list'}.contains(intent.stopAt) &&
@@ -396,7 +408,10 @@ class PrivateWork {
     return _Shape(
       kind: video || stop == 'research_only' ? 'video' : 'text',
       destinations: destinations.toList(),
-      format: video ? 'short_video' : formats.where((f) => f != 'text').firstOrNull,
+      format: video || previous?['kind'] == 'video'
+          ? long ? 'long_video' : formats.contains('reel') ? 'reel' : 'short_video'
+          : formats.where((f) => f != 'text').firstOrNull,
+      canvas: canvas,
       seconds: seconds,
       stop: stop,
       onCamera: onCamera && video,
@@ -421,6 +436,7 @@ class PrivateWork {
       'kind': plan.kind,
       'destinations': plan.destinations,
       'format': plan.format,
+      if (plan.kind == 'video' || job['kind'] == 'video') 'canvas': plan.canvas.toJson(),
       'onCamera': plan.onCamera,
       'explanation': brief.explanation,
       'choices': [
@@ -509,7 +525,7 @@ class PrivateWork {
     );
     final text = '${job['request']}', story = '${job['story'] ?? ''}';
     final brief = ctrl._workingBrief(story.isEmpty || text == story ? text : '$story\n$text', intent, project);
-    final plan = _shape(text, intent, brief, project, story);
+    final plan = _shape(text, intent, brief, project, story, previous: asked['goal'] == 'revise' ? job : null);
     final kind = job['kind'];
     _apply(job, plan, brief);
     if (asked['goal'] == 'revise') job['kind'] = kind;
@@ -1040,12 +1056,15 @@ class PrivateWork {
     final delta = copyOnly ? null : _delta(text);
     if (delta == null) return null;
     final (:shots, :refusal) = _retimed(item, delta);
-    return refusal != null ? null : shots.fold<int>(0, (n, s) => n + (s['durationSec'] as num).toInt());
+    return refusal != null ? null : _shotLength(shots);
   }
+
+  int _shotLength(List<Data> shots) =>
+      shots.fold<num>(0, (n, s) => n + (s['durationSec'] as num)).round();
 
   ({List<Data> shots, String? refusal}) _retimed(ContentItem item, ({int seconds, int? scene}) delta) {
     final shots = [for (final s in item.shots) Map<String, dynamic>.from(s)];
-    int length(Data s) => (s['durationSec'] as num? ?? 4).toInt();
+    num length(Data s) => s['durationSec'] as num? ?? 4;
     ({List<Data> shots, String? refusal}) no(String why) => (shots: shots, refusal: why);
     if (shots.isEmpty) return no('There are no saved scenes to change yet.');
     final index = delta.scene == null
@@ -1057,7 +1076,7 @@ class PrivateWork {
       return no('There are ${shots.length} scenes. Which one should change?');
     }
     final next = length(shots[index]) + delta.seconds;
-    if (next < 2 || next > 15) {
+    if (next < 1 / 30 || _shotLength(shots) + delta.seconds > 3600) {
       return no('Scene ${index + 1} is ${length(shots[index])} seconds, so that change does not fit. Name another scene or a smaller change.');
     }
     shots[index]['durationSec'] = next;
@@ -1213,7 +1232,7 @@ class PrivateWork {
           double.tryParse('${(info['format'] as Map?)?['duration']}') ?? 0;
       if (probe['ok'] != true ||
           probe['decodeOk'] != true ||
-          seconds < 1 ||
+          seconds < 1 / 30 ||
           !streams.any((s) => s['codec_type'] == 'video')) {
         notes.add('“${clip['name']}” could not be read as a video.');
         continue;
@@ -1229,14 +1248,14 @@ class PrivateWork {
         'recordings/scene-${wanted + 1}-${contentHash('${clip['id']}').substring(0, 8)}${path.substring(path.lastIndexOf('.'))}',
       )..parent.createSync(recursive: true);
       File(path).copySync(dest.path);
-      final planned = (shots[wanted]['durationSec'] as num? ?? 5).toInt();
+      final planned = shots[wanted]['durationSec'] as num? ?? 5;
       shots[wanted].addAll({
         'assetPath': dest.path,
         'assetStatus': 'ready',
         'provenance': 'Recorded and sent by you for this scene',
         'rightsApproved': true,
         // Never stretch a short recording to the planned length.
-        'durationSec': seconds.floor() < planned ? seconds.floor() : planned,
+        'durationSec': seconds < planned ? (seconds * 30).floor() / 30 : planned,
       });
       (job['clips'] ??= <dynamic>[]).add(clip['id']);
       notes.add('Scene ${wanted + 1}: “${clip['name']}”, ${seconds.toStringAsFixed(1)} seconds.');
@@ -1268,6 +1287,7 @@ class _Shape {
     required this.seconds,
     required this.stop,
     required this.onCamera,
+    required this.canvas,
     this.format,
   });
   final String kind, stop;
@@ -1275,6 +1295,7 @@ class _Shape {
   final String? format;
   final int seconds;
   final bool onCamera;
+  final VideoCanvas canvas;
 }
 
 /// The parts of one run that need judgment: what to read, what to say.
@@ -1290,6 +1311,8 @@ class _WorkRun {
   bool get researches => story.isEmpty && (!text || job['needsFreshEvidence'] == true);
   List<String> get destinations => (job['destinations'] as List? ?? const []).cast<String>();
   bool get onCamera => job['onCamera'] == true;
+  VideoCanvas get canvas => VideoCanvas.saved(job['canvas']) ??
+      (job['format'] == 'long_video' ? VideoCanvas.landscape : VideoCanvas.portrait);
   bool get stopped => job['status'] != 'running';
 
   void block(_WorkStop stop) {
@@ -1570,9 +1593,12 @@ class _WorkRun {
       throw const _WorkStop('There is no usable source left for this. Add one in Sources.');
     }
     final target = item.targetDurationSec ?? 30;
+    if (target < 1 || target > 3600) {
+      throw const _WorkStop('Plan separate cuts of one second to one hour each.');
+    }
     final most = (target * 2.6).floor(), least = (target * 1.2).floor();
     final prompt = [
-      'Plan one vertical video of exactly $target seconds. Answer with JSON only and use no tools.',
+      'Plan one ${canvas.description} video of exactly $target seconds. Answer with JSON only and use no tools.',
       if (job['direction'] case final Map d)
         'Adapt this story arc to the facts. Preserve pauses and omit repeated setup. ${jsonEncode(d['beats'])}',
       'Topic: ${item.objective.isEmpty ? item.title : item.objective}',
@@ -1591,7 +1617,9 @@ class _WorkRun {
                 '${job['wordForWord'] == true ? 'Write the exact words to say.' : 'Give short talking points in their place, not a script.'} '
                 'Never invent their opinion, reaction or experience. For each scene also give "purpose", "framing" and "audio".'
           : 'Narration is read aloud by one voice. Use $least to $most words in total.',
-      'Rules: 3 to 8 scenes. The first scene is the hook. Use only facts, names and numbers found in the sources. '
+      'Choose the scenes needed for this story (up to 200 per cut). Give each a duration in seconds, '
+          'including fractional seconds for inserts. Match the requested total. Group long stories into chapters. '
+          'The first scene is the hook. Use only facts, names and numbers found in the sources. '
           'Every scene that states a fact lists the source numbers it rests on. No placeholders.',
       if (story.isNotEmpty) 'This is the creator’s own story. Tell it in the first person and add nothing that is not in it.',
       if (!onCamera)
@@ -1599,7 +1627,7 @@ class _WorkRun {
             'Give a scene a "diagram" only when a drawing explains it better: '
             '{"type":"steps|timeline|compare|number","labels":["up to 5, short"]} or '
             '{"type":"drawing","shapes":[{"shape":"circle|rect|line|arrow|arc|polygon|text", coordinates from 0 to 100: x,y,r / x,y,w,h / x1,y1,x2,y2 / x,y,r,from,to in degrees / points / x,y,text}]}. Vary the scenes.',
-      '{"hook":"","concept":"","scenes":[{"visual":"","narration":"","caption":"","seconds":5,"sources":[1]${onCamera ? ',"purpose":"","framing":"","audio":""' : ',"diagram":null'}}]}',
+      '{"hook":"","concept":"","scenes":[{"chapter":"","visual":"","narration":"","caption":"","seconds":5,"sources":[1]${onCamera ? ',"purpose":"","framing":"","audio":""' : ',"diagram":null'}}]}',
     ].join('\n\n');
     final planned = await _answer(prompt, (reply) => _readPlan(reply, sources, target, least, most));
     job['planned'] = true;
@@ -1618,9 +1646,13 @@ class _WorkRun {
   ({({String hook, String concept, List<Data> shots, List<String> unsupported})? value, List<String> problems})
   _readPlan(String reply, List<Data> sources, int target, int least, int most) {
     final data = _json(reply);
-    final rows = (data?['scenes'] as List? ?? const []).whereType<Map>().toList();
-    if (data == null || rows.length < 3 || rows.length > 8) {
-      return (value: null, problems: ['It needs 3 to 8 scenes.']);
+    final raw = data?['scenes'];
+    if (data == null || raw is! List || raw.isEmpty || raw.length > 200 || raw.any((s) => s is! Map)) {
+      return (value: null, problems: ['Provide 1 to 200 complete scenes per cut.']);
+    }
+    final rows = raw.cast<Map>();
+    if (rows.length > target * 30) {
+      return (value: null, problems: ['Each scene needs at least one frame at 30 fps.']);
     }
     final problems = <String>[];
     final shots = <Data>[];
@@ -1636,7 +1668,7 @@ class _WorkRun {
         problems.add('Scene ${i + 1} contains placeholder text.');
       }
       final cited = [
-        for (final n in (row['sources'] as List? ?? const []))
+        for (final n in (row['sources'] is List ? row['sources'] as List : const []))
           if (int.tryParse('$n') case final k? when k >= 1 && k <= sources.length) sources[k - 1],
       ];
       // A number the cited pages do not contain is not a fact from them.
@@ -1662,6 +1694,10 @@ class _WorkRun {
       }
       final count = narration.split(RegExp(r'\s+')).length;
       words += count;
+      final duration = row['seconds'];
+      if (duration != null && (duration is! num || !duration.isFinite || duration < 1 / 30 || duration > 3600)) {
+        problems.add('Scene ${i + 1} needs a valid duration of at least one frame.');
+      }
       shots.add({
         'id': id(),
         'order': i + 1,
@@ -1670,7 +1706,9 @@ class _WorkRun {
         'caption': field('caption'),
         'diagram': ?diagram,
         'sourceIds': [for (final s in cited) s['id']],
-        'weight': onCamera ? ((row['seconds'] as num?) ?? 5).toDouble() : count.toDouble(),
+        if (field('chapter').isNotEmpty) 'chapter': field('chapter'),
+        if (duration is num) 'durationSec': duration,
+        'weight': onCamera ? 1 : count,
         if (onCamera) ...{
           'assetStatus': 'needed',
           for (final f in ['purpose', 'framing', 'audio'])
@@ -1688,18 +1726,28 @@ class _WorkRun {
       problems.add('No scene names a source.');
     }
     if (problems.isNotEmpty) return (value: null, problems: problems);
-    // Each scene stays on screen for as long as its words take.
-    final weight = shots.fold(0.0, (n, s) => n + (s['weight'] as double));
-    var left = target;
-    for (final (i, s) in shots.indexed) {
-      final rest = shots.length - i - 1;
-      final share = (target * (s.remove('weight') as double) / weight).round();
-      final seconds = rest == 0 ? left : share.clamp(2, left - 2 * rest).clamp(2, 15);
-      s['durationSec'] = seconds;
-      left -= seconds;
+    // Keep specified timings. Distribute unassigned time by speech length,
+    // rounding absolute boundaries so fractional inserts never accumulate drift.
+    final specified = shots.fold<num>(0, (n, s) => n + (s['durationSec'] as num? ?? 0));
+    final missing = shots.where((s) => s['durationSec'] == null);
+    final weight = missing.fold<int>(0, (n, s) => n + (s['weight'] as int));
+    if (weight > 0 && (target - specified) * 30 < missing.length - 1e-6) {
+      return (value: null, problems: ['Leave enough time for each scene within $target seconds.']);
     }
-    if (shots.last['durationSec'] as int > 15) {
-      return (value: null, problems: ['The last scene is too long. Use more, evenly sized scenes.']);
+    var elapsed = 0.0, start = 0;
+    for (final (i, s) in shots.indexed) {
+      final share = s.remove('weight') as int;
+      final duration = s['durationSec'] as num?;
+      elapsed += weight == 0
+          ? target * duration! / specified
+          : duration ?? (target - specified) * share / weight;
+      final end = (elapsed * 30).round();
+      if (end <= start) {
+        return (value: null, problems: ['Scene ${i + 1} would be shorter than one frame. Adjust its timing.']);
+      }
+      final frames = end - start;
+      s['durationSec'] = frames % 30 == 0 ? frames ~/ 30 : frames / 30;
+      start = end;
     }
     return (
       value: (
@@ -1754,7 +1802,7 @@ class _WorkRun {
             [
               '$n. ${s['visual']} (about ${s['durationSec']} s)',
               if (s['purpose'] != null) '   Purpose: ${s['purpose']}',
-              '   Framing: ${s['framing'] ?? 'vertical, eyes in the upper third'}',
+              '   Framing: ${s['framing'] ?? '${canvas.label}, eyes in the upper third'}',
               '   Sound: ${s['audio'] ?? 'your voice, quiet room'}',
               '   Camera at eye level, soft side light, close mic. Leave two seconds at both ends. Replay and retake if blurred or clipped.',
               '   ${job['wordForWord'] == true ? 'Say' : 'Talk about'}: ${s['narration']}',
@@ -1796,7 +1844,7 @@ class _WorkRun {
 
   /// One private version to write: where it goes and what it should hold.
   List<({String channel, String place, DeliverableGuide guide, String? format})> _wanted() {
-    final format = text ? job['format'] as String? : null;
+    final format = job['format'] as String?;
     final formats = {
       ?format,
       for (final c in (job['choices'] as List? ?? const []).whereType<Map>())
@@ -1856,7 +1904,7 @@ class _WorkRun {
         if (story.isNotEmpty) 'WHAT THE CREATOR TOLD US (the only facts about them; do not copy it out word for word):\n$story',
         if (_preferences() case final p when p.isNotEmpty) 'How this creator works:\n$p',
         ..._keepOut,
-        if (!text) 'A finished vertical video goes with it. Its scenes: ${item.shots.map((s) => s['narration']).join(' ')}',
+        if (!text) 'A ${canvas.description} video goes with it. Its scenes: ${item.shots.map((s) => s['narration']).join(' ')}',
         if (change != null && post != null)
           'Change only what is asked: $change\nCurrent text: ${jsonEncode({for (final w in wanted) if (FounderDrafts.draftChannels(post).contains(w.channel)) w.channel: FounderDrafts.draftOf(post, w.channel)})}',
         if (earlier.isNotEmpty) 'Take a different angle from: ${earlier.map((e) => e['angle']).join('; ')}',
