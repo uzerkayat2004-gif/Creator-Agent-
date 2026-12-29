@@ -32,12 +32,14 @@ void main() {
     root = (Directory(
       'build',
     )..createSync()).createTempSync('timeline-').absolute;
-    project = Directory('${root.path}/demo')..createSync();
+    project = Directory('${root.path}${Platform.pathSeparator}demo')
+      ..createSync();
     store = TimelineStore(project);
     importer = PlanImport(project);
     duration = 20.02;
     audioStart = null;
-    media = File('${project.path}/Take A.mp4')..writeAsStringSync('fixture');
+    media = File('${project.path}${Platform.pathSeparator}Take A.mp4')
+      ..writeAsStringSync('fixture');
     service = FootageAnalysisService(
       projectsRoot: root,
       runner: (file, _, _) async => {
