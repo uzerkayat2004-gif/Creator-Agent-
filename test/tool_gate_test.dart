@@ -169,12 +169,13 @@ void main() {
   test('Shot lists preserve fractional inserts and long scenes beyond shot 25', () async {
     final shots = [
       for (var i = 0; i < 26; i++)
-        {'visual': 'Arch $i', 'durationSec': i == 25 ? 75.5 : 0.5},
+        {'visual': i == 25 ? 'River at dusk' : 'Arch $i', 'durationSec': i == 25 ? 75.5 : 0.5},
     ];
     final result = await host.dispatch('ca_set_shots', {'projectId': a, 'shots': shots}, as('$a/0'));
     expect(result['ok'], isTrue, reason: '$result');
     final saved = ws.projectShots(ws.find(a)!);
     expect(saved.map((s) => s['durationSec']), shots.map((s) => s['durationSec']));
+    expect(ws.openInputs(a).map((r) => r['durationSec']), unorderedEquals([0.5, 75.5]));
     final invalid = await host.dispatch('ca_set_shots', {
       'projectId': a,
       'shots': [...shots, {'durationSec': 0}],

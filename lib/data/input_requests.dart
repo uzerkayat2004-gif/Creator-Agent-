@@ -73,7 +73,7 @@ extension InputRequests on Workspace {
     required String role,
     String framing = '',
     String action = '',
-    int? durationSec,
+    num? durationSec,
     String source = 'role',
     String? researchBlockerKey,
   }) {
@@ -158,7 +158,7 @@ extension InputRequests on Workspace {
         action: '${s["narration"] ?? ""}'.isNotEmpty
             ? '${s["narration"]}'
             : '${s["caption"] ?? ""}',
-        durationSec: (s['durationSec'] as num?)?.toInt(),
+        durationSec: s['durationSec'] as num?,
         role: role,
         source: 'shot',
       );

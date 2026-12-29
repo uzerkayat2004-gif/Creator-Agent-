@@ -1056,9 +1056,9 @@ class AgentController extends ChangeNotifier {
         }
         final shots = workspace.projectShots(project);
         if (shots.isNotEmpty) {
-          final totalSec = shots.fold<int>(
+          final totalSec = shots.fold<num>(
             0,
-            (sum, s) => sum + ((s['durationSec'] as num?)?.toInt() ?? 0),
+            (sum, s) => sum + (s['durationSec'] as num? ?? 0),
           );
           ctx.add(
             'Shot list (${shots.length} scenes, ~${totalSec}s):\n${shots.take(8).map((s) => "${s["order"]}. [${s["durationSec"]}s] ${clip(s["caption"]?.toString() ?? s["visual"]?.toString() ?? "", 70)}").join("\n")}',
