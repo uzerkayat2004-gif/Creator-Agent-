@@ -1847,8 +1847,19 @@ def transcribe_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             Path(os.environ.get("CREATOR_AGENT_ENGINES") or ".") / "ggml-small.bin"
         )
         srt_base = out_dir / f"{safe_slug(media_path.stem)}-{int(time.time())}"
-        cmd = [whisper, "-m", model, "-f", str(media_path), "-osrt", "-of", str(srt_base), "-l", str(args.get("lang") or "en")]
+        audio = media_path
+        if media_path.suffix.lower() not in (".wav", ".mp3", ".flac", ".ogg"):
+            # whisper-cli reads audio only, so a video's sound is unpacked first.
+            audio = Path(str(srt_base) + ".wav")
+            subprocess.run(
+                [find_bin("ffmpeg") or "ffmpeg", "-y", "-v", "error", "-i", str(media_path),
+                 "-vn", "-ac", "1", "-ar", "16000", str(audio)],
+                capture_output=True, timeout=120,
+            )
+        cmd = [whisper, "-m", model, "-f", str(audio), "-osrt", "-of", str(srt_base), "-l", str(args.get("lang") or "en")]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        if audio != media_path:
+            audio.unlink(missing_ok=True)
         srt_path = Path(str(srt_base) + ".srt")
         if proc.returncode == 0 and srt_path.is_file():
             text = srt_path.read_text(encoding="utf-8", errors="replace")

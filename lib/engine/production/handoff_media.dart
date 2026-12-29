@@ -250,6 +250,16 @@ final class _Cut {
     final active = edit.clips.where(
       (c) => c.start < end && c.end > start && !edit.track(c.trackId).muted,
     );
+    final artwork = [
+      for (final row in check().outputManifest)
+        if (row['kind'] == 'cover' || row['kind'] == 'alternate_cover') row,
+    ];
+    Data? cover;
+    if (artwork.isNotEmpty) {
+      final row = artwork[check().content['selectedCover'] as int? ?? 0];
+      cover = await _file('cover', row['path'], expected: row['sha256']);
+      assets.add(cover);
+    }
     final cap = cues.any((c) => c.start < end && c.end > start);
     if (extract != null) {
       await _extract(
@@ -264,6 +274,7 @@ final class _Cut {
     return {
       'format': 'video',
       'assets': assets,
+      if (cover != null) 'cover': cover['path'],
       if (cap)
         'captions': assets.firstWhere((a) => a['role'] == 'captions')['path'],
       'shotNotes': [

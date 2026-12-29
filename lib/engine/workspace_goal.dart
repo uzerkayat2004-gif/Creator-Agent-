@@ -632,6 +632,14 @@ Future<Data> _runWorkspaceGoal(
             direction.kind == StoryKind.reaction && direction.outcome == DesiredOutcome.scriptOnly ||
             direction.kind == StoryKind.rehearsal || savedTimeline) {
           stage('planning');
+          if (!savedTimeline &&
+              !personalMaterial(withoutOwnFootage(creatorRequest(job['request']))) &&
+              const {DesiredOutcome.roughCut, DesiredOutcome.preview, DesiredOutcome.finish}.contains(direction.outcome) &&
+              factualRequest(direction, job['request'])) {
+            current = await work.checkSources(current, tool);
+            persist();
+            checkCurrent();
+          }
           try {
             final result = await directProduction(
               ws: ws, job: job, root: root, tool: tool, checkCurrent: checkCurrent,

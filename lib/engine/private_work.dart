@@ -1594,6 +1594,30 @@ class _WorkRun {
     );
   }
 
+  /// Footage supplies the pictures; a factual cut still needs sources the
+  /// creator has checked before it is edited.
+  Future<ContentItem> checkSources(ContentItem item, _Tool tool) async {
+    item = await research(item, tool);
+    final used = _usable(item);
+    job['usedSources'] = [for (final s in used) s['id']];
+    final open = owner.unchecked(job);
+    if (open.isEmpty) return item;
+    throw _WorkStop(
+      [
+        'Before I edit your footage, please check the facts in ${open.length == 1 ? 'this source' : 'these sources'}. Your recording is used for the pictures and sound, not as evidence.',
+        for (final (i, s) in used.indexed)
+          if (open.contains(s))
+            [
+              '${i + 1}. ${s['title']}',
+              '   ${s['url']}',
+              '   “${clip('${s['excerpt'] ?? s['claim']}', 240)}”',
+            ].join('\n'),
+        'Reply “I checked the sources”, or tell me which number is wrong. I edit the private cut right after.',
+      ].join('\n\n'),
+      gate: 'sources',
+    );
+  }
+
   /// Finds and reads public pages. Two readable ones from different sites are
   /// enough; it never makes more than two searches and six reads.
   Future<ContentItem> research(ContentItem item, _Tool tool) async {
@@ -1641,9 +1665,9 @@ class _WorkRun {
         usable.any((s) => s['reviewedByOwner'] == true && s['status'] == 'verified')) {
       return item;
     }
-    final subject = item.objective.isEmpty ? item.title : item.objective;
+    final subject = withoutOwnFootage(item.objective.isEmpty ? item.title : item.objective);
     final topic = publicTopic(subject);
-    if (topic.isEmpty || personalMaterial(subject) || personalMaterial(creatorRequest('${job['request']}'))) {
+    if (topic.isEmpty || personalMaterial(subject) || personalMaterial(withoutOwnFootage(creatorRequest('${job['request']}')))) {
       throw const _WorkStop('I kept this personal material local. Add a checked public source if needed.');
     }
     final wanted = _terms(topic);
