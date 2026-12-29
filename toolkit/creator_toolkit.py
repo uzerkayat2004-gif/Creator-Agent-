@@ -2934,7 +2934,11 @@ def main() -> None:
         if (tool in {"analyze_footage", "visual_render", "package_build", "package_open"} or tool in TIMELINE_COMMANDS) and not req.get("outputDir"):
             print(json.dumps({"ok": False, "error": "An explicit project output directory is required."}))
             return
-        out_dir = ensure_out_dir(req.get("outputDir"))
+        # Package checks need the original root, before resolving any links.
+        if tool in {"package_build", "package_open"}:
+            out_dir = Path(req["outputDir"])
+        else:
+            out_dir = ensure_out_dir(req.get("outputDir"))
         fn = DISPATCH.get(tool)
         if not fn:
             print(json.dumps({"ok": False, "error": f"Unknown toolkit command: {tool}"}))

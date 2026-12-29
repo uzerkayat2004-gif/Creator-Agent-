@@ -32,22 +32,84 @@ def identifier(value):
     return value
 
 
+def _check_part(part):
+    _require(
+        part
+        and not part.endswith((" ", "."))
+        and not re.search(r'[\\/:*?"<>|\x00-\x1f]', part)
+        and not PureWindowsPath(part).is_reserved()
+    )
+
+
+def _windows_identity(path):
+    # Compare only ordinary filesystem names. Verbatim paths with special
+    # components and other device namespaces have no ordinary equivalent.
+    path = PureWindowsPath(path)
+    _require(path.is_absolute())
+    drive = path.drive
+    if drive.startswith("\\\\?\\UNC\\"):
+        drive = "\\\\" + drive[8:]
+    elif re.fullmatch(r"\\\\\?\\[a-zA-Z]:", drive):
+        drive = drive[4:]
+    if drive.startswith("\\\\"):
+        share = drive[2:].split("\\")
+        _require(len(share) == 2)
+        for part in share:
+            _check_part(part)
+    else:
+        _require(re.fullmatch("[a-zA-Z]:", drive))
+    for part in path.parts[1:]:
+        _check_part(part)
+    return PureWindowsPath(drive + "\\", *path.parts[1:])
+
+
+def _checked(path, *, directory=False):
+    """Check an existing component without resolving a speculative suffix."""
+    windows = isinstance(path, PureWindowsPath)
+    expected = _windows_identity(path) if windows else path
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    _require(
+        not stat.S_ISLNK(info.st_mode)
+        and not (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        and (not directory or stat.S_ISDIR(info.st_mode))
+    )
+    resolved = path.resolve(strict=True)
+    _require((_windows_identity(resolved) if windows else resolved) == expected)
+    return True
+
+
+def _directory(path):
+    _require(path.is_absolute())
+    for component in (*reversed(path.parents), path):
+        if component == component.parent or _checked(component, directory=True):
+            continue
+        try:
+            component.mkdir()
+        except FileExistsError:
+            pass  # A concurrent creator must pass the same check.
+        _require(_checked(component, directory=True))
+
+
 def scoped(root, item, path):
     _require(isinstance(path, str) and 0 < len(path) < 1024 and "\\" not in path)
     parts = path.split("/")
     if parts[0].lower() in ("production", "footage_analysis", "items"):
         _require(len(parts) > 2 and parts[1] == item)
     current = root
+    exists = _checked(root, directory=True)
     for part in parts:
-        _require(
-            part
-            and not part.endswith((" ", "."))
-            and not re.search(r'[:*?"<>|\x00-\x1f]', part)
-            and not PureWindowsPath(part).is_reserved()
-        )
+        _check_part(part)
         current /= part
-        _require(not current.is_symlink() and current.resolve() == current)
+        if exists:
+            exists = _checked(current)
     return current
+
+
+def _recheck(root, item, file):
+    return scoped(root, item, file.relative_to(root).as_posix())
 
 
 def production_dir(args, root):
@@ -61,7 +123,7 @@ def _folder(args, root):
     production_dir(args, root)
     item = args["itemId"]
     folder = scoped(root, item, f"production/{item}/packages")
-    folder.mkdir(parents=True, exist_ok=True)
+    _directory(folder)
     return folder
 
 
@@ -478,7 +540,7 @@ def package_build(args, out_dir):
     _require("exportKey" not in args or args.get("stage") is True)
     item = args["itemId"]
     state = scoped(out_dir, item, f"production/{item}/export-state/{key}.receipt")
-    state.parent.mkdir(parents=True, exist_ok=True)
+    _directory(state.parent)
 
     def result(target, manifest, checksum):
         return dict(
@@ -488,8 +550,10 @@ def package_build(args, out_dir):
             sha256=checksum,
         )
 
-    with state.open("a+b") as receipt:
+    with _recheck(out_dir, item, state).open("a+b") as receipt:
         _lock_receipt(receipt)
+        with _recheck(out_dir, item, state).open("rb") as current:
+            _require(os.path.sameopenfile(current.fileno(), receipt.fileno()))
         base = f"production/{item}/packages/{key}"
         final = scoped(out_dir, item, base + ".zip")
         part = scoped(out_dir, item, base + ".part")
@@ -509,7 +573,7 @@ def package_build(args, out_dir):
         # A completed write may have lost either the worker's reply or the
         # host's acknowledgement after promotion. Never trust a filename alone.
         for target in (final, part):
-            if not target.exists():
+            if not _recheck(out_dir, item, target).exists():
                 continue
             checksum = digest(target)
             if saved == owner + checksum.encode():
@@ -524,14 +588,14 @@ def package_build(args, out_dir):
                     )
                     _safe_tree(manifest)
                 if target == final:
-                    part.unlink(missing_ok=True)
+                    _recheck(out_dir, item, part).unlink(missing_ok=True)
                 return result(target, manifest, checksum)
             _require(
                 target == part,
                 "stale_source",
                 "The private package changed. Check the existing file.",
             )
-            part.unlink()
+            _recheck(out_dir, item, part).unlink()
 
         target = part if args.get("stage") else final
         # Persist ownership before creating scratch bytes. A process exit at
@@ -542,15 +606,17 @@ def package_build(args, out_dir):
             os.fsync(receipt.fileno())
         try:
             manifest = _write_package(args, out_dir, temp, *inputs)
-            checksum = digest(temp)
+            checksum = digest(_recheck(out_dir, item, temp))
             receipt.truncate(len(owner))
             receipt.write(checksum.encode())
             receipt.flush()
             os.fsync(receipt.fileno())
+            _recheck(out_dir, item, temp)
+            _require(not _recheck(out_dir, item, target).exists(), "stale_source")
             temp.replace(target)
             return result(target, manifest, checksum)
         finally:
-            temp.unlink(missing_ok=True)
+            _recheck(out_dir, item, temp).unlink(missing_ok=True)
 
 
 def _write_package(args, out_dir, temp, names, selected, verified):
@@ -568,9 +634,10 @@ def _write_package(args, out_dir, temp, names, selected, verified):
         variants=[],
         files=[],
     )
-    with temp.open("xb") as stream:
+    with _recheck(out_dir, args["itemId"], temp).open("xb") as stream:
         with zipfile.ZipFile(stream, "w", allowZip64=True) as archive:
             for key, (file, role) in selected.items():
+                _recheck(out_dir, args["itemId"], file)
                 if role in ("layout", "timeline"):
                     raw = file.read_bytes()
                     _require(hashlib.sha256(raw).hexdigest() == key[1], "stale_source")
@@ -766,6 +833,8 @@ def package_open(args, out_dir):
                 == _written(variant).encode()
             )
         target = folder / ("opened-" + os.urandom(8).hex())
+        _recheck(out_dir, args["itemId"], directory)
+        _recheck(out_dir, args["itemId"], target)
         directory.rename(target)
         return dict(
             ok=True, path=target.relative_to(out_dir).as_posix(), manifest=manifest

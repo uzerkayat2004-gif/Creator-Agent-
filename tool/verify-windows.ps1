@@ -93,6 +93,15 @@ Add-Result 'engine-ffprobe' ($ffprobe -and (Test-Path -LiteralPath $ffprobe)) $(
 Add-Result 'engine-python' ($runtimeRoot -and (Test-Path -LiteralPath (Join-Path $runtimeRoot 'python\python.exe'))) $(if ($runtimeRoot) { "Bundled Python under $runtimeRoot" } else { 'runtime folder was not found' })
 Add-Result 'runtime-shared' ($runtimeRoot -and ($runtimeRoot -notlike '*\app-*')) $(if ($runtimeRoot) { $runtimeRoot } else { 'shared runtime-<hash> folder missing' }) $runtimeRoot
 
+$exportReport = Join-Path $ReportDir 'private-export.txt'
+$python = if ($runtimeRoot) { Join-Path $runtimeRoot 'python\python.exe' } else { '' }
+if ($python -and (Test-Path -LiteralPath $python)) {
+    & $python -X utf8 tool\verify_private_export.py *> $exportReport
+    Add-Result 'private-export' ($LASTEXITCODE -eq 0) 'Scope, recovery and 30 concurrent exports' $exportReport
+} else {
+    Add-Result 'private-export' $false 'Bundled Python missing'
+}
+
 $engineReport = Join-Path $ReportDir 'engine.txt'
 flutter test test\engine_test.dart --reporter expanded *> $engineReport
 Add-Result 'engine' ($LASTEXITCODE -eq 0) 'Built-in engine tests' $engineReport
