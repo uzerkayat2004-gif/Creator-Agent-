@@ -21,6 +21,16 @@ import 'timeline_ops.dart';
 import 'timeline_outputs.dart';
 import 'timeline_store.dart';
 
+/// The subject, not the order for it, goes on a cover.
+String coverTitle(String objective, String fallback) {
+  final asked = withoutOwnFootage(objective.isEmpty ? fallback : objective);
+  final topic = publicTopic(
+    RegExp(r'\babout\s+(.+)$', caseSensitive: false, dotAll: true).firstMatch(asked)?[1] ?? asked,
+  );
+  final title = topic.isEmpty ? fallback : topic;
+  return '${title[0].toUpperCase()}${title.substring(1)}';
+}
+
 /// The render step belongs to PrivateWork. It owns scheduling, retry budget,
 /// interruption recovery and the creator's ordinary pause and stop controls.
 class ProductionJob {
@@ -1187,15 +1197,10 @@ class ProductionJob {
     }
     final frames = (await invoke('extract_frames', {'path': video.path, 'count': 2}))['frames'];
     final result = <Data>[];
-    // The subject, not the order for it, goes on the cover.
-    final asked = withoutOwnFootage(item.objective.isEmpty ? item.title : item.objective);
-    final topic = publicTopic(
-      RegExp(r'about\s+(.+)$', caseSensitive: false, dotAll: true).firstMatch(asked)?[1] ?? asked,
-    );
-    final title = topic.isEmpty ? item.title : topic;
+    final title = coverTitle(item.objective, item.title);
     for (final (index, palette) in const ['twilight', 'crimson'].indexed) {
       final made = await invoke('generate_cover', {
-        'title': '${title[0].toUpperCase()}${title.substring(1)}',
+        'title': title,
         'badge': 'Short',
         'palette': palette,
         'format': coverFormat(canvas),

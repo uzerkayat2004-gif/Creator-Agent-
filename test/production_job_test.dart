@@ -204,6 +204,17 @@ void main() {
     return p.app.work.jobs.singleWhere((j) => j['id'] == result['jobId']);
   }
 
+  test('a cover is titled with the subject, not the order for it', () {
+    expect(
+      coverTitle(
+        'Make me a private narrated 20-second Short with a cover about why Roman bridges still stand, from my footage',
+        'First cut',
+      ),
+      'Roman bridges still stand',
+    );
+    expect(coverTitle('', 'tide pools'), 'Tide pools');
+  });
+
   test('chat sync uses clip timing; uncertain audio waits for supplied markers', () async {
     toolkit.confidence = 0.72;
     expect(await p.say('Sync mic to dialogue', project: project), contains('marker'));
