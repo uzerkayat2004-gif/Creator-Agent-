@@ -23,6 +23,7 @@ import 'desktop_request.dart';
 import '../platform/gateway_client.dart';
 import 'provider.dart';
 import 'production/production_job.dart';
+import 'production/handoff_chat.dart';
 import 'intent.dart';
 import 'upgrade_backup.dart';
 import '../data/operations.dart';
@@ -337,6 +338,7 @@ class AgentController extends ChangeNotifier {
   late final MonidClient monid;
   late final TregClient treg;
   late final PrivateWork work = PrivateWork(this);
+  late final _handoff = HandoffChat(workspace, toolkit);
   final String? elevenLabsBaseUrl;
   final ElevenLabsTransport? elevenLabsTransport;
   final CreatorEngine engine;
@@ -1491,7 +1493,7 @@ class AgentController extends ChangeNotifier {
     if (project != null && _projectCommand.hasMatch(text.trim())) {
       return 'project';
     }
-    if (work.takes(text.trim(), threadKey, project)) return 'work';
+    if (HandoffChat.matches(text) || work.takes(text.trim(), threadKey, project)) return 'work';
     if (TurnLimits.parse(text).offlineOnly) return 'offline';
     if (_entryFor(text, threadKey, project) != null) return 'here';
     if (_unclear.containsKey(threadKey)) {
@@ -1757,8 +1759,12 @@ class AgentController extends ChangeNotifier {
         !phoneLink.isReader &&
         !isBlockedContent(text) &&
         !workspace.carriesForgotten(text)) {
+      final package = deviceOnly || isBusy(threadKey) || project?['closed'] == true
+          ? null
+          : await _handoff.reply(text, threadKey, project,
+              current: () => !_disposed && !phoneLink.isReader && project?['closed'] != true);
       final reply =
-          _watchReply(text, threadKey, project) ??
+          package?.message ?? _watchReply(text, threadKey, project) ??
           (isBusy(threadKey) || project?['closed'] == true
               ? null
               : await work.production.reply(text, threadKey, project, messageId) ??
@@ -1773,6 +1779,7 @@ class AgentController extends ChangeNotifier {
         workspace.add(
           threadKey,
           reply,
+          artifactPath: package?.file,
           source: 'Creator manager',
           origin: 'local',
           state: 'complete',

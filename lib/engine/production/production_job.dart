@@ -13,6 +13,7 @@ import 'plan_import.dart';
 import 'revision_request.dart';
 import 'timeline.dart';
 import 'timeline_ops.dart';
+import 'timeline_outputs.dart';
 import 'timeline_store.dart';
 
 /// The render step belongs to PrivateWork. It owns scheduling, retry budget,
@@ -39,6 +40,11 @@ class ProductionJob {
   static final _command = RegExp(
     r'^(?:please |now |can you |could you )*(undo|redo|pin|preview|finish|render|import|pause|cancel|retry|resume|status|stop)\b(?: (?:my |the |this |a )?(?:(?:timeline|cut|edit plan|preview|video|render|edit|version|job|it|v?\d+|rough cut|final|last change|that change|that|again|please) ?)+)?[.!?]*$',
   );
+  static final _clean = RegExp(
+    r'^(?:please |now |can you |could you )*(preview|finish|render) (?:a |the |my )?(?:clean (?:video|cut|preview|version)|(?:video|cut) without (?:burned-in )?captions)[.!?]*$',
+  );
+  static bool _cleanRequested(String? text) =>
+      text != null && _clean.hasMatch(unquoted(text).trim().toLowerCase());
   static final _edit = RegExp(
     r'^(?:please |now |can you |could you )*(?:use|replace|switch|swap|pick|choose|change|make|reduce|shrink|go with|put)\b.*\b(?:take|captions?|subtitles?)\b',
   );
@@ -58,7 +64,7 @@ class ProductionJob {
         ).hasMatch(text)) {
       return null;
     }
-    final action = _command.firstMatch(text)?[1];
+    final action = _command.firstMatch(text)?[1] ?? _clean.firstMatch(text)?[1];
     if (action == 'stop') return 'cancel';
     if (action == 'render') {
       return text.contains('preview') ? 'preview' : 'finish';
@@ -228,6 +234,13 @@ class ProductionJob {
       requireEdit(!owner.ctrl.allPaused, 'Resume work in Settings first.');
       final store = TimelineStore(toolkit.workspaceOutputDir(pid));
       final importer = PlanImport(store.projectDir);
+      final mode = _cleanRequested(text)
+          ? 'clean'
+          : args['captions'] ?? 'burned';
+      requireEdit(
+        const {'clean', 'burned'}.contains(mode),
+        'Choose clean or burned-in captions.',
+      );
       final key = timelineDigest([
         pid,
         item,
@@ -235,6 +248,7 @@ class ProductionJob {
         requestId,
         action,
         args['variant'],
+        if (mode == 'clean') mode,
       ]);
       final prior = owner.jobs.where((j) => j['commandKey'] == key).firstOrNull;
       if (prior != null) {
@@ -343,6 +357,7 @@ class ProductionJob {
         t.data['preservedVariants']?[variant] ?? t.version,
       )!;
       final payload = selected.payloadKey(variant);
+      final captions = TimelineOutputs.hasCues(selected) ? mode : 'clean';
       final duplicate = owner.jobs
           .where(
             (j) =>
@@ -352,10 +367,12 @@ class ProductionJob {
                 j['payloadKey'] == payload &&
                 j['variant'] == variant &&
                 j['quality'] == action &&
+                j['captions'] == captions &&
                 const {'awaiting_review', 'reviewed'}.contains(j['status']),
           )
           .firstOrNull;
       if (duplicate != null &&
+          (action == 'preview' || TimelineOutputs.usable(duplicate, store)) &&
           ws.mediaVersion(List<String>.from(duplicate['files'])) ==
               duplicate['fileVersion']) {
         await importer.verify(selected);
@@ -384,7 +401,7 @@ class ProductionJob {
         'status': 'queued',
         'attempts': 0,
       });
-      _prepare(job, selected, action, variant);
+      _prepare(job, selected, action, variant, captions);
       launch(job);
       notify();
       return {
@@ -491,7 +508,13 @@ class ProductionJob {
     }
   }
 
-  void _prepare(Data job, Timeline selected, String quality, String? variant) {
+  void _prepare(
+    Data job,
+    Timeline selected,
+    String quality,
+    String? variant,
+    String captions,
+  ) {
     final project = ws.find(selected.projectId)!;
     job.addAll({
       'timelineJob': true,
@@ -508,6 +531,7 @@ class ProductionJob {
       'variant': variant,
       'payloadKey': selected.payloadKey(variant),
       'quality': quality,
+      'captions': captions,
       'phase': 'planned',
       'inputVersion': ws.goalInputVersion(ws.contentItem(selected.itemId)!),
       'policyVersion': WorkspacePolicy.fromLegacyProject(project).policyVersion,
@@ -624,6 +648,11 @@ class ProductionJob {
         selected,
         outcome == 'finish' ? 'finish' : 'preview',
         variant,
+        direction['captions'] == 'clean' ||
+                _cleanRequested(job['request']) ||
+                !TimelineOutputs.hasCues(selected)
+            ? 'clean'
+            : 'burned',
       );
       ws.save();
       return await _render(job);
@@ -730,17 +759,28 @@ class ProductionJob {
       if (cancelFile.existsSync()) cancelFile.deleteSync();
       final progressFile = store.file(item, 'progress-${job['id']}.json');
       final receipt = store.file(item, 'receipt-${job['id']}.json');
-      final common = {'timelinePath': base, 'variant': ?variant};
-      Future<Data> invoke(String name, Data args) => toolkit.withWorkPriority(
-        false,
-        () => toolkit.invoke(
-          name,
-          args,
-          projectId: pid,
-          timeout: const Duration(hours: 3),
-        ),
-        isCurrent: () => !stopped(),
-      );
+      final common = {
+        'timelinePath': base,
+        'variant': ?variant,
+        'cancelPath': cancelFile.path,
+      };
+      final burned = job['captions'] != 'clean' && TimelineOutputs.hasCues(t);
+      Future<Data> invoke(String name, Data args) async {
+        check();
+        final result = await toolkit.withWorkPriority(
+          false,
+          () => toolkit.invoke(
+            name,
+            args,
+            projectId: pid,
+            timeout: const Duration(hours: 3),
+          ),
+          isCurrent: () => !stopped(),
+        );
+        check();
+        return result;
+      }
+
       phase('rendering', 1);
       progress = Timer.periodic(const Duration(milliseconds: 750), (_) {
         if (stopped() || owner.ctrl.allPaused) {
@@ -775,8 +815,7 @@ class ProductionJob {
           : await invoke('timeline_render', {
               ...common,
               'quality': preview ? 'preview' : 'final',
-              'captions': 'burned',
-              'cancelPath': cancelFile.path,
+              'captions': burned ? 'burned' : 'clean',
               'progressPath': progressFile.path,
               'receiptPath': receipt.path,
             });
@@ -827,9 +866,13 @@ class ProductionJob {
       });
       check();
       job['chapters'] = result['chapters'] ?? [];
+      final outputs = TimelineOutputs(store, t, job, common, invoke);
+      if (!preview) await outputs.collect(relative, burned);
       phase('checking', 2);
       final checked = await invoke('timeline_check', {
         ...common,
+        ...outputs.subtitles,
+        'captions': burned ? 'burned' : 'clean',
         'videoPath': file.path,
         'quality': preview ? 'preview' : 'final',
       });
@@ -840,6 +883,9 @@ class ProductionJob {
       requireEdit(
         checked['ok'] == true &&
             checked['measured'] is Map &&
+            (outputs.subtitles.isEmpty ||
+                (checked['measured']['captionErrorMs'] == 0 &&
+                    checked['measured']['vttErrorMs'] == 0)) &&
             (checked['measured'] as Map).isNotEmpty &&
             findings is List &&
             !findings.any(
@@ -886,7 +932,16 @@ class ProductionJob {
       final files = [file.path];
       job['files'] = files;
       job['fileVersion'] = ws.mediaVersion(files);
-      if (!preview) _review(job, t, file);
+      if (!preview) {
+        job['timelineAssets'] = outputs.assets;
+        job['videoSha256'] = outputs.assets.first['sha256'];
+        requireEdit(
+          TimelineOutputs.usable(job, store),
+          'A timeline output changed during checks.',
+          'quality',
+        );
+        _review(job, t, file);
+      }
       steps[2]['status'] = 'done';
       job['phase'] = preview ? 'preview_ready' : 'ready_for_review';
       job['status'] = 'awaiting_review';
@@ -902,9 +957,11 @@ class ProductionJob {
         'cancelled',
       }.contains(code);
       if (code == 'quality') {
-        final receipt = TimelineStore(toolkit.workspaceOutputDir(pid))
-            .file(item, 'receipt-${job['id']}.json');
-        if (receipt.existsSync()) receipt.deleteSync();
+        final store = TimelineStore(toolkit.workspaceOutputDir(pid));
+        for (final suffix in ['', '-clean', '-subtitles', '-stems']) {
+          final receipt = store.file(item, 'receipt-${job['id']}$suffix.json');
+          if (receipt.existsSync()) receipt.deleteSync();
+        }
       }
       job['phase'] = code == 'missing_input'
           ? 'needs_footage'
@@ -981,8 +1038,14 @@ class ProductionJob {
           },
           outputManifest: [
             for (final row in current?.outputManifest ?? const <Data>[])
-              if (row['kind'] != 'video') row,
+              if (row['kind'] != 'video' && row['timelineVersion'] == null) row,
             {'kind': 'video', 'path': video.path, 'timelineVersion': t.version},
+            for (final asset in (job['timelineAssets'] as List).skip(1))
+              {
+                ...asset as Data,
+                'kind': asset['role'],
+                'timelineVersion': t.version,
+              },
           ],
           assetChecksums: {
             ...?current?.assetChecksums,
@@ -1007,6 +1070,9 @@ class ProductionJob {
           role: 'cut',
           rights: 'Checked against the timeline sources',
         );
+      }
+      if (post['projectId'] == t.projectId) {
+        TimelineOutputs.attach(post, channel, job, t);
       }
     }
   }
