@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
-import '../data/workspace.dart';
+import '../data/workspace.dart' hide clock;
 import '../data/memory_meaning.dart' show destinationId;
 import 'social_account_store.dart';
 
