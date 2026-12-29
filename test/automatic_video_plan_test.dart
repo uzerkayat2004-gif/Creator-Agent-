@@ -40,17 +40,11 @@ void main() {
         ],
       }),
     ];
-    await profile.say(
-      'Make a 15-minute YouTube video about Roman bridges.',
-    );
+    await profile.say('Make a 15-minute YouTube video about Roman bridges.');
     await profile.settle();
     expect(profile.job['kind'], 'video');
     expect(profile.job['format'], 'long_video');
-    expect(
-      profile.job['gate'],
-      'sources',
-      reason: profile.job['reason'],
-    );
+    expect(profile.job['gate'], 'sources', reason: profile.job['reason']);
     expect(profile.model.prompts.single, contains('1920×1080'));
     expect(profile.model.prompts.single, contains('900 seconds'));
     expect(profile.toolkit.rendered, isFalse);
@@ -63,6 +57,67 @@ void main() {
     expect((job['direction']['beats'] as List).length, durations.length);
     expect(job['timelineCues'].last['end'], 27000);
   });
+
+  test(
+    'Main Chat passes the long plan to the renderer after source approval',
+    () async {
+      final durations = [0.5, 29.5, ...List.filled(8, 30)];
+      profile.model.answers = [
+        jsonEncode({
+          'scenes': [
+            for (final duration in durations)
+              {
+                'visual': 'An arch over a river',
+                'narration': duration < 1
+                    ? 'Stone'
+                    : List.filled(
+                        6,
+                        'Roman bridges were usually built from stone and concrete.',
+                      ).join(' '),
+                'caption': 'Round arches',
+                'seconds': duration,
+                'sources': [1],
+              },
+          ],
+        }),
+      ];
+      await profile.say(
+        'Make a 4 minute and 30 second YouTube video about Roman bridges.',
+      );
+      await profile.settle();
+      expect(profile.job['gate'], 'sources', reason: profile.job['reason']);
+      profile.restart();
+      profile.toolkit
+        ..length = 270
+        ..measuredCanvas = (1920, 1080);
+      await profile.say('I checked the sources');
+      await profile.settle();
+      final args = profile.toolkit.renderArgs;
+      expect(args, isNotNull, reason: profile.job['reason']);
+      expect(args!['width'], 1920);
+      expect(args['height'], 1080);
+      expect(args['fps'], 30);
+      expect((args['shots'] as List).map((s) => s['durationSec']), durations);
+      expect(
+        profile.job['status'],
+        'awaiting_review',
+        reason: profile.job['reason'],
+      );
+    },
+  );
+
+  test(
+    'a portrait render of a requested square video cannot pass review',
+    () async {
+      await profile.say('Make a 30-second square video about Roman bridges.');
+      await profile.settle();
+      await profile.say('I checked the sources');
+      await profile.settle();
+      expect(profile.toolkit.renderArgs?['height'], 1080);
+      expect(profile.job['reason'], contains('square'));
+      expect(profile.job['revisionId'], isNull);
+    },
+  );
 
   for (final (format, width, height) in [
     ('square', 1080, 1080),

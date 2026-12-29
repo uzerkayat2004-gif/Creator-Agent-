@@ -2811,8 +2811,8 @@
     },
     {
       "id": "ca_render_hyperframes",
-      "label": "Render HyperFrames 9:16 MP4",
-      "description": "Render a deterministic animated 1080x1920 MP4 Short from the project's shots (or provided shots) using HTML/CSS + Playwright Chromium + FFmpeg, optionally muxing voiceover audio.",
+      "label": "Render HyperFrames MP4",
+      "description": "Render a deterministic animated MP4 from project or supplied shots with optional voiceover. Choose width and height together: 1080x1920 (default), 1920x1080, 1080x1080 or 1080x1350.",
       "effect": "media",
       "roles": [
         "project-manager",
@@ -2845,6 +2845,14 @@
           "captionsPath": {
             "type": "string",
             "maxLength": 4000
+          },
+          "width": {
+            "type": "integer",
+            "enum": [1080, 1920]
+          },
+          "height": {
+            "type": "integer",
+            "enum": [1080, 1350, 1920]
           },
           "fps": {
             "type": "integer",

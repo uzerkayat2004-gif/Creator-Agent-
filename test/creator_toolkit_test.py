@@ -62,6 +62,41 @@ class FootageMediaTools(unittest.TestCase):
 
 
 class Revision(unittest.TestCase):
+    def test_fractional_cuts_and_canvas_survive_html_composition(self):
+        shots = [{"durationSec": seconds, "caption": str(i)}
+                 for i, seconds in enumerate([1/30, 60-1/30] + 14*[60])]
+        scenes, total = captions(shots)
+        self.assertEqual(total, 900)
+        self.assertEqual([round(s["end"] * 30) for s in scenes],
+                         [1] + list(range(1800, 27001, 1800)))
+        for w, h in ((1080, 1920), (1920, 1080), (1080, 1080), (1080, 1350)):
+            doc, _ = kit._build_hyperframes_html("Trial", shots, width=w, height=h)
+            self.assertIn(f"width: {w}px; height: {h}px", doc)
+        for bad in (0, -1, 1/31, float("nan"), 3601):
+            with self.assertRaises(ValueError):
+                captions([{"durationSec": bad}])
+        with self.assertRaises(ValueError):
+            captions([{"durationSec": 1801}, {"durationSec": 1800}])
+
+    @unittest.skipUnless(kit._find_chromium_exe() and kit.has_py_mod("playwright")
+                         and kit.find_bin("ffprobe") and kit.find_bin("ffmpeg"), "Needs local renderer")
+    def test_long_composition_encodes_all_frames_without_capturing_static_holds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = kit.render_hyperframes({
+                "width": 1080, "height": 1080, "fps": 30,
+                "shots": [{"caption": "First marker", "durationSec": 1/30},
+                          {"caption": "The crossing", "durationSec": 60},
+                          {"caption": "Last marker", "durationSec": 0.5}],
+            }, Path(tmp))
+            self.assertTrue(result["ok"], result)
+            self.assertLess(result["framesRendered"], 100)
+            stream = json.loads(subprocess.check_output([
+                kit.find_bin("ffprobe"), "-v", "error", "-of", "json", "-show_entries",
+                "stream=width,height,nb_frames", result["path"]
+            ]))["streams"][0]
+            self.assertEqual((stream["width"], stream["height"]), (1080, 1080))
+            self.assertEqual(int(stream["nb_frames"]), 1816)
+
     def test_shortening_the_opening_moves_every_later_caption(self):
         """VID-04"""
         shots = [

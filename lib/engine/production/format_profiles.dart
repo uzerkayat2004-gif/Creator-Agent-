@@ -124,8 +124,9 @@ enum VideoCanvas {
       final before = input.substring(0, match.start);
       if (RegExp(
         r"\b(?:not|no|avoid|instead of|rather than|without) (?:a |the )?$",
-      ).hasMatch(before))
+      ).hasMatch(before)) {
         continue;
+      }
       if (match[1] != null) return landscape;
       if (match[2] != null) return portrait;
       if (match[3] != null) return square;

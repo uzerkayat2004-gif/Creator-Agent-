@@ -2015,15 +2015,17 @@ class CreatorBridgeServer {
           return {'ok': false, 'error': 'Project and shots[] are required.'};
         }
         final parsed = <Data>[];
-        for (int i = 0; i < rawShots.length && i < 25; i++) {
+        for (int i = 0; i < rawShots.length; i++) {
           final item = rawShots[i];
-          if (item is! Map) continue;
+          if (item is! Map) return {'ok': false, 'error': 'Check scene ${i + 1}.'};
+          final seconds = item['durationSec'] ?? 5;
+          if (seconds is! num || !seconds.isFinite || seconds < 1 / 30 || seconds > 3600) {
+            return {'ok': false, 'error': 'Scene ${i + 1} needs a duration of one frame to one hour.'};
+          }
           parsed.add({
             'id': id(),
             'order': i + 1,
-            'durationSec': (item['durationSec'] is num)
-                ? (item['durationSec'] as num).toInt().clamp(1, 60)
-                : 5,
+            'durationSec': seconds,
             'visual': clean(item['visual']?.toString() ?? ''),
             'narration': clean(item['narration']?.toString() ?? ''),
             'caption': clean(item['caption']?.toString() ?? ''),
@@ -2330,14 +2332,16 @@ class CreatorBridgeServer {
           'render_hyperframes',
           renderArgs,
           projectId: p?['id']?.toString() ?? scopedProjectId,
-          timeout: const Duration(seconds: 420),
+          timeout: Duration(seconds: 420 + shots.whereType<Map>().fold<int>(
+            0, (sum, shot) => sum + 8 * ((shot['durationSec'] as num?) ?? 4).ceil(),
+          ).clamp(0, 14400).toInt()),
         );
         if (!goalJob && res['ok'] == true && p != null && res['path'] != null) {
           workspace.addArtifact(
             projectId: p['id'].toString(),
             role: 5,
             kind: 'video',
-            title: 'HyperFrames 9:16 (${res["durationSec"]}s)',
+            title: 'HyperFrames ${res["width"]}×${res["height"]} (${res["durationSec"]}s)',
             path: res['path'].toString(),
             summary: res['hasAudio'] == true
                 ? 'With voiceover audio'

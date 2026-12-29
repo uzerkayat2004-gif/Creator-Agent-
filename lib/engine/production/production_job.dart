@@ -9,6 +9,7 @@ import '../../tools/creator_toolkit.dart';
 import '../agent_controller.dart' show PrivateWork, CreatorSchedule;
 import '../capability_policy.dart';
 import '../turn_policy.dart';
+import 'format_profiles.dart';
 import 'plan_import.dart';
 import 'revision_request.dart';
 import 'timeline.dart';
@@ -269,7 +270,18 @@ class ProductionJob {
           before == null || args['version'] == before.version,
           'Check the latest cut first.',
         );
-        final plan = await importer.load(item, args['planVersion'] as int);
+        final planned = owner.jobs.where(
+          (j) => j['projectId'] == pid && j['itemId'] == item && j['canvas'] != null,
+        ).firstOrNull;
+        final plan = await importer.load(
+          item,
+          args['planVersion'] as int,
+          canvas: before?.canvas ??
+              (VideoCanvas.requested(text ?? '') ??
+                      VideoCanvas.saved(planned?['canvas']) ??
+                      VideoCanvas.landscape)
+                  .toJson(),
+        );
         check();
         final saved = store.save(
           plan.withChanges({'version': before?.version ?? 0}),
@@ -563,6 +575,7 @@ class ProductionJob {
         final cut = await importer.load(
           item,
           direction['planVersion'] ?? plan!.planVersion,
+          canvas: (VideoCanvas.saved(job['canvas']) ?? VideoCanvas.landscape).toJson(),
         );
         check();
         t = store.save(cut, commandKey: timelineDigest([job['id'], 'import']));

@@ -890,8 +890,11 @@ Future<Data> _runWorkspaceGoal(
         error: true,
       );
     }
+    final canvas = work?.canvas ?? VideoCanvas.requested(current.objective) ??
+        (current.format == kinds[7] ? VideoCanvas.landscape : VideoCanvas.portrait);
     final cut = await tool(render, {
       'projectId': pid,
+      ...canvas.toJson(),
       'audioPath': audio,
       if (assembled) ...{
         'srtPath': captions,
@@ -903,7 +906,7 @@ Future<Data> _runWorkspaceGoal(
         'title': current.title,
         'theme': 'twilight',
         'captionsPath': captions,
-        'fps': 24,
+        'fps': 30,
         'shots': [
           for (final shot in shots)
             {
@@ -984,6 +987,9 @@ Future<Data> _runWorkspaceGoal(
       noveltyHit: ws.repeated(topic),
     );
     final issues = List<String>.from(quality['issues'] as List);
+    if (videoStream?['width'] != canvas.size.$1 || videoStream?['height'] != canvas.size.$2) {
+      issues.add('The cut does not match the planned ${canvas.description} canvas.');
+    }
     if (probe['ok'] != true || probe['decodeOk'] != true) {
       issues.add('The bundled media decoder could not fully decode the cut.');
     }
@@ -1058,6 +1064,7 @@ Future<Data> _runWorkspaceGoal(
         'jobId': jobId,
         'objective': topic,
         'preview': video,
+        'canvas': canvas.toJson(),
         if (work != null) 'shots': shots,
         if (work != null) 'durationSec': actualDuration,
       },

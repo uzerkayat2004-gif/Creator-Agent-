@@ -96,6 +96,8 @@ abstract final class CapabilityPolicy {
       switch (policy.kind) {
         'Founder story' when item?.format == 'YouTube Short' =>
           WorkspaceProfile.general,
+        'Founder story' when item?.format == 'Long video' =>
+          WorkspaceProfile.longVideo,
         'YouTube Short' => WorkspaceProfile.historyShorts,
         'Reels / TikTok' => WorkspaceProfile.reels,
         'Long video' => WorkspaceProfile.longVideo,

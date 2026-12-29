@@ -252,6 +252,9 @@ class PrivateWork {
     _apply(job, plan, brief);
     job['destinations'] = direction.destinations;
     job['kind'] = kind;
+    if (kind == 'video') {
+      job['canvas'] = plan.canvas.toJson();
+    }
     if (planned) {
       job['planned'] = true;
       job['usedSources'] = [
@@ -398,7 +401,8 @@ class PrivateWork {
         (inherit ? VideoCanvas.saved(previous['canvas']) : null) ??
         (explicitShort ? VideoCanvas.portrait : null) ??
         (!HomeWork.isHome(project) ? VideoCanvas.requested(ProjectBrief.of(project)['format']) : null) ??
-        (long ? VideoCanvas.landscape : VideoCanvas.portrait);
+        (long || const {'preview', 'roughCut', 'analyzeOnly'}.contains(intent.stopAt)
+            ? VideoCanvas.landscape : VideoCanvas.portrait);
     final stop = intent.goal == CreatorGoal.currentResearch || intent.stopAt == 'research'
         ? 'research_only'
         : const {'outline', 'no_render', 'script', 'shot_list'}.contains(intent.stopAt) &&
@@ -1041,7 +1045,7 @@ class PrivateWork {
     final word = match[1]!.toLowerCase();
     final seconds = int.tryParse(word) ?? _numberWords[word]!;
     final named = RegExp(
-      r'\bscene (\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\b',
+      r'\bscene (\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten)\b',
       caseSensitive: false,
     ).firstMatch(text)?[1]?.toLowerCase();
     return (
@@ -1205,7 +1209,7 @@ class PrivateWork {
     if (fresh.isEmpty) return null;
     final shots = [for (final s in item.shots) Map<String, dynamic>.from(s)];
     final root = ctrl.toolkit.workspaceOutputDir(item.workspaceId).absolute.path;
-    final named = RegExp(r'\bscene (\d{1,2})\b', caseSensitive: false)
+    final named = RegExp(r'\bscene (\d{1,3})\b', caseSensitive: false)
         .allMatches(text)
         .map((m) => int.parse(m[1]!))
         .toList();
@@ -1215,7 +1219,7 @@ class PrivateWork {
         for (final (n, s) in shots.indexed)
           if (s['assetStatus'] == 'needed') n,
       ];
-      final fromName = RegExp(r'scene[-_ ]?(\d{1,2})', caseSensitive: false)
+      final fromName = RegExp(r'scene[-_ ]?(\d{1,3})(?!\d)', caseSensitive: false)
           .firstMatch('${clip['name']}')?[1];
       final wanted = fromName != null
           ? int.parse(fromName) - 1

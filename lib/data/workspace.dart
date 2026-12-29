@@ -1402,7 +1402,7 @@ class Workspace {
       kind: 'shot_list',
       title: '${p["name"]} shot list (${shots.length})',
       summary:
-          '${shots.fold<int>(0, (s, x) => s + ((x["durationSec"] as num?)?.toInt() ?? 0))}s planned',
+          '${shots.fold<num>(0, (s, x) => s + (x["durationSec"] as num? ?? 0)).round()}s planned',
     );
     recordAudit(
       actor: 'creator',
