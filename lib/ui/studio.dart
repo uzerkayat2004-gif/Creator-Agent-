@@ -438,6 +438,14 @@ extension _Studio on _DeskState {
                                   icon: const Icon(Icons.check, size: 16),
                                   label: const Text('Keep'),
                                 ),
+                                if (!ctrl.phoneLink.isReader)
+                                  OutlinedButton.icon(
+                                    onPressed: secret || changed || ws.draftReview(post, platform) != 'approved'
+                                        ? null
+                                        : () => _prepareRelease(post, platform),
+                                    icon: const Icon(Icons.event_available_outlined, size: 16),
+                                    label: const Text('Release review'),
+                                  ),
                                 OutlinedButton.icon(
                                   onPressed: changed
                                       ? null
@@ -454,7 +462,9 @@ extension _Studio on _DeskState {
                                     final path = await AttachmentService(dataDir: ctrl.dataDir).pickPath();
                                     if (path == null || !ctx.mounted) return;
                                     try {
-                                      ws.attachDraftFile(post, platform, path);
+                                      final owned = await confirm('Attachment rights', 'Do you own this file and have permission to include it in a release? You can keep it privately without confirming.', 'I own this file');
+                                      if (!ctx.mounted) return;
+                                      ws.attachDraftFile(post, platform, path, rights: owned ? 'creatorOwned' : null);
                                     } on ArgumentError catch (e) {
                                       tell('${e.message}');
                                     }

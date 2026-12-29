@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'engine/upgrade_backup.dart';
 import 'engine/accounts.dart';
 import 'engine/agent_controller.dart';
+import 'engine/creator_ops.dart';
 import 'engine/research_assignment.dart';
 import 'engine/research/research_contracts.dart' show ResearchPlatform;
 import 'engine/public_links.dart';
@@ -75,6 +76,7 @@ part 'ui/video.dart';
 part 'ui/dialogs.dart';
 part 'ui/posting_ui.dart';
 part 'ui/studio.dart';
+part 'ui/release_ui.dart';
 part 'ui/manager_panel.dart';
 part 'ui/round2_ui.dart';
 part 'ui/home_look.dart';
@@ -108,7 +110,10 @@ Future<void> main() async {
       rethrow;
     }
     markStart('data open');
-    final ctrl = AgentController(workspace: ws, dataDir: dir);
+    final isolated = Platform.isWindows &&
+        Platform.environment['CREATOR_AGENT_PHASE4_REVIEW'] == '1';
+    final ctrl = AgentController(workspace: ws, dataDir: dir, autoStart: !isolated);
+    if (isolated) ctrl.startChecks();
     markStart('controller ready');
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => markStart('first frame built'),
@@ -118,7 +123,7 @@ Future<void> main() async {
         (_) => markStart('first frame drawn'),
       ),
     );
-    runApp(CreatorApp(ws, controller: ctrl, autoStart: Platform.isWindows));
+    runApp(CreatorApp(ws, controller: ctrl, autoStart: Platform.isWindows && !isolated));
   } catch (e) {
     runApp(
       StorageProblem(

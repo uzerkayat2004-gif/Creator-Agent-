@@ -848,6 +848,13 @@ extension _WorkspaceViews on _DeskState {
         .where((row) => row['kind'] == 'monitor' && row['projectId'] == pid)
         .toList();
     final entries = [
+      if (!ctrl.phoneLink.isReader)
+        for (final job in ctrl.releaseDesk.jobs.where((j) => j['scope'] == pid))
+          ListTile(
+            title: Text('${job['variant']} · ${job['account']} · ${job['mode']}'),
+            subtitle: Text('${job['wall']} · ${job['state']}'),
+            onTap: () => _releaseDetail(job),
+          ),
       for (final item in ws.itemsForWorkspace(pid as String))
         if (item.deadline case final deadline?)
           ListTile(

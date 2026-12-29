@@ -338,6 +338,7 @@ extension FirstBrief on AgentController {
     String title(Data g) => '“${clip('${g['title'] ?? 'Private work'}', 70)}”${where(g['workspaceId'])}';
 
     final needs = <String>[
+      if (!phoneLink.isReader) ...releaseDesk.notices.take(3),
       for (final a in ws.pendingApprovals.take(3)) '- Approve or decline: ${clip('${a['summary'] ?? a['title'] ?? a['action'] ?? 'a waiting request'}', 110)}',
       for (final g in goals.where((g) => const {'needs_input', 'failed', 'interrupted'}.contains(g['status'])).take(3))
         '- ${title(g)} ${g['status'] == 'needs_input' ? 'needs you' : 'stopped'}${'${g['reason'] ?? ''}'.isEmpty ? '' : ': ${clip('${g['reason']}', 130)}'}',

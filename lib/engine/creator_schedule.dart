@@ -204,6 +204,10 @@ extension CreatorSchedule on AgentController {
         _holdMonitors();
         return;
       }
+      if (workspace.data['releaseDesk4'] != null && !phoneLink.isReader) {
+        await releaseDesk.tick();
+        if (_disposed || allPaused) return;
+      }
       if (!isBusy('home')) {
         final alert =
             workspace.heldReason('alerts', time) == null &&

@@ -15,6 +15,7 @@ import '../tools/creator_toolkit.dart';
 import 'accounts.dart';
 import 'account_broker.dart';
 import 'social_account_store.dart';
+import 'creator_ops.dart';
 import 'assignment_service.dart';
 import 'capability_policy.dart';
 import 'claim_check.dart';
@@ -355,6 +356,8 @@ class AgentController extends ChangeNotifier {
   final DateTime Function() clock;
   late final PublishingService publishing;
   late final SocialAccountStore socialAccounts;
+  late final releaseDesk = CreatorOps(workspace, accounts: socialAccounts,
+      mediaRoot: toolkit.workspaceOutputDir, owner: () => !phoneLink.isReader && !_disposed);
   late final RunStore runs;
   late final AssignmentService assignments;
   late final _tools = ToolServer(
@@ -991,6 +994,10 @@ class AgentController extends ChangeNotifier {
     final wantsTools = plan.needsTools || _needsToolGuidance(text);
     if (!forcePair && plan.guidance.isNotEmpty) ctx.add(plan.guidance);
     if (!forcePair && inherited == null) {
+      if (roleIdx == 0 && !phoneLink.isReader) {
+        final experiment = releaseDesk.guidance(text, project?['id'] ?? 'general');
+        if (experiment != null) ctx.add(experiment);
+      }
       final note = _goalNote(text, agentId, project == null ? 'home' : '${project['id']}/$roleIdx');
       if (note != null) ctx.add(note);
     }
@@ -1771,7 +1778,7 @@ class AgentController extends ChangeNotifier {
           : await _handoff.reply(text, threadKey, project,
               current: () => !_disposed && !phoneLink.isReader && project?['closed'] != true);
       final reply =
-          package?.message ?? _watchReply(text, threadKey, project) ??
+          package?.message ?? releaseDesk.reply(text, project) ?? _watchReply(text, threadKey, project) ??
           (isBusy(threadKey) || project?['closed'] == true || researchTurn
               ? null
               : await work.production.reply(text, threadKey, project, messageId) ??

@@ -127,6 +127,8 @@ extension _AppDialogs on _DeskState {
     panel<void>(
       'Create & quick actions',
       (c, u) => [
+        if (!ctrl.phoneLink.isReader)
+          choose(c, 'Releases & results', 'Review, rehearse or record a post', Icons.event_available_outlined, _releases),
         choose(
           c,
           'Attach a file',
@@ -194,6 +196,8 @@ extension _AppDialogs on _DeskState {
             approvalsDialog,
           ),
         choose(c, 'Tasks', 'Review deadlines', Icons.checklist, tasksDialog),
+        if (!ctrl.phoneLink.isReader)
+          choose(c, 'Releases & results', 'Review, rehearse or record a post', Icons.event_available_outlined, _releases),
         choose(
           c,
           'Private drafts',
