@@ -1,6 +1,7 @@
 """Run with python -m unittest discover -s test -p production_visuals_test.py."""
 
 import copy
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
@@ -444,6 +445,117 @@ class VisualTests(unittest.TestCase):
         ]:
             result = invoke(self.root, "visual_render", kind="cover", pages=[page])
             self.assertFalse(result["ok"])
+
+    def test_worker_exit_mid_write_recovers_only_that_export(self):
+        args = dict(
+            stage=True,
+            exportKey="a" * 64,
+            variants=[
+                dict(destination="x", accountRef="demo", text="A", revision=1, format="post")
+            ],
+        )
+        # Exit from inside the real ZIP writer, bypassing Python's finally.
+        worker = """
+import json, os, sys
+from pathlib import Path
+import packages
+
+def stop(archive, *args):
+    archive.writestr("unfinished", "partial")
+    archive.fp.flush()
+    os._exit(42)
+
+packages._add = stop
+packages.package_build(json.load(sys.stdin), Path(sys.argv[1]))
+"""
+        stopped = subprocess.run(
+            [sys.executable, "-c", worker, str(self.root)],
+            cwd=ROOT / "toolkit",
+            text=True,
+            input=json.dumps({**SCOPE, **args}),
+            timeout=30,
+        )
+        self.assertEqual(stopped.returncode, 42)
+        folder = self.root / f"production/{ITEM}/packages"
+        (unfinished,) = folder.glob("*.writing")
+        wrong = {**args, "variants": [dict(args["variants"][0], text="Different job")]}
+        self.assertFalse(invoke(self.root, "package_build", **wrong)["ok"])
+        self.assertTrue(unfinished.exists())
+        other = folder / ("b" * 64 + ".writing")
+        other.write_bytes(b"still running")
+        staged = invoke(self.root, "package_build", **args)
+        self.assertTrue(staged["ok"], staged)
+        self.assertEqual(list(folder.glob("*.writing")), [other])
+        self.assertEqual(other.read_bytes(), b"still running")
+        self.assertEqual(list(folder.glob("*.part")), [self.root / staged["path"]])
+        self.assertEqual(list(folder.glob("*.zip")), [])
+
+    def test_concurrent_workers_reuse_stage_and_recover_promoted_file(self):
+        args = dict(
+            stage=True,
+            variants=[
+                dict(destination="x", accountRef="demo", text="A", revision=1, format="post")
+            ],
+        )
+
+        def build():
+            result = invoke(self.root, "package_build", **args)
+            self.assertTrue(result["ok"], result)
+            return result
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = [pool.submit(build) for _ in range(4)]
+            first, *others = [task.result() for task in futures]
+        self.assertEqual(others, [first] * 3)
+        part = self.root / first["path"]
+        self.assertEqual(list(part.parent.iterdir()), [part])
+        self.assertEqual(part.suffix, ".part")
+        when = part.stat().st_mtime_ns
+        self.assertEqual(build(), first)
+        self.assertEqual(part.stat().st_mtime_ns, when)
+        part.write_bytes(b"truncated")
+        repaired = build()
+        self.assertEqual(repaired["path"], first["path"])
+        self.assertEqual(repaired["sha256"], hashlib.sha256(part.read_bytes()).hexdigest())
+        final = part.rename(part.with_suffix(".zip"))
+        replay = build()
+        self.assertEqual(self.root / replay["path"], final)
+        self.assertEqual(replay["manifest"], first["manifest"])
+        self.assertEqual(list(part.parent.iterdir()), [final])
+        final.write_bytes(b"changed after export")
+        self.assertFalse(invoke(self.root, "package_build", **args)["ok"])
+        self.assertEqual(final.read_bytes(), b"changed after export")
+
+    def test_replay_still_checks_sources_and_rejects_mismatched_requests(self):
+        asset = self.render("still", [BRIDGE])["assets"][0]
+        variant = dict(
+            destination="x",
+            accountRef="demo",
+            text="A",
+            revision=1,
+            format="still",
+            assets=[asset],
+        )
+        args = dict(
+            stage=True,
+            exportKey="a" * 64,
+            variants=[variant],
+            grants=[dict(asset, **SCOPE, allowExport=True)],
+        )
+        staged = invoke(self.root, "package_build", **args)
+        self.assertTrue(staged["ok"], staged)
+        part = self.root / staged["path"]
+        for change in [
+            dict(exportKey="../outside"),
+            dict(variants=[dict(variant, accountRef="other")]),
+            dict(grants=[]),
+        ]:
+            self.assertFalse(
+                invoke(self.root, "package_build", **{**args, **change})["ok"]
+            )
+        (self.root / asset["path"]).write_bytes(b"replaced")
+        self.assertFalse(invoke(self.root, "package_build", **args)["ok"])
+        self.assertEqual(hashlib.sha256(part.read_bytes()).hexdigest(), staged["sha256"])
 
     def test_scope_rights_and_tampering(self):
         result = self.render("thumbnail", [BRIDGE, ARCH])

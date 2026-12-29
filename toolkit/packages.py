@@ -494,35 +494,57 @@ def package_build(args, out_dir):
         final = scoped(out_dir, item, base + ".zip")
         part = scoped(out_dir, item, base + ".part")
         temp = scoped(out_dir, item, base + ".writing")
-        temp.unlink(missing_ok=True)
+        owner = f"{request}:".encode()
+        saved = receipt.read(130)
+        if saved.startswith(owner):
+            temp.unlink(missing_ok=True)
+        else:
+            _require(
+                owner.startswith(saved)
+                and not any(p.exists() for p in (temp, part, final)),
+                "stale_source",
+                "The export belongs to a different request.",
+            )
         inputs = _inputs(args, out_dir)
         # A completed write may have lost either the worker's reply or the
         # host's acknowledgement after promotion. Never trust a filename alone.
-        saved = receipt.read(130)
         for target in (final, part):
             if not target.exists():
                 continue
             checksum = digest(target)
-            if saved == f"{request}:{checksum}".encode():
+            if saved == owner + checksum.encode():
                 with zipfile.ZipFile(target) as archive:
+                    _require(
+                        archive.getinfo("manifest.json").file_size <= 4 * 1024 * 1024
+                    )
                     manifest = json.loads(archive.read("manifest.json"))
+                    _require(
+                        manifest["projectId"] == out_dir.name
+                        and manifest["itemId"] == item
+                    )
+                    _safe_tree(manifest)
                 if target == final:
                     part.unlink(missing_ok=True)
                 return result(target, manifest, checksum)
             _require(
-                target == part and saved.startswith(f"{request}:".encode()),
+                target == part,
                 "stale_source",
                 "The private package changed. Check the existing file.",
             )
             part.unlink()
 
         target = part if args.get("stage") else final
+        # Persist ownership before creating scratch bytes. A process exit at
+        # any later point leaves enough information for a scoped retry.
+        if len(saved) < len(owner):
+            receipt.write(owner[len(saved) :])
+            receipt.flush()
+            os.fsync(receipt.fileno())
         try:
             manifest = _write_package(args, out_dir, temp, *inputs)
             checksum = digest(temp)
-            receipt.seek(0)
-            receipt.truncate()
-            receipt.write(f"{request}:{checksum}".encode())
+            receipt.truncate(len(owner))
+            receipt.write(checksum.encode())
             receipt.flush()
             os.fsync(receipt.fileno())
             temp.replace(target)
@@ -633,6 +655,7 @@ def _write_package(args, out_dir, temp, names, selected, verified):
                 "stale_source",
                 "A selected file changed during export.",
             )
+        stream.flush()
         os.fsync(stream.fileno())
         return manifest
 

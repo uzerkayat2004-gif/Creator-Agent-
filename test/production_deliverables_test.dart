@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,6 +8,31 @@ import 'package:creator_agent/engine/production/deliverables.dart';
 import 'package:creator_agent/engine/production/format_profiles.dart';
 import 'package:creator_agent/tools/creator_toolkit.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _PackageWorker extends CreatorToolkit {
+  _PackageWorker(CreatorToolkit kit, this.after)
+    : super(dataDir: kit.dataDir, scriptOverride: kit.scriptOverride);
+
+  final Future<void> Function(Data result) after;
+
+  @override
+  Future<Data> invoke(
+    String tool,
+    Data args, {
+    String? projectId,
+    Duration timeout = const Duration(minutes: 2),
+  }) async {
+    final result = await super.invoke(
+      tool,
+      args,
+      projectId: projectId,
+      timeout: timeout,
+    );
+    expect(result['ok'], true, reason: '$result');
+    await after(result);
+    return result;
+  }
+}
 
 void main() {
   late Directory root;
@@ -40,6 +66,104 @@ void main() {
     text: 'I held our release for two days. The sound matched at the start, but it drifted by the last clap. My review checklist now has a second timestamp.',
     accountRef: 'founder',
     format: 'post',
+  );
+
+  test(
+    'lost reply and invalid path cannot clean another live export',
+    () async {
+      final post = studio.save(source: 'Sync', variants: [x, linked]);
+      for (final channel in ['X', 'LinkedIn']) {
+        ws.reviewDraft(post, channel, keep: true);
+      }
+      final ready = Completer<String>();
+      final resume = Completer<void>();
+      final pending = Deliverables(
+        ws,
+        _PackageWorker(toolkit, (result) async {
+          ready.complete(result['path']);
+          await resume.future;
+        }),
+      ).export(post, ['LinkedIn'], grantCurrent: (_, _) => true);
+      final other = await ready.future;
+      final folder = toolkit.outputDirFor(null);
+      final live = File('${folder.path}/$other');
+      final legacy = File('${live.parent.path}/0123456789abcdef01234567.part')
+        ..writeAsStringSync('unrelated');
+      try {
+        for (final loseReply in [true, false]) {
+          final worker = _PackageWorker(toolkit, (result) async {
+            if (loseReply) throw StateError('Lost worker response');
+            result['path'] = other;
+          });
+          await expectLater(
+            Deliverables(
+              ws,
+              worker,
+            ).export(post, ['X'], grantCurrent: (_, _) => true),
+            throwsStateError,
+          );
+          expect(live.existsSync(), isTrue);
+          expect(legacy.readAsStringSync(), 'unrelated');
+          expect(live.parent.listSync(), hasLength(2));
+        }
+      } finally {
+        resume.complete();
+      }
+      expect((await pending)['ok'], true);
+      expect(live.existsSync(), isFalse);
+      expect(legacy.readAsStringSync(), 'unrelated');
+    },
+  );
+
+  test(
+    'duplicate commands and restart reuse only the reviewed revision',
+    () async {
+      var post = studio.save(source: 'Sync', variants: [x]);
+      ws.reviewDraft(post, 'X', keep: true);
+      Future<Data> send() => Deliverables(
+        ws,
+        toolkit,
+      ).export(post, ['X'], grantCurrent: (_, _) => true);
+      final calls = await Future.wait([send(), send(), send()]);
+      expect(calls.every((r) => r['ok'] == true), isTrue, reason: '$calls');
+      expect(calls.map((r) => r['path']).toSet(), hasLength(1));
+      final first = calls.first;
+      final archive = File(
+        '${toolkit.outputDirFor(null).path}/${first['path']}',
+      );
+      expect(archive.parent.listSync(), hasLength(1));
+      archive.setLastModifiedSync(DateTime.utc(2020));
+      final when = archive.lastModifiedSync();
+      ws.save();
+      ws.dispose();
+      ws = Workspace.disk(root.path);
+      post = ws.rows('posts').single;
+      studio = Deliverables(ws, toolkit);
+      expect(await send(), first);
+      expect(archive.lastModifiedSync(), when);
+      await expectLater(
+        studio.export(post, ['X'], grantCurrent: (_, _) => false),
+        throwsStateError,
+      );
+      studio.revise(
+        post,
+        Deliverable(
+          channel: 'X',
+          text: x.text,
+          accountRef: 'second',
+          format: 'post',
+        ),
+        expectedRevision: 1,
+      );
+      await expectLater(send(), throwsStateError);
+      ws.reviewDraft(post, 'X', keep: true);
+      final second = await send();
+      expect(second['ok'], true, reason: '$second');
+      expect(second['path'], isNot(first['path']));
+      expect(archive.parent.listSync(), hasLength(2));
+      expect(archive.lastModifiedSync(), when);
+      expect(ws.approvals, isEmpty);
+    },
   );
 
   test(
