@@ -84,9 +84,12 @@ class Revision(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             result = kit.render_hyperframes({
                 "width": 1080, "height": 1080, "fps": 30,
-                "shots": [{"caption": "First marker", "durationSec": 1/30},
-                          {"caption": "The crossing", "durationSec": 60},
-                          {"caption": "Last marker", "durationSec": 0.5}],
+                "shots": [
+                    *({"caption": marker, "durationSec": 1/30}
+                      for marker in ["North bank", "I"] * 3),
+                    {"caption": "The crossing", "durationSec": 60 - 5/30},
+                    {"caption": "Last marker", "durationSec": 0.5},
+                ],
             }, Path(tmp))
             self.assertTrue(result["ok"], result)
             self.assertLess(result["framesRendered"], 100)
@@ -96,6 +99,16 @@ class Revision(unittest.TestCase):
             ]))["streams"][0]
             self.assertEqual((stream["width"], stream["height"]), (1080, 1080))
             self.assertEqual(int(stream["nb_frames"]), 1816)
+            # A 25 Hz concat clock can silently skip a one-frame insert even
+            # when the padded output still has exactly 1816 frames.
+            pixels = subprocess.check_output([
+                kit.find_bin("ffmpeg"), "-v", "error", "-i", result["path"],
+                "-frames:v", "6", "-vf", "scale=64:64", "-pix_fmt", "gray",
+                "-f", "rawvideo", "-",
+            ])
+            self.assertEqual(len(pixels), 6 * 4096)
+            bright = [sum(p > 150 for p in pixels[i:i+4096]) for i in range(0, len(pixels), 4096)]
+            self.assertGreater(min(bright[::2]), max(bright[1::2]))
 
     def test_shortening_the_opening_moves_every_later_caption(self):
         """VID-04"""
