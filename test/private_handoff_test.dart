@@ -57,6 +57,12 @@ void main() {
     expect(p.ws.approvals, isEmpty);
     final receipt = post['lastPrivatePackage'];
     expect(receipt['channels'], ['X']);
+    expect(await p.say('Export X only'), contains('Private package ready'));
+    expect(post['lastPrivatePackage']['path'], receipt['path']);
+    expect(
+      p.ws.messages('home').where((m) => m['artifactPath'] != null),
+      hasLength(1),
+    );
     p.restart();
     expect(
       await p.say('Reopen the private package'),
@@ -96,6 +102,10 @@ void main() {
       contains('Private package ready'),
     );
     expect(post['lastPrivatePackage']['channels'], ['X', 'LinkedIn']);
+    expect(
+      await p.say('Reopen the package for X only', project: project),
+      isNot(contains('Reopened')),
+    );
     expect(unrelated['lastPrivatePackage'], isNull);
     p.toolkit.before = (tool) async {
       if (tool == 'package_build') p.ws.editDraft(post, 'X', 'A later edit.');
@@ -123,12 +133,45 @@ void main() {
       'Here you go.\nAttachments: export X',
       '“Export X”',
       'Export X but don’t publish it',
+      'Export no X',
+      'Export X tomorrow',
+      'Export X if I say yes later',
+      'Export version 3',
+      'Export to Bluesky',
+      'Export the clip',
+      'Export my video for X',
     ]) {
       await chat.reply(text, 'home', null, current: () => true);
     }
     expect(p.toolkit.calls, isEmpty);
     expect(post['lastPrivatePackage'], isNull);
   });
+
+  test(
+    'a receipt copied from another item cannot reopen that package',
+    () async {
+      final project = p.ws.create('Camera', 'Workshop', 0);
+      final first = pair(
+        project: project,
+        item: p.ws.startBrief(project, 'First').id,
+      );
+      p.ws.reviewDraft(first, 'X', keep: true);
+      expect(
+        await p.say('Export X', project: project),
+        contains('Private package ready'),
+      );
+      final second = pair(
+        project: project,
+        item: p.ws.startBrief(project, 'Second').id,
+      );
+      second['lastPrivatePackage'] = first['lastPrivatePackage'];
+      expect(
+        await p.say('Reopen the package', project: project),
+        isNot(contains('Reopened')),
+      );
+      expect(p.toolkit.count('package_open'), 0);
+    },
+  );
 
   test('Main Chat packages an ordered approved carousel using the visual grant checks', () async {
     final tool = VisualTool(p.ws, p.toolkit, null, null, () => true);
