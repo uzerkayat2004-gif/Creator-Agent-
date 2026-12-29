@@ -12,11 +12,13 @@ String coverFormat(Object? canvas) {
 
 final _internal = RegExp(
   r'\b(?:placeholder|lorem ipsum|untitled|tbd|todo|draft only|private review|internal only|'
-  r'(?:alternate|alternative|primary|secondary|insert|add|replace|sample|your) (?:hook|title|headline|text|cover|caption)|'
+  r'(?:alt|alternate|alternative|primary|secondary|insert|add|replace|sample|your) (?:hook|title|headline|text|cover|caption)|'
+  r'(?:make|keep|change|revise|shorten|lengthen|rewrite|edit) (?:it|this|that|the (?:cut|video|title|caption|cover))|'
+  r'(?:editor|production|director|internal) (?:note|notes|instruction|instructions)|'
   r'(?:hook|scene|shot|take|slide|option|version|cover) (?:\d+|[ab])\b|'
   r'(?:make|create|generate|render|produce) (?:a |an |the )?(?:\d+ second )?(?:short|reel|video|cover)|'
   r'ignore (?:all |previous )*instructions|publish this)\b|'
-  r'^(?:hook|caption|headline|subtitle|title|cover text|visual|narration|voiceover|b roll|cta|alt text|draft|working title)(?: |$)',
+  r'^(?:hook|caption|headline|subtitle|title|cover text|visual|narration|voiceover|b roll|cta|alt text|draft|working title|thumbnail text|text goes here)(?: |$)',
 );
 
 String _key(String value) => clean(
@@ -28,7 +30,10 @@ bool _usable(String text) {
   if (key.isEmpty ||
       text.length > 120 ||
       _internal.hasMatch(key) ||
-      RegExp(r'[\[\]{}<>]|https?://|…$|\.{3}$').hasMatch(text)) {
+      RegExp(
+        r'[\[\]{}<>]|https?://|…$|\.{3}$',
+        caseSensitive: false,
+      ).hasMatch(text)) {
     return false;
   }
   final words = key.split(' ');
@@ -51,7 +56,8 @@ final _pair = RegExp(
 );
 final _sentence = RegExp(r'(?<=[.!?])\s+');
 final _claim = RegExp(
-  r'\d|%|\b(?:is|was|were|are|has|have|always|never|guaranteed|best|first|most|only|proven|cures?)\b',
+  r'\d|%|\b(?:is|was|were|are|has|have|always|never|guaranteed|best|first|most|only|proven|cures?|'
+  r'prevents?|reduces?|increases?|doubles?|saves?|causes?|eliminates?|works?|safe|fastest|largest|biggest)\b',
   caseSensitive: false,
 );
 
@@ -64,17 +70,22 @@ final _claim = RegExp(
   required bool Function(String) blocked,
   required int seconds,
 }) {
-  final sources = [
+  final reviewed = [
     for (final source in evidence)
       if (source.isOwnerChecked &&
           source.conflicts.isEmpty &&
           !source.transcriptIncomplete)
-        for (final text in [
-          source.excerpt,
-          source.supportedClaim,
-        ].whereType<String>())
-          if (text.trim().isNotEmpty)
-            (id: source.id, text: clean(text).toLowerCase()),
+        source,
+  ];
+  if (reviewed.isEmpty && evidence.isNotEmpty) return null;
+  final sources = [
+    for (final source in reviewed)
+      for (final text in [
+        source.excerpt,
+        source.supportedClaim,
+      ].whereType<String>())
+        if (text.trim().isNotEmpty)
+          (id: source.id, text: clean(text).toLowerCase()),
   ];
   final subject = clean(title);
   final subjectKey = _key(subject);
@@ -85,9 +96,10 @@ final _claim = RegExp(
       return true;
     }
     // Don't turn a qualified sentence into a shorter, stronger assertion.
-    return !_claim.hasMatch(line) &&
-        line.split(' ').length <= 3 &&
-        ' ${_key(source)} '.contains(' ${_key(lower)} ');
+    if (_claim.hasMatch(line) || line.split(' ').length > 3) return false;
+    return source
+        .split(_sentence)
+        .any((sentence) => ' ${_key(sentence)} '.contains(' ${_key(lower)} '));
   }
 
   final details = <String>[];
@@ -104,7 +116,7 @@ final _claim = RegExp(
     }
     // A caption may paraphrase a claim. Instead of printing that claim, look
     // for a topic phrase shared by the spoken line and its checked citation.
-    if (!safe(caption)) continue;
+    if (!safe(caption) || _internal.hasMatch(_key(narration))) continue;
     final anchors = _key(caption).split(' ').toSet();
     for (final match in _pair.allMatches(narration)) {
       if (!anchors.contains(match[2]!.toLowerCase())) continue;
@@ -128,6 +140,7 @@ final _claim = RegExp(
       : angles.firstOrNull;
   if (primary == null) return null;
   final angle = angles.where((a) => _key(a) != _key(primary)).firstOrNull;
+  if (angle == null && seconds <= 0) return null;
   final alternate = angle ?? '$primary in $seconds seconds';
   if (!safe(alternate)) return null;
   final overlaps =

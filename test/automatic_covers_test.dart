@@ -83,12 +83,53 @@ void main() {
         '100% guaranteed',
         'Insert headline',
         'Alternate hook',
+        'Alt hook',
+        'Editor notes: second cut',
+        'Make it two seconds shorter',
+        'Thumbnail text: summer',
+        'HTTPS://example.org',
         'Birds — BIRDS!',
         'Title: Dawn',
         'A truncated word…',
       ]) {
         expect(plan(bad), isNull, reason: bad);
       }
+    },
+  );
+
+  test(
+    'do not drop a qualifier, fuse sentences or trust a rejected source',
+    () {
+      final record = source(
+        'a',
+        'Home insulation. It sometimes saves power. Bills vary. Heat loss depends on the weather.',
+      );
+      ({Data first, Data alternate})? plan(EvidenceRecord evidence) =>
+          automaticCovers(
+            title: 'Home insulation',
+            shots: [
+              {'caption': 'Saves power'},
+              {'caption': 'Vary heat loss'},
+              {
+                'caption': 'Heat loss',
+                'sourceIds': ['unrelated'],
+              },
+            ],
+            evidence: [evidence],
+            blocked: (_) => false,
+            seconds: 15,
+          );
+      expect(plan(record)!.alternate['title'], 'Home insulation in 15 seconds');
+      expect(plan(source('a', record.excerpt!, checked: false)), isNull);
+      expect(
+        plan(
+          EvidenceRecord.fromJson({
+            ...record.toJson(),
+            'conflicts': ['Contradictory measurements'],
+          }, workspaceId: 'workspace'),
+        ),
+        isNull,
+      );
     },
   );
 
