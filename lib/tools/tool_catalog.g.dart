@@ -343,10 +343,10 @@ const toolCatalog = <String, ToolSpec>{
   'ca_generate_cover': ToolSpec(
     id: 'ca_generate_cover',
     label: 'Generate Shorts cover / thumbnail PNG',
-    description: 'Design a crisp 1080x1920 vertical Shorts cover or 1280x720 landscape thumbnail PNG locally via Pillow and save it as a project cover option.',
+    description: 'Design a local PNG cover or thumbnail. Use editorial or spotlight for phone-checked typography without badges or background images. Square and feed use these layouts.',
     effect: ToolEffect.media,
     roles: ['project-manager', 'designer'],
-    input: {'type': 'object', 'additionalProperties': false, 'required': ['title'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'title': {'type': 'string', 'minLength': 1, 'maxLength': 120}, 'subtitle': {'type': 'string', 'maxLength': 200}, 'badge': {'type': 'string', 'maxLength': 40}, 'format': {'type': 'string', 'enum': ['short', 'landscape']}, 'palette': {'type': 'string', 'enum': ['twilight', 'crimson', 'emerald', 'paper']}, 'backgroundImage': {'type': 'string', 'maxLength': 4000}}},
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['title'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'title': {'type': 'string', 'minLength': 1, 'maxLength': 120}, 'subtitle': {'type': 'string', 'maxLength': 200}, 'badge': {'type': 'string', 'maxLength': 40}, 'layout': {'type': 'string', 'enum': ['editorial', 'spotlight']}, 'format': {'type': 'string', 'enum': ['short', 'landscape', 'square', 'feed']}, 'palette': {'type': 'string', 'enum': ['twilight', 'crimson', 'emerald', 'paper']}, 'backgroundImage': {'type': 'string', 'maxLength': 4000}}},
   ),
   'ca_render_hyperframes': ToolSpec(
     id: 'ca_render_hyperframes',

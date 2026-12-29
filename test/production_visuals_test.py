@@ -98,6 +98,49 @@ class VisualTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name) / PROJECT
 
+    def test_measured_cover_options_at_phone_width(self):
+        for fmt, size in [
+            ("short", (1080, 1920)), ("landscape", (1280, 720)),
+            ("square", (1080, 1080)), ("feed", (1080, 1350)),
+        ]:
+            boxes = []
+            for layout, title, subtitle in [
+                ("editorial", "Night portraits", ""),
+                ("spotlight", "Street lighting", "Night portraits"),
+            ]:
+                result = invoke(self.root, "generate_cover", layout=layout,
+                                title=title, subtitle=subtitle, format=fmt)
+                self.assertTrue(result["ok"], result)
+                with Image.open(result["path"]) as image:
+                    image.load()
+                    self.assertEqual(image.size, size)
+                checks = result["checks"]
+                self.assertGreaterEqual(checks["minContrast"], 4.5)
+                self.assertGreaterEqual(checks["phoneTypePx"][0], 17)
+                self.assertGreaterEqual(min(checks["phoneTypePx"]), 11)
+                text = [l for l in result["layout"]["layers"] if l["kind"] == "text"]
+                self.assertEqual([l["text"] for l in text], list(filter(None, [title, subtitle])))
+                boxes.append(text[0]["box"])
+                for x, y, w, h in (l["box"] for l in text):
+                    if fmt == "landscape":
+                        self.assertTrue(80 <= x and x+w <= 920 and 95 <= y and y+h <= 850)
+                    else:
+                        self.assertTrue(95 <= x and x+w <= 845 and 175 <= y and y+h <= 760)
+            self.assertNotEqual(*boxes)
+
+    def test_reject_unrenderable_or_duplicate_covers_without_writing_png(self):
+        for title, subtitle, code in [
+            ("Sunrise", " SUNRISE!", "missing_input"),
+            ("Sunrise", "日の出", "unsupported_script"),
+            ("W" * 90, "", "legibility"),
+            ("Sunrise", "W" * 90, "legibility"),
+        ]:
+            result = invoke(self.root, "generate_cover", layout="spotlight",
+                            title=title, subtitle=subtitle)
+            self.assertFalse(result["ok"], result)
+            self.assertEqual(result["code"], code)
+        self.assertFalse(list(self.root.glob("*.png")))
+
     def render(self, kind, pages, **kwargs):
         result = invoke(self.root, "visual_render", kind=kind, pages=pages, **kwargs)
         self.assertTrue(result["ok"], result)

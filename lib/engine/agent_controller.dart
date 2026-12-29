@@ -22,6 +22,7 @@ import 'evidence_rows.dart' hide evidenceRows, rowSeconds;
 import 'desktop_request.dart';
 import '../platform/gateway_client.dart';
 import 'provider.dart';
+import 'production/automatic_covers.dart';
 import 'production/production_job.dart';
 import 'production/handoff_chat.dart';
 import 'intent.dart';
