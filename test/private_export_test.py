@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from threading import Barrier, Event
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -99,6 +100,51 @@ class PrivateExportTests(unittest.TestCase):
             self.assertEqual(packages.production_dir(SCOPE, self.root), self.item)
             self.assertEqual(packages._folder(SCOPE, self.root), self.item / "packages")
         self.assertEqual(raced, [self.item])
+
+    def test_simultaneous_first_export(self):
+        # Synchronize first use and surface worker exceptions in the test only.
+        start = Barrier(4)
+
+        def export():
+            start.wait(timeout=30)
+            return packages.package_build({**SCOPE, **REQUEST}, self.root)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = [pool.submit(export) for _ in range(4)]
+            first, *others = [task.result() for task in results]
+        self.assertEqual(others, [first] * 3)
+        part = self.root / first["path"]
+        self.assertEqual(list(part.parent.iterdir()), [part])
+        self.assertEqual(hashlib.sha256(part.read_bytes()).hexdigest(), first["sha256"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows export serialization only")
+    def test_same_export_waits_before_first_directory_check(self):
+        entered, release, competing, overlap = Event(), Event(), Event(), Event()
+        folder = packages._folder
+
+        def pause_first(args, root):
+            if not entered.is_set():
+                entered.set()
+                self.assertTrue(release.wait(timeout=10))
+            elif not release.is_set():
+                overlap.set()
+            return folder(args, root)
+
+        def export():
+            if entered.is_set():
+                competing.set()
+            return packages.package_build({**SCOPE, **REQUEST}, self.root)
+
+        with patch.object(packages, "_folder", pause_first), ThreadPoolExecutor(2) as pool:
+            first = pool.submit(export)
+            try:
+                self.assertTrue(entered.wait(timeout=5))
+                second = pool.submit(export)
+                self.assertTrue(competing.wait(timeout=5))
+                self.assertFalse(overlap.wait(timeout=0.5))
+            finally:
+                release.set()
+            self.assertEqual(first.result(), second.result())
 
     def test_non_symlink_reparse_point_is_refused(self):
         info = SimpleNamespace(

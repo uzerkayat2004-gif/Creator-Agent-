@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -529,8 +530,43 @@ def _lock_receipt(receipt):
     receipt.seek(0)
 
 
+@contextmanager
+def _export_guard(root, item, key):
+    # The receipt cannot protect its own creation. Queue identical Windows
+    # workers before touching the tree, retaining the file lock across sessions.
+    if os.name != "nt":
+        yield
+        return
+
+    import ctypes
+    from ctypes import wintypes
+
+    identity = str(_windows_identity(root) / "production" / item / key).lower()
+    name = "Local\\CreatorAgent_Export_" + hashlib.sha256(identity.encode()).hexdigest()
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.ReleaseMutex.argtypes = kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel.CreateMutexW(None, False, name)
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        # WAIT_ABANDONED also grants ownership. Validate the receipt as usual.
+        status = kernel.WaitForSingleObject(handle, 30 * 60 * 1000)
+        if status == 0xFFFFFFFF:
+            raise ctypes.WinError(ctypes.get_last_error())
+        _require(status in (0, 0x80), "busy", "This export is still in progress.")
+        try:
+            yield
+        finally:
+            kernel.ReleaseMutex(handle)
+    finally:
+        kernel.CloseHandle(handle)
+
+
 def package_build(args, out_dir):
-    _folder(args, out_dir)
     _require(args["variants"], "missing_input", "Select at least one version.")
     request = hashlib.sha256(
         json.dumps(args, sort_keys=True, allow_nan=False).encode()
@@ -538,7 +574,13 @@ def package_build(args, out_dir):
     key = args.get("exportKey", request)
     _require(isinstance(key, str) and re.fullmatch("[a-f0-9]{64}", key))
     _require("exportKey" not in args or args.get("stage") is True)
-    item = args["itemId"]
+    item = identifier(args["itemId"])
+    with _export_guard(out_dir, item, key):
+        return _build_package(args, out_dir, request, key, item)
+
+
+def _build_package(args, out_dir, request, key, item):
+    _folder(args, out_dir)
     state = scoped(out_dir, item, f"production/{item}/export-state/{key}.receipt")
     _directory(state.parent)
 
