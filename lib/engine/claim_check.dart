@@ -282,10 +282,15 @@ CheckedReply checkClaims(String reply, ClaimRules rules) {
     final results = named || RegExp('\\b(?:$_unit|viewers?|audience|growth|grew|engagement)\\b', caseSensitive: false).hasMatch(said) || _public.hasMatch(said) && (_now.hasMatch(said) || _rank.hasMatch(said));
     final claimed = [for (final f in figures) if (results || !f.derived) f];
     if (!rules.checked) {
-      if (advice || said.endsWith('?') || RegExp(r'\b(?:fictional|imaginary|made[- ]up|hypothetical|invented example)\b', caseSensitive: false).hasMatch(said)) return false;
+      if (advice || said.endsWith('?') ||
+          RegExp(r'^(?:as |in )?(?:an? )?(?:fictional|imaginary|made[- ]up|hypothetical|invented)(?: example| scenario| script| story)?[: ,—-]', caseSensitive: false).hasMatch(said)) {
+        return false;
+      }
       if (claimed.any((f) => !backed(f, said, there))) return true;
       if (on.isNotEmpty && !_open.hasMatch(said) && !_hedged.hasMatch(said) &&
-          RegExp(r'\b(?:is|are|was|were|ranked|ranks?|became|remains?)\b.{0,28}(?:\b(?:number one|most[- ](?:popular|viewed|watched|liked|shared)|top[- ]performing|best[- ]performing|trending)\b|#1\b)', caseSensitive: false).hasMatch(said)) return true;
+          RegExp(r'\b(?:is|are|was|were|ranked|ranks?|became|remains?)\b.{0,28}(?:\b(?:number one|most[- ](?:popular|viewed|watched|liked|shared)|top[- ]performing|best[- ]performing|trending)\b|#1\b)', caseSensitive: false).hasMatch(said)) {
+        return true;
+      }
       return _rank.hasMatch(said) && _now.hasMatch(said) && _public.hasMatch(said) && !_open.hasMatch(said) && !RegExp(r'\b(?:you|your|we|our)\b', caseSensitive: false).hasMatch(said);
     }
     final plainAdvice = (advice || _command.hasMatch(said)) && !named && !_now.hasMatch(said) && !_rank.hasMatch(said);

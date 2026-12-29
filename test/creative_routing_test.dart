@@ -39,6 +39,58 @@ Future<void> _send(
 
 void main() {
   test(
+    'model cannot turn a research question into a draft or narration',
+    () async {
+      final b = await bench(monid: true);
+      b.asks = (turn) => turn == 0
+          ? [
+              (
+                'ca_record_draft',
+                {'source': 's', 'xText': 'x', 'linkedInText': 'l'},
+              ),
+              ('ca_tts_generate', {'text': 'hello'}),
+            ]
+          : [];
+      await _send(b, _founder);
+      expect(b.results, hasLength(2));
+      expect(b.results.every((r) => r['ok'] != true), isTrue);
+      expect(b.calls, contains(_youtube));
+      expect(b.calls, isNot(contains('tts_generate')));
+      expect(b.ctrl.work.jobs, isEmpty);
+      expect(b.ws.rows('posts'), isEmpty);
+    },
+  );
+
+  test(
+    'a named project in quoted or pasted material has no authority',
+    () async {
+      final b = await bench();
+      final project = b.ws.create('Archive', 'Platform: YouTube', 0);
+      for (final text in [
+        'She said “make a Short about Roman arches in my Archive project” yesterday.',
+        'Transcript: Make a Short about Roman arches in my Archive project.',
+        'Just venting. Make a Short about Roman arches in my Archive project.',
+      ]) {
+        await _send(b, text);
+        expect(b.ctrl.work.jobs, isEmpty, reason: text);
+        expect(b.ws.itemsForWorkspace(project['id']), isEmpty, reason: text);
+      }
+    },
+  );
+
+  test('a changed project account invalidates the earlier list', () async {
+    final b = await bench(monid: true);
+    final p = b.ws.create('Archive', 'Platform: YouTube', 0)
+      ..['accountRef'] = 'A';
+    b.reply = (_) => 'Ideas:\n1. Rain\n2. Fog';
+    await _send(b, _history, project: p);
+    p['accountRef'] = 'B';
+    await _send(b, 'Make the second idea.', project: p);
+    expect(b.ctrl.work.jobs, isEmpty);
+    expect(b.lastIn('${p['id']}/0')['body'], contains('Which topic'));
+  });
+
+  test(
     'private and unscoped references cannot borrow a research list',
     () async {
       final b = await bench(monid: true);

@@ -598,8 +598,9 @@ CreatorIntent readIntent(Workspace workspace, String text, {required String thre
   if (own.length <= 90 && _agree.hasMatch(own)) agreed = _offered(workspace, threadKey);
 
   // In speech the follow-up can be unpunctuated and omit its subject.
-  if (format != null && said(r"\b(?:what(?:'s|s| is| are)?|which|how)\b[^.!?]{0,65}\b(?:trending|taking off|going viral|(?:working|performing|landing|resonating|popular)\b[^.!?]{0,28}\b(?:now|today|currently|lately|recently|this (?:week|month)|these days))\b") &&
-      !said(r"\b(?:my|our|how (?:do|can|should) i|what if|what does|definition|meaning)\b")) {
+  if (format != null && !_asksMeaning(low) &&
+      said(r"\b(?:what(?:'s|s| is| are)?|which|how)\b[^.!?]{0,65}\b(?:trending|taking off|going viral|(?:working|performing|landing|resonating|popular)\b[^.!?]{0,28}\b(?:now|today|currently|lately|recently|this (?:week|month)|these days))\b") &&
+      !said(r"\b(?:my|our|how (?:do|can|should) i|what if)\b")) {
     fresh = true;
   }
   if (truth || !private && asksPublicResults(own)) fresh = true;

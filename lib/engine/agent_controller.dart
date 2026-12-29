@@ -1793,7 +1793,7 @@ class AgentController extends ChangeNotifier {
         ? null
         : _entryFor(text, threadKey, project);
     final entered = asked?.act == _Act.save || asked?.act == _Act.work;
-    if (!researchTurn && project != null && _projectCommand.hasMatch(text) && !(entered && roleIdx == 0 && !deviceOnly && !isPairDraft && !phoneLink.isReader)) {
+    if (!researchTurn && !immediate.private && project != null && _projectCommand.hasMatch(text) && !(entered && roleIdx == 0 && !deviceOnly && !isPairDraft && !phoneLink.isReader)) {
       if (roleIdx != 0 ||
           threadKey != '${project['id']}/0' ||
           project['closed'] == true ||
@@ -1899,8 +1899,9 @@ class AgentController extends ChangeNotifier {
         retryUserMessageId == null &&
         !isBlockedContent(text) &&
         asked?.act != _Act.save &&
-        !researchTurn &&
-        _mainShortRequest.hasMatch(text)) {
+        immediate.goal == CreatorGoal.make &&
+        !immediate.private &&
+        _mainShortRequest.hasMatch(creatorRequest(text))) {
       final matches = workspace.active.where((candidate) {
         final name = candidate['name'].toString().trim();
         return name.isNotEmpty &&

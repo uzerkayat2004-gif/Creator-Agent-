@@ -42,13 +42,18 @@ String creatorRequest(String input) => unquoted(input)
     .first
     .trim();
 
-bool conversationOnly(String input) {
+bool conversationOnly(String input, {bool research = false}) {
   final text = creatorRequest(input);
   return text.isEmpty ||
       marksPrivate(text) ||
+      !research &&
+          RegExp(
+            r"\b(?:don.t start|do not start|don.t make anything|hold off on production)\b",
+            caseSensitive: false,
+          ).hasMatch(text) ||
       RegExp(
         r"^(?:here (?:it is|you go|are the files)|fyi|for reference|just sharing|file attached|attached|here.s (?:the|my) (?:file|clip|video))[.! ]*$"
-        r"|\b(?:just (?:talking|chatting|thinking out loud)|hear me out|nothing to make|only sharing|no action|don.t start|do not start|don.t make anything|hold off on production)\b"
+        r"|\b(?:just (?:talking|chatting|thinking out loud)|hear me out|nothing to make|only sharing|no action)\b"
         r"|^(?:if |suppose |imagine |what if |i wonder |i was thinking |the (?:page|transcript|website|file) (?:says|reads)[: ])",
         caseSensitive: false,
       ).hasMatch(text);
@@ -69,7 +74,10 @@ bool rehearsalRequest(String text) =>
 DesiredOutcome desiredOutcome(String input, CreatorIntent read) {
   final text = creatorRequest(input).toLowerCase();
   bool has(String p) => RegExp(p).hasMatch(text);
-  if (conversationOnly(input) ||
+  if (conversationOnly(
+        input,
+        research: read.goal == CreatorGoal.currentResearch,
+      ) ||
       read.private ||
       TurnLimits.parse(text).noTools) {
     return DesiredOutcome.advice;
@@ -198,8 +206,10 @@ List<String> requestedDestinations(String text, List<String> fallback) {
 CreatorIntent directionIntent(Workspace ws, String input, String threadKey) {
   final own = creatorRequest(input);
   final base = readIntent(ws, own, threadKey: threadKey);
-  if (conversationOnly(input) &&
-      (base.goal != CreatorGoal.currentResearch || base.private || own.isEmpty)) {
+  if (conversationOnly(
+    input,
+    research: base.goal == CreatorGoal.currentResearch,
+  )) {
     return const CreatorIntent(goal: CreatorGoal.conversation, private: true);
   }
   if (const {
