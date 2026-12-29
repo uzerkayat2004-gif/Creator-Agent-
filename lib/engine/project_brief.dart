@@ -199,7 +199,7 @@ ProjectBrief planFromChat(Workspace ws, {String latest = '', String? account, bo
   if (urls.isNotEmpty) f['sources'] = urls.toSet().take(5).join(' ');
   f['account'] = account ?? 'Not chosen yet';
   if (f['format'] == _formatNames['long_video']) {
-    f['limits'] = 'I can research, script and storyboard a long video. The finished video has to be cut outside this app.';
+    f['limits'] = 'I can plan a long video and prepare a private cut once the sources, footage and audio are ready.';
   } else if (const {'Carousel', 'Audio'}.contains(f['format'])) {
     f['limits'] = 'I can research and write this. The finished ${f['format']!.toLowerCase()} file has to be made outside this app.';
   }

@@ -212,7 +212,10 @@ class PrivateWork {
     );
     final job = ws.createGoal(projectId: pid, title: topic, steps: []);
     job.addAll({
-      'direction': direction.toJson(),
+      'direction': {
+        ...direction.toJson(),
+        if (kind == 'video') 'format': plan.format,
+      },
       'phase': 'planned',
       'work': true,
       'status': 'queued',
@@ -386,17 +389,19 @@ class PrivateWork {
       destinations = {for (final p in platform.split(',')) if (p.trim().isNotEmpty) destinationId(p)};
     }
     final requested = _requestedDuration(text);
+    final explicitShort = RegExp(r'\b(?:shorts?|reels?|tiktoks?)\b', caseSensitive: false).hasMatch(text);
+    final projectLong = home == 7 && !explicitShort;
     final seconds =
         requested ??
         (brief.valuesOf('duration').firstOrNull is num
             ? (brief.valuesOf('duration').first as num).toInt()
             : null) ??
-        (formats.contains('long_video') ? 600 : 30);
-    final explicitShort = RegExp(r'\b(?:shorts?|reels?|tiktoks?)\b', caseSensitive: false).hasMatch(text);
+        (formats.contains('long_video') || projectLong ? 600 : 30);
     final inherit = previous != null && !explicitShort && intent.format != 'long_video';
     final long = inherit
         ? previous['format'] == 'long_video'
-        : formats.contains('long_video') || !explicitShort && (seconds > 180 || home == 7 && requested == null);
+        : formats.contains('long_video') || !explicitShort && seconds > 180 ||
+            projectLong && requested == null;
     final canvas = VideoCanvas.requested(text) ??
         (inherit ? VideoCanvas.saved(previous['canvas']) : null) ??
         (explicitShort ? VideoCanvas.portrait : null) ??
@@ -538,7 +543,10 @@ class PrivateWork {
     if (item != null && job['direction'] != null) {
       final direction = resolveDirection(text: text, intent: intent, brief: brief, project: project, item: item,
           destinations: plan.destinations, format: plan.format, seconds: plan.seconds);
-      job['direction'] = direction.toJson();
+      job['direction'] = {
+        ...direction.toJson(),
+        if (job['kind'] == 'video') 'format': plan.format,
+      };
       job['destinations'] = direction.destinations;
     }
     if (item != null && job['kind'] == 'video') {

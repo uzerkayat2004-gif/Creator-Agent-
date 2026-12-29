@@ -19,8 +19,7 @@ void main() {
     root.deleteSync(recursive: true);
   });
 
-  test('Main Chat plans a full landscape documentary and retains every boundary after restart', () async {
-    final durations = [0.5, 59.5, ...List.filled(14, 60)];
+  void setPlan(List<num> durations) {
     profile.model.answers = [
       jsonEncode({
         'scenes': [
@@ -30,7 +29,7 @@ void main() {
               'narration': duration < 1
                   ? 'Stone'
                   : List.filled(
-                      10,
+                      (duration / 6).round(),
                       'Roman bridges were usually built from stone and concrete.',
                     ).join(' '),
               'caption': 'Round arches',
@@ -40,6 +39,11 @@ void main() {
         ],
       }),
     ];
+  }
+
+  test('Main Chat plans a full landscape documentary and retains every boundary after restart', () async {
+    final durations = [0.5, 59.5, ...List.filled(14, 60)];
+    setPlan(durations);
     await profile.say('Make a 15-minute YouTube video about Roman bridges.');
     await profile.settle();
     expect(profile.job['kind'], 'video');
@@ -62,30 +66,13 @@ void main() {
     'Main Chat passes the long plan to the renderer after source approval',
     () async {
       final durations = [0.5, 29.5, ...List.filled(8, 30)];
-      profile.model.answers = [
-        jsonEncode({
-          'scenes': [
-            for (final duration in durations)
-              {
-                'visual': 'An arch over a river',
-                'narration': duration < 1
-                    ? 'Stone'
-                    : List.filled(
-                        6,
-                        'Roman bridges were usually built from stone and concrete.',
-                      ).join(' '),
-                'caption': 'Round arches',
-                'seconds': duration,
-                'sources': [1],
-              },
-          ],
-        }),
-      ];
+      setPlan(durations);
       await profile.say(
         'Make a 4 minute and 30 second YouTube video about Roman bridges.',
       );
       await profile.settle();
       expect(profile.job['gate'], 'sources', reason: profile.job['reason']);
+      expect(profile.job['direction']['format'], 'long_video');
       profile.restart();
       profile.toolkit
         ..length = 270
@@ -116,6 +103,50 @@ void main() {
       expect(profile.toolkit.renderArgs?['height'], 1080);
       expect(profile.job['reason'], contains('square'));
       expect(profile.job['revisionId'], isNull);
+    },
+  );
+
+  test(
+    'a long video project keeps its format when no runtime is specified',
+    () async {
+      final project = profile.ws.create('History', 'Format: Long video', 7);
+      setPlan(List.filled(10, 60));
+      await profile.say(
+        'Make a video about Roman bridges. Do not render.',
+        project: project,
+      );
+      await profile.settle();
+      expect(profile.job['format'], 'long_video');
+      expect(profile.job['direction']['format'], 'long_video');
+      expect(profile.job['canvas'], {'width': 1920, 'height': 1080});
+      expect(
+        profile.ws.contentItem(profile.job['itemId'])!.targetDurationSec,
+        600,
+      );
+      expect(profile.model.prompts.single, contains('600 seconds'));
+      expect(
+        profile.job['status'],
+        'awaiting_review',
+        reason: profile.job['reason'],
+      );
+      expect(profile.toolkit.rendered, isFalse);
+    },
+  );
+
+  test(
+    'an oversized request asks for separate cuts instead of shortening it',
+    () async {
+      await profile.say(
+        'Make a 1 hour and 15 minute video about Roman bridges.',
+      );
+      await profile.settle();
+      expect(
+        profile.ws.contentItem(profile.job['itemId'])!.targetDurationSec,
+        4500,
+      );
+      expect(profile.job['reason'], contains('separate cuts'));
+      expect(profile.model.prompts, isEmpty);
+      expect(profile.toolkit.rendered, isFalse);
     },
   );
 
