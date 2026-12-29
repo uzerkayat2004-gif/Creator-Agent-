@@ -77,7 +77,7 @@ sealed class CreatorWindow : Form {
     public CreatorWindow(bool minimized) {
         Environment.SetEnvironmentVariable("CREATOR_BROWSER_EXIT_EVENT", browserExit);
         startMinimized = minimized;
-        Text = "Creator Agent - Phase 3 Windows Test (d5f79d3)";
+        Text = "Creator Agent - Phase 3 Windows Test (29a4208)";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(18, 22, 34);
