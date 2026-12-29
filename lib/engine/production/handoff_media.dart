@@ -204,21 +204,32 @@ final class _Cut {
     if (extract != null) {
       await checkMediaHash(root, video['path'], video['sha256']);
       final clock = edit.timebase;
+      final range = host.confirmedCues;
+      if (range != null &&
+          (range.$1 < 1 || range.$2 < range.$1 || range.$2 > cues.length)) {
+        throw StateError('Choose a valid range from the approved captions.');
+      }
       final choices = ClipChoice.fromCues(
         assetId: r.id,
         sha256: video['sha256'],
         duration: edit.frames * clock.denominator,
         ticksPerSecond: clock.numerator,
         cues: [
-          for (final c in cues)
+          for (final (index, c) in cues.indexed)
             {
               'start': c.start * clock.denominator,
               'end': c.end * clock.denominator,
               'text': c.text,
-              'verified': c.data['verified'] == true,
+              'verified': range == null
+                  ? c.data['verified'] == true
+                  : index + 1 >= range.$1 && index + 1 <= range.$2,
               'uncertain': c.uncertain,
-              'startsThought': c.data['startsThought'],
-              'endsThought': c.data['endsThought'],
+              'startsThought': range == null
+                  ? c.data['startsThought']
+                  : index + 1 == range.$1,
+              'endsThought': range == null
+                  ? c.data['endsThought']
+                  : index + 1 == range.$2,
             },
         ],
       );

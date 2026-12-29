@@ -50,6 +50,18 @@ final class HandoffChat {
       return note('This chat already has a package in progress.');
     }
     try {
+      if (RegExp(
+        r'\b(?:research|without|except|exclude|skip|leave|no|not|never|don.t|publish|upload|post it|send it|rather than|instead of|unless|if|after|when|later|tomorrow)\b',
+        caseSensitive: false,
+      ).hasMatch(own)) {
+        return note('Name only the versions you want in the private package.');
+      }
+      if (RegExp(
+        r'\b(?:(?:v|version|revision)\s*#?\d+|previous|older|original|first|second|third|another|different)\b',
+        caseSensitive: false,
+      ).hasMatch(own)) {
+        return note('Choose that specific version in private review first.');
+      }
       final projectId = project?['id'] as String?;
       final scope = project ?? ws.homeWorkIfAny;
       final focus = scope?['workingItemId'];
@@ -80,21 +92,56 @@ final class HandoffChat {
           scope?['workingItemId'] == focus &&
           (scope == null ||
               identical(scope, ws.find(pid)) && scope['closed'] != true);
-      final api = PrivateHandoff(ws, toolkit, current: stillCurrent);
+      final confirmed = RegExp(
+        r'^export extract: i verified (?:cues|captions) (\d{1,6})[-–](\d{1,6}) as (?:one|a) complete thought[.!]?$',
+        caseSensitive: false,
+      ).firstMatch(own);
+      final api = PrivateHandoff(
+        ws,
+        toolkit,
+        current: stillCurrent,
+        confirmedCues: confirmed == null
+            ? null
+            : (int.parse(confirmed[1]!), int.parse(confirmed[2]!)),
+      );
       final destinations = requestedDestinations(own, [
         ...intent.destinations,
         if (RegExp(r'\bx\b', caseSensitive: false).hasMatch(own)) 'x',
+        if (RegExp(r'\bthreads\b', caseSensitive: false).hasMatch(own))
+          'threads',
       ]).toSet();
+      if (destinations.isEmpty &&
+          RegExp(
+            r'\bonly\b|\b(?:on|to|for)\s+(?!(?:my |the |a )?(?:editor|review|editing|me|handoff|private review)\b)',
+            caseSensitive: false,
+          ).hasMatch(own)) {
+        return note('Choose a saved destination in private review first.');
+      }
       if (reopen) {
+        bool matchesReceipt(Data owner, Data receipt) {
+          final expectedProject =
+              owner['workspaceId'] ??
+              owner['projectId'] ??
+              (owner['workItemId'] == null ? 'general' : HomeWork.id);
+          final expectedItem =
+              owner['workItemId'] ?? owner['itemId'] ?? owner['id'];
+          if (receipt['projectId'] != expectedProject ||
+              receipt['itemId'] != expectedItem) {
+            return false;
+          }
+          final channels = receipt['channels'] as List;
+          return destinations.isEmpty ||
+              channels.length == destinations.length &&
+                  channels
+                      .map((c) => destinationId(c.split(' · ').first))
+                      .toSet()
+                      .containsAll(destinations);
+        }
+
         final receipts = [
           for (final row in [...posts, ...jobs])
             if (row['lastPrivatePackage'] case final Data receipt)
-              if (destinations.isEmpty ||
-                  (receipt['channels'] as List)
-                      .map((c) => destinationId(c.split(' · ').first))
-                      .toSet()
-                      .containsAll(destinations))
-                receipt,
+              if (matchesReceipt(row, receipt)) receipt,
         ];
         if (receipts.length != 1) {
           return note('Choose one exported item to reopen.');
@@ -124,30 +171,29 @@ final class HandoffChat {
         // Keep the selected brief's actionable waiting state for unfinished work.
         return null;
       }
-      if (RegExp(
-        r'\b(?:research|without|except|exclude|skip|leave|not|never|don.t|publish|upload|post it|send it)\b',
-        caseSensitive: false,
-      ).hasMatch(own)) {
-        return note('Name only the versions you want in the private package.');
-      }
       final extractMatch = RegExp(
         r'\b(?:extract|clip)\s*#?(\d+)\b',
         caseSensitive: false,
       ).firstMatch(own);
-      final extract = int.tryParse(extractMatch?[1] ?? '');
-      if (RegExp(r'\bextracts?\b', caseSensitive: false).hasMatch(own) &&
+      final extract = confirmed == null
+          ? int.tryParse(extractMatch?[1] ?? '')
+          : 1;
+      if (RegExp(
+            r'\b(?:extracts?|clips?)\b',
+            caseSensitive: false,
+          ).hasMatch(own) &&
           extract == null) {
         return note(
-          'Which verified thought should I extract? Say “export extract 1”.',
+          'Say “export extract 1” for a verified thought, or after checking the captions, '
+          '“Export extract: I verified cues 1-2 as one complete thought”.',
         );
       }
       final videoOnly =
-          destinations.isEmpty &&
-          (extract != null ||
-              RegExp(
-                r'\b(?:cut|video|timeline)\b',
-                caseSensitive: false,
-              ).hasMatch(own));
+          extract != null ||
+          RegExp(
+            r'\b(?:cut|video|timeline)\b',
+            caseSensitive: false,
+          ).hasMatch(own);
       final options = <Data, List<String>>{};
       for (final post in posts) {
         final labels = FounderDrafts.draftChannels(post);
@@ -182,7 +228,8 @@ final class HandoffChat {
       final Data owner;
       final List<String> channels;
       final Data result;
-      if (options.length == 1 && !(videoOnly && cuts.length == 1)) {
+      if (options.length == 1 &&
+          !(videoOnly && destinations.isEmpty && cuts.length == 1)) {
         owner = options.keys.single;
         channels = options.values.single;
         if (destinations.isNotEmpty && channels.length != destinations.length) {
