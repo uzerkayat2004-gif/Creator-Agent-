@@ -8,6 +8,7 @@ import '../data/workspace_contracts.dart';
 import '../engine/production/deliverables.dart';
 import '../engine/production/format_profiles.dart';
 import '../engine/production/timeline.dart';
+import '../engine/production/timeline_outputs.dart';
 import '../engine/production/timeline_store.dart';
 import 'creator_toolkit.dart';
 
@@ -241,8 +242,10 @@ final class VisualTool {
       throw StateError('Choose a saved visual version from this chat.');
     }
     final old = post == null ? null : studio.current(post, channel);
+    final cut = action == 'export' && old?['timelineJobId'] != null;
     if (old != null &&
-        (old['design'] == null || old['revision'] != args['revision'])) {
+        (!cut && old['design'] == null ||
+            old['revision'] != args['revision'])) {
       throw StateError('Choose the current visual revision.');
     }
     final account =
@@ -267,6 +270,9 @@ final class VisualTool {
         grantCurrent: (variant, asset) {
           if (!current()) return false;
           if (asset == null) return true;
+          if (cut && TimelineOutputs.owns(workspace, variant, asset)) {
+            return true;
+          }
           final generated = (variant['assets'] as List).any(
             (a) => a['path'] == asset['path'] && a['sha256'] == asset['sha256'],
           );

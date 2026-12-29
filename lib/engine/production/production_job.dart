@@ -1070,6 +1070,9 @@ class ProductionJob {
           rights: 'Checked against the timeline sources',
         );
       }
+      if (post['projectId'] == t.projectId) {
+        TimelineOutputs.attach(post, channel, job, t);
+      }
     }
   }
 

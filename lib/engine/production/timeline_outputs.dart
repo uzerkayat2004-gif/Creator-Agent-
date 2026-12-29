@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
+import '../../data/workspace.dart';
+import '../../data/workspace_contracts.dart';
 import 'timeline.dart';
 import 'timeline_store.dart';
 
@@ -25,6 +27,128 @@ class TimelineOutputs {
 
   static bool hasCues(Timeline t) =>
       t.captions.any((cue) => !t.track(cue.trackId).muted);
+
+  /// Part of the draft digest: changing a companion also invalidates review.
+  static void attach(Data post, String channel, Data job, Timeline t) {
+    final row = post['versions'][channel] as Data;
+    final old = row['production'] as Data? ?? {};
+    final assets = (job['timelineAssets'] as List).cast<Data>();
+    final account = row['account'] ?? job['accountRef'] ?? 'private-local';
+    final selected = assets.where((a) => a['role'] == 'captions').toList();
+    final useVtt = old['captions']?.toString().endsWith('.vtt') == true;
+    final production = <String, dynamic>{
+      ...old,
+      'timelineJobId': job['id'],
+      'timelineVariant': job['variant'],
+      'accountRef': account,
+      if (account == 'private-local') 'bindingVersion': 'local',
+      'format': old['format'] ?? post['format'] ?? 'video',
+      'visibility': 'private',
+      'chapters': [
+        for (final ch in t.chapters)
+          {
+            'title': ch.data['title'] ?? ch.id,
+            'start': ch.start,
+            'end': ch.end,
+            'timestamp': Duration(
+              milliseconds: (1000 * ch.start / t.timebase.rate).round(),
+            ).toString().split('.').first,
+          },
+      ],
+      'assets': [
+        for (final a in old['assets'] ?? const [])
+          if (!const {
+            'video',
+            'cut',
+            'reel',
+            'clean',
+            'stem',
+            'captions',
+            'timeline',
+          }.contains(a['role']))
+            a,
+        ...assets,
+      ],
+    };
+    production.remove('captions');
+    if (selected.isNotEmpty) {
+      production['captions'] = selected.firstWhere(
+        (a) => a['id'] == (useVtt ? 'vtt' : 'srt'),
+      )['path'];
+    }
+    row['account'] = account;
+    row['production'] = jsonDecode(jsonEncode(production));
+  }
+
+  static Data? _job(Workspace ws, Data variant) => ws.goals
+      .where(
+        (job) =>
+            job['id'] == variant['timelineJobId'] &&
+            job['timelineJob'] == true &&
+            job['quality'] == 'finish' &&
+            job['workspaceId'] == variant['projectId'] &&
+            job['itemId'] == variant['itemId'] &&
+            job['variant'] == variant['timelineVariant'] &&
+            const {'awaiting_review', 'reviewed'}.contains(job['status']),
+      )
+      .singleOrNull;
+
+  /// Only allow the immutable render set and source dependencies recorded by
+  /// the job. File hashes and current plan rights are rechecked during export.
+  static bool owns(Workspace ws, Data variant, Data asset) {
+    final job = _job(ws, variant);
+    if (job == null) return false;
+    final digest = timelineDigest(asset);
+    for (final row in job['timelineAssets']) {
+      if (timelineDigest(row) == digest) return true;
+      for (final dep in row['dependencies'] ?? const []) {
+        if (timelineDigest(dep) == digest) return true;
+      }
+    }
+    return false;
+  }
+
+  static bool current(
+    Workspace ws,
+    TimelineStore store,
+    Data post,
+    String channel,
+    Data variant,
+  ) {
+    final job = _job(ws, variant);
+    final project = ws.find(variant['projectId']);
+    if (job == null ||
+        project == null ||
+        job['postId'] != post['id'] ||
+        job['channel'] != FounderDrafts.draftLabel(channel) ||
+        job['accountRef'] != project['accountRef'] ||
+        job['policyVersion'] !=
+            WorkspacePolicy.fromLegacyProject(project).policyVersion ||
+        job['inputVersion'] !=
+            ws.goalInputVersion(ws.contentItem(job['itemId'])!) ||
+        !usable(job, store)) {
+      return false;
+    }
+    final rows = (job['timelineAssets'] as List).cast<Data>();
+    return ws
+            .draftFiles(post, job['channel'])
+            .any(
+              (f) =>
+                  f['role'] == 'cut' &&
+                  f['sha256'] == rows.first['sha256'] &&
+                  f['path'] == job['files'].first,
+            ) &&
+        rows.every(
+          (a) => (variant['assets'] as List).any(
+            (row) => timelineDigest(row) == timelineDigest(a),
+          ),
+        ) &&
+        !rows.any(
+          (a) => (a['dependencies'] as List? ?? []).any(
+            (dep) => dep['allowExport'] == false,
+          ),
+        );
+  }
 
   static bool usable(TimelineJson job, TimelineStore store) {
     final assets = job['timelineAssets'] as List?;
@@ -213,5 +337,22 @@ class TimelineOutputs {
       'timeline',
       'production/${timeline.itemId}/timeline_v${timeline.version}.json',
     );
+    final used = timeline.clips.map((c) => c.assetId).toSet();
+    assets.last['dependencies'] = [
+      for (final source in timeline.assets)
+        if (used.contains(source.id))
+          {
+            'id': source.id,
+            'role': 'source',
+            'path': source.path,
+            'projectId': timeline.projectId,
+            'itemId': timeline.itemId,
+            'sha256': source.sha256,
+            'rightsStatus': source.rightsStatus,
+            'allowExport': ?source.data['allowExport'],
+            'license': ?source.data['license'],
+            'attribution': ?source.data['attribution'],
+          },
+    ];
   }
 }

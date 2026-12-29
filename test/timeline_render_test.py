@@ -183,7 +183,7 @@ class Render(unittest.TestCase):
         clean = self.success(captions="clean", range=[90, 240])
         subs = self.success("captions_export", range=[90, 240])
         vtt = self.root/subs["vttPath"]
-        vtt.write_text(vtt.read_text().replace("04.000", "04.500"))
+        vtt.write_text(vtt.read_text().replace("01.000", "01.500"))
         wrong = self.run_tool("timeline_check", range=[90, 240], videoPath=clean["path"],
                               vttPath=subs["vttPath"])
         self.assertFalse(wrong["ok"], wrong)

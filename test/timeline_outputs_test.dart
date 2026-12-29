@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:creator_agent/data/workspace.dart';
+import 'package:creator_agent/engine/production/deliverables.dart';
+import 'package:creator_agent/tools/visual_tool.dart';
 import 'package:creator_agent/engine/production/timeline.dart';
 import 'package:creator_agent/engine/production/timeline_store.dart';
 import 'package:crypto/crypto.dart';
@@ -143,6 +145,18 @@ void main() {
         ],
       }),
     );
+    final post = p.ws.saveDrafts(
+      source: 'Two tracks',
+      drafts: {
+        'LinkedIn': 'A synchronized test pattern.',
+        'X': 'Unrelated copy.',
+      },
+      origin: 'private',
+      key: '$pid/0',
+      projectId: pid,
+      itemId: item,
+      emitBubble: false,
+    );
     final result = await p.app.work.production.command('$pid/0', {
       'action': 'finish',
       'projectId': pid,
@@ -205,6 +219,52 @@ void main() {
       ].length,
       greaterThan(100),
     );
+    final studio = Deliverables(p.ws, kit);
+    final tool = VisualTool(p.ws, kit, pid, item, () => true);
+    Future<Data> export() => tool.run({
+      'action': 'export',
+      'channel': 'LinkedIn',
+      'postId': post['id'],
+      'revision': studio.current(post, 'LinkedIn')['revision'],
+    });
+    expect(studio.current(post, 'X')['assets'], isNull);
+    expect((await export())['ok'], false);
+    expect(kit.count('package_build'), 0);
+    p.ws.reviewDraft(post, 'LinkedIn', keep: true);
+    final built = await export();
+    expect(built['ok'], true, reason: '$built');
+    final fresh = _Toolkit(Directory.fromUri(root.uri.resolve('fresh')).path);
+    final freshOutput = fresh.workspaceOutputDir(pid);
+    projectFile(
+      store.projectDir,
+      built['packagePath'],
+    ).copySync(projectFile(freshOutput, 'delivery.zip').path);
+    final opened = await Deliverables(
+      p.ws,
+      fresh,
+    ).open(projectId: pid, itemId: item, path: 'delivery.zip');
+    expect(opened['ok'], true, reason: '$opened');
+    final variant = opened['manifest']['variants'].single;
+    expect(variant['captions'], endsWith('.srt'));
+    expect(variant['chapters'].single['title'], 'The test');
+    expect((variant['assets'] as List).map((a) => a['role']), [
+      'video',
+      'captions',
+      'captions',
+      'clean',
+      'stem',
+      'stem',
+      'timeline',
+    ]);
+    expect(
+      variant['assets'].where((a) => a['role'] == 'stem').map((a) => a['id']),
+      unorderedEquals(['voice', 'dialogue']),
+    );
+    expect('$opened', isNot(contains(root.path)));
+    expect('$opened', isNot(contains('reference.wav')));
+    output('vtt').writeAsStringSync('changed');
+    expect((await export())['ok'], false);
+    expect(kit.count('package_build'), 1);
     expect(p.ws.approvals, isEmpty);
     expect(p.model.prompts, isEmpty);
   }, timeout: const Timeout(Duration(minutes: 3)));
