@@ -6,11 +6,14 @@ import hashlib
 import html
 import json
 import math
+import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from fractions import Fraction
 from pathlib import Path
 from uuid import uuid4
@@ -44,6 +47,70 @@ def atomic_text(path, contents):
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def _lock_workspace(owner):
+    # A crash releases the lease. Never guess liveness from PID or file age.
+    if os.name == "nt":
+        import msvcrt
+        msvcrt.locking(owner.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _plain(path, kind):
+    info = path.lstat()
+    return (kind(info.st_mode) and
+            not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _ownership(folder):
+    return f"creator-timeline-workspace-v1:{folder.name}".encode("ascii")
+
+
+def _reclaim(folder):
+    # Older tmp directories have no ownership proof. Never recurse or follow
+    # links, even inside a marked workspace.
+    if not re.fullmatch(r"tmp-creator-[0-9a-f]{32}", folder.name):
+        return
+    marker = folder/".owner"
+    try:
+        if (not _plain(folder.parent, stat.S_ISDIR) or not _plain(folder, stat.S_ISDIR)
+                or not _plain(marker, stat.S_ISREG) or not marker.lstat().st_size):
+            return
+        with marker.open("r+b") as owner:
+            _lock_workspace(owner)
+            expected = _ownership(folder)
+            if owner.read(len(expected)+1) != expected:
+                return
+            files = [p for p in folder.iterdir() if p != marker]
+            if not all(_plain(p, stat.S_ISREG) and re.fullmatch(
+                    r"(?:graphic|caption)\d+\.png|(?:video|sound|final)\.part|"
+                    r"(?:audio|stem|slice)\.pcm|stem\.wav|(?:join|chapters)\.txt", p.name)
+                    for p in files):
+                return
+            for path in files:
+                path.unlink()
+        marker.unlink()
+        folder.rmdir()
+    except OSError:
+        # In use, inaccessible, or already reclaimed by another worker.
+        return
+
+
+@contextmanager
+def _workspace(cache):
+    folder = cache/("tmp-creator-"+uuid4().hex)
+    folder.mkdir(mode=0o700)
+    try:
+        with (folder/".owner").open("x+b") as owner:
+            _lock_workspace(owner)
+            owner.write(_ownership(folder))
+            owner.flush()
+            yield folder
+    finally:
+        _reclaim(folder)
 
 
 def index_by_id(items):
@@ -152,7 +219,7 @@ class Timeline(Worker):
                 "Use the saved version from this project and item.")
         self.cache = self.scoped(self.item/"cache")
         self.renders = self.scoped(self.item/"renders")
-        require(self.cache.parent == self.item and self.renders.parent == self.item)
+        require(self.cache == self.item/"cache" and self.renders.parent == self.item)
         self.progress = self.job_file("progressPath")
         self.receipt = self.job_file("receiptPath")
         require(not self.receipt or self.receipt != self.progress)
@@ -869,6 +936,8 @@ def levels(job, inputs):
 
 
 def space(job, copies=1):
+    for folder in job.cache.glob("tmp-creator-*"):
+        _reclaim(folder)
     seconds = float(job.length/job.rate)
     estimate = seconds*(max(job.w*job.h, 1000000)*2 + job.sr*8*(1+copies))
     require(shutil.disk_usage(job.cache).free >= estimate + 16*2**20,
@@ -907,8 +976,7 @@ def stems(job):
     space(job, len(roles))
     findings = source_audio_findings(job)
     result = []
-    with tempfile.TemporaryDirectory(dir=job.cache) as tmp:
-        temp = Path(tmp)
+    with _workspace(job.cache) as temp:
         for i, role in enumerate(roles):
             pcm = temp/"stem.pcm"
             with pcm.open("wb") as file:
@@ -1033,8 +1101,7 @@ def render(job):
     job.update("rendering", 0, total, "Checking the original recordings")
     source_findings = source_audio_findings(job)
     warnings.extend(sorted({f["code"] for f in source_findings}))
-    with tempfile.TemporaryDirectory(dir=job.cache) as tmp:
-        temp = Path(tmp)
+    with _workspace(job.cache) as temp:
         job.update("rendering", 0, total, "Rendering the edit")
         for i, (ch, a, b, clips, cues) in enumerate(chunks):
             key, reused, video, pcm = cache_entry(job, a, b, clips, cues, temp)

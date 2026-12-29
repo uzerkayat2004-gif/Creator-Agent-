@@ -2,10 +2,12 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -55,6 +57,87 @@ def reaction(markers):
                        start=120, end=162),
                   dict(id="s2", trackId="cc", text="Follow the white dot.", start=162, end=220)],
     )
+
+
+class WorkspaceRecovery(unittest.TestCase):
+    def setUp(self):
+        BUILD.mkdir(exist_ok=True)
+        tmp = tempfile.TemporaryDirectory(dir=BUILD)
+        self.addCleanup(tmp.cleanup)
+        self.cache = Path(tmp.name)/"cache"
+        self.cache.mkdir()
+        self.job = SimpleNamespace(cache=self.cache, length=1, rate=30, w=320, h=180, sr=48000)
+
+    def test_retry_skips_live_worker_then_reclaims_before_disk_check(self):
+        worker = """
+import sys
+from pathlib import Path
+import timeline_render as tr
+with tr._workspace(Path(sys.argv[1])) as folder:
+    for name in ('audio.pcm', 'final.part', 'stem.wav', 'slice.pcm'):
+        (folder/name).write_bytes(b'work')
+    print(folder.name, flush=True)
+    sys.stdin.read()
+"""
+        with subprocess.Popen([sys.executable, "-c", worker, str(self.cache)],
+                              cwd=Path(tr.__file__).parent, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True) as child:
+            try:
+                name = child.stdout.readline().strip()
+                self.assertTrue(name)
+                folder = self.cache/name
+                tr.space(self.job)
+                self.assertEqual((folder/"final.part").read_bytes(), b"work")
+            finally:
+                child.kill()
+                child.wait(timeout=10)
+
+        def disk_usage(cache):
+            self.assertFalse(folder.exists())
+            return SimpleNamespace(free=2**30)
+
+        with patch.object(tr.shutil, "disk_usage", side_effect=disk_usage):
+            tr.space(self.job, copies=2)
+
+    def test_preserve_foreign_and_unmarked_folders(self):
+        for i, name in enumerate(("tmp123", "tmp-creator-"+"a"*32, "tmp-creator-"+"b"*32,
+                                  "tmp-creator-"+"c"*32)):
+            folder = self.cache/name
+            folder.mkdir()
+            (folder/"audio.pcm").write_bytes(b"keep")
+            if i == 2:
+                (folder/".owner").write_bytes(b"not an owner")
+            if i == 3:
+                (folder/".owner").write_bytes(tr._ownership(folder))
+                (folder/"unrelated.txt").touch()
+        tr.space(self.job)
+        self.assertEqual(len(list(self.cache.glob("*/audio.pcm"))), 4)
+
+    def test_do_not_follow_workspace_owner_or_media_links(self):
+        outside = self.cache.parent/"outside"
+        outside.mkdir()
+        (outside/"audio.pcm").write_bytes(b"keep")
+        linked = self.cache/("tmp-creator-"+"d"*32)
+        (outside/".owner").write_bytes(tr._ownership(linked))
+        try:
+            linked.symlink_to(outside, target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(f"Symlinks unavailable: {exc}")
+        for char, link in (("e", ".owner"), ("f", "audio.pcm")):
+            folder = self.cache/("tmp-creator-"+char*32)
+            folder.mkdir()
+            if link == ".owner":
+                marker = outside/"linked-marker"
+                marker.write_bytes(tr._ownership(folder))
+                (folder/".owner").symlink_to(marker)
+                (folder/"audio.pcm").touch()
+            else:
+                (folder/".owner").write_bytes(tr._ownership(folder))
+                (folder/"audio.pcm").symlink_to(outside/"audio.pcm")
+            tr.space(self.job)
+            self.assertTrue((folder/link).is_symlink())
+        self.assertTrue(linked.is_symlink())
+        self.assertEqual((outside/"audio.pcm").read_bytes(), b"keep")
 
 
 class Render(unittest.TestCase):
