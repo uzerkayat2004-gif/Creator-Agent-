@@ -23,7 +23,8 @@ class ReviewPlayerState extends State<ReviewPlayer>
   Timer? _timer;
   int _generation = 0, _duration = 0, _at = 0;
   int? _pendingSeek, _drag, _texture;
-  bool _open = false, _playing = false, _failed = false, _captions = true;
+  bool _open = false, _playing = false, _failed = false;
+  late bool _captions;
   double _aspect = 16 / 9;
   Rect? _last;
   Future<File?>? _poster;
@@ -38,6 +39,7 @@ class ReviewPlayerState extends State<ReviewPlayer>
 
   void _load() {
     final v = widget.version;
+    _captions = !v.captionsBurned;
     _duration = v.durationMs;
     _poster = v.poster != null
         ? Future.value(File(v.poster!))
@@ -289,7 +291,9 @@ class ReviewPlayerState extends State<ReviewPlayer>
                 _captions
                     ? Icons.closed_caption
                     : Icons.closed_caption_outlined,
-                _captions ? 'Hide captions' : 'Show captions',
+                widget.version.captionsBurned
+                    ? (_captions ? 'Hide transcript' : 'Show transcript')
+                    : (_captions ? 'Hide captions' : 'Show captions'),
                 () => setState(() => _captions = !_captions),
               ),
           ],
