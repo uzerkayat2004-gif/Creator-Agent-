@@ -106,6 +106,9 @@ class Render(unittest.TestCase):
                                ("face.mp4", "mic.wav", None)):
             out = self.success("sync_find", reference=a, target=b)
             self.assertEqual(out["offsetSec"], expected, out)
+        trimmed = self.success("sync_find", reference="reference.wav", target="mic.wav",
+                               targetIn=.375, referenceDuration=10, targetDuration=10)
+        self.assertEqual(trimmed["offsetSec"], 0, trimmed)
 
     def test_reaction_and_local_retake(self):
         worker = tr.Worker(self.root, {})

@@ -951,11 +951,16 @@ def render(job):
     return result
 
 
-def envelope(job, path):
+def envelope(job, key):
+    path = job.scoped(job.args[key])
     info = job.probe(path)
     if not stream(info, "audio"):
         return []
-    pcm = job.run(["-protocol_whitelist", "file", "-i", path, "-t", 60, "-vn",
+    start = job.args.get(key+"In", 0)
+    duration = job.args.get(key+"Duration", 60)
+    require(math.isfinite(start) and start >= 0 and math.isfinite(duration) and duration > 0)
+    pcm = job.run(["-protocol_whitelist", "file", "-ss", start, "-i", path,
+                   "-t", min(duration, 60), "-vn",
                    "-ar", 2000, "-ac", 1, "-f", "s16le", "-"])
     samples = array.array("h", pcm)
     return [max(map(abs, samples[k:k+10])) for k in range(0, len(samples), 10)]
@@ -963,7 +968,7 @@ def envelope(job, path):
 
 def sync_find(job):
     """Offsets are target time minus reference time. Resolution is five ms."""
-    ref, target = (envelope(job, job.scoped(job.args[k])) for k in ("reference", "target"))
+    ref, target = (envelope(job, k) for k in ("reference", "target"))
     reply = dict(ok=True, method="audio_envelope", offsetSec=None, confidence=0,
                  message="Supply a common sync marker.")
     if min(len(ref), len(target)) < 80 or min(max(ref), max(target)) < 100:

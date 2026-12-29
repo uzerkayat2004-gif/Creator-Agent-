@@ -311,10 +311,10 @@ const toolCatalog = <String, ToolSpec>{
   'ca_timeline': ToolSpec(
     id: 'ca_timeline',
     label: 'Edit a private timeline',
-    description: 'Read the active item before editing. On explicit request only, import a current edit plan, edit at integer frames, preview or finish privately. Supply the version read. Optional ops use {op,id,start,end,assetId,sourceIn} for replace, {op,id,frame} for split or reorder, {op,id,text} for caption, {op,scale} for captionSize. Check status before reporting a render.',
+    description: 'Read the active item before editing. On explicit request only, import a current edit plan, edit at integer frames, preview or finish privately. Supply the version read. Optional ops use {op,id,start,end,assetId,sourceIn} for replace, {op,id,frame} for split or reorder, {op,id,text} for caption, {op,scale} for captionSize. For align use one op {op,id,referenceId} to measure audio or {op,id,sourceMarker,targetMarker} with supplied timeline frames. Never guess markers. Check status before reporting a render.',
     effect: ToolEffect.media,
     roles: ['project-manager'],
-    input: {'type': 'object', 'additionalProperties': false, 'required': ['projectId', 'itemId', 'action'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'itemId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'action': {'type': 'string', 'enum': ['read', 'import', 'edit', 'preview', 'finish', 'status', 'pause', 'resume', 'retry', 'cancel', 'undo', 'redo', 'pin']}, 'version': {'type': 'integer', 'minimum': 1}, 'planVersion': {'type': 'integer', 'minimum': 1}, 'variant': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'ops': {'type': 'array', 'maxItems': 64, 'items': {'type': 'object'}}}},
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['projectId', 'itemId', 'action'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'itemId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'action': {'type': 'string', 'enum': ['read', 'import', 'edit', 'preview', 'finish', 'status', 'pause', 'resume', 'retry', 'cancel', 'undo', 'redo', 'pin']}, 'version': {'type': 'integer', 'minimum': 1}, 'planVersion': {'type': 'integer', 'minimum': 1}, 'variant': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'captions': {'type': 'string', 'enum': ['clean', 'burned']}, 'ops': {'type': 'array', 'maxItems': 64, 'items': {'type': 'object'}}}},
   ),
   'ca_analyze_footage': ToolSpec(
     id: 'ca_analyze_footage',

@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -103,7 +102,7 @@ final class VisualTool {
                 true) {
       throw StateError('Select a current account for this destination.');
     }
-    return sha256.convert(utf8.encode(jsonEncode(binding.toJson()))).toString();
+    return TimelineOutputs.bindingVersion(binding);
   }
 
   Data _picture(String item, String assetId, {bool export = false}) {

@@ -23,6 +23,7 @@ class RenderDouble extends WorkToolkit {
   bool blocking = false;
   bool badStem = false;
   bool badVtt = false;
+  double confidence = 0.96;
   final dimensions = <String, Data>{};
 
   @override
@@ -35,6 +36,11 @@ class RenderDouble extends WorkToolkit {
     calls.add(tool);
     await before?.call(tool);
     switch (tool) {
+      case 'sync_find':
+        expect(args['reference'], 'take-1.mp4');
+        expect(args['referenceIn'], 1);
+        expect(args['target'], 'mic.mp4');
+        return {'ok': true, 'offsetSec': 0.375, 'confidence': confidence};
       case 'timeline_render':
         if (fail != null) return {'ok': false, 'code': fail};
         if (File(args['cancelPath']).existsSync()) {
@@ -197,6 +203,35 @@ void main() {
     await p.app.work.settled(result['jobId']);
     return p.app.work.jobs.singleWhere((j) => j['id'] == result['jobId']);
   }
+
+  test('chat sync uses clip timing; uncertain audio waits for supplied markers', () async {
+    toolkit.confidence = 0.72;
+    expect(await p.say('Sync mic to dialogue', project: project), contains('marker'));
+    expect(store.load(item)!.version, 1);
+    final marker = await command('edit', extra: {
+      'ops': [{'op': 'align', 'id': 'mic', 'sourceMarker': 70, 'targetMarker': 60}],
+    });
+    expect(marker['ok'], true, reason: '$marker');
+    expect(store.load(item)!.clip('mic').start, 30);
+    await command('undo');
+    toolkit.confidence = 0.96;
+    final synced = await command('edit', extra: {
+      'ops': [{'op': 'align', 'id': 'mic', 'referenceId': 'dialogue'}],
+    });
+    expect(synced['sync']['shiftSamples'], -34000);
+    expect(store.load(item)!.clip('mic').startSample, 30000);
+    expect(toolkit.count('sync_find'), 2);
+    expect(toolkit.rendered, false);
+  });
+
+  test('audio alignment rechecks account after measuring', () async {
+    toolkit.before = (name) async {
+      if (name == 'sync_find') project['accountRef'] = 'different';
+    };
+    final stale = await command('edit', text: 'Sync mic to dialogue');
+    expect(stale['code'], 'scope');
+    expect(store.load(item)!.version, 1);
+  });
 
   test('local project chat revises, pins, undoes, redoes, previews and checks status', () async {
     Future<String> say(String text) => p.say(text, project: project);
