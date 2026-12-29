@@ -1677,6 +1677,10 @@ class AgentController extends ChangeNotifier {
       return const SendResult(SendOutcome.failed, message: 'Message is empty.');
     }
     final pendingIntakes = _pendingIntakeStore(workspace);
+    // Legacy shortcuts and replies to pending jobs must obey the same
+    // stopping point as normal Manager intake.
+    final immediate = directionIntent(workspace, text, threadKey);
+    final researchTurn = immediate.goal == CreatorGoal.currentResearch || immediate.stopAt == 'research';
     final pendingIntake = pendingIntakes[threadKey];
     if (pendingIntake != null &&
         !automated &&
@@ -1759,7 +1763,7 @@ class AgentController extends ChangeNotifier {
         !workspace.carriesForgotten(text)) {
       final reply =
           _watchReply(text, threadKey, project) ??
-          (isBusy(threadKey) || project?['closed'] == true
+          (isBusy(threadKey) || project?['closed'] == true || researchTurn
               ? null
               : await work.production.reply(text, threadKey, project, messageId) ??
                 await work.reply(
@@ -1789,7 +1793,7 @@ class AgentController extends ChangeNotifier {
         ? null
         : _entryFor(text, threadKey, project);
     final entered = asked?.act == _Act.save || asked?.act == _Act.work;
-    if (project != null && _projectCommand.hasMatch(text) && !(entered && roleIdx == 0 && !deviceOnly && !isPairDraft && !phoneLink.isReader)) {
+    if (!researchTurn && project != null && _projectCommand.hasMatch(text) && !(entered && roleIdx == 0 && !deviceOnly && !isPairDraft && !phoneLink.isReader)) {
       if (roleIdx != 0 ||
           threadKey != '${project['id']}/0' ||
           project['closed'] == true ||
@@ -1895,6 +1899,7 @@ class AgentController extends ChangeNotifier {
         retryUserMessageId == null &&
         !isBlockedContent(text) &&
         asked?.act != _Act.save &&
+        !researchTurn &&
         _mainShortRequest.hasMatch(text)) {
       final matches = workspace.active.where((candidate) {
         final name = candidate['name'].toString().trim();
@@ -2359,6 +2364,9 @@ class AgentController extends ChangeNotifier {
       run.intent = delegated
           ? readIntent(workspace, run.asked, threadKey: threadKey)
           : directionIntent(workspace, run.asked, threadKey);
+      if (run.intent!.goal == CreatorGoal.currentResearch) {
+        run.limits = run.limits.and(const TurnLimits(researchOnly: true));
+      }
       run.evidence = EvidenceLedger(
         _evidenceFor(run.asked, run.intent!, route.agentId, threadKey, project, run.limits, scheduled: scheduledResearch),
         clock: timeNow,

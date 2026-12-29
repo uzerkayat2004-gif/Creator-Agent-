@@ -301,7 +301,7 @@ extension TurnProof on AgentController {
     // Wording the creator supplied or asked for is theirs, not a report.
     if (!checked &&
         (run.story != null ||
-            const {EvidenceNeed.supplied, EvidenceNeed.item, EvidenceNeed.localFile}.contains(need) ||
+            const {EvidenceNeed.item, EvidenceNeed.localFile}.contains(need) ||
             const {CreatorGoal.make, CreatorGoal.revise, CreatorGoal.setup}.contains(intent?.goal))) {
       return reply;
     }

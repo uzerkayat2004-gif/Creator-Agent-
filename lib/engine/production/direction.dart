@@ -75,7 +75,9 @@ DesiredOutcome desiredOutcome(String input, CreatorIntent read) {
     return DesiredOutcome.advice;
   }
   if (read.goal == CreatorGoal.saveOnly) return DesiredOutcome.save;
-  if (read.stopAt == 'research') return DesiredOutcome.researchOnly;
+  if (read.stopAt == 'research' || read.goal == CreatorGoal.currentResearch) {
+    return DesiredOutcome.researchOnly;
+  }
   final action = text.replaceFirst(
     RegExp(
       r"^(?:(?:hey|ok|okay|please|now|just|only|then|can you|could you|would you|will you|i want you to|i need you to|go ahead and|let.s)[, ]+)*",
@@ -173,9 +175,6 @@ DesiredOutcome desiredOutcome(String input, CreatorIntent read) {
       )) {
     return DesiredOutcome.revise;
   }
-  if (read.goal == CreatorGoal.currentResearch) {
-    return DesiredOutcome.researchOnly;
-  }
   return read.goal == CreatorGoal.make
       ? DesiredOutcome.finish
       : DesiredOutcome.advice;
@@ -199,7 +198,8 @@ List<String> requestedDestinations(String text, List<String> fallback) {
 CreatorIntent directionIntent(Workspace ws, String input, String threadKey) {
   final own = creatorRequest(input);
   final base = readIntent(ws, own, threadKey: threadKey);
-  if (conversationOnly(input)) {
+  if (conversationOnly(input) &&
+      (base.goal != CreatorGoal.currentResearch || base.private || own.isEmpty)) {
     return const CreatorIntent(goal: CreatorGoal.conversation, private: true);
   }
   if (const {
