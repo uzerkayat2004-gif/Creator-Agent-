@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/production/private_handoff.dart';
@@ -168,6 +169,25 @@ class TestReview implements ReviewStore {
     if (command.action == ReviewAction.resume) paused = false;
     return ReviewResult(question: question);
   }
+}
+
+class _CaptionReview extends TestReview {
+  _CaptionReview(this.video) : super(ReviewPhase.ready);
+  final String video;
+
+  @override
+  ReviewVersion film(int n) => ReviewVersion(
+    id: 'cut$n',
+    number: n,
+    video: video,
+    durationMs: 4000,
+    timeline: ReviewTimeline.fromJson({
+      'rate': '30/1',
+      'captions': [
+        {'start': 90, 'end': 120, 'text': 'Blue frame'},
+      ],
+    }),
+  );
 }
 
 void retainPackage(String path, String name) {
@@ -406,6 +426,81 @@ void main() {
     await load(true);
     expect(cue, findsNothing);
   });
+
+  testWidgets(
+    'paused Windows caption seek shows the actual frame before Play',
+    (t) async {
+      size(t, const Size(1160, 750));
+      final dir = Directory.systemTemp.createTempSync('review frame ');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final video = '${dir.path}${Platform.pathSeparator}cut.mp4';
+      await t.runAsync(() async {
+        final ffmpeg = await WorkToolkit(dir.path).ffmpeg();
+        final result = await Process.run(ffmpeg, [
+          '-nostdin',
+          '-v',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          'color=red:s=160x90:r=30:d=4',
+          '-vf',
+          "drawbox=color=blue:t=fill:enable='gte(t,3)'",
+          '-c:v',
+          'mpeg4',
+          video,
+        ]);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+      });
+      const channel = BasicMessageChannel<String>(
+        'studio.creator/player',
+        StringCodec(),
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final commands = <String>[];
+      messenger.setMockDecodedMessageHandler(channel, (message) async {
+        commands.add(message!);
+        if (message == 'state') return '0\t0\t4000\t160\t90\tok';
+        return 'ok';
+      });
+      addTearDown(() => messenger.setMockDecodedMessageHandler(channel, null));
+      await show(t, _CaptionReview(video));
+      await press(t, find.text('Captions · 1'));
+      await t.tap(find.text('Blue frame'));
+      await t.pump();
+      final frame = find.descendant(
+        of: find.byType(ReviewPlayer),
+        matching: find.byType(RawImage),
+      );
+      ui.Image? image;
+      for (var i = 0; i < 100 && image == null; i++) {
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await t.pump(const Duration(milliseconds: 50));
+        image = t.widgetList<RawImage>(frame).firstOrNull?.image;
+      }
+      expect(image, isNotNull);
+      final pixels = await t.runAsync(() => image!.toByteData());
+      expect(pixels!.getUint8(2), greaterThan(220));
+      expect(pixels.getUint8(0), lessThan(30));
+      expect(commands, isEmpty);
+      expect(
+        t.state<ReviewPlayerState>(find.byType(ReviewPlayer)).positionMs,
+        3000,
+      );
+      await press(t, find.byTooltip('Play'));
+      await t.pump(const Duration(milliseconds: 150));
+      expect(
+        commands,
+        containsAllInOrder(['open\t$video', 'pause', 'seek\t3000', 'play']),
+      );
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 21));
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
 
   testWidgets(
     'one native surface, scrubbing, timed captions and version switching',

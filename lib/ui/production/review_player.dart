@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import '../design.dart';
 import '../video_view.dart';
 import 'review.dart';
+import 'review_frame.dart';
 
 /// The picture never scrolls. WPF owns the whole rectangle between the
 /// header and the caption band. All Flutter controls are outside it.
@@ -28,6 +31,7 @@ class ReviewPlayerState extends State<ReviewPlayer>
   double _aspect = 16 / 9;
   Rect? _last;
   Future<File?>? _poster;
+  ReviewFrame? _still;
   int get positionMs => _drag ?? _pendingSeek ?? _at;
 
   @override
@@ -56,7 +60,7 @@ class ReviewPlayerState extends State<ReviewPlayer>
       return;
     }
     final compareAt = positionMs;
-    final comparing = _open;
+    final comparing = _open || _still != null;
     close();
     _failed = false;
     _at = 0;
@@ -65,7 +69,7 @@ class ReviewPlayerState extends State<ReviewPlayer>
     if (comparing) {
       _pendingSeek = compareAt;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _pendingSeek != null && !_open) _start(play: false);
+        if (mounted && _pendingSeek != null && !_open) seek(_pendingSeek!);
       });
     }
   }
@@ -87,6 +91,8 @@ class ReviewPlayerState extends State<ReviewPlayer>
   void close() {
     _generation++;
     _timer?.cancel();
+    _still?.cancel();
+    _still = null;
     if (_open) unawaited(NativePlayer.send(['close']));
     _open = _playing = false;
     _texture = _pendingSeek = null;
@@ -96,7 +102,10 @@ class ReviewPlayerState extends State<ReviewPlayer>
   Future<void> _start({required bool play}) async {
     if (_open || ModalRoute.of(context)?.isCurrent == false) return;
     final generation = ++_generation;
+    final resume = play && _still != null;
     setState(() {
+      _still?.cancel();
+      _still = null;
       _open = true;
       _failed = false;
     });
@@ -104,7 +113,7 @@ class ReviewPlayerState extends State<ReviewPlayer>
       final answer = await NativePlayer.send(['open', widget.version.video!]);
       if (generation != _generation) return;
       if (answer != 'ok') return _fail();
-      if (!play) unawaited(NativePlayer.send(['pause']));
+      if (!play || resume) unawaited(NativePlayer.send(['pause']));
       if (Platform.isAndroid) {
         final texture = await NativePlayer.send(['texture']);
         if (generation != _generation) return;
@@ -133,6 +142,7 @@ class ReviewPlayerState extends State<ReviewPlayer>
             if (_pendingSeek case final ms?) {
               _pendingSeek = null;
               _seek(ms);
+              if (resume) unawaited(NativePlayer.send(['play']));
             }
           });
         } catch (_) {
@@ -176,7 +186,14 @@ class ReviewPlayerState extends State<ReviewPlayer>
   }
 
   void seek(int ms) {
-    if (!_open) {
+    if (!_playing && defaultTargetPlatform == TargetPlatform.windows) {
+      close();
+      setState(() {
+        _failed = false;
+        _pendingSeek = _duration > 0 ? ms.clamp(0, _duration) : ms;
+        _still = ReviewFrame(widget.version.video!, _pendingSeek!);
+      });
+    } else if (!_open) {
       _pendingSeek = ms;
       _start(play: false);
     } else {
@@ -193,6 +210,29 @@ class ReviewPlayerState extends State<ReviewPlayer>
   }
 
   Widget _frame() {
+    if (_still case final still?) {
+      return GestureDetector(
+        onTap: _toggle,
+        child: FutureBuilder(
+          key: ObjectKey(still),
+          future: still.bytes,
+          builder: (context, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snap.data case final bytes?) {
+              return Image.memory(bytes, fit: BoxFit.contain);
+            }
+            return const Center(
+              child: Text(
+                'Frame unavailable. Press Play to review this cut.',
+                style: TextStyle(color: Colors.white),
+              ),
+            );
+          },
+        ),
+      );
+    }
     if (_failed) {
       return const Center(
         child: Text(
