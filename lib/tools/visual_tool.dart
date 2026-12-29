@@ -195,6 +195,30 @@ final class VisualTool {
     return file;
   }
 
+  /// Host-side review uses the same binding and source grants as rendering.
+  void verifyReview(Data variant) {
+    final item = variant['itemId'] as String;
+    if (!allowed() ||
+        item != activeItem ||
+        variant['projectId'] != project ||
+        variant['bindingVersion'] !=
+            _binding(variant['accountRef'], variant['destination'])) {
+      throw StateError('Review the current item and account.');
+    }
+    for (final asset in (variant['assets'] as List).cast<Data>()) {
+      if (asset['itemId'] != item ||
+          asset['projectId'] != project ||
+          asset['rightsStatus'] != 'creatorOwned') {
+        throw StateError('Review the current artwork.');
+      }
+      _verifiedFile(item, asset);
+      for (final dep
+          in (asset['dependencies'] as List? ?? const []).cast<Data>()) {
+        if (!_canUse(item, dep)) throw StateError('Check picture rights.');
+      }
+    }
+  }
+
   Future<Data> run(Data args) async {
     try {
       return await _handle(args);

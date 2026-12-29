@@ -112,6 +112,7 @@ class ReviewVariant {
     this.approved = false,
     this.pinned = false,
     this.feedback = const [],
+    this.beforeFeedback = const [],
   });
   final String id, destination, accountRef, accountLabel;
   final String? draftDigest;
@@ -119,7 +120,7 @@ class ReviewVariant {
   final ReviewVersion current;
   final ReviewVersion? before;
   final bool approved, pinned;
-  final List<String> feedback;
+  final List<String> feedback, beforeFeedback;
   final Set<ReviewAction> actions;
 }
 

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:creator_agent/data/workspace.dart';
+import 'package:creator_agent/engine/production/private_handoff.dart';
 import 'package:creator_agent/engine/production/timeline_store.dart';
 import 'package:creator_agent/main.dart';
 import 'package:creator_agent/ui/appearance.dart';
@@ -676,8 +677,53 @@ void main() {
       );
       final x = (await store.load()).singleWhere((v) => v.destination == 'X');
       expect(x.current.video, p.job['files'].first);
+      await expectLater(
+        store.apply(
+          ReviewCommand(store.status().scope, ReviewAction.export, variant: x),
+        ),
+        throwsStateError,
+      );
       await store.apply(
         ReviewCommand(store.status().scope, ReviewAction.approve, variant: x),
+      );
+      Future<void> verifyPackage(ReviewVariant variant) async {
+        final files = history.projectDir
+            .listSync(recursive: true)
+            .where((f) => f.path.endsWith('.zip'))
+            .map((f) => f.path)
+            .toSet();
+        expect(variant.approved, isTrue);
+        expect(variant.actions, contains(ReviewAction.export));
+        await store.apply(
+          ReviewCommand(
+            store.status().scope,
+            ReviewAction.export,
+            variant: variant,
+          ),
+        );
+        final path = history.projectDir
+            .listSync(recursive: true)
+            .singleWhere(
+              (f) => f.path.endsWith('.zip') && !files.contains(f.path),
+            )
+            .path;
+        final opened = await PrivateHandoff(p.ws, p.toolkit).open(
+          projectId: pid,
+          itemId: item,
+          path: path
+              .substring(history.projectDir.path.length + 1)
+              .replaceAll(Platform.pathSeparator, '/'),
+        );
+        expect(opened['ok'], true, reason: '$opened');
+        expect(jsonEncode(opened['manifest']), contains(p.job['videoSha256']));
+        expect(
+          jsonEncode(opened['manifest']),
+          isNot(contains('Keep the pause.')),
+        );
+      }
+
+      await verifyPackage(
+        (await store.load()).singleWhere((v) => v.destination == 'X'),
       );
       p.ws.reviewDraft(post, 'LinkedIn', keep: true);
       expect(p.ws.draftReview(post, 'X'), 'approved');
@@ -722,6 +768,7 @@ void main() {
       expect(second.current.changed, isNotEmpty);
       expect(second.current.changed, contains('Frames 240–359'));
       expect(second.feedback, isEmpty);
+      expect(second.beforeFeedback, ['Keep the pause.']);
       await expectLater(
         store.apply(
           ReviewCommand(store.status().scope, ReviewAction.finish, variant: x),
@@ -742,6 +789,23 @@ void main() {
       await act(ReviewAction.redo);
       expect(history.load(item)!.version, 2);
       expect((await mainCut()).pinned, isTrue);
+      await act(ReviewAction.finish);
+      await p.settle();
+      final standalone = (await store.load()).singleWhere(
+        (v) => v.id == p.job['variantId'],
+      );
+      expect(standalone.approved, isFalse);
+      expect(standalone.draftDigest, isNull);
+      await store.apply(
+        ReviewCommand(
+          store.status().scope,
+          ReviewAction.approve,
+          variant: standalone,
+        ),
+      );
+      await verifyPackage(
+        (await store.load()).singleWhere((v) => v.id == standalone.id),
+      );
       expect(p.model.prompts, isEmpty);
       expect(p.ws.rows('publications'), isEmpty);
     },

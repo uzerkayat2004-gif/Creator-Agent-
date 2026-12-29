@@ -11,6 +11,9 @@ extension _DraftReview on WorkspaceReviewStore {
               (p['projectId'] ?? HomeWork.id) == scope.projectId &&
               (p['workItemId'] ?? p['itemId']) == scope.itemId &&
               (p['itemId'] == null || p['itemId'] == scope.itemId) &&
+              (postId != null ||
+                  !FounderDrafts.draftChannels(p)
+                      .every((c) => _isDesign(p, c))) &&
               (postId == null || p['id'] == postId),
         )
         .singleOrNull;
@@ -43,6 +46,16 @@ extension _DraftReview on WorkspaceReviewStore {
         current.video == null &&
         current.slides.isEmpty &&
         current.covers.isEmpty;
+    final video = current.timeline != null && current.video != null;
+    final checkedCut =
+        video &&
+        _finishedCut(id, current.id) != null &&
+        revision?.approvalState != PublicationState.stale;
+    final privateCut =
+        revision?.approvalState == PublicationState.approvedPrivate;
+    final approved = draft == null
+        ? privateCut
+        : ws.draftReview(draft, name) == 'approved' && (!video || privateCut);
     return ReviewVariant(
       id: id,
       destination: plain(name, 'Private draft'),
@@ -58,23 +71,28 @@ extension _DraftReview on WorkspaceReviewStore {
               version: main!.version,
               account: ws.find(scope.projectId)?['accountRef'] as String?,
             ),
-      approved: draft == null
-          ? revision?.approvalState == PublicationState.approvedPrivate
-          : ws.draftReview(draft, name) == 'approved',
+      approved: approved,
       feedback: _feedback(id, current.id, digest, '$account'),
+      beforeFeedback: before == null
+          ? const []
+          : _feedback(id, before.id, null, '$account', previousVersion: true),
       actions: {
         ReviewAction.feedback,
         if (layout != null && plain(name).isNotEmpty && !_renderBusy)
           ReviewAction.finish,
-        if (draft != null &&
+        if ((checkedCut || draft != null && !video) &&
             name == plain(name) &&
             revision?.approvalState != PublicationState.stale &&
-            draft['needsRecheck'] != true)
+            draft?['needsRecheck'] != true)
           ReviewAction.approve,
         if (delivery != null)
           ...delivery!.actions(id)
         else ...{
-          if (textOnly && name == plain(name)) ReviewAction.export,
+          if (approved &&
+              (textOnly || checkedCut) &&
+              name == plain(name) &&
+              draft?['needsRecheck'] != true)
+            ReviewAction.export,
           if (draft == null && current.covers.length > 1) ReviewAction.cover,
         },
       },
@@ -85,8 +103,21 @@ extension _DraftReview on WorkspaceReviewStore {
     String id,
     String revision,
     String? digest,
-    String account,
-  ) => [
+    String account, {
+    bool previousVersion = false,
+  }) => [
+    for (final note in ws.rows('privateReviewNotes'))
+      if (note['projectId'] == scope.projectId &&
+          note['itemId'] == scope.itemId &&
+          note['variantId'] == id &&
+          note['revisionId'] == revision &&
+          (previousVersion || note['digest'] == digest) &&
+          note['accountRef'] == account)
+        [
+          if (note['slide'] case final int i) 'Slide ${i + 1}',
+          if (note['positionMs'] case final int ms when ms > 0) reviewTime(ms),
+          plain(note['text'], 'Private note saved.'),
+        ].join(' · '),
     for (final record in ctrl.work.jobs)
       if (reviewScope(record) case final previous?
           when previous.projectId == scope.projectId &&
@@ -110,8 +141,9 @@ extension _DraftReview on WorkspaceReviewStore {
       throw StateError('Note unavailable');
     }
     // Keep this off the draft fields exposed to tools and exported packages.
-    final notes = (job['privateReviewNotes'] ??= <Data>[]) as List;
-    notes.add(<String, dynamic>{
+    ws.rows('privateReviewNotes').add(<String, dynamic>{
+      'projectId': scope.projectId,
+      'itemId': scope.itemId,
       'variantId': variant.id,
       'revisionId': variant.current.id,
       'digest': variant.draftDigest,
@@ -136,7 +168,8 @@ extension _DraftReview on WorkspaceReviewStore {
       ws.reviewDraft(draft, channel, keep: true);
       return const ReviewResult(message: 'Kept this version privately.');
     }
-    if (ws.draftFiles(draft, channel).isNotEmpty) {
+    if (ws.draftReview(draft, channel) != 'approved' ||
+        ws.draftFiles(draft, channel).isNotEmpty) {
       throw StateError('Media needs a package');
     }
     final folder = ws.exportDrafts(

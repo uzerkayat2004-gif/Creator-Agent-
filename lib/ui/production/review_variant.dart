@@ -33,6 +33,15 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
   int? _lastPosition;
   bool _before = false;
   int _slide = 0;
+  final _slideInputs = <int, String>{};
+
+  void _move(int delta) {
+    _slideInputs[_slide] = _input.text;
+    setState(() {
+      _slide += delta;
+      _input.text = _slideInputs[_slide] ?? '';
+    });
+  }
 
   ReviewVariant get variant => widget.variant;
   ReviewVersion get version => _before ? variant.before! : variant.current;
@@ -50,6 +59,7 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
     super.didUpdateWidget(oldWidget);
     if (variant.current.id != oldWidget.variant.current.id) {
       _lastPosition = null;
+      _slideInputs.clear();
       _input.clear();
     }
     if (variant.current.id != oldWidget.variant.current.id ||
@@ -93,6 +103,12 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
   Widget _preview() {
     final v = version;
     if (v.video != null) return ReviewPlayer(v, key: _player);
+    if (v.covers.isNotEmpty && v.slides.isEmpty) {
+      final index = v.cover ?? 0;
+      return _image(
+        v.covers[index >= 0 && index < v.covers.length ? index : 0],
+      );
+    }
     if (v.slides.isNotEmpty) {
       final picture = v.slides[_slide];
       return Column(
@@ -105,7 +121,7 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
                 action(
                   Icons.chevron_left_rounded,
                   'Previous slide',
-                  _slide == 0 ? null : () => setState(() => _slide--),
+                  _slide == 0 ? null : () => _move(-1),
                 ),
                 Flexible(
                   child: Text(
@@ -116,9 +132,7 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
                 action(
                   Icons.chevron_right_rounded,
                   'Next slide',
-                  _slide == v.slides.length - 1
-                      ? null
-                      : () => setState(() => _slide++),
+                  _slide == v.slides.length - 1 ? null : () => _move(1),
                 ),
               ],
             ),
@@ -150,6 +164,7 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
           SelectableText(v.description, style: small),
         ],
         if (v.video == null &&
+            v.covers.isEmpty &&
             v.slides.isEmpty &&
             v.copy.isEmpty &&
             v.title.isEmpty &&
@@ -244,7 +259,9 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
           maxLines: 5,
           decoration: InputDecoration(
             hintText: revise
-                ? version.slides.length > 1
+                ? variant.id.startsWith('visual:')
+                      ? 'Title: New heading, Body: New wording, or Caption: New caption'
+                      : version.slides.length > 1
                       ? 'What should change on slide ${_slide + 1}?'
                       : 'What should change for ${variant.destination}?'
                 : 'Add a private note',
@@ -281,6 +298,7 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
     final v = version;
     final timeline = v.timeline;
     final selected = v.slides.isEmpty ? null : v.slides[_slide];
+    final feedback = _before ? variant.beforeFeedback : variant.feedback;
     return SingleChildScrollView(
       controller: _details,
       padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
@@ -326,10 +344,10 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
             gapLg,
             _editor(),
           ],
-          if (!_before && variant.feedback.isNotEmpty) ...[
+          if (feedback.isNotEmpty) ...[
             gap,
             Text('Private notes', style: label),
-            for (final note in variant.feedback) Text(note, style: small),
+            for (final note in feedback) Text(note, style: small),
           ],
           gap,
           if (timeline != null && v.video != null) ...[
@@ -448,7 +466,10 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      final media = version.video != null || version.slides.isNotEmpty;
+      final media =
+          version.video != null ||
+          version.slides.isNotEmpty ||
+          version.covers.isNotEmpty;
       final landscape = box.maxWidth >= 680 && box.maxHeight < 355;
       final wide = (box.maxWidth >= 820 || landscape) && box.maxHeight >= 210;
       final inline = !wide && (!media || box.maxHeight < 355);
