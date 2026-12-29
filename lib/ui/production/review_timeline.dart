@@ -109,6 +109,12 @@ extension _TimelineReview on WorkspaceReviewStore {
     if (result['ok'] != true || !current()) {
       throw StateError('Package unavailable');
     }
+    (draft ?? record)['lastPrivatePackage'] = {
+      'path': result['path'],
+      'projectId': result['manifest']['projectId'],
+      'itemId': result['manifest']['itemId'],
+      'channels': [draft == null ? record['variant'] ?? 'editor' : channel],
+    };
     final home =
         HomeWork.isHome(scope.projectId) || record['threadKey'] == 'home';
     ws.add(

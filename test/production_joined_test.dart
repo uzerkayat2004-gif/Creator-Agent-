@@ -157,6 +157,9 @@ void main() {
     expect(packages, hasLength(1));
     final listed = await Process.run('tar', ['-tf', packages.single.path]);
     expect('${listed.stdout}', allOf(contains('cover'), contains('.mp4')));
+    await p.say('Reopen my last private package', project: project);
+    await p.settle();
+    expect(jsonEncode(p.ws.data), contains('Reopened and verified'));
     await act(ReviewAction.cover, cover: 1);
     final changed = await cut();
     expect(changed.approved, isFalse);
