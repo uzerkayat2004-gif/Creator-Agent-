@@ -124,7 +124,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.text(
-          'Agents use these accounts only to post and reply as you, after your approval, and to read your own channel results. Research never uses your personal accounts.',
+          'Posting and replies require your approval. Saved stats use local records and imports, not live dashboard access. Public research never uses your personal accounts.',
         ),
         findsOneWidget,
       );

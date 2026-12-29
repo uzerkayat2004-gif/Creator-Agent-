@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'app_version.dart';
 import 'component_update.dart';
 
 /// Portable lookup for bundled engines.
@@ -121,5 +122,5 @@ class RuntimePaths {
     return env;
   }
 
-  static String creatorAgentVersionSafe() => '0.15.3';
+  static String creatorAgentVersionSafe() => creatorAgentVersionLabel;
 }

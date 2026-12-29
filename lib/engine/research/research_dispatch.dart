@@ -163,7 +163,7 @@ final class ResearchGate {
     if (request.operationId.trim().isEmpty ||
         request.budget.maxCalls < 1 ||
         request.need.filters.limit < 1 ||
-        request.need.filters.limit > 50) {
+        request.need.filters.limit > (request.operation.private ? 90 : 50)) {
       return deny('The research request is incomplete.');
     }
     if (request.restrictions.blocksNetwork) {
@@ -272,7 +272,16 @@ final class ResearchGate {
         (query != null || !only.contains(resource?.url ?? resource?.id))) {
       return deny('You asked to use only the source you named.');
     }
-    if (request.operation.private) return null;
+    if (request.operation.private) {
+      return query == null && resource == null
+          ? null
+          : deny('Account data uses only the selected destination.');
+    }
+    if (request.grant != null) {
+      return deny(
+        'A private account grant cannot be used for public research.',
+      );
+    }
     if (resource != null && resource.platform != need.platform) {
       return deny('That link belongs to another network.');
     }
@@ -347,7 +356,9 @@ final class ResearchGate {
         next,
       );
     }
-    if (grant.workspaceId != request.projectId ||
+    if (request.caller.projectId != null &&
+            request.caller.projectId != request.projectId ||
+        grant.workspaceId != request.projectId ||
         grant.platform != request.platform ||
         grant.destinationId.trim().isEmpty ||
         request.destinationId != null &&
@@ -423,12 +434,19 @@ final class ResearchDispatcher {
         ),
       );
     }
-    if (done != null && !_old(done.$2, request)) return done.$2;
-    var pending = running?.$2;
+    if (!request.operation.private && done != null && !_old(done.$2, request)) {
+      return done.$2;
+    }
+    var pending = request.operation.private ? null : running?.$2;
     if (pending == null) {
       pending = _substituting(source, request);
       _running[id] = (print, pending);
-      unawaited(pending.whenComplete(() => _running.remove(id)));
+      final started = pending;
+      unawaited(
+        started.whenComplete(() {
+          if (identical(_running[id]?.$2, started)) _running.remove(id);
+        }),
+      );
     }
     final response = await Future.any([
       pending,
@@ -446,7 +464,13 @@ final class ResearchDispatcher {
     final late = gate.check(request);
     if (late != null) return _refused(request, late, cost: response.cost);
     if (response.status.answered) {
-      _done[id] = (print, response);
+      // Remember the scope of a private operation ID, never its observations.
+      _done[id] = (
+        print,
+        request.operation.private
+            ? response.copyWith(evidence: const [], unidentified: const [])
+            : response,
+      );
       while (_done.length > _keep) {
         _done.remove(_done.keys.first);
       }
@@ -465,7 +489,8 @@ final class ResearchDispatcher {
   ) async {
     final first = await _fetch(source, request);
     final other = fallbacks[request.platform];
-    if (first.status != ResearchStatus.unavailable ||
+    if (request.operation.private ||
+        first.status != ResearchStatus.unavailable ||
         other == null ||
         request.origin == ResearchOrigin.scheduled &&
             !gate.scheduledAllowed(other.provider)) {

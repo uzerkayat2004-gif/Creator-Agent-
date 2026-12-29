@@ -1,6 +1,8 @@
 $ErrorActionPreference='Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
-$version='0.1.0'
+$line = Get-Content 'pubspec.yaml' | Where-Object { $_ -match '^version:' } | Select-Object -First 1
+if ($line -notmatch '^version:\s*(\d+\.\d+\.\d+)\+\d+') { throw 'Invalid pubspec version' }
+$version = $Matches[1]
 $folder="Creator-Agent-$version-Windows"
 $out=Join-Path (Resolve-Path '..\output') "release-$version"
 $desktop=Join-Path $out $folder

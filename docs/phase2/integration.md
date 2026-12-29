@@ -41,7 +41,7 @@ An operation a provider client cannot verify must be answered by that source as
   may make private reads. App code sets the role; `ResearchNeed.fromModelArgs`
   rejects role, account, provider and endpoint arguments.
 - The only private operation is `accountMetrics`, served by a source registered
-  as `ResearchProvider.ownerRecords`. No such source exists yet.
+  as `ResearchProvider.ownerRecords`. This source reads saved observations only.
 
 ### Browser (checkpoint D)
 
@@ -153,6 +153,16 @@ Shared files touched:
 
 ### Checkpoint C
 
-The controller's grant gate is covered with a fixture `ownerRecords` source.
-No production source is registered, so a valid grant does not yet enable
-actual private metrics in the app.
+In project Accounts → Saved stats, the owner can import daily `date,count`
+CSV (blank means unknown) or explicitly associate a saved channel day with a
+verified destination. A changed channel count does not inherit that association.
+The Project Manager's `ca_get_metrics` reads that scope via the dispatcher,
+without public fallback or answer reuse. When no destination is bound, the
+separate "Allow local metrics for YouTube" permission (also X and LinkedIn)
+exposes channel totals and that project's imports, never a signed-in identity.
+
+Public provider rows have `access: public`; private records have
+`access: saved_only` and preserve source and observation day. There is no
+authenticated fresh dashboard route. Account or browser control changes
+invalidate pending grants. A new binding or revocation generation needs
+new associations/imports. These records are not a scheduled watch source.

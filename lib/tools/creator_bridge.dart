@@ -71,7 +71,10 @@ class CreatorBridgeServer {
     this.onDelegate,
     this.runs,
   }) : computer = computer ?? ComputerUse(),
-       _footage = FootageTool(toolkit?.dataDir ?? dataDir),
+       _footage = FootageTool(
+         toolkit?.dataDir ?? dataDir,
+         runtime: toolkit?.footageRuntime,
+       ),
        toolkit = toolkit ?? CreatorToolkit(dataDir: dataDir),
        browser =
            browser ??
@@ -1256,6 +1259,17 @@ class CreatorBridgeServer {
         if (accountBroker != null &&
             (!isGlobalManager || !accountBroker!.localRecordsOnly)) {
           final broker = accountBroker!;
+          final service = research;
+          if (broker.localRecordsOnly && service?.ownerRecords != null) {
+            if ((accountActor?.call(who.thread) ?? AccountActor.workspaceManager) !=
+                AccountActor.workspaceManager) {
+              return _accountDenied;
+            }
+            return service!.projectMetrics(
+              ResearchCaller(roleId: who.agentId, threadKey: who.thread, projectId: who.projectId),
+              ch, days, itemId: assignmentItem?.call(who.thread)?.id,
+            );
+          }
           final access = _accountGrant(
             who,
             AccountOperation.analytics,

@@ -207,7 +207,9 @@ ResearchEvidence? evidenceFromRow(
   }
 
   final metrics = <EvidenceMetric>[];
-  final provenance = <String, String>{};
+  final provenance = <String, String>{
+    if (provider != ResearchProvider.ownerRecords) 'access': 'public',
+  };
   for (final entry in _metricKeys.entries) {
     final found = _first(row, entry.value);
     if (found != null && found.$2 is num) {

@@ -5,10 +5,12 @@ import 'package:crypto/crypto.dart';
 
 import '../data/workspace_contracts.dart';
 import '../engine/footage_analysis.dart';
+import '../platform/footage_runtime.dart';
 
 class FootageTool {
-  FootageTool(String dataDir)
+  FootageTool(String dataDir, {FootageRuntime? runtime})
     : _service = FootageAnalysisService(
+        runtime: runtime,
         projectsRoot: Directory('$dataDir${Platform.pathSeparator}Outputs'),
       );
 

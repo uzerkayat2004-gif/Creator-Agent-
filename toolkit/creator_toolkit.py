@@ -2498,7 +2498,16 @@ DISPATCH = {
 
 
 def analyze_footage(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
-    from footage_analyzer import AnalysisError, analyze_asset
+    # Embedded Python intentionally omits the script directory from sys.path.
+    sibling = Path(__file__).resolve().with_name("footage_analyzer.py")
+    if not sibling.is_file() or sibling.resolve().parent != sibling.parent:
+        return {"ok": False, "error": "The bundled footage analyzer is missing or invalid."}
+    spec = importlib.util.spec_from_file_location("footage_analyzer", sibling)
+    if spec is None or spec.loader is None:
+        return {"ok": False, "error": "Could not load the bundled footage analyzer."}
+    analyzer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(analyzer)
+    AnalysisError = analyzer.AnalysisError
 
     def scoped_file(asset: dict[str, Any], key: str) -> Path:
         raw = asset.get(key)
@@ -2532,7 +2541,7 @@ def analyze_footage(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         if not ffmpeg or not ffprobe:
             raise AnalysisError("FFmpeg and FFprobe are required for local footage analysis.")
         measured = [
-            analyze_asset(media, transcript, ffmpeg=ffmpeg, ffprobe=ffprobe)
+            analyzer.analyze_asset(media, transcript, ffmpeg=ffmpeg, ffprobe=ffprobe)
             for media, transcript in paths
         ]
         if not batch:

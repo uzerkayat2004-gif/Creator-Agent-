@@ -13,8 +13,9 @@ extension TurnProof on AgentController {
     String agent,
     String threadKey,
     Data? project,
-    TurnLimits limits,
-  ) {
+    TurnLimits limits, {
+    required bool scheduled,
+  }) {
     var asked = text, read = intent, followUp = false;
     // "And on TikTok?" keeps the question that came before it.
     final words = text.trim().split(RegExp(r'\s+'));
@@ -68,7 +69,14 @@ extension TurnProof on AgentController {
       asked,
       read,
       agent,
-      monidReady: monid.ready,
+      monidReady: monid.ready && (!scheduled || monid.scheduledEnabled),
+      monidPaused: monid.disabled,
+      tregReady: treg.ready && (!scheduled || treg.scheduledEnabled),
+      tregPaused: treg.paused != null,
+      scheduledOff: {
+        if (scheduled && monid.ready && !monid.scheduledEnabled) ResearchProvider.monidFree,
+        if (scheduled && treg.ready && !treg.scheduledEnabled) ResearchProvider.tregFree,
+      },
       projectTopic: brief.topicForSearch,
       projectNetworks: brief.platforms,
       shown: shown,
@@ -78,13 +86,6 @@ extension TurnProof on AgentController {
       toLocal: workspace.creatorLocal,
     );
   }
-
-  /// What a task handed to a Researcher has to rest on.
-  EvidenceLedger _assignedEvidence(String text, String agent, String threadKey, Data? project, TurnLimits limits) => EvidenceLedger(
-    _evidenceFor(text, readIntent(workspace, text, threadKey: threadKey), agent, threadKey, project, limits),
-    clock: timeNow,
-    toLocal: workspace.creatorLocal,
-  );
 
   /// Why this step is not warranted by the creator's message, or null.
   String? _unwarranted(
@@ -186,7 +187,7 @@ extension TurnProof on AgentController {
         run.cancelled ||
         run.story != null ||
         run.record == null ||
-        assignments.forChildRun(run.threadKey, run.userMessageId) != null) {
+        run.liveSteps.isNotEmpty && assignments.forChildRun(run.threadKey, run.userMessageId) != null) {
       return false;
     }
     proof.corrected = true;
@@ -265,13 +266,23 @@ extension TurnProof on AgentController {
   void _acceptReply(ActiveThreadRun run, Data msg, String reply, {bool failed = false}) {
     _finishReply(run, msg, reply, unchecked: failed);
     _removeActiveRun(run.threadKey);
+    _finishAssignment(run);
     workspace.save();
     _settle(run);
     _goalChanged();
   }
 
+  bool _privateReadsCurrent(ActiveThreadRun run) => run.privateReads.every(
+    (grant) => bridge?.research?.ownerRecords?.current(grant) == true,
+  );
+
   void _finishReply(ActiveThreadRun run, Data msg, String reply, {bool unchecked = false}) {
     bridge?.computer.end(run.threadKey);
+    if (!_privateReadsCurrent(run)) {
+      msg['body'] = 'Account access changed. Select the destination in Accounts and ask again.';
+      msg['state'] = 'complete';
+      return;
+    }
     final unproven = unprovenClaims(reply, {...run.toolsUsed, ...run.mediaEvidence});
     if (unproven.isNotEmpty) {
       msg['unproven'] = unproven;
@@ -331,10 +342,14 @@ extension TurnProof on AgentController {
       ClaimRules(
         checked: checked,
         platforms: plan?.networks ?? const [],
-        confirmed: at(Sufficiency.enough),
-        partly: at(Sufficiency.partial),
+        // A profile or a web example cannot establish a LinkedIn-wide rank.
+        confirmed: at(Sufficiency.enough).difference(const {'linkedin'}),
+        partly: {...at(Sufficiency.partial), if (at(Sufficiency.enough).contains('linkedin')) 'linkedin'},
         facts: facts,
-        saved: [for (final m in workspace.rows('metrics')) if (m['count'] case final num n) n],
+        saved: [
+          if (run.threadKey == 'home')
+            for (final m in workspace.rows('metrics')) if (m['count'] case final num n) n,
+        ],
         known: _toldByCreator(run),
         names: [for (final r in rows) '${r['title'] ?? ''} ${rowText(r)} ${rowMaker(r)}', run.seen],
         unconfirmedNames: [
@@ -407,6 +422,17 @@ extension TurnProof on AgentController {
         : '$body\n\n_${note}_';
     if (proof.plan.need == EvidenceNeed.ownResults && run.privateFigure) {
       out = 'Retention, watch time and click-through are private to your account and are not saved here, so I left that figure out.\n\n$out';
+    }
+    if (run.privateReads.isNotEmpty || proof.plan.need == EvidenceNeed.ownResults && bridge?.accountBroker?.localRecordsOnly == true) {
+      final source = run.threadKey == 'home'
+          ? 'Saved channel totals only. No approved live dashboard access. Import newer counts in Channels.'
+          : 'Saved records only. No approved live dashboard access. Import newer counts in project Accounts → Saved stats.';
+      if (RegExp(r'\b(?:(?:checked|read|accessed|opened|pulled|from|using)\b[^.!?\n]{0,48}\b(?:dashboard|studio|live data)|(?:live|real[- ]time|freshly authenticated) (?:analytics|metrics|figures|results|counts|data|dashboard)|(?:signed|logged) in to)\b', caseSensitive: false).hasMatch(body)) {
+        return source;
+      }
+      if (run.privateReads.isNotEmpty || run.agentId == 'project-manager') {
+        out = '$out\n\n_${source}_';
+      }
     }
     final change = _lengthAsked(run.asked);
     final made = run.lengths.where((l) => l.tool != 'ca_media_probe').lastOrNull;

@@ -28,11 +28,18 @@ ToolRoute routeCreatorTurn(
   String agent, {
   bool followUp = false,
   bool monidReady = false,
+  bool tregReady = false,
 }) {
   final limits = TurnLimits.parse(input);
   if (limits.noTools || limits.offlineOnly) return ToolRoute(const [], limits.guidance, limits);
   final own = unquoted(input).replaceAll(RegExp(r'[ \t]+'), ' ').trim();
-  final plan = _route(own, agent, followUp, monidReady);
+  final plan = _route(
+    own,
+    agent,
+    followUp,
+    monidReady && !limits.excludedProviders.contains('monid'),
+    tregReady && !limits.excludedProviders.contains('treg'),
+  );
   if (!limits.any) return plan;
   return ToolRoute(
     [for (final t in plan.tools) if (limits.refuses(t) == null) t],
@@ -41,7 +48,7 @@ ToolRoute routeCreatorTurn(
   );
 }
 
-ToolRoute _route(String input, String agent, bool followUp, bool monidReady) {
+ToolRoute _route(String input, String agent, bool followUp, bool monidReady, bool tregReady) {
   final text = input.trim().toLowerCase();
   bool has(String pattern) => RegExp(pattern).hasMatch(text);
   bool allowed(String tool) => canRoleUseTool(agent, tool);
@@ -139,6 +146,14 @@ ToolRoute _route(String input, String agent, bool followUp, bool monidReady) {
       'Reuse this project and role’s tab. Read fresh refs with screenshot false. Ask which page if no tab is open. Verify any change.',
     );
   }
+  if (has(r'\b(linkedin|facebook)\b') &&
+      RegExp(r'\b(posts?|posted|published|updates?)\b').hasMatch(text.replaceAll(RegExp(r'https?://\S+'), '')) &&
+      has(r'https?://|\b(check|find|search|latest|recent|trending|show|research)\b')) {
+    return plan(
+      '${tregReady ? 'ca_social_channel_posts ' : ''}ca_web_search',
+      'Read only a supplied public profile or company URL. If missing, ask for that URL or label public web examples as a substitute. Never infer a LinkedIn-wide ranking.',
+    );
+  }
   if (has(
     r'https?://|www\.|\b(browser|website|dashboard|log in|login|sign in|web page|webpage|youtube studio)\b',
   )) {
@@ -205,7 +220,7 @@ ToolRoute _route(String input, String agent, bool followUp, bool monidReady) {
     );
   }
   if (has(
-    r'\b(research|trends?|trending|competitors?|verify|latest|search|look up|fact.?check|today|news|find out|sources?|monid)\b',
+    r'\b(research|trends?|trending|competitors?|verify|latest|search|look up|fact.?check|today|news|find out|sources?|monid|treg)\b',
   )) {
     if (agent == 'creator-manager' && has(r'\bproject\b')) {
       return plan(
@@ -227,21 +242,30 @@ ToolRoute _route(String input, String agent, bool followUp, bool monidReady) {
     final saveSource = agent == 'researcher'
         ? 'ca_propose_sources'
         : 'ca_add_source';
+    final platformResearch = has(
+      r'\b(youtube|you\.?tube|shorts?|tiktok|reddit)\b',
+    );
+    if (has(r'\b(instagram|reels?|threads|x|twitter|google trends)\b')) {
+      final social = tregReady || platformResearch && monidReady;
+      return plan(
+        '${social ? 'ca_social_search ' : ''}$source ca_web_search ca_web_fetch $saveSource',
+        '${tregReady ? 'Use Treg Free for supported searches.' : 'Treg Free is unavailable.'} '
+        '${platformResearch && monidReady ? 'Use Monid for YouTube, Reddit and TikTok. ' : ''}'
+        'Cite retrieved URLs and label public web substitutes. Stop on a permission block.',
+      );
+    }
+    if (has(r'\b(linkedin|facebook)\b') && !platformResearch) {
+      return plan(
+        'ca_web_search ca_web_fetch $saveSource',
+        'Ask for a public profile or company link, or label public web examples as a substitute. Never infer a platform-wide ranking.',
+      );
+    }
     if (has(r'\bmonid\b') && !monidReady) {
       return plan(
         '$source ca_web_search ca_web_fetch ca_browser_open $saveSource',
         'Monid is not connected; say so in one line and use the free direct tools. Prefer matching source tools, read primary sources, and cite retrieved URLs.',
       );
     }
-    if (has(r'\b(instagram|facebook|threads|linkedin)\b')) {
-      return plan(
-        'ca_social_search ca_social_channel_posts $source ca_web_search ca_web_fetch ca_browser_open $saveSource',
-        'Search the named network with the social tools; the app picks the provider, so never ask which. If it is not connected, say so and use public web results, labelled as a substitute. Cite retrieved URLs.',
-      );
-    }
-    final platformResearch = has(
-      r'\b(youtube|you\.?tube|shorts?|tiktok|reddit)\b',
-    );
     if (monidReady && (platformResearch || has(r'\bmonid\b'))) {
       final network = has(r'\btiktok\b')
           ? 'TikTok'

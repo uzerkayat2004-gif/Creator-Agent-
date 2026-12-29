@@ -52,15 +52,16 @@ AccountBroker _localBroker(Workspace ws, SecretVault vault, String path) {
     ownerId: 'local:$device',
     deviceId: device,
     localRecordsOnly: true,
-    metrics: (binding, days) {
+    localPermissionCurrent: (binding) {
       final project = ws.find(binding.workspaceId);
-      if (project == null ||
-          project['closed'] == true ||
-          WorkspacePolicy.fromLegacyProject(project).policyVersion !=
-              binding.policyVersion ||
-          vault.read(_bindingKey(binding.workspaceId)) !=
-              jsonEncode(binding.toJson()))
-        return [];
+      return project != null &&
+          project['closed'] != true &&
+          WorkspacePolicy.fromLegacyProject(project).policyVersion ==
+              binding.policyVersion &&
+          vault.read(_bindingKey(binding.workspaceId)) ==
+              jsonEncode(binding.toJson());
+    },
+    metrics: (binding, days) {
       final today = DateTime.now();
       final start = DateTime(
         today.year,
@@ -116,7 +117,7 @@ AccountBroker _localBroker(Workspace ws, SecretVault vault, String path) {
   return broker;
 }
 
-String _managerCommand(AgentController ctrl, Data project, String text) {
+Future<String> _managerCommand(AgentController ctrl, Data project, String text) async {
   final ws = ctrl.workspace;
   final pid = project['id'] as String;
   final command = text.toLowerCase();
@@ -167,21 +168,33 @@ String _managerCommand(AgentController ctrl, Data project, String text) {
       workspaceId: pid,
       operation: AccountOperation.analytics,
     );
-    if (grant == null)
+    final binding = grant?.localAnalyticsBinding(broker);
+    final service = ctrl.bridge?.research;
+    final records = service?.ownerRecords;
+    if (binding == null || service == null || records == null) {
       return 'Choose a saved channel first. Say “Allow local metrics for YouTube”, X or LinkedIn.';
-    final rows = [
-      for (final row
-          in broker.projectMetricsForResearch(grant, days: 7) ??
-              const <Map<String, Object?>>[])
-        if (row['metric'] is num) row,
-    ];
-    if (rows.isEmpty)
-      return 'No saved counts available for the last seven days. Check the grant or add a daily total.';
-    final binding = ConnectionBinding.fromJson(
-      jsonDecode(ctrl.vault.read(key)!) as Data,
+    }
+    if (records.hasBinding(pid, binding.provider)) {
+      return 'Use Saved stats in project Accounts for the selected destination. Local channel totals are not account results.';
+    }
+    final access = records.authorize(pid, binding.provider);
+    if (access == null) return 'Check your saved channel permission.';
+    final result = await service.readAccount(
+      access,
+      ResearchCaller(roleId: 'project-manager', threadKey: '$pid/0', projectId: pid),
     );
-    final delta = (rows.last['metric'] as num) - (rows.first['metric'] as num);
-    return '${binding.channelId} · saved locally, ${rows.length} of 7 days recorded. Latest daily count was ${rows.last["metric"]} ${rows.last["units"]}. '
+    if (!result.status.answered || !records.current(access)) {
+      return 'Check your saved channel permission.';
+    }
+    final rows = result.evidence.where((e) => e.metrics.single.value != null).toList();
+    if (rows.isEmpty) {
+      return 'No saved counts available for the last seven days. Check the grant or add a daily total.';
+    }
+    final latest = rows.first.metrics.single;
+    final delta = latest.value! - rows.last.metrics.single.value!;
+    final source = rows.first.provenance['source'];
+    final origin = source == 'owner_import' || source == 'csv_import' ? 'imported' : 'saved';
+    return '${binding.channelId} · saved locally, ${rows.length} of 7 days recorded. Latest $origin daily count was ${latest.value} ${latest.name}. '
         '${rows.length > 1 ? "Change from the first recorded day was $delta. Compare individual posts before attributing that change to a specific edit." : "Add a second day before comparing."}';
   }
   final title = _requestedItemTitle(text);

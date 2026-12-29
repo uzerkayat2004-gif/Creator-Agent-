@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:creator_agent/engine/footage_analysis.dart';
+import 'package:creator_agent/platform/runtime_paths.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _owned = RightsStatus.creatorOwned;
@@ -12,18 +13,16 @@ const _item = 'founder-demo';
 const _project = 'proof-e';
 
 Future<void> _ffmpeg(List<String> args, File output) async {
-  final result = await Process.run('ffmpeg', [
+  final result = await Process.run(RuntimePaths.engine('ffmpeg') ?? 'ffmpeg', [
     '-v',
     'error',
     '-nostdin',
     '-y',
     ...args,
     '-c:v',
-    'libx264',
+    'h264',
     '-threads',
     '2',
-    '-preset',
-    'ultrafast',
     '-pix_fmt',
     'yuv420p',
     output.path,
@@ -92,12 +91,15 @@ Future<Map<String, dynamic>> _runCli(
     );
     final python =
         Platform.environment['CREATOR_AGENT_PYTHON'] ??
-        (Platform.isWindows ? 'python' : 'python3');
+        RuntimePaths.pythonExe() ?? 'python';
     final result = await Process.run(python, [
+      '-I',
+      '-X',
+      'utf8',
       'toolkit/footage_analyzer.py',
       '--json-file',
       payload.path,
-    ]);
+    ], environment: RuntimePaths.engineEnvironment());
     token.throwIfCancelled();
     if (result.exitCode != 0) {
       throw StateError('Analysis CLI: ${result.stdout}${result.stderr}');

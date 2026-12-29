@@ -11,9 +11,9 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("Creator Agent Update")]
 [assembly: System.Reflection.AssemblyProduct("Creator Agent")]
 [assembly: System.Reflection.AssemblyCompany("Uzer Kayat")]
-[assembly: System.Reflection.AssemblyVersion("0.17.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.17.1.38")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.17.1+38")]
+[assembly: System.Reflection.AssemblyVersion("0.17.202.2039")]
+[assembly: System.Reflection.AssemblyFileVersion("0.17.202.2039")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.17.202+2039")]
 
 internal static class ComponentUpdate {
     static readonly string App = "Creator Agent";
