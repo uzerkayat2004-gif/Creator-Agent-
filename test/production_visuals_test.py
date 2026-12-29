@@ -501,6 +501,7 @@ class VisualTests(unittest.TestCase):
         worker = """
 import json, os, sys
 from pathlib import Path
+sys.path.insert(0, str(Path.cwd()))
 import packages
 
 def stop(archive, *args):
