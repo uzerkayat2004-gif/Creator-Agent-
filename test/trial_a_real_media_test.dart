@@ -9,6 +9,8 @@ import 'package:creator_agent/platform/runtime_paths.dart';
 import 'package:creator_agent/tools/creator_toolkit.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'private_work_support.dart' show offlineSpeech;
+
 class _TrialToolkit extends CreatorToolkit {
   _TrialToolkit(String root)
     : super(
@@ -234,59 +236,21 @@ void main() {
         final length = i == 0 ? first : 10;
         final raw = path(item, '$version/raw-$i.wav');
         final part = path(item, '$version/part-$i.wav');
-        final generated = await Process.run(ffmpeg, [
-          '-y',
-          '-v',
-          'error',
-          '-f',
-          'lavfi',
+        audioMode.add(await offlineSpeech(line, raw, ffmpeg));
+        final spoken = double.parse((await probeDuration(raw)).trim());
+        expect(spoken, greaterThan(1));
+        final speed = (spoken / (length - .3)).clamp(1, 2);
+        await ffmpegCommand([
           '-i',
-          'flite=text=$line:voice=slt',
+          raw,
+          '-af',
+          'atempo=$speed,apad',
           '-ar',
           '24000',
-          raw,
+          '-t',
+          '$length',
+          part,
         ]);
-        var speech=generated.exitCode == 0;
-        if(!speech && Platform.isWindows){
-          final voice=await Process.start('powershell.exe',['-NoProfile','-NonInteractive','-Command',r'''
-            $ErrorActionPreference='Stop'
-            Add-Type -AssemblyName System.Speech
-            $voice=New-Object System.Speech.Synthesis.SpeechSynthesizer
-            try {
-              $voice.SetOutputToWaveFile($env:CA_TEST_WAV)
-              $voice.Speak($env:CA_TEST_LINE)
-            } finally { $voice.Dispose() }
-          '''],environment:{'CA_TEST_WAV':File(raw).absolute.path,'CA_TEST_LINE':line});
-          unawaited(voice.stderr.drain<void>());
-          unawaited(voice.stdout.drain<void>());
-          speech=await voice.exitCode.timeout(const Duration(seconds:25),onTimeout:(){voice.kill();return -1;})==0;
-        }
-        if (speech) {
-          audioMode.add(generated.exitCode==0?'flite':'Windows offline speech');
-          final spoken = double.parse((await probeDuration(raw)).trim());
-          expect(spoken, greaterThan(1));
-          final speed = (spoken / (length - .3)).clamp(1, 2);
-          await ffmpegCommand([
-            '-i',
-            raw,
-            '-af',
-            'atempo=$speed,apad',
-            '-t',
-            '$length',
-            part,
-          ]);
-        } else {
-          audioMode.add('tone fallback');
-          await ffmpegCommand([
-            '-f',
-            'lavfi',
-            '-i',
-            'sine=frequency=380:sample_rate=24000',
-            '-t',
-            '$length',
-            part,
-          ]);
-        }
         segments.add(part);
         final words = line.split(' ');
         final middle = start + length ~/ 2;
