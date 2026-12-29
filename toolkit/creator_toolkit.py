@@ -1606,6 +1606,37 @@ def _fit_reads(ffmpeg, args, out_dir):
         return _fit_scenes(ffmpeg, source, spoken, args, out_dir, cues)
 
 
+def _scene_cards(line, start, end, at, speed, scene):
+    """Partition timed words at phrase breaks, including the cost of the last card."""
+    def ms(t):
+        return round(1000 * (at + (t - start) / speed))
+
+    # The renderer splits cards over six words. Check the final SRT milliseconds
+    # after retiming, not the source durations before the scene cut.
+    n = len(line)
+    costs = [math.inf] * n + [0]
+    choices = {}
+    for i in range(n - 1, -1, -1):
+        a = ms(start if i == 0 else line[i]["start"])
+        for j in range(i + 1, min(i + 6, n) + 1):
+            b = ms(end if j == n else line[j-1]["end"])
+            text = " ".join(c["text"] for c in line[i:j])
+            if a < ms(start) or b > ms(end) or b - a < max(500, 50 * len(text)):
+                continue
+            penalty = (5 - (j - i)) ** 2
+            if j < n and not text.endswith((".", "?", "!", ",", ";", ":")):
+                penalty += 4
+            if penalty + costs[j] < costs[i]:
+                costs[i] = penalty + costs[j]
+                choices[i] = (j, a, b, text)
+    if 0 not in choices:
+        raise ValueError(f"Scene {scene} captions are too fast to read. Shorten the line or allow more time.")
+    i = 0
+    while i < n:
+        i, a, b, text = choices[i]
+        yield a, b, text
+
+
 def _fit_scenes(ffmpeg, src, spoken, args, out_dir, cues=None):
     scenes = args["scenes"]
     total = _narration_duration(scenes)
@@ -1619,8 +1650,7 @@ def _fit_scenes(ffmpeg, src, spoken, args, out_dir, cues=None):
     rate = 48000
     cards, timing = [], []
 
-    def stamp(t):
-        ms = round(t*1000)
+    def stamp(ms):
         return f"{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02},{ms%1000:03}"
 
     cursor = 0.0
@@ -1654,14 +1684,8 @@ def _fit_scenes(ffmpeg, src, spoken, args, out_dir, cues=None):
                 at = begin + lead/rate
                 timing.append({"scene": i+1, "sourceStartSec": start, "sourceEndSec": end,
                                "startSec": at, "speed": speed})
-                for j in range(0, len(line), 6):
-                    group = line[j:j+6]
-                    a = start if j == 0 else group[0]["start"]
-                    b = end if j+6 >= len(line) else group[-1]["end"]
-                    if not start <= a < b <= end:
-                        raise ValueError("Check timed captions near the scene break.")
-                    text = " ".join(c["text"] for c in group)
-                    cards.append(f"{len(cards)+1}\n{stamp(at+(a-start)/speed)} --> {stamp(at+(b-start)/speed)}\n{text}\n")
+                for a, b, text in _scene_cards(line, start, end, at, speed, i+1):
+                    cards.append(f"{len(cards)+1}\n{stamp(a)} --> {stamp(b)}\n{text}\n")
         coverage = _scene_coverage(_voice_levels(ffmpeg, out, total), scenes)
         if not coverage["ok"]:
             raise ValueError(coverage["error"])

@@ -9,6 +9,31 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolkit"))
 import creator_toolkit as kit
 
 
+class SceneCaptions(unittest.TestCase):
+    def test_rebalances_a_tail_that_would_miss_every_frame(self):
+        words = ("The launch ate my weekend, because the signup emails never arrived, "
+                 "and I was the one waiting for them.").split()
+        line = [{"text": word, "start": i * .375, "end": (i+1) * .375}
+                for i, word in enumerate(words)]
+        # The source's last timed word starts only 9 ms before the measured break.
+        cards = list(kit._scene_cards(line, 0, 6.759, 1.374, .8, 1))
+        self.assertEqual(" ".join(text for _, _, text in cards).split(), words)
+        self.assertTrue(cards[-1][2].endswith("for them."))
+        previous = 1374
+        for a, b, text in cards:
+            self.assertLessEqual(previous, a)
+            self.assertLessEqual(b, 9824)
+            self.assertGreaterEqual(b - a, max(500, 50 * len(text)))
+            self.assertLessEqual(len(text.split()), 6)
+            self.assertGreaterEqual(sum(a <= i*1000/30 < b for i in range(335)), 15)
+            previous = b
+
+    def test_rejects_unreadable_speed_after_retiming(self):
+        line = [{"text": "extraordinary", "start": 0, "end": .75}]
+        with self.assertRaisesRegex(ValueError, "Scene 2 captions are too fast"):
+            list(kit._scene_cards(line, 0, .75, 1, 1.25, 2))
+
+
 @unittest.skipUnless(kit.find_bin("ffmpeg"), "FFmpeg required")
 class Narration(unittest.TestCase):
     def setUp(self):

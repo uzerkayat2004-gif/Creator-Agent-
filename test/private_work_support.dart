@@ -163,7 +163,7 @@ String srtFor(String text, double seconds) {
 }
 
 /// Synthetic readings only; no network or provider credentials.
-Future<void> offlineSpeech(String text, String path, String ffmpeg) async {
+Future<String> offlineSpeech(String text, String path, String ffmpeg) async {
   if (Platform.isWindows) {
     final made = await Process.run('powershell.exe', [
       '-NoProfile', '-NonInteractive', '-Command',
@@ -172,11 +172,11 @@ Future<void> offlineSpeech(String text, String path, String ffmpeg) async {
       r'$s.SetOutputToWaveFile($env:TEST_WAV); $s.Speak($env:TEST_TEXT); $s.Dispose()',
     ], environment: {'TEST_WAV': path, 'TEST_TEXT': text});
     if (made.exitCode != 0) throw StateError('${made.stderr}');
-    return;
+    return 'Windows offline speech';
   }
   try {
     final made = await Process.run('espeak-ng', ['-s', '143', '-w', path, text]);
-    if (made.exitCode == 0) return;
+    if (made.exitCode == 0) return 'eSpeak NG';
   } on ProcessException {
     // Fall back to FFmpeg's local synthesizer.
   }
@@ -185,6 +185,7 @@ Future<void> offlineSpeech(String text, String path, String ffmpeg) async {
     '-y', '-v', 'error', '-f', 'lavfi', '-i', 'flite=text=$clean:voice=slt', path,
   ]);
   if (made.exitCode != 0) throw StateError('${made.stderr}');
+  return 'flite';
 }
 
 /// Public lookups and speech are synthetic. Unless [media] is false, every
