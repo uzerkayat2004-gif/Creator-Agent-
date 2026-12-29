@@ -26,7 +26,8 @@ class ReviewPlayerState extends State<ReviewPlayer>
   Timer? _timer;
   int _generation = 0, _duration = 0, _at = 0;
   int? _pendingSeek, _drag, _texture;
-  bool _open = false, _playing = false, _failed = false;
+  // _shown: the native player has put its first frame on screen.
+  bool _open = false, _playing = false, _failed = false, _shown = false;
   late bool _captions;
   double _aspect = 16 / 9;
   Rect? _last;
@@ -94,7 +95,7 @@ class ReviewPlayerState extends State<ReviewPlayer>
     _still?.cancel();
     _still = null;
     if (_open) unawaited(NativePlayer.send(['close']));
-    _open = _playing = false;
+    _open = _playing = _shown = false;
     _texture = _pendingSeek = null;
     _last = null;
   }
@@ -103,9 +104,8 @@ class ReviewPlayerState extends State<ReviewPlayer>
     if (_open || ModalRoute.of(context)?.isCurrent == false) return;
     final generation = ++_generation;
     final resume = play && _still != null;
+    // The still or poster stays up until the player has a frame.
     setState(() {
-      _still?.cancel();
-      _still = null;
       _open = true;
       _failed = false;
     });
@@ -135,6 +135,12 @@ class ReviewPlayerState extends State<ReviewPlayer>
           }
           final width = int.parse(fields[3]), height = int.parse(fields[4]);
           setState(() {
+            // Hosts without the seventh field show their picture at once.
+            if (!_shown && (fields.length < 7 || fields[6] == '1')) {
+              _shown = true;
+              _still?.cancel();
+              _still = null;
+            }
             _duration = duration;
             if (width > 0 && height > 0) _aspect = width / height;
             _playing = fields.first == '1';
@@ -241,7 +247,7 @@ class ReviewPlayerState extends State<ReviewPlayer>
         ),
       );
     }
-    if (_open) {
+    if (_open && _shown) {
       if (_texture case final texture?) {
         return Center(
           child: AspectRatio(

@@ -949,13 +949,15 @@ Future<Data> _runWorkspaceGoal(
         }
         return needNarration('Narration unavailable. $detail');
       }
-      final srt = fileFrom(tts, {'.srt'}, field: 'captionsPath') ?? fileFrom(
-          await tool('ca_transcribe_audio', {'projectId': pid, 'path': path}),
-          {'.srt'},
-          field: 'srtPath',
-        );
+      var srt = fileFrom(tts, {'.srt'}, field: 'captionsPath');
+      var speechError = 'Check transcription capability.';
       if (srt == null) {
-        return needNarration('Timed captions could not be produced. Check transcription capability.');
+        final heard = await tool('ca_transcribe_audio', {'projectId': pid, 'path': path});
+        srt = fileFrom(heard, {'.srt'}, field: 'srtPath');
+        if (heard['error'] is String) speechError = SecretVault.redact('${heard['error']}');
+      }
+      if (srt == null) {
+        return needNarration('Timed captions could not be produced. $speechError');
       }
       parts.add({'path': path, 'srtPath': srt});
     }

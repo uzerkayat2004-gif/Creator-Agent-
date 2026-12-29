@@ -216,7 +216,7 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
         const SizedBox(width: 10),
         Expanded(
           child: Text(
-            'Version ${version.number}',
+            version.label,
             style: small,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -310,7 +310,11 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
             [
               variant.destination,
               if (variant.accountLabel.isNotEmpty) variant.accountLabel,
-              if (!_before && variant.approved) 'Approved privately',
+              v.label,
+              if (_before)
+                'Earlier version'
+              else
+                variant.approved ? 'Approved privately' : 'Not approved',
             ].join(' · '),
             style: small,
           ),
@@ -414,6 +418,13 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
             ),
           if (!_before) ...[
             gapLg,
+            if (has(ReviewAction.approve) || has(ReviewAction.export)) ...[
+              Text(
+                'Approval and export cover ${variant.destination} · ${v.label} only.',
+                style: small,
+              ),
+              gap,
+            ],
             Wrap(
               spacing: 8,
               runSpacing: 6,

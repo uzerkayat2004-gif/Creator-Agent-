@@ -277,7 +277,12 @@ sealed class VideoSurface {
     System.Windows.Interop.HwndSource window;
     System.Windows.Controls.MediaElement media;
     bool playing = true;
-    volatile string state = "0\t0\t0\t0\t0\tok";
+    // The window stays hidden, so the app's still shows, until a frame is up.
+    bool opened, shown;
+    int[] rect;
+    double start;
+    readonly System.Diagnostics.Stopwatch waited = new System.Diagnostics.Stopwatch();
+    volatile string state = "0\t0\t0\t0\t0\tok\t0";
 
     public VideoSurface(IntPtr parent, string path, Action refocus) {
         this.refocus = refocus;
@@ -297,7 +302,7 @@ sealed class VideoSurface {
 
     void Post(Action work) {
         loop.BeginInvoke(new Action(() => {
-            try { work(); } catch { state = "0\t0\t0\t0\t0\tfailed"; }
+            try { work(); } catch { state = "0\t0\t0\t0\t0\tfailed\t0"; }
         }));
     }
 
@@ -316,7 +321,12 @@ sealed class VideoSurface {
         };
         bool failed = false;
         media.MediaFailed += (s, e) => { failed = true; playing = false; Report(true); };
-        media.MediaEnded += (s, e) => { playing = false; media.Pause(); };
+        media.MediaEnded += (s, e) => { playing = false; media.Pause(); Reveal(); };
+        media.MediaOpened += (s, e) => {
+            opened = true;
+            if (start > 0) media.Position = TimeSpan.FromMilliseconds(start);
+            waited.Start();
+        };
         var back = new System.Windows.Controls.Grid { Background = System.Windows.Media.Brushes.Black };
         back.Children.Add(media);
         back.MouseLeftButtonUp += (s, e) => { Toggle(); refocus(); };
@@ -326,6 +336,27 @@ sealed class VideoSurface {
         var clock = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         clock.Tick += (s, e) => { if (media == null) clock.Stop(); else Report(failed); };
         clock.Start();
+        // The position only moves once frames are being presented. A paused or
+        // stalled video is shown after a moment so it can never stay hidden.
+        var first = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(15) };
+        first.Tick += (s, e) => {
+            if (media == null || shown || failed) { first.Stop(); return; }
+            if (opened && (playing && media.Position.TotalMilliseconds > start || waited.ElapsedMilliseconds > (playing ? 3000 : 1500))) Reveal();
+        };
+        first.Start();
+    }
+
+    void Reveal() {
+        if (shown) return;
+        shown = true;
+        Show();
+        Report(false);
+    }
+
+    // Top of the siblings, no focus change, shown only once there is a frame.
+    void Show() {
+        if (window == null || rect == null) return;
+        SetWindowPos(window.Handle, IntPtr.Zero, rect[0], rect[1], rect[2], rect[3], (uint)(shown ? 0x0010 | 0x0040 : 0x0010));
     }
 
     void Report(bool failed) {
@@ -337,7 +368,8 @@ sealed class VideoSurface {
             length.ToString("0", plain),
             media.NaturalVideoWidth.ToString(plain),
             media.NaturalVideoHeight.ToString(plain),
-            failed ? "failed" : "ok"
+            failed ? "failed" : "ok",
+            shown ? "1" : "0"
         });
     }
 
@@ -349,8 +381,7 @@ sealed class VideoSurface {
     }
 
     public void Place(int x, int y, int w, int h) {
-        // Top of the siblings, no focus change, shown.
-        Post(() => { if (window != null) SetWindowPos(window.Handle, IntPtr.Zero, x, y, w, h, 0x0010 | 0x0040); });
+        Post(() => { rect = new[] { x, y, w, h }; Show(); });
     }
 
     public void Close() {
@@ -370,7 +401,10 @@ sealed class VideoSurface {
             if (media == null) return;
             if (c[0] == "play") { if (!playing) Toggle(); }
             else if (c[0] == "pause") { if (playing) Toggle(); }
-            else if (c[0] == "seek") media.Position = TimeSpan.FromMilliseconds(value);
+            else if (c[0] == "seek") {
+                if (!shown) start = value;
+                media.Position = TimeSpan.FromMilliseconds(value);
+            }
             else if (c[0] == "volume") media.Volume = value;
             else if (c[0] == "speed") media.SpeedRatio = value;
         });

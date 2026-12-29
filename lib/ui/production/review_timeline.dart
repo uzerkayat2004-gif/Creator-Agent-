@@ -97,8 +97,9 @@ extension _TimelineReview on WorkspaceReviewStore {
       revision['approvalState'] = PublicationState.approvedPrivate.toWire();
       if (draft != null) ws.reviewDraft(draft, channel, keep: true);
       ws.save();
-      return const ReviewResult(
-        message: 'Approved this cut privately. Nothing was posted.',
+      return ReviewResult(
+        message:
+            'Approved $channel · ${variant.current.label} privately. Nothing was posted.',
       );
     }
     final handoff = PrivateHandoff(ws, ctrl.toolkit, current: current);
@@ -112,7 +113,7 @@ extension _TimelineReview on WorkspaceReviewStore {
         HomeWork.isHome(scope.projectId) || record['threadKey'] == 'home';
     ws.add(
       home ? 'home' : '${scope.projectId}/0',
-      '$channel · Private package ready',
+      '$channel · ${variant.current.label} · Private package ready',
       project: home ? null : scope.projectId,
       origin: 'local',
       source: 'Review',

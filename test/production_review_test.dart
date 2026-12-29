@@ -355,6 +355,12 @@ void main() {
       expect(find.text(store.question), findsNothing);
       expect(find.text('A bridge is a team effort'), findsOneWidget);
       expect(find.textContaining('Approved privately'), findsOneWidget);
+      expect(find.text(' · Version 1 · Approved'), findsOneWidget);
+      expect(find.text(' · Version 2 · Not approved'), findsOneWidget);
+      expect(
+        find.textContaining('cover LinkedIn · Version 1 only.'),
+        findsOneWidget,
+      );
       await t.enterText(find.byType(TextField), 'Keep this ending.');
       store.question = '';
       await press(t, find.text('Save private note'));
@@ -367,6 +373,14 @@ void main() {
       expect(store.commands.last.variant!.current.id, 'post1');
     },
   );
+
+  test('two destination versions of one film are told apart by timeline', () {
+    ReviewVersion version(int? cut) =>
+        ReviewVersion(id: 'v', number: 1, cut: cut);
+    expect(version(1).label, 'Version 1 · Timeline 1');
+    expect(version(2).label, 'Version 1 · Timeline 2');
+    expect(version(null).label, 'Version 1');
+  });
 
   testWidgets('version actions target only the current cut', (t) async {
     size(t, const Size(1152, 740));
@@ -498,6 +512,46 @@ void main() {
       );
       await t.pumpWidget(const SizedBox());
       await t.pump(const Duration(seconds: 21));
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
+    'the poster stays until the native player presents a frame',
+    (t) async {
+      size(t, const Size(1160, 750));
+      const channel = BasicMessageChannel<String>(
+        'studio.creator/player',
+        StringCodec(),
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var state = '1\t0\t4000\t160\t90\tok\t0';
+      messenger.setMockDecodedMessageHandler(
+        channel,
+        (message) async => message == 'state' ? state : 'ok',
+      );
+      addTearDown(() => messenger.setMockDecodedMessageHandler(channel, null));
+      await t.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: ReviewPlayer(
+              ReviewVersion(id: 'v', number: 1, video: 'cut.mp4', poster: 'poster.png'),
+            ),
+          ),
+        ),
+      );
+      final poster = find.byType(Image);
+      await press(t, find.byTooltip('Play'));
+      await t.pump(const Duration(milliseconds: 350));
+      expect(poster, findsOneWidget);
+      state = '1\t20\t4000\t160\t90\tok\t1';
+      await t.pump(const Duration(milliseconds: 150));
+      expect(poster, findsNothing);
+      state = '0\t0\t0\t0\t0\tfailed\t0';
+      await t.pump(const Duration(milliseconds: 150));
+      expect(find.textContaining('play this video'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
@@ -990,12 +1044,26 @@ void main() {
       );
       expect(standalone.approved, isFalse);
       expect(standalone.draftDigest, isNull);
+      expect(standalone.current.cut, 2);
+      expect(standalone.current.label, contains('Timeline 2'));
       await store.apply(
         ReviewCommand(
           store.status().scope,
           ReviewAction.approve,
           variant: standalone,
         ),
+      );
+      final linked = (await store.load()).singleWhere((v) => v.id == x.id);
+      expect(linked.approved, isFalse);
+      await expectLater(
+        store.apply(
+          ReviewCommand(
+            store.status().scope,
+            ReviewAction.export,
+            variant: linked,
+          ),
+        ),
+        throwsStateError,
       );
       await verifyPackage(
         (await store.load()).singleWhere((v) => v.id == standalone.id),

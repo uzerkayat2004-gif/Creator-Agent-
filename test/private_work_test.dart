@@ -5,7 +5,9 @@ import 'dart:io';
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/agent_controller.dart';
 import 'package:creator_agent/engine/phase1_contracts.dart';
+import 'package:creator_agent/ui/home_work_strip.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'private_work_support.dart';
 
@@ -260,6 +262,183 @@ void main() {
     await p.settle();
     expect(p.job['gate'], 'sources');
     expect(p.app.work.jobs, hasLength(1));
+  });
+
+  String attach(String name, String contents) {
+    final file = File('${root.path}/$name')..writeAsStringSync(contents);
+    p.ws.rows('attachments').add({
+      'id': name,
+      'name': name,
+      'path': file.path,
+      'projectId': project['id'],
+    });
+    return 'Attached file: $name (${file.path})';
+  }
+
+  void restart() {
+    p.restart();
+    project = p.ws.find(project['id'] as String)!;
+  }
+
+  test('with no public source the same job takes a recording and then a link', () async {
+    const link = 'https://museum.example.org/roman-bridges';
+    const second = 'https://history.example.com/arches';
+    p.toolkit.results = [];
+    await p.say(bridgeRequest, project: project);
+    await p.settle();
+    final jobId = p.job['id'], itemId = p.job['itemId'];
+    expect(p.job['gate'], 'source_needed');
+    expect('${p.job['reason']}', contains('Paste a link'));
+
+    final clip = attach('mine.mp4', 'synthetic');
+    expect(
+      await p.say(clip, project: project),
+      contains('does not prove the claim'),
+    );
+    await p.settle();
+    expect(p.job['gate'], 'source_needed');
+    expect(p.ws.contentItem('$itemId')!.sourceRefs, isEmpty);
+
+    restart();
+    expect(p.job['heldFiles'], contains(clip));
+    p.toolkit.results = [];
+    expect(await p.say('$link $second', project: project), contains('Added your source'));
+    await p.settle();
+    expect(p.job['gate'], 'sources', reason: '${p.job['reason']}');
+    expect(p.app.work.jobs, hasLength(1));
+    expect([p.job['id'], p.job['itemId']], [jobId, itemId]);
+    final sources = p.ws.contentItem('$itemId')!.sourceRefs;
+    expect([for (final s in sources) s['url']], [link, second]);
+    expect(sources.every((s) => s['reviewedByOwner'] == false), isTrue);
+    expect(p.job['heldFiles'], contains(clip));
+  });
+
+  test('an unreadable link keeps the job waiting and a text file is a source', () async {
+    p.toolkit.results = [];
+    await p.say(bridgeRequest, project: project);
+    await p.settle();
+    await p.say('https://example.org/missing', project: project);
+    await p.settle();
+    expect(p.job['gate'], 'source_needed');
+    expect('${p.job['reason']}', contains('could not read'));
+
+    // One source of the creator's own is enough, so the plan may cite only it.
+    final plan = scriptedPlan();
+    for (final scene in plan['scenes'] as List) {
+      (scene as Map)['sources'] = [1];
+    }
+    p.model.answers = [jsonEncode(plan)];
+    final note = attach('bridges.txt', 'Roman bridges used stone arches. A bridge in Spain was finished in 106 and still carries traffic today.');
+    expect(await p.say(note, project: project), contains('Added your source'));
+    await p.settle();
+    expect(p.job['gate'], 'sources', reason: '${p.job['reason']}');
+    expect(p.app.work.jobs, hasLength(1));
+    expect(
+      p.ws.contentItem('${p.job['itemId']}')!.sourceRefs.single['title'],
+      'bridges.txt',
+    );
+  });
+
+  test('a source checked in Sources continues the waiting job', () async {
+    p.toolkit.results = [];
+    await p.say(bridgeRequest, project: project);
+    await p.settle();
+    expect(p.job['gate'], 'source_needed');
+    await p.app.runChecks();
+    await p.settle();
+    expect(p.job['gate'], 'source_needed');
+    p.ws.addProjectSource(
+      project,
+      title: 'Roman bridges survey',
+      claim: 'Roman bridges used stone arches.',
+      status: 'verified',
+    )['reviewedByOwner'] = true;
+    await p.app.runChecks();
+    await p.settle();
+    expect(p.job['gate'], isNot('source_needed'), reason: '${p.job['reason']}');
+    expect(p.app.work.jobs, hasLength(1));
+  });
+
+  test('with no AI a source is still accepted and the job waits for Models', () async {
+    const link = 'https://museum.example.org/roman-bridges';
+    const second = 'https://history.example.com/arches';
+    p.close();
+    p.connected = false;
+    p.open();
+    project = p.ws.find(project['id'] as String)!;
+    p.toolkit.results = [];
+    await p.say(bridgeRequest, project: project);
+    await p.settle();
+    final jobId = p.job['id'];
+    expect(p.job['gate'], 'source_needed');
+    p.toolkit.results = [];
+    expect(await p.say('$link $second', project: project), contains('Added your source'));
+    await p.settle();
+    expect(p.job['gate'], 'model', reason: '${p.job['reason']}');
+    expect('${p.job['reason']}', contains('Connect it in Models'));
+
+    restart();
+    await p.app.engine.start();
+    await p.app.runChecks();
+    await p.settle();
+    expect(p.job['gate'], 'sources', reason: '${p.job['reason']}');
+    expect(p.job['id'], jobId);
+    expect(p.app.work.jobs, hasLength(1));
+    expect(p.ws.contentItem('${p.job['itemId']}')!.sourceRefs, hasLength(2));
+  });
+
+  test('in Main Chat the recording and link stay with the first job', () async {
+    p.toolkit.results = [];
+    await p.say(bridgeRequest);
+    await p.settle();
+    final jobId = p.job['id'];
+    expect(p.job['gate'], 'source_needed', reason: '${p.job['reason']}');
+    final file = File('${root.path}/home.mp4')..writeAsStringSync('synthetic');
+    p.ws.rows('attachments').add({'id': 'home.mp4', 'name': 'home.mp4', 'path': file.path, 'projectId': null});
+    final clip = 'Attached file: home.mp4 (${file.path})';
+    expect(await p.say(clip), contains('does not prove the claim'));
+    expect(
+      p.app.work.takes('Make another Short about canals https://example.org/canals', 'home', null),
+      isFalse,
+    );
+    expect(
+      await p.say('Make the video with https://museum.example.org/roman-bridges and https://history.example.com/arches'),
+      contains('Added your source'),
+    );
+    await p.settle();
+    expect(p.job['gate'], 'sources', reason: '${p.job['reason']}');
+    expect(p.job['id'], jobId);
+    expect(p.app.work.jobs, hasLength(1));
+    expect(p.job['heldFiles'], contains(clip));
+  });
+
+  testWidgets('the waiting strip names what is missing and offers the fix', (tester) async {
+    await tester.runAsync(() async {
+      p.toolkit.results = [];
+      await p.say(bridgeRequest);
+      await p.settle();
+    });
+    var models = 0;
+    Future<void> show() => tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: homeWorkStrip(p.app, openModels: () => models++))),
+    );
+    await show();
+    expect(find.textContaining('I found no public source'), findsOneWidget);
+    expect(find.text('Open Models'), findsNothing);
+    await tester.tap(find.text('Add source'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'not a link');
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    expect(find.text('Paste a public https link.'), findsOneWidget);
+    expect(p.app.work.jobs, hasLength(1));
+
+    p.job['gate'] = 'model';
+    p.job['reason'] = 'Your AI is not connected. Connect it in Models and this carries on by itself.';
+    await show();
+    expect(find.textContaining('Connect it in Models'), findsOneWidget);
+    await tester.tap(find.text('Open Models'));
+    expect(models, 1);
   });
 
   test('stop works while a tool runs and survives a restart', () async {

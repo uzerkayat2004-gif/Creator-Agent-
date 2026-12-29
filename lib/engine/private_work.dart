@@ -626,7 +626,13 @@ class PrivateWork {
       null,
       work: run,
     );
-    if (!ctrl._disposed) ws.save();
+    if (!ctrl._disposed) {
+      // Clips sent before there were scenes to hold them.
+      if (job['gate'] == 'footage' && job['heldFiles'] != null) {
+        await _footage(job, job.remove('heldFiles') as String);
+      }
+      ws.save();
+    }
     return result;
   }
 
@@ -637,6 +643,7 @@ class PrivateWork {
   bool _answered(Data job) => switch (job['gate']) {
     'sources' => unchecked(job).isEmpty,
     'claims' => job['claimsConfirmed'] == true,
+    'source_needed' => _ownerAddedSource(job),
     'footage' => !(ws.contentItem('${job['itemId']}')?.shots.any(
           (s) => s['assetStatus'] == 'needed',
         ) ??
@@ -645,6 +652,95 @@ class PrivateWork {
     'changed' => true,
     _ => false,
   };
+
+  /// The creator added and checked a source in Sources while this waited.
+  bool _ownerAddedSource(Data job) {
+    final item = ws.contentItem('${job['itemId']}');
+    if (item == null) return false;
+    final current = job['currentClaim'] == true;
+    return item.sourceRefs.any((s) =>
+            s['status'] == 'verified' && s['reviewedByOwner'] == true &&
+            usableDirectionSource(ws, item, s, current: current)) ||
+        reusableSources(ws, item, current: current).isNotEmpty;
+  }
+
+  static final _link = RegExp(r'https?://[^\s<>()"\]]+');
+  static final _newPiece = RegExp(
+    r'\b(?:make|create|write|draft|plan|schedule)\b.{0,30}?\b(?:a|an|another|new)\b.*\b(?:short|video|reel|post|thread|carousel)\b',
+    caseSensitive: false,
+  );
+
+  /// A link or file sent to work that found no source of its own.
+  bool _offersSource(Data job, String text) {
+    if (job['gate'] != 'source_needed') return false;
+    final said = creatorRequest(text);
+    return (text.contains('Attached file:') || _link.hasMatch(said)) &&
+        !_newPiece.hasMatch(said.replaceAll(_link, ''));
+  }
+
+  /// Gives waiting work the creator's source. The same job continues.
+  String? addSource(Data job, String text) {
+    if (job['status'] != 'needs_input' || !_offersSource(job, text)) return null;
+    final item = ws.contentItem('${job['itemId']}');
+    if (item == null || item.archived) return 'This item is no longer available.';
+    final links = [
+      for (final m in _link.allMatches(creatorRequest(text)))
+        if (normalizePublicLink(m[0]!.replaceFirst(RegExp(r'[.,;:!?]+$'), ''))
+            case final link? when link.eligible)
+          link.canonicalUrl!,
+    ];
+    final documents = <Data>[];
+    var footage = false;
+    for (final a in ws.rows('attachments')) {
+      final path = '${a['path']}';
+      if (!text.contains('($path)') ||
+          !(a['projectId'] == item.workspaceId ||
+              a['projectId'] == null && HomeWork.isHome(item.workspaceId))) {
+        continue;
+      }
+      if (!RegExp(r'\.(?:txt|md)$', caseSensitive: false).hasMatch(path)) {
+        // Kept for the scenes. A picture or recording does not prove a claim.
+        footage |= _clips.any(path.toLowerCase().endsWith);
+        final held = 'Attached file: ${a['name']} ($path)';
+        final files = '${job['heldFiles'] ?? ''}';
+        if (!files.contains(held)) job['heldFiles'] = '$files\n$held'.trim();
+        continue;
+      }
+      try {
+        final file = File(path);
+        if (file.lengthSync() > 200 * 1024) continue;
+        final body = file.readAsStringSync().trim();
+        if (body.isEmpty || ctrl.isBlockedContent(body) || ws.carriesForgotten(body)) continue;
+        documents.add({
+          'id': id(),
+          'url': '',
+          'title': clip(clean('${a['name']}'), 160),
+          'claim': clip(body, 400),
+          'excerpt': clip(body, 4000),
+          'status': 'unverified',
+          'reviewedByOwner': false,
+          'collectionMethod': 'Creator',
+          'queryDate': now(),
+          'at': now(),
+        });
+      } on FileSystemException {
+        continue;
+      }
+    }
+    if (links.isEmpty && documents.isEmpty) {
+      ws.save();
+      return '${footage ? 'I kept your recording with this video. Footage shows the picture; it does not prove the claim. ' : ''}'
+          'I still need a source: paste a public https link here, or attach it as a .txt or .md file.';
+    }
+    if (documents.isNotEmpty) {
+      ws.updateContentItem(item.copyWith(sourceRefs: [...item.sourceRefs, ...documents]));
+    }
+    if (links.isNotEmpty) job['sourceLinks'] = links;
+    job['ownSource'] = true;
+    job['attempts'] = 0;
+    _launch(job);
+    return 'Added your source. Continuing the same video.';
+  }
 
   /// Continues every job whose missing piece has arrived: a source was
   /// checked, a clip was added, the AI is connected again, the app restarted.
@@ -770,7 +866,7 @@ class PrivateWork {
       return request;
     }
     final gate = job['gate'];
-    if (job['status'] == 'needs_input' && gate != null && gate != 'recheck' && !_answered(job)) {
+    if (job['status'] == 'needs_input' && !const {null, 'recheck', 'source_needed'}.contains(gate) && !_answered(job)) {
       return '${job['reason']}';
     }
     if (const {'running', 'queued'}.contains(job['status'])) return describe(job);
@@ -787,7 +883,7 @@ class PrivateWork {
       job['replaced'] != true &&
       (const {'paused', 'failed', 'interrupted', 'cancelled'}.contains(job['status']) ||
           job['status'] == 'needs_input' &&
-              (const {null, 'recheck'}.contains(job['gate']) || _answered(job)));
+              (const {null, 'recheck', 'source_needed'}.contains(job['gate']) || _answered(job)));
 
   static String _session(Data job) => 'work:${job['id']}';
 
@@ -902,7 +998,7 @@ class PrivateWork {
     }
     final job = _jobFor(threadKey);
     if (job == null) return _status.hasMatch(text) && _jobFor(threadKey, open: false) != null;
-    return _status.hasMatch(text) || _resumes(text) || _checked.hasMatch(text);
+    return _status.hasMatch(text) || _resumes(text) || _checked.hasMatch(text) || _offersSource(job, text);
   }
 
   /// Answers to work that waits, and what became of it. New requests, changes
@@ -947,6 +1043,9 @@ class PrivateWork {
             _launch(job);
             return 'Thanks. Writing it for ${named.map(destinationLabel).join(' and ')} now.';
           }
+        case 'source_needed':
+          final answer = addSource(job, text);
+          if (answer != null) return answer;
         case 'sources':
           final answer = _sourceAnswer(job, text);
           if (answer != null) return answer;
@@ -1502,8 +1601,43 @@ class _WorkRun {
     if (extra.isNotEmpty) {
       item = ws.updateContentItem(item.copyWith(sourceRefs: [...item.sourceRefs, ...extra]));
     }
+    Data source(String url, String title, String excerpt, String by) => {
+      'id': id(),
+      'url': url,
+      'title': clip(title, 160),
+      'claim': clip(excerpt, 400),
+      'excerpt': excerpt,
+      'status': 'unverified',
+      'reviewedByOwner': false,
+      'collectionMethod': by,
+      'queryDate': now(),
+      'at': now(),
+    };
+    final given = (job['sourceLinks'] as List? ?? const []).cast<String>();
+    if (given.isNotEmpty) {
+      final about = publicTopic(item.objective.isEmpty ? item.title : item.objective);
+      final pages = <Data>[];
+      for (final url in given.take(3)) {
+        final page = await tool('ca_web_fetch', {'url': url, 'maxChars': 12000});
+        final body = page['ok'] == true && (page['status'] == null || page['status'] == 200)
+            ? passages('${page['text'] ?? ''}', about)
+            : '';
+        if (body.isEmpty || ctrl.isBlockedContent(body) || ws.carriesForgotten(body)) continue;
+        pages.add(source(url, Uri.parse(url).host, body, 'Project manager'));
+      }
+      job.remove('sourceLinks');
+      if (pages.isEmpty) {
+        job.remove('ownSource');
+        throw const _WorkStop(
+          'I could not read anything about this on that page. Paste another public link, or attach the source as a .txt or .md file.',
+          gate: 'source_needed',
+        );
+      }
+      item = ws.updateContentItem(item.copyWith(sourceRefs: [...item.sourceRefs, ...pages]));
+    }
     final usable = _usable(item);
     if (usable.length >= 2 ||
+        job['ownSource'] == true && usable.isNotEmpty ||
         usable.any((s) => s['reviewedByOwner'] == true && s['status'] == 'verified')) {
       return item;
     }
@@ -1544,21 +1678,12 @@ class _WorkRun {
     if (links.isEmpty) {
       throw outage == searches
           ? const _WorkStop('The search for sources is not working right now.', error: true, later: true)
-          : const _WorkStop('I found no public source about this. Add one in Sources or give me a more specific topic.');
+          : const _WorkStop(
+              'I found no public source about this. Paste a link to one here (or attach it as a .txt or .md file), add one in Sources, or give me a more specific topic.',
+              gate: 'source_needed',
+            );
     }
     final read = <Data>[];
-    Data source(String url, String excerpt, String by) => {
-      'id': id(),
-      'url': url,
-      'title': clip(links[url] ?? url, 160),
-      'claim': clip(excerpt, 400),
-      'excerpt': excerpt,
-      'status': 'unverified',
-      'reviewedByOwner': false,
-      'collectionMethod': by,
-      'queryDate': now(),
-      'at': now(),
-    };
     // The Researcher, when this project has one, reads first within a fixed
     // budget. Its report is used here directly.
     final project = ws.find(item.workspaceId)!;
@@ -1586,7 +1711,7 @@ class _WorkRun {
         job['researchAssignmentId'] = report['assignmentId'];
         job['researchState'] = report['state'];
         for (final o in (report['observations'] as List? ?? const []).whereType<Map>()) {
-          read.add(source('${o['url']}', '${o['text']}', 'Researcher'));
+          read.add(source('${o['url']}', links['${o['url']}'] ?? '${o['url']}', '${o['text']}', 'Researcher'));
         }
       }
     }
@@ -1603,11 +1728,12 @@ class _WorkRun {
         failures++;
         continue;
       }
-      read.add(source(url, body, 'Project manager'));
+      read.add(source(url, links[url] ?? url, body, 'Project manager'));
     }
     if (read.isEmpty) {
       throw _WorkStop(
-        'I found ${links.length} pages but none could be read ($failures tried). Add a source in Sources, or say “retry”.',
+        'I found ${links.length} pages but none could be read ($failures tried). Paste a link here, add a source in Sources, or say “retry”.',
+        gate: 'source_needed',
       );
     }
     job['evidence'] = [
@@ -1710,7 +1836,10 @@ class _WorkRun {
     }
     final sources = _usable(item);
     if (sources.isEmpty) {
-      throw const _WorkStop('There is no usable source left for this. Add one in Sources.');
+      throw const _WorkStop(
+        'There is no usable source left for this. Paste a link here or add one in Sources.',
+        gate: 'source_needed',
+      );
     }
     final target = item.targetDurationSec ?? 30;
     if (target < 1 || target > 3600) {

@@ -1051,6 +1051,12 @@ bool personalMaterial(String text) =>
       caseSensitive: false,
     ).hasMatch(text);
 
+/// A source typed into Sources has an empty note and only the checked claim.
+String _sourceClaim(EvidenceRecord record) {
+  final excerpt = (record.excerpt ?? '').trim();
+  return excerpt.isNotEmpty ? excerpt : (record.supportedClaim ?? '').trim();
+}
+
 bool usableDirectionSource(
   Workspace ws,
   ContentItem item,
@@ -1065,7 +1071,7 @@ bool usableDirectionSource(
       )) {
     return false;
   }
-  final claim = (record.excerpt ?? record.supportedClaim ?? '').trim();
+  final claim = _sourceClaim(record);
   return !const {
         'disputed',
         'expired',
@@ -1120,7 +1126,7 @@ List<Data> reusableSources(
         ids.contains(r.id)) {
       continue;
     }
-    final claim = (r.excerpt ?? r.supportedClaim ?? '').trim();
+    final claim = _sourceClaim(r);
     if (claim.isEmpty ||
         ws.carriesForgotten(claim) ||
         ws.containsProtectedContent(claim) ||
