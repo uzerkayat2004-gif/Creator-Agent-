@@ -1598,6 +1598,7 @@ class _WorkRun {
   /// creator has checked before it is edited.
   Future<ContentItem> checkSources(ContentItem item, _Tool tool) async {
     item = await research(item, tool);
+    job['inputVersion'] = ws.goalInputVersion(item);
     final used = _usable(item);
     job['usedSources'] = [for (final s in used) s['id']];
     final open = owner.unchecked(job);
@@ -1606,7 +1607,7 @@ class _WorkRun {
       [
         'Before I edit your footage, please check the facts in ${open.length == 1 ? 'this source' : 'these sources'}. Your recording is used for the pictures and sound, not as evidence.',
         for (final (i, s) in used.indexed)
-          if (open.contains(s))
+          if (open.any((o) => o['id'] == s['id']))
             [
               '${i + 1}. ${s['title']}',
               '   ${s['url']}',

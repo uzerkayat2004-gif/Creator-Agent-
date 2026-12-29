@@ -1310,6 +1310,7 @@ Future<List<Data>> directionInputs(
         .substring(source.path.lastIndexOf('.'))
         .toLowerCase();
     final assetId = 'take-${hash.toString().substring(0, 24)}';
+    if (assets.any((asset) => asset['assetId'] == assetId)) continue;
     // A take label the creator put on the file stays on the copy, so a later
     // "use take B" can find it. A copy already in use keeps its name.
     final take = RegExp(r'take[ _-]?([a-z]|\d{1,2})$', caseSensitive: false)

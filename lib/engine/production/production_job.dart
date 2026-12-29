@@ -1187,7 +1187,11 @@ class ProductionJob {
     }
     final frames = (await invoke('extract_frames', {'path': video.path, 'count': 2}))['frames'];
     final result = <Data>[];
-    final topic = publicTopic(withoutOwnFootage(item.objective.isEmpty ? item.title : item.objective));
+    // The subject, not the order for it, goes on the cover.
+    final asked = withoutOwnFootage(item.objective.isEmpty ? item.title : item.objective);
+    final topic = publicTopic(
+      RegExp(r'about\s+(.+)$', caseSensitive: false, dotAll: true).firstMatch(asked)?[1] ?? asked,
+    );
     final title = topic.isEmpty ? item.title : topic;
     for (final (index, palette) in const ['twilight', 'crimson'].indexed) {
       final made = await invoke('generate_cover', {

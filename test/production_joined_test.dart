@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:creator_agent/data/workspace.dart';
@@ -96,6 +97,11 @@ void main() {
       p.ws.recordAttachment(name: 'walk-take-$name.mp4', path: media, projectId: pid);
       envelopes.add('Attached file: walk-take-$name.mp4 ($media).');
     }
+    // The same recording attached twice is one recording.
+    final again = '${root.path}${Platform.pathSeparator}again-walk-take-b.mp4';
+    File('${root.path}${Platform.pathSeparator}walk-take-b.mp4').copySync(again);
+    p.ws.recordAttachment(name: 'again-walk-take-b.mp4', path: again, projectId: pid);
+    envelopes.add('Attached file: again-walk-take-b.mp4 ($again).');
     // Attached first, typed afterwards.
     final answer = await p.say(
       '\n\n${envelopes.join('\n\n')}Make me a private narrated 8-second Short with a cover about why Roman bridges still stand, from my footage.',
@@ -108,6 +114,12 @@ void main() {
     expect(p.job['gate'], 'sources', reason: '${p.job}');
     expect(p.toolkit.calls, contains('web_search'));
     expect(p.toolkit.calls, isNot(contains('transcribe_audio')));
+    final chat = jsonEncode(p.ws.data);
+    expect(chat, isNot(contains('You changed the plan or sources')));
+    expect(
+      chat,
+      contains(RegExp(r'Before I edit your footage[^"]*\\n1\. [^"]*https://')),
+    );
     await p.say('I checked the sources', project: project);
     await p.settle();
     expect(p.app.work.jobs.map((j) => j['id']), [id]);
@@ -125,6 +137,10 @@ void main() {
     final revision = p.ws.revisionsForVariant(p.job['variantId']).last;
     expect(revision.outputManifest.where((r) => '${r['kind']}'.endsWith('cover')), hasLength(2), reason: '${toolkit.replies['generate_cover']}');
     expect(revision.content['selectedCover'], 0);
+    expect(
+      revision.outputManifest.firstWhere((r) => r['kind'] == 'cover')['alt'],
+      'Cover 1: Roman bridges still stand',
+    );
     final review = productionReviewStore(p.app, reviewScope(p.job)!);
     Future<ReviewVariant> cut() async =>
         (await review.load()).singleWhere((v) => v.destination == 'Private review');
