@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/engine/production/deliverables.dart';
+import 'package:creator_agent/engine/production/production_job.dart';
 import 'package:creator_agent/tools/visual_tool.dart';
 import 'package:creator_agent/engine/production/timeline.dart';
 import 'package:creator_agent/engine/production/timeline_store.dart';
@@ -145,6 +146,31 @@ void main() {
         ],
       }),
     );
+    Future<Data> sync(String text) => p.app.work.production.command(
+      '$pid/0',
+      {
+        'action': 'edit',
+        'projectId': pid,
+        'itemId': item,
+        'version': store.load(item)!.version,
+      },
+      requestId: text,
+      text: text,
+    );
+    expect(ProductionJob.actionFor('Sync mic to reference'), 'edit');
+    expect(
+      ProductionJob.actionFor('Only discuss: sync mic to reference'),
+      isNull,
+    );
+    final missing = await sync('Align clip mic with clip shot by audio');
+    expect(missing['code'], 'sync', reason: '$missing');
+    expect(store.load(item)!.version, 1);
+    final decision = await sync('Sync mic to reference');
+    expect(decision['ok'], true, reason: '$decision');
+    expect(decision['sync']['shiftSamples'], -18000);
+    expect(store.load(item)!.clip('mic').startSample, 6000);
+    expect(store.load(item)!.clip('reference').start, 15);
+    expect(kit.count('sync_find'), 2);
     final post = p.ws.saveDrafts(
       source: 'Two tracks',
       drafts: {
@@ -186,10 +212,11 @@ void main() {
       contains('00:00:01.000 --> 00:00:02.500'),
     );
     expect(output('vtt').readAsStringSync(), contains('Test &amp; 42'));
-    expect(
-      output('voice').readAsBytesSync(),
-      isNot(output('dialogue').readAsBytesSync()),
-    );
+    final residual = await kit.invoke('sync_find', {
+      'reference': output('dialogue').path,
+      'target': output('voice').path,
+    }, projectId: pid);
+    expect(residual['offsetSec'], 0, reason: '$residual');
     Future<List<int>> frame(String role) async {
       final r = await Process.run(ffmpeg, [
         '-v',

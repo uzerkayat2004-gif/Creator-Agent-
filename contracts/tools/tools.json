@@ -1787,7 +1787,7 @@
     {
       "id": "ca_timeline",
       "label": "Edit a private timeline",
-      "description": "Read the active item before editing. On explicit request only, import a current edit plan, edit at integer frames, preview or finish privately. Supply the version read. Optional ops use {op,id,start,end,assetId,sourceIn} for replace, {op,id,frame} for split or reorder, {op,id,text} for caption, {op,scale} for captionSize. Check status before reporting a render.",
+      "description": "Read the active item before editing. On explicit request only, import a current edit plan, edit at integer frames, preview or finish privately. Supply the version read. Optional ops use {op,id,start,end,assetId,sourceIn} for replace, {op,id,frame} for split or reorder, {op,id,text} for caption, {op,scale} for captionSize. For align use one op {op,id,referenceId} to measure audio or {op,id,sourceMarker,targetMarker} with supplied timeline frames. Never guess markers. Check status before reporting a render.",
       "effect": "media",
       "roles": [
         "project-manager"
@@ -1841,6 +1841,10 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128
+          },
+          "captions": {
+            "type": "string",
+            "enum": ["clean", "burned"]
           },
           "ops": {
             "type": "array",
