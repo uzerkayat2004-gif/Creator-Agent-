@@ -20,6 +20,8 @@ import 'timeline_store.dart';
 /// The render step belongs to PrivateWork. It owns scheduling, retry budget,
 /// interruption recovery and the creator's ordinary pause and stop controls.
 class ProductionJob {
+  static const _captionLayout = 'safe-bands-v1';
+
   ProductionJob(
     this.owner, {
     required this.launch,
@@ -516,6 +518,7 @@ class ProductionJob {
                 j['variant'] == variant &&
                 j['quality'] == action &&
                 j['captions'] == captions &&
+                (captions != 'burned' || j['captionLayout'] == _captionLayout) &&
                 const {'awaiting_review', 'reviewed'}.contains(j['status']),
           )
           .firstOrNull;
@@ -680,6 +683,7 @@ class ProductionJob {
       'payloadKey': selected.payloadKey(variant),
       'quality': quality,
       'captions': captions,
+      if (captions == 'burned') 'captionLayout': _captionLayout,
       'phase': 'planned',
       'inputVersion': ws.goalInputVersion(ws.contentItem(selected.itemId)!),
       'policyVersion': WorkspacePolicy.fromLegacyProject(project).policyVersion,
@@ -950,6 +954,10 @@ class ProductionJob {
           /* A progress report is advisory. */
         }
       });
+      if (burned && job['captionLayout'] != _captionLayout) {
+        if (receipt.existsSync()) receipt.deleteSync();
+        job['captionLayout'] = _captionLayout;
+      }
       if (receipt.existsSync()) {
         final prior = jsonDecode(receipt.readAsStringSync()) as Map;
         final output = prior['path'] as String?;

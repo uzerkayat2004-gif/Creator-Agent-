@@ -301,6 +301,7 @@ class Timeline(Worker):
                 require(track["id"] in self.audio, "Supply the missing voice track.", "missing_input")
         self.cache.mkdir(parents=True, exist_ok=True)
         self.renders.mkdir(exist_ok=True)
+        self.bands = {}
 
     def verify(self):
         require(json.loads(self.path.read_text(encoding="utf-8-sig")) == self.doc,
@@ -367,6 +368,11 @@ class Timeline(Worker):
 
     def layout(self, clip):
         return self.variant.get("layouts", {}).get(clip["id"]) or clip.get("layout") or {}
+
+    def caption_bands(self, cue):
+        if cue["id"] not in self.bands:
+            self.bands[cue["id"]] = caption_bands(self, cue)
+        return self.bands[cue["id"]]
 
     def active(self, a, b):
         for clip in self.clips:
@@ -565,10 +571,48 @@ def cue_text(cue):
     return (f"{speaker}: " if speaker else "") + cue["text"].strip()
 
 
+def vertical_padding(video, w, h):
+    """Match picture()'s autorotation, square pixels and centered contain fit."""
+    sw, sh = video["width"], video["height"]
+    rotation = next((s["rotation"] for s in video.get("side_data_list", [])
+                     if "rotation" in s), video.get("tags", {}).get("rotate", 0))
+    try:
+        rotation = float(rotation)
+    except (ValueError, TypeError):
+        return 0
+    if not sw or not sh or rotation % 90:
+        return 0
+    sar = video.get("sample_aspect_ratio") or ""
+    ratio = Fraction(sar.replace(":", "/")) if re.fullmatch(r"[1-9]\d*:[1-9]\d*", sar) else 1
+    if rotation % 180:
+        sw, sh, ratio = sh, sw, 1/ratio
+    sw = max(2, math.floor(sw*ratio/2+.5)*2)
+    return max(0, math.floor((h-w*sh/sw)/2))
+
+
+def caption_bands(job, cue):
+    """Intersect clear space over the entire cue, including transition tails."""
+    top, bottom = job.h, 0
+    for clip in job.active(max(job.a, cue["start"]), min(job.b, cue["end"])):
+        if clip["trackId"] in job.audio:
+            continue
+        layout = job.layout(clip)
+        _, y, w, h = rectangle(job, layout)
+        pad = 0
+        if not (clip.get("generator") or layout.get("zoom") or layout.get("fit") == "cover"):
+            video = stream(job.probes[job.sources[clip["assetId"]]], "video")
+            pad = vertical_padding(video, w, h)
+        top, bottom = min(top, y+pad), max(bottom, y+h-pad)
+    if not bottom:
+        return ()
+    gap = max(3, math.ceil(min(job.w, job.h)*.005))
+    return [(bottom+gap, math.floor(job.h*.88)), (math.floor(job.h*.08)+2, top-gap)]
+
+
 def caption_image(job, cue):
     from PIL import Image, ImageDraw
 
-    style = job.variant.get("captionStyle") or job.doc.get("captionStyle") or {}
+    style = {**(job.doc.get("captionStyle") or {}), **(job.variant.get("captionStyle") or {})}
     size = style.get("fontSize")
     scale = bounded(style.get("scale", 1), .5, 2)
     if size:
@@ -576,17 +620,42 @@ def caption_image(job, cue):
     w, h = job.w, job.h
     margin = int(min(w, h)*.019)
     draw = ImageDraw.Draw(Image.new("L", (1, 1)))
-    text, font = lines_for(draw, cue_text(cue), max(10, round(min(w, h)*.053*scale)),
-                           .77*w, 3)
-    box = draw.multiline_textbbox((0, 0), text, font, align="center")
-    img = Image.new("RGBA", (math.ceil(box[2]-box[0])+margin*2, math.ceil(box[3]-box[1])+margin*2))
+    point = max(10, round(min(w, h)*.053*scale))
+
+    def measure(pt):
+        text, font = lines_for(draw, cue_text(cue), pt, .77*w, 3)
+        box = draw.multiline_textbbox((0, 0), text, font, align="center")
+        return text, font, box, math.ceil(box[3]-box[1])
+
+    text, font, box, height = measure(point)
+    bottom = bounded(style.get("bottom", .2), .12, .65)
+    inset = margin
+    y = round(h*(1-bottom)) - height - 2*inset
+    if "bottom" not in style:
+        # Prefer the lower band. Tighten padding before reducing type; an
+        # explicit font size or scale is never reduced for placement.
+        floor = point if size or "scale" in style else max(10, math.ceil(.8*point))
+        minimum = max(1, round(min(w, h)*.006))
+        for lo, hi in job.caption_bands(cue):
+            if hi-lo < 2*minimum+1:
+                continue
+            for pt in range(font.size, min(font.size, floor)-1, -1):
+                candidate = measure(pt) if pt != font.size else (text, font, box, height)
+                pad = min(margin, (hi-lo-candidate[3])//2)
+                if pad >= minimum and candidate[1].size >= min(font.size, floor):
+                    text, font, box, height = candidate
+                    inset = pad
+                    y = max(lo, min(round(h*(1-bottom))-height-2*inset, hi-height-2*inset))
+                    break
+            else:
+                continue
+            break
+    img = Image.new("RGBA", (math.ceil(box[2]-box[0])+margin*2, height+inset*2))
     draw = ImageDraw.Draw(img)
     draw.rounded_rectangle((0, 0, img.width-1, img.height-1), radius=margin,
                            fill=style.get("background", "#091827ed"))
-    draw.multiline_text((margin-box[0], margin-box[1]), text, font=font,
+    draw.multiline_text((margin-box[0], inset-box[1]), text, font=font,
                         fill=style.get("color", "#fffdf4"), align="center")
-    bottom = bounded(style.get("bottom", .2), .12, .65)
-    y = round(h*(1-bottom)) - img.height
     require(y > h*.08, "Move the caption inside the safe area.", "text_overflow")
     return img, (w-img.width)//2, y
 
@@ -1021,6 +1090,7 @@ def cache_entry(job, a, b, clips, cues, temp):
                  [job.assets[c["assetId"]] for c in clips if c.get("assetId")],
                  [(job.layout(c), job.tails.get(c["id"], 0)) for c in clips],
                  cues, (job.variant.get("captionStyle"), job.doc.get("captionStyle")) if cues else None,
+                 [job.caption_bands(c) for c in cues],
                  bool(job.audio)]
     key = digest(signature)
     # Short leaf names allow space for the Windows user and item directories.

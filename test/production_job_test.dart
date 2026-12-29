@@ -268,6 +268,14 @@ void main() {
       expect(store.load(item)!.data['captionStyle']['scale'], 0.85);
     },
   );
+  test('a new preview refreshes a legacy burned caption layout once', () async {
+    final old = await run('preview');
+    old.remove('captionLayout');
+    final fresh = await run('preview');
+    expect(fresh['id'], isNot(old['id']));
+    expect((await run('preview'))['id'], fresh['id']);
+    expect(toolkit.count('timeline_render'), 2);
+  });
   test('replay and recovery reuse both renders, sidecars, stems and one revision', () async {
     final j = await run('finish', key: 'same');
     expect(j['phase'], 'ready_for_review', reason: '$j');

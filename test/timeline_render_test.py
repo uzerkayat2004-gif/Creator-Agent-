@@ -59,6 +59,30 @@ def reaction(markers):
     )
 
 
+class CaptionPlacement(unittest.TestCase):
+    def test_upper_band_and_readable_floor(self):
+        job = SimpleNamespace(w=800, h=800, variant={}, doc={},
+                              caption_bands=lambda _: [(680, 700), (72, 240)])
+        cue = dict(text="Stay legible")
+        with patch.object(tr, "local_font", wraps=tr.local_font) as fonts:
+            img, _, y = tr.caption_image(job, cue)
+            self.assertGreater(y, .08*job.h)
+            self.assertLessEqual(y+img.height, 240)
+            self.assertGreaterEqual(min(call.args[0] for call in fonts.call_args_list),
+                                    .8*round(.053*job.w))
+            fonts.reset_mock()
+            job.variant["captionStyle"] = dict(scale=1.2)
+            tr.caption_image(job, cue)
+            self.assertEqual({call.args[0] for call in fonts.call_args_list},
+                             {round(.053*job.w*1.2)})
+
+    def test_padding_uses_rotated_display_aspect(self):
+        video = dict(width=360, height=640, side_data_list=[dict(rotation=-90)])
+        self.assertEqual(tr.vertical_padding(video, 640, 640), 140)
+        video.update(sample_aspect_ratio="2:1")
+        self.assertEqual(tr.vertical_padding(video, 640, 640), 0)
+
+
 class WorkspaceRecovery(unittest.TestCase):
     def setUp(self):
         BUILD.mkdir(exist_ok=True)
@@ -265,6 +289,51 @@ class Render(unittest.TestCase):
         self.assertLess(report["measured"]["peakDb"], 0)
         self.assertFalse(report["ok"])
         self.assertIn("duplicate_audio", {finding["code"] for finding in report["findings"]})
+
+    def test_square_caption_clears_footage_and_respects_styles(self):
+        self.doc["clips"] = [self.doc["clips"][0], self.doc["clips"][2]]
+        square = self.doc["variants"]["square"] = dict(canvas=dict(width=1080, height=1080))
+        cue = self.doc["captions"][0]
+        cue.pop("speaker")
+        cue["text"] = fixture.LESSONS[7][0]+". Follow the white dot."
+
+        def position():
+            job = tr.Timeline(self.root, dict(timelinePath=self.save(), variant="square"))
+            img, x, y = tr.caption_image(job, cue)
+            self.assertGreater(y, .08*job.h)
+            self.assertGreater(x, 0)
+            self.assertLessEqual(y+img.height, round(.88*job.h))
+            return y, y+img.height, img.width
+
+        top, bottom, width = position()
+        self.assertGreater(top, (1080+1080*540/960)/2)
+        self.doc["captionStyle"] = dict(bottom=.2)
+        square["captionStyle"] = dict(color="#ffffff")
+        _, explicit, default_width = position()
+        self.assertEqual(explicit, round(.8*1080))
+        self.assertGreaterEqual(width, default_width*.75)
+        square["captionStyle"] = dict(bottom=.25, scale=.8)
+        self.assertEqual(position()[1], round(.75*1080))
+        del self.doc["captionStyle"]
+        del square["captionStyle"]
+        square["layouts"] = {"screen": dict(fit="cover")}
+        self.assertEqual(position()[1], explicit)
+        square["layouts"] = {"screen": dict(zoom={"from": 1, "to": 2})}
+        self.assertEqual(position()[1], explicit)
+
+    def test_caption_spanning_cut_invalidates_both_chapters(self):
+        self.doc["canvas"] = dict(width=640, height=640)
+        self.doc["captions"] = self.doc["captions"][:1]
+        self.doc["captions"][0].update(start=285, end=315)
+        screen, _, mic = self.doc["clips"][:3]
+        self.doc["clips"] = [dict(screen, end=300), dict(screen, id="next", start=300), mic]
+        first = self.success(range=[285, 315])
+        self.doc["clips"][1]["layout"] = dict(fit="cover")
+        changed = self.success(range=[285, 315])
+        self.assertNotEqual(first["chapters"][0]["cacheKey"], changed["chapters"][0]["cacheKey"])
+        self.assertEqual([c["reused"] for c in changed["chapters"]], [False, False])
+        retry = self.success(range=[285, 315])
+        self.assertEqual([c["reused"] for c in retry["chapters"]], [True, True])
 
     def test_clean_subtitle_error_and_rights(self):
         clean = self.success(captions="clean", range=[90, 240])
