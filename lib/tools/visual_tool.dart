@@ -145,6 +145,28 @@ final class VisualTool {
     return current.keys.every((k) => current[k] == asset[k]);
   }
 
+  bool canExport(Data variant, Data? asset) {
+    final item = variant['itemId'] as String;
+    final binding = _binding(variant['accountRef'], variant['destination']);
+    if (!allowed() ||
+        variant['projectId'] != project ||
+        activeItem != null && item != activeItem ||
+        binding !=
+            (variant['bindingVersion'] ??
+                (variant['accountRef'] == 'private-local' ? 'local' : null))) {
+      return false;
+    }
+    if (asset == null) return true;
+    final generated = (variant['assets'] as List).any(
+      (a) => a['path'] == asset['path'] && a['sha256'] == asset['sha256'],
+    );
+    if (!generated) return _canUse(item, asset, export: true);
+    _verifiedFile(item, asset);
+    return asset['rightsStatus'] == 'creatorOwned' &&
+        asset['projectId'] == project &&
+        asset['itemId'] == item;
+  }
+
   Data _page(String item, Data data) {
     final page = Map<String, dynamic>.from(data);
     final assetId = page.remove('imageId');
@@ -261,22 +283,9 @@ final class VisualTool {
     }
     bool current() => allowed() && _binding(account, destination) == binding;
     if (action == 'export') {
-      final result = await studio.export(
-        post!,
-        [channel],
-        grantCurrent: (variant, asset) {
-          if (!current()) return false;
-          if (asset == null) return true;
-          final generated = (variant['assets'] as List).any(
-            (a) => a['path'] == asset['path'] && a['sha256'] == asset['sha256'],
-          );
-          if (!generated) return _canUse(item, asset, export: true);
-          _verifiedFile(item, asset);
-          return asset['rightsStatus'] == 'creatorOwned' &&
-              asset['projectId'] == project &&
-              asset['itemId'] == item;
-        },
-      );
+      final result = await studio.export(post!, [
+        channel,
+      ], grantCurrent: canExport);
       if (result['ok'] != true) return result;
       workspace.add(
         thread,

@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:crypto/crypto.dart';
+
 import '../../data/workspace.dart';
 import '../../data/workspace_contracts.dart';
 import '../../tools/creator_toolkit.dart';
@@ -886,7 +888,11 @@ class ProductionJob {
       final files = [file.path];
       job['files'] = files;
       job['fileVersion'] = ws.mediaVersion(files);
-      if (!preview) _review(job, t, file);
+      if (!preview) {
+        job['videoSha256'] = (await sha256.bind(file.openRead()).first).toString();
+        check();
+        _review(job, t, file);
+      }
       steps[2]['status'] = 'done';
       job['phase'] = preview ? 'preview_ready' : 'ready_for_review';
       job['status'] = 'awaiting_review';
