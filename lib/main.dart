@@ -3941,7 +3941,7 @@ class _DeskState extends State<Desk> {
                     ('/goal ', 'Run full Goal pipeline'),
                     ('/research', 'YouTube + web trends'),
                     ('/script', '5-shot plan / voiceover'),
-                    ('/render', 'HyperFrames 9:16 MP4'),
+                    ('/render', 'HyperFrames MP4'),
                     ('/cover', 'Pillow cover PNG'),
                     ('/tools', 'Tools health check'),
                     ('/models', 'Models'),

@@ -60,7 +60,7 @@ void main() {
     expect(humanizeToolName('ca_youtube_search', status: 'running'), 'Searching YouTube');
     expect(humanizeToolName('ca_youtube_search', status: 'error'), 'YouTube search failed');
     expect(humanizeToolName('ca_add_source'), 'Saved project source');
-    expect(humanizeToolName('ca_render_hyperframes', status: 'running'), 'Rendering 9:16 MP4');
+    expect(humanizeToolName('ca_render_hyperframes', status: 'running'), 'Rendering MP4');
     expect(humanizeToolName('ca_browser_snapshot'), 'Captured page snapshot');
   });
 

@@ -166,6 +166,23 @@ void main() {
     expect(ws.find(a)!['team'], [0]);
   });
 
+  test('Shot lists preserve fractional inserts and long scenes beyond shot 25', () async {
+    final shots = [
+      for (var i = 0; i < 26; i++)
+        {'visual': 'Arch $i', 'durationSec': i == 25 ? 75.5 : 0.5},
+    ];
+    final result = await host.dispatch('ca_set_shots', {'projectId': a, 'shots': shots}, as('$a/0'));
+    expect(result['ok'], isTrue, reason: '$result');
+    final saved = ws.projectShots(ws.find(a)!);
+    expect(saved.map((s) => s['durationSec']), shots.map((s) => s['durationSec']));
+    final invalid = await host.dispatch('ca_set_shots', {
+      'projectId': a,
+      'shots': [...shots, {'durationSec': 0}],
+    }, as('$a/0'));
+    expect(invalid['ok'], isFalse);
+    expect(ws.projectShots(ws.find(a)!), hasLength(26));
+  });
+
   test('Arguments follow the full contract, including nested values', () async {
     Future<Object?> error(String tool, Map<String, dynamic> args, String thread) async =>
         (await host.dispatch(tool, args, as(thread)))['error'];

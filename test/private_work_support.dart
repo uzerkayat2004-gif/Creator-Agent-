@@ -197,6 +197,8 @@ class WorkToolkit extends CreatorToolkit {
       );
   final bool media;
   final calls = <String>[], errors = <String>[];
+  Data? renderArgs;
+  (int, int) measuredCanvas = (1080, 1920);
   Set<String> failing = {};
   Future<void> Function(String tool)? before;
   List<Data>? results;
@@ -230,6 +232,9 @@ class WorkToolkit extends CreatorToolkit {
     Duration timeout = const Duration(seconds: 120),
   }) async {
     calls.add(tool);
+    if (tool == 'render_hyperframes' || tool == 'assemble_timeline') {
+      renderArgs = args;
+    }
     await before?.call(tool);
     if (failing.contains(tool)) return {'ok': false, 'error': 'Synthetic failure.'};
     final out = outputDirFor(projectId);
@@ -296,7 +301,7 @@ class WorkToolkit extends CreatorToolkit {
         'info': {
           'format': {'duration': '$length'},
           'streams': [
-            {'codec_type': 'video', 'width': 1080, 'height': 1920},
+            {'codec_type': 'video', 'width': measuredCanvas.$1, 'height': measuredCanvas.$2},
             {'codec_type': 'audio'},
           ],
         },

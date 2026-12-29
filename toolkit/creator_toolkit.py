@@ -531,7 +531,7 @@ def probe_capabilities(_args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
         {"id": "transcribe_audio", "name": "Whisper Captions (whisper.cpp / faster-whisper)", "roles": ["Producer", "Editor"], "ready": find_bin("whisper-cli") is not None or has_py_mod("faster_whisper"), "detail": "Bundled whisper.cpp small, then faster-whisper"},
         {"id": "video_edit", "name": "FFmpeg Editing (trim, reframe 9:16, captions, silence)", "roles": ["Editor"], "ready": ffmpeg is not None, "detail": f"ffmpeg={ffmpeg or 'missing'}"},
         {"id": "media_probe", "name": "Media Probe & Frame Extractor (FFmpeg)", "roles": ["Editor", "Designer"], "ready": ffmpeg is not None, "detail": f"ffmpeg={ffmpeg or 'missing'}, ffprobe={ffprobe or 'ffmpeg fallback'}"},
-        {"id": "render_hyperframes", "name": "HyperFrames HTML->MP4 9:16 Renderer", "roles": ["Editor", "Producer"], "ready": pw_ok and ffmpeg is not None, "detail": f"Chromium ({Path(chromium_exe).name}) + FFmpeg" if chromium_exe else "Missing Chromium/Chrome"},
+        {"id": "render_hyperframes", "name": "HyperFrames HTML->MP4 Renderer", "roles": ["Editor", "Producer"], "ready": pw_ok and ffmpeg is not None, "detail": f"Chromium ({Path(chromium_exe).name}) + FFmpeg" if chromium_exe else "Missing Chromium/Chrome"},
         {"id": "render_diagram", "name": "Diagram & Chart Renderer (HTML/SVG -> PNG)", "roles": ["Analyst", "Designer", "Producer"], "ready": pw_ok, "detail": "Crisp 1080x1920 / 1280x720 charts & explainer visuals"},
         {"id": "scaffold_remotion", "name": "Remotion React Video Scaffold", "roles": ["Editor"], "ready": node is not None, "detail": "Creates editable React/Remotion project from shots"},
         {"id": "assemble_timeline", "name": "FFmpeg timeline", "roles": ["Editor", "Producer"], "ready": ffmpeg is not None, "detail": "Scene assets, narration, burned captions"},
@@ -1922,7 +1922,7 @@ def generate_cover(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# 8. Editor: HyperFrames-style deterministic HTML/CSS -> 1080x1920 MP4
+# 8. Editor: HyperFrames-style deterministic HTML/CSS -> MP4
 # ---------------------------------------------------------------------------
 
 def _srt_cues(path: str, words_per_card: int = 6) -> list[dict[str, Any]]:
@@ -2006,7 +2006,9 @@ def _diagram_html(spec: Any) -> str:
             '<path class="tip" d="M0 0L10 5L0 10z"/></marker></defs>' + "".join(out) + "</svg>")
 
 
-def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str = "twilight", cues: list[dict[str, Any]] | None = None) -> tuple[str, float]:
+def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str = "twilight",
+                            cues: list[dict[str, Any]] | None = None, *,
+                            width: int = 1080, height: int = 1920) -> tuple[str, float]:
     themes = {
         "twilight": ("#0d1324", "#1e2948", "#f6f7fb", "#bfa9ff", "#62e0b6"),
         "editorial": ("#14110f", "#2a201b", "#f8f4ed", "#ffb86c", "#f97316"),
@@ -2017,7 +2019,11 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
     scenes, blocks = [], []
     plain = ("middle", "low", "high")
     for i, s in enumerate(shots):
-        dur = max(1.5, min(float(s.get("durationSec") or 4), 15.0))
+        dur = s.get("durationSec", 4)
+        if type(dur) not in (float, int) or not 1/30 <= dur <= 3600:
+            raise ValueError(f"Scene {i+1} needs a duration of one frame to one hour.")
+        if total + dur > 3600 + 1e-6:
+            raise ValueError("Split the plan into cuts of up to one hour.")
         spoken = str(s.get("narration") or "").strip()
         headline = str(s.get("caption") or "").strip()
         diagram = _diagram_html(s.get("diagram"))
@@ -2035,7 +2041,7 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
             + (f'<h1 class="step" style="font-size:{size}px">{html.escape(headline)}</h1>' if headline else "")
             + (f'<div class="diagram">{diagram}</div>' if diagram else "") + "</section>"
         )
-        scenes.append({"index": len(scenes) + 1, "caption": headline, "start": round(total, 3), "end": round(total + dur, 3), "words": headline if _same_words(headline, spoken) else ""})
+        scenes.append({"index": len(scenes) + 1, "caption": headline, "start": round(total, 9), "end": round(total + dur, 9), "words": headline if _same_words(headline, spoken) else ""})
         total += dur
     if cues is None:
         cues = []
@@ -2058,7 +2064,7 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
 <style>
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   html, body {{
-    width: 1080px; height: 1920px; overflow: hidden; color: {fg};
+    width: {width}px; height: {height}px; overflow: hidden; color: {fg};
     font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
     background: linear-gradient(165deg, {bg1} 0%, {bg2} 65%, {bg1} 100%);
   }}
@@ -2093,6 +2099,21 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
   .drawing text {{ fill: {fg}; stroke: none; font-size: 6px; font-weight: 700; text-anchor: middle; }}
   #said {{ position: absolute; left: 96px; right: 96px; bottom: 400px; min-height: 150px; display: flex; align-items: center; justify-content: center; }}
   #said span {{ font-size: 60px; font-weight: 700; line-height: 1.22; text-align: center; text-wrap: balance; padding: 16px 34px; border-radius: 24px; background: rgba(5,8,18,.72); }}
+  @media (max-height: 1350px) {{
+    .scene {{ inset: 8% 8% 28%; gap: 2vh; }}
+    .steps {{ gap: 8px; }}
+    .box {{ padding: 10px 16px; font-size: 40px; }}
+    .timeline {{ gap: 22px; }}
+    .stop {{ font-size: 42px; }}
+    .side {{ padding: 18px; gap: 12px; }}
+    #said {{ left: 8%; right: 8%; bottom: 7%; min-height: 16%; }}
+    #said span {{ font-size: 48px; overflow-wrap: anywhere; }}
+  }}
+  @media (orientation: landscape) {{
+    .drawn {{ display: grid; grid-template-columns: 2fr 3fr; grid-template-rows: auto 1fr; column-gap: 5vw; }}
+    .drawn h1 {{ align-self: center; }}
+    .diagram {{ grid-area: 1 / 2 / 3 / 3; min-width: 0; }}
+  }}
 </style>
 </head>
 <body>
@@ -2110,14 +2131,15 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
   }} }});
   const ease = x => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
   window.__renderAt = function(t) {{
-    const now = Math.max(0, Math.min(TOTAL, t));
+    const now = Math.max(0, Math.min(TOTAL, t)) + 1e-8;
     SCENES.forEach((s, i) => {{
       const on = now >= s.start && (now < s.end || i === SCENES.length - 1);
       const last = i === SCENES.length - 1;
-      views[i].style.opacity = !on ? 0 : last ? 1 : ease((s.end - now) / .25);
+      const brief = s.end - s.start < 1;
+      views[i].style.opacity = !on ? 0 : last || brief ? 1 : ease((s.end - now) / .25);
       if (!on) return;
       parts[i].forEach((e, n) => {{
-        const p = i === 0 && n < 2 ? 1 : ease((now - s.start - Math.min(n * .16, (s.end - s.start) * .4)) / .45);
+        const p = brief || n < 2 ? 1 : ease((now - s.start - Math.min(n * .16, (s.end - s.start) * .4)) / .45);
         e.style.opacity = p;
         if (!e.ownerSVGElement) e.style.transform = `translateY(${{((1 - p) * 46).toFixed(1)}}px)`;
       }});
@@ -2125,6 +2147,7 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
     const cue = CUES.find(c => now >= c.start && now < c.end && c.text);
     said.textContent = cue ? cue.text : '';
     said.style.display = cue ? '' : 'none';
+    if (TOTAL > 60) return;
     orb1.style.transform = `translate(${{Math.sin(now * .6) * 60}}px, ${{Math.cos(now * .4) * 50}}px)`;
     orb2.style.transform = `translate(${{Math.cos(now * .5) * 60}}px, ${{Math.sin(now * .4) * 50}}px)`;
   }};
@@ -2136,14 +2159,59 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
     return doc, total
 
 
+def _capture_composition(page, folder: Path, fps: int, count: int) -> tuple[list[str], int]:
+    # Long cuts hold their background. Capture only animation ranges and cue
+    # changes; FFmpeg holds each static frame to the next absolute boundary.
+    frames = page.evaluate("""([fps, count]) => {
+      if (TOTAL <= 60) return null;
+      const index = t => Math.ceil(t * fps - 1e-6);
+      const changes = new Set([0]);
+      SCENES.forEach((s, i) => {
+        const stop = index(s.end);
+        changes.add(index(s.start));
+        if (s.end-s.start < 1) return;
+        const settle = parts[i].length <= 2 ? index(s.start) :
+          index(s.start + Math.min(.16 * parts[i].length, (s.end-s.start)*.4) + .45);
+        for (let f=index(s.start); f<Math.min(settle+1, stop); ++f) changes.add(f);
+        if (i < SCENES.length - 1)
+          for (let f=index(s.end-.25); f<stop; ++f) changes.add(f);
+      });
+      for (const c of CUES) { changes.add(index(c.start)); changes.add(index(c.end)); }
+      return [...changes].filter(f => f >= 0 && f < count).sort((a,b) => a-b);
+    }""", [fps, count])
+    indices = frames if frames else range(count)
+    manifest = []
+    for n, idx in enumerate(indices):
+        if n % 60 == 0 and shutil.disk_usage(folder).free < 128 * 1024**2:
+            raise OSError("Not enough room for frame capture. Free disk space and retry.")
+        name = f"f_{idx:05d}.jpg"
+        page.evaluate("t => window.__renderAt(t)", idx / fps)
+        page.screenshot(path=str(folder / name), type="jpeg", quality=88)
+        if frames:
+            end = frames[n+1] if n+1 < len(frames) else count
+            micros = round(end * 1e6 / fps) - round(idx * 1e6 / fps)
+            manifest.extend([f"file {name}", f"option framerate {fps}", f"duration {micros / 1e6:.6f}"])
+    if not frames:
+        return ["-framerate", str(fps), "-i", str(folder / "f_%05d.jpg")], count
+    # Only generated numeric frame names enter this manifest, never media paths.
+    manifest.extend([f"file {name}", f"option framerate {fps}"])
+    path = folder / "frames.ffconcat"
+    path.write_text("\n".join(manifest) + "\n", encoding="ascii")
+    return ["-f", "concat", "-safe", "0", "-i", str(path)], len(frames)
+
+
 def render_hyperframes(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     ffmpeg = find_bin("ffmpeg")
     if not ffmpeg or not has_py_mod("playwright"):
         return {"ok": False, "error": "Playwright Chromium and FFmpeg are both required for HyperFrames rendering."}
     title = str(args.get("title") or "Creator Short").strip()
     shots = args.get("shots")
-    if not isinstance(shots, list) or not shots:
+    if not isinstance(shots, list) or not shots or not all(isinstance(s, dict) for s in shots):
         return {"ok": False, "error": "Provide at least 1 shot in shots[]."}
+    vw, vh = args.get("width", 1080), args.get("height", 1920)
+    if type(vw) is not int or type(vh) is not int or (vw, vh) not in (
+            (1080, 1920), (1920, 1080), (1080, 1080), (1080, 1350)):
+        return {"ok": False, "error": "Choose a portrait, landscape, square or 4:5 canvas."}
     theme = str(args.get("theme") or "twilight")
     audio_path = str(args.get("audioPath") or "").strip()
     fps = max(8, min(int(args.get("fps") or 12), 30))
@@ -2159,11 +2227,15 @@ def render_hyperframes(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         if not Path(audio_path).is_file():
             return {"ok": False, "error": "Voiceover file is missing."}
         audio_sec, present = audio_info(Path(audio_path))
-        if not present or not 0 < audio_sec <= 600:
-            return {"ok": False, "error": "Provide a readable voiceover of up to 10 minutes."}
+        if not present or not 0 < audio_sec <= 3600:
+            return {"ok": False, "error": "Provide a readable voiceover of up to one hour."}
     captions = str(args.get("captionsPath") or "").strip()
     cues = _srt_cues(captions) if captions and Path(captions).is_file() else None
-    doc, total_sec = _build_hyperframes_html(title, shots, theme=theme, cues=cues or None)
+    try:
+        doc, total_sec = _build_hyperframes_html(title, shots, theme=theme, cues=cues or None,
+                                                 width=vw, height=vh)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
     target_sec = max(total_sec, audio_sec)
     stamp = time.time_ns()
     slug = safe_slug(title, "short")
@@ -2171,41 +2243,35 @@ def render_hyperframes(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     mp4_path = out_dir / f"hyperframes-{slug}-{stamp}.mp4"
     html_path.write_text(doc, encoding="utf-8")
 
-    # Fast deterministic frame capture scaled neatly (540x960 upscale or native 1080x1920)
     scale = float(args.get("scale") or 1.0)
-    vw, vh = (1080, 1920)
-    frame_count = max(1, int(total_sec * fps))
+    if any(s.get("durationSec", 4) < 1 / fps for s in shots):
+        fps = 30
+    frame_count = max(1, round(total_sec * fps))
 
     chromium_exe = _find_chromium_exe()
     if not chromium_exe:
         return {"ok": False, "error": "No Chromium/Chrome executable found for HyperFrames rendering."}
     from playwright.sync_api import sync_playwright
 
-    with tempfile.TemporaryDirectory(prefix="ca-hf-") as frames_dir:
+    with tempfile.TemporaryDirectory(prefix="ca-hf-", dir=out_dir) as frames_dir:
         try:
             with sync_playwright() as p:
                 browser = p.chromium.launch(headless=True, executable_path=chromium_exe)
                 try:
                     page = browser.new_page(viewport={"width": vw, "height": vh}, device_scale_factor=1.0 if scale >= 0.99 else 0.5)
                     page.goto(html_path.as_uri(), wait_until="load")
-                    for idx in range(frame_count):
-                        t = idx / fps
-                        page.evaluate(f"window.__renderAt({t:.4f})")
-                        page.screenshot(path=os.path.join(frames_dir, f"f_{idx:05d}.jpg"), type="jpeg", quality=88)
+                    before, captured = _capture_composition(page, Path(frames_dir), fps, frame_count)
                 finally:
                     browser.close()
 
-            before = [
-                "-framerate", str(fps),
-                "-i", os.path.join(frames_dir, "f_%05d.jpg"),
-            ]
             if audio_path:
                 before += ["-i", audio_path, "-map", "0:v:0", "-map", "1:a:0", "-af", "apad", "-c:a", "aac"]
-            # Spread the scenes across the full narration. Pad any rounding gap.
-            timing = f"setpts={target_sec * fps / frame_count:.8f}*PTS,tpad=stop_mode=clone:stop_duration=1,"
+            # Hold the last picture for a voice tail without moving earlier cuts.
+            timing = f"fps=30,tpad=stop_mode=clone:stop_duration={target_sec-total_sec+1}"
             before += ["-t", str(target_sec)]
-            before += ["-vf", timing + "fps=30,scale=1080:1920:flags=lanczos,format=yuv420p"]
-            encoder = _encode(ffmpeg, "final export", before, ["-movflags", "+faststart"], mp4_path)
+            before += ["-vf", f"scale={vw}:{vh}:flags=lanczos,format=yuv420p," + timing]
+            encoder = _encode(ffmpeg, "final export", before, ["-movflags", "+faststart"], mp4_path,
+                              timeout=180 + math.ceil(3 * target_sec))
             duration, has_audio = audio_info(mp4_path)
             if (audio_path and not has_audio) or duration + 0.1 < target_sec:
                 return {"ok": False, "error": "Cut is incomplete. Check scene timing and voiceover."}
@@ -2214,10 +2280,10 @@ def render_hyperframes(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
                 "path": str(mp4_path),
                 "compositionHtml": str(html_path),
                 "durationSec": round(duration, 2),
-                "width": 1080,
-                "height": 1920,
+                "width": vw,
+                "height": vh,
                 "hasAudio": has_audio,
-                "framesRendered": frame_count,
+                "framesRendered": captured,
                 "videoEncoder": encoder,
                 "bytes": mp4_path.stat().st_size,
             }

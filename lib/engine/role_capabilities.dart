@@ -66,7 +66,7 @@ const Map<String, String> toolSummaries = {
       'Render 1080x1920 cover / 1280x720 thumbnail PNG (Pillow)',
   'ca_visuals': 'Design or revise private artwork, choose a cover, export or reopen a reviewed package',
   'ca_render_hyperframes':
-      'Render animated HTML->9:16 1080x1920 MP4 (HyperFrames)',
+      'Render animated HTML to MP4 in the requested aspect ratio (HyperFrames)',
   'ca_scaffold_remotion': 'Scaffold editable Remotion React video project',
   'ca_assemble_timeline':
       'Assemble scenes with original audio, narration and captions at the requested dimensions',
@@ -137,7 +137,7 @@ const Map<String, String> roleRuleContracts = {
   'editor': '''
 - Role: Editor (PRD ROL-04, VID-03..04).
 - Read the project shots with `ca_get_shots`, verify media with `ca_media_probe` / `ca_extract_frames`, generate narration audio (ElevenLabs when set up, otherwise local voice) or captions (`ca_transcribe_audio`) if missing.
-- Produce real vertical 9:16 1080x1920 cuts via `ca_assemble_timeline` with narration and burned captions, or `ca_render_hyperframes` when a scene has no asset. Scaffold Remotion only when asked.
+- Pass width and height for the requested canvas (9:16, 16:9, 1:1 or 4:5) to `ca_assemble_timeline` for approved footage or `ca_render_hyperframes` for generated scenes. Keep narration and timed captions. Scaffold Remotion only when asked.
 - NEVER mark a cut ready if required narration, scenes, or assets are missing — report the exact gap.''',
   'designer': '''
 - Role: Designer (PRD ROL-05).

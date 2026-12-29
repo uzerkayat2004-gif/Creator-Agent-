@@ -350,11 +350,11 @@ const toolCatalog = <String, ToolSpec>{
   ),
   'ca_render_hyperframes': ToolSpec(
     id: 'ca_render_hyperframes',
-    label: 'Render HyperFrames 9:16 MP4',
-    description: 'Render a deterministic animated 1080x1920 MP4 Short from the project\'s shots (or provided shots) using HTML/CSS + Playwright Chromium + FFmpeg, optionally muxing voiceover audio.',
+    label: 'Render HyperFrames MP4',
+    description: 'Render a deterministic animated MP4 from project or supplied shots with optional voiceover. Choose width and height together: 1080x1920 (default), 1920x1080, 1080x1080 or 1080x1350.',
     effect: ToolEffect.media,
     roles: ['project-manager', 'editor'],
-    input: {'type': 'object', 'additionalProperties': false, 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'title': {'type': 'string', 'maxLength': 4000}, 'theme': {'type': 'string', 'enum': ['twilight', 'editorial', 'emerald']}, 'audioPath': {'type': 'string', 'maxLength': 4000}, 'captionsPath': {'type': 'string', 'maxLength': 4000}, 'fps': {'type': 'integer', 'minimum': 8, 'maximum': 30}, 'shots': {'type': 'array', 'items': {'type': 'object', 'properties': {'durationSec': {'type': 'number'}, 'visual': {'type': 'string', 'maxLength': 4000}, 'narration': {'type': 'string', 'maxLength': 4000}, 'caption': {'type': 'string', 'maxLength': 4000}, 'diagram': {'type': 'object'}}, 'additionalProperties': false}, 'maxItems': 200}}},
+    input: {'type': 'object', 'additionalProperties': false, 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'title': {'type': 'string', 'maxLength': 4000}, 'theme': {'type': 'string', 'enum': ['twilight', 'editorial', 'emerald']}, 'audioPath': {'type': 'string', 'maxLength': 4000}, 'captionsPath': {'type': 'string', 'maxLength': 4000}, 'width': {'type': 'integer', 'enum': [1080, 1920]}, 'height': {'type': 'integer', 'enum': [1080, 1350, 1920]}, 'fps': {'type': 'integer', 'minimum': 8, 'maximum': 30}, 'shots': {'type': 'array', 'items': {'type': 'object', 'properties': {'durationSec': {'type': 'number'}, 'visual': {'type': 'string', 'maxLength': 4000}, 'narration': {'type': 'string', 'maxLength': 4000}, 'caption': {'type': 'string', 'maxLength': 4000}, 'diagram': {'type': 'object'}}, 'additionalProperties': false}, 'maxItems': 200}}},
   ),
   'ca_scaffold_remotion': ToolSpec(
     id: 'ca_scaffold_remotion',

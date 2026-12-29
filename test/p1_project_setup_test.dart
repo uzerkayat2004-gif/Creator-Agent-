@@ -144,7 +144,7 @@ void main() {
         final b = await bench();
         await b.say(text);
         expect(kinds[b.ws.projects.single['kind'] as int], kind);
-        if (kind == 'Long video') expect(b.last['body'], contains('outside this app'));
+        if (kind == 'Long video') expect(b.last['body'], contains('private cut'));
       });
     }
   });
