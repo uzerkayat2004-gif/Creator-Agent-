@@ -1,110 +1,6 @@
 part of '../main.dart';
 
-const _provenance = {
-  'creator-confirmed': 'Confirmed',
-  'imported': 'Imported',
-  'inferred': 'Inferred',
-};
-
 extension _Round2Ui on _DeskState {
-  Future<void> profileEditor() async {
-    await panel<void>(
-      'Creator profile',
-      (c, u) => [
-        Text(
-          'Your manager uses these when it plans and writes. Each channel keeps its own voice.',
-          style: small,
-        ),
-        gap,
-        for (final field in Round2.profileFields)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '${field.$2}${field.$3.isEmpty || field.$2.contains(field.$3) ? "" : " · ${field.$3}"}',
-                        style: label.copyWith(fontSize: 13.5),
-                      ),
-                    ),
-                    PopupMenuButton<String>(
-                      tooltip: 'Where this came from',
-                      onSelected: (kind) {
-                        ws.setProfileField(
-                          field.$1,
-                          ws.profile[field.$1]?.toString() ?? '',
-                          provenanceKind: kind,
-                        );
-                        ws.save();
-                        u(() {});
-                      },
-                      itemBuilder: (_) => [
-                        for (final kind in _provenance.entries)
-                          PopupMenuItem(value: kind.key, child: Text(kind.value)),
-                      ],
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _provenance[ws.profileProvenance(field.$1)] ?? 'Inferred',
-                              style: caption,
-                            ),
-                            Icon(Icons.expand_more_rounded, size: 16, color: dim),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                TextFormField(
-                  key: ValueKey('profile-${field.$1}'),
-                  initialValue: ws.profile[field.$1]?.toString() ?? '',
-                  minLines: 1,
-                  maxLines: 3,
-                  decoration: const InputDecoration(hintText: 'Not set'),
-                  onChanged: (value) {
-                    ws.setProfileField(field.$1, value, provenanceKind: 'creator-confirmed');
-                    ws.save();
-                  },
-                ),
-              ],
-            ),
-          ),
-        TextButton(
-          onPressed: () {
-            Navigator.pop(c);
-            unawaited(profile());
-          },
-          child: const Text('Review the working interview'),
-        ),
-      ],
-    );
-    refresh();
-  }
-
-  void laterWorkflows() {
-    panel<void>(
-      'Studio workflows',
-      (c, u) => [
-        Text(
-          'Everything here stays on this device. Nothing is sent to anyone.',
-          style: small,
-        ),
-        gap,
-        choose(c, 'Streaming', 'Plan streams, log problems, get a report', Icons.videocam_outlined, streamingDialog),
-        choose(c, 'Sponsors', 'Shortlist, outreach previews, deliverables', Icons.handshake_outlined, sponsorsDialog),
-        choose(c, 'Collaborators', 'Who helps on which project, for 14 days', Icons.group_outlined, collaboratorsDialog),
-        choose(c, 'External connectors', 'Scoped workspace access with revoke', Icons.hub_outlined, connectorsDialog),
-        choose(c, 'Live test notes', 'Record how the app worked in real use', Icons.fact_check_outlined, acceptanceDialog),
-      ],
-    );
-  }
-
   /// Asks for a few lines of text. The first field is required.
   Future<List<String>?> _form(String title, List<String> labels, String save) async {
     final values = List.filled(labels.length, '');
@@ -146,6 +42,7 @@ extension _Round2Ui on _DeskState {
     );
   }
 
+  // ignore: unused_element
   void streamingDialog() {
     panel<void>(
       'Streaming',
@@ -210,6 +107,7 @@ extension _Round2Ui on _DeskState {
     );
   }
 
+  // ignore: unused_element
   void sponsorsDialog() {
     panel<void>(
       'Sponsors',
@@ -261,6 +159,7 @@ extension _Round2Ui on _DeskState {
     );
   }
 
+  // ignore: unused_element
   void collaboratorsDialog() {
     panel<void>(
       'Collaborators',
@@ -307,6 +206,7 @@ extension _Round2Ui on _DeskState {
     );
   }
 
+  // ignore: unused_element
   void connectorsDialog() {
     panel<void>(
       'External connectors',
@@ -347,6 +247,7 @@ extension _Round2Ui on _DeskState {
     );
   }
 
+  // ignore: unused_element
   void acceptanceDialog() {
     panel<void>(
       'Live test notes',
@@ -409,7 +310,10 @@ extension _Round2Ui on _DeskState {
             ? (updates.downloadReceived / updates.downloadTotal).clamp(0.0, 1.0)
             : null;
         return [
-          Text('Creator Agent $creatorAgentVersionLabel', style: label),
+          Text(
+            'Creator Agent $creatorAgentVersionLabel · Phase 5',
+            style: label,
+          ),
           Text(
             updates.updateAvailable
                 ? 'Update available · ${updates.availableVersion}'
@@ -485,7 +389,7 @@ extension _Round2Ui on _DeskState {
   Future<void> openDeepLink(String raw) async {
     final link = raw.trim();
     if (link == 'chat' || link == 'activity') {
-      go(link == 'chat' ? Scene.chat : Scene.activity);
+      go(Scene.chat);
       return;
     }
     if (link == 'tasks') {
@@ -520,6 +424,130 @@ extension _Round2Ui on _DeskState {
     if (project != null) enter(project);
   }
 
+  Future<void> _backgroundSources() async {
+    final link = ctrl.phoneLink;
+    var access = await link.status();
+    if (!mounted) return;
+    ({String topic, int hours, DateTime when, String key})? pending;
+    var query = '';
+    var delay = 0;
+    var busy = false;
+    String? note;
+    List<Data> jobs = [];
+    final initial = await link.sourceChecks();
+    if (!mounted) return;
+    if (initial['ok'] == true) {
+      jobs = (initial['jobs'] as List).cast<Data>();
+    } else {
+      note = 'Could not load previous checks. Refresh before retrying.';
+    }
+    await panel<void>('Background source checks', (c, u) {
+      Future<void> run([Future<Data> Function()? action]) async {
+        if (busy) return;
+        u(() { busy = true; note = null; });
+        try {
+          final response = await action?.call();
+          access = await link.status();
+          final current = await link.sourceChecks();
+          if (!c.mounted) return;
+          jobs = current['ok'] == true ? (current['jobs'] as List).cast<Data>() : [];
+          if (response != null && response['ok'] != true) {
+            note = response['error']?.toString() ?? 'Request unconfirmed. Check the list before retrying.';
+          } else if (current['ok'] != true) {
+            note = 'Could not reload the queue. Refresh before retrying.';
+          }
+        } finally {
+          if (c.mounted) u(() => busy = false);
+        }
+      }
+      return [
+        if (!link.isReader && !Platform.isAndroid && access['ok'] == true) ...[
+          Text('Phone access · ${access['researchPeers'] ?? 0} of ${access['peers']} paired', style: label),
+          Wrap(children: [
+            if (access['peers'] != access['researchPeers'] && access['peers'] != 0)
+              TextButton(onPressed: busy ? null : () async {
+                final server = ctrl.gateway.url;
+                if (await confirm('Allow paired phones?',
+                    'Currently paired phones can request public searches even when this PC is off. They share your daily limit. You can see and cancel their checks. They cannot see desktop checks.',
+                    'Allow searches') && c.mounted && server == ctrl.gateway.url) {
+                  await run(() => link.allowPhoneResearch(true));
+                }
+              }, child: const Text('Allow current phones')),
+            if (access['phoneResearch'] == true)
+              TextButton(onPressed: busy ? null : () async {
+                final server = ctrl.gateway.url;
+                if (await confirm('Stop phone searches?',
+                    'This cancels pending phone checks and erases their results on the server. Desktop searches are kept.',
+                    'Stop and erase') && c.mounted && server == ctrl.gateway.url) {
+                  await run(() => link.allowPhoneResearch(false));
+                }
+              }, child: const Text('Revoke and erase phone checks')),
+          ]),
+        ],
+        if (link.isReader && access['phoneResearch'] != true) ...[
+          Text('On the PC, open Background source checks and allow current phones. Refresh here after pairing.', style: small),
+          TextButton(onPressed: busy ? null : () => run(), child: const Text('Refresh access')),
+        ] else ...[
+        Text('One public Wikipedia search per request. It runs on your connected server, even with this PC off if the server stays online. Results are leads to check, not verified facts or social trends.', style: small),
+        Text('Remote · 5 pending and 12 requests per day across devices. Phone topics and results are visible on the paired PC.', style: small),
+        gap,
+        field('Public topic', (s) => query = s.trim()),
+        Wrap(spacing: 6, children: [
+          for (final h in [0, 1, 8])
+            ChoiceChip(label: Text(h == 0 ? 'Next check' : h == 1 ? 'In 1 hour' : 'In $h hours'),
+              selected: delay == h, onSelected: busy ? null : (_) => u(() => delay = h)),
+        ]),
+        gap,
+        FilledButton(
+          onPressed: busy ? null : () async {
+            final topic = query;
+            if (topic.isEmpty) {
+              u(() => note = 'Enter a public topic first.');
+              return;
+            }
+            final gateway = ctrl.gateway.url;
+            final agreed = await confirm('Share this public topic?',
+              '“$topic”\n\nThe topic goes to ${Uri.tryParse(gateway ?? '')?.host} and Wikipedia. No chats or files are included. The worker removes finished checks after seven days. Cancel here before going offline. Local pause cannot stop a disconnected server.',
+              'Schedule check');
+            if (!c.mounted || !agreed || gateway != ctrl.gateway.url) return;
+            if (pending?.topic != topic || pending?.hours != delay) {
+              pending = (topic: topic, hours: delay,
+                  when: DateTime.now().add(Duration(hours: delay)), key: id());
+            }
+            final request = pending!;
+            await run(() async {
+              final reply = await link.scheduleSourceCheck(topic: request.topic,
+                  when: request.when, requestId: request.key, confirmed: true);
+              if (reply['ok'] == true) pending = null;
+              return reply;
+            });
+          },
+          child: const Text('Review source check'),
+        ),
+        TextButton(onPressed: busy ? null : () => run(), child: Text(busy ? 'Checking…' : 'Refresh status')),
+        if (note != null) Text(note!, style: small.copyWith(color: coral)),
+        for (final job in jobs) ...[
+          const Divider(),
+          Text('${job['payload']['query']}', style: label),
+          Text('Server · ${job['fromPhone'] == true ? 'Phone' : 'PC'} · ${job['status']} · ${DateTime.fromMillisecondsSinceEpoch(job['runAt'] as int).toString().substring(0,16)} local', style: small),
+          if (const {'queued', 'running'}.contains(job['status']))
+            TextButton(onPressed: busy ? null : () => run(() => link.cancelSourceCheck('${job['id']}')),
+              child: const Text('Cancel check')),
+          if (job['result'] case final Map result) ...[
+            if (result['error'] != null) Text('${result['error']}', style: small),
+            if (result['results'] case final List rows) ...[
+              if (rows.isEmpty) const Text('No matching articles.'),
+              for (final row in rows.whereType<Map>())
+                Padding(padding: const EdgeInsets.only(top: 10),
+                  child: SelectableText("${row['title']}\n${row['excerpt']}\n${row['url']}")),
+            ],
+          ],
+        ],
+        ],
+      ];
+    });
+  }
+
   Future<void> pairPhone() async {
     final link = ctrl.phoneLink;
     var address = ctrl.gateway.url ?? '';
@@ -545,7 +573,9 @@ extension _Round2Ui on _DeskState {
       final connected = ctrl.gateway.configured;
       return [
         Text(
-          'Your phone and PC meet at your gateway, a small server you run. It also signs in your channels and writes your brief when the PC is off.',
+          ctrl.gateway.companionOnly
+              ? 'Private companion · Sync and public source checks only. AI work waits for the paired PC. This server cannot publish.'
+              : 'Connect both devices to the same private server. Background work requires that server to stay online.',
           style: small,
         ),
         gapLg,
@@ -602,7 +632,18 @@ extension _Round2Ui on _DeskState {
               onPressed: busy ? null : () => run(() => link.sync(force: true)),
               child: const Text('Check now'),
             ),
+            OutlinedButton.icon(
+              onPressed: busy ? null : _backgroundSources,
+              icon: const Icon(Icons.travel_explore),
+              label: const Text('Background source checks'),
+            ),
           ] else ...[
+            OutlinedButton.icon(
+              onPressed: busy ? null : _backgroundSources,
+              icon: const Icon(Icons.travel_explore),
+              label: const Text('Background source checks'),
+            ),
+            gapLg,
             Text('Pair your phone', style: label),
             const SizedBox(height: 4),
             Text('Open Creator Agent on your phone, go to Settings, then Connect a phone, and enter this code.', style: small),

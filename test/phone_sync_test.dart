@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:creator_agent/data/publishing.dart';
 import 'package:creator_agent/platform/gateway_client.dart';
 import 'package:creator_agent/platform/phone_link.dart';
 import 'package:creator_agent/data/secret_vault.dart';
@@ -121,7 +122,19 @@ void main() {
   }, skip: !_hasNode);
 
   test('REL-01 a phone approval counts only for the version it showed', () async {
-    Data ask(String text) => pcWs.createApproval(action: 'publish', destination: 'X', contentVersion: text, preview: text);
+    final workspaceId = pcWs.create('Phone release fixture', 'Drafts', 1)['id'] as String;
+    Data ask(String text) {
+      final item = pcWs.createContentItem(workspaceId: workspaceId, title: text);
+      final variant = pcWs.ensureVariant(item.id, 'X');
+      final revision = pcWs.commitRevision(itemId: item.id, variantId: variant.id,
+          content: {'text': text});
+      final intent = ReleaseCoordinator(pcWs).proposeReleaseIntent(
+        ownerId: 'fixture', workspaceId: workspaceId, itemId: item.id,
+        variantId: variant.id, revisionId: revision.id, revisionVersion: revision.version,
+        destination: 'X', operation: 'publish',
+      );
+      return pcWs.approvals.firstWhere((a) => a['id'] == intent.id);
+    }
     final kept = ask('First'), changed = ask('Second');
     await pc.setSharing(true);
     await both();
@@ -149,11 +162,11 @@ void main() {
     expect(ready.single.value['text'], 'What is next?');
     final work = ready.single.value as Data..['status'] = 'started'..['from'] = 0;
     pcWs.add('home', 'What is next?', me: true);
-    pcWs.add('home', 'Film the opening.', state: 'complete');
+    pcWs.add('home', 'Film the opening.', state: 'complete')['record'] = 'run-1';
     await both();
     expect(pc.shared.readyAsks(DateTime.now()), isEmpty);
     expect(phoneWs.messages('home').last['state'], 'sent');
-    pc.shared.collectReply(work);
+    pc.shared.collectReply(work, runId: 'run-1', state: 'completed');
     await both();
     await both();
     expect(phoneWs.messages('home').where((m) => m['body'] == 'Film the opening.'), hasLength(1));

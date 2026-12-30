@@ -1,12 +1,15 @@
 import 'dart:io';
 
 import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/engine/capability_policy.dart';
 import 'package:creator_agent/tools/creator_bridge.dart';
 import 'package:creator_agent/ui/channel_panel.dart';
 import 'package:creator_agent/data/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
+
+import 'private_work_support.dart' show offlineSpeech;
 
 class _Media extends CreatorBridgeServer {
   final Directory dir;
@@ -16,18 +19,27 @@ class _Media extends CreatorBridgeServer {
         dataDir: dir.path,
       );
   bool fail = false;
+  bool returnPreviousNarration = false;
+  bool includeCaptionsPath = false;
+  var transcriptionCalls = 0;
+  String? previousNarration;
+  int renderAttempts = 0;
   @override
-  Future<Data> dispatch(String tool, Data args, Data caller) async {
-    if (fail &&
-        (tool == 'ca_render_hyperframes' || tool == 'ca_assemble_timeline')) {
-      return {'ok': false};
+  Future<Data> dispatch(String tool, Data args, Data caller, {CapabilityGrant? grant}) async {
+    if (tool == 'ca_render_hyperframes' || tool == 'ca_assemble_timeline') {
+      renderAttempts++;
+      if (fail) return {'ok': false};
+    }
+    if (tool == 'ca_tts_generate' && returnPreviousNarration) {
+      return {'ok': true, 'path': previousNarration!};
     }
     if (tool == 'ca_media_search') {
       return {'ok': true, 'images': <Map<String, dynamic>>[]};
     }
     if (tool == 'ca_download_asset') return {'ok': false};
     if (tool == 'ca_transcribe_audio') {
-      final file = File('${dir.path}/test.srt')
+      transcriptionCalls++;
+      final file = File('${toolkit.outputDirFor(null).path}/test.srt')
         ..writeAsStringSync('1\n00:00:00,000 --> 00:00:04,000\nA road.\n');
       return {'ok': true, 'srtPath': file.path, 'path': file.path};
     }
@@ -37,8 +49,51 @@ class _Media extends CreatorBridgeServer {
       'ca_generate_cover': 'png',
       'ca_tts_generate': 'mp3',
     }[tool]!;
-    final file = File('${dir.path}/test.$ext')..writeAsStringSync('fixture');
-    return {
+    final name = args['palette'] ?? 'test';
+    final file = File('${toolkit.outputDirFor(null).path}/$name.$ext');
+    if (tool == 'ca_render_hyperframes' || tool == 'ca_assemble_timeline') {
+      final media = await toolkit.invoke('media_check', const {});
+      if (media['ok'] != true) {
+        throw StateError('No working video encoder for the test cut.');
+      }
+      final speech = '${file.path}.wav';
+      await offlineSpeech('A road through the hills.', speech, media['ffmpeg'] as String);
+      final rendered = Process.runSync(media['ffmpeg'] as String, [
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=black:s=1080x1920:r=1:d=45',
+        '-i',
+        speech,
+        '-af',
+        'apad',
+        '-t',
+        '45',
+        '-c:v',
+        media['videoEncoder'] as String,
+        '-pix_fmt',
+        'yuv420p',
+        '-r',
+        '1',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '64k',
+        '-y',
+        file.path,
+      ]);
+      if (rendered.exitCode != 0) {
+        throw StateError(
+          'ffmpeg failed to create the test cut: ${rendered.stderr}',
+        );
+      }
+    } else {
+      file.writeAsStringSync('fixture');
+    }
+    if (tool == 'ca_tts_generate') previousNarration = file.path;
+    final result = <String, dynamic>{
       'ok': true,
       'path': file.path,
       'hasAudio': true,
@@ -47,6 +102,12 @@ class _Media extends CreatorBridgeServer {
       'height': 1920,
       'hasCaptions': true,
     };
+    if (tool == 'ca_tts_generate' && includeCaptionsPath) {
+      final captions = File('${toolkit.outputDirFor(null).path}/test.srt')
+        ..writeAsStringSync('1\n00:00:00,000 --> 00:00:04,000\nA road.\n');
+      result['captionsPath'] = captions.path;
+    }
+    return result;
   }
 }
 
@@ -111,7 +172,7 @@ void main() {
     expect(ws.nextCheck(post, today.add(const Duration(days: 9))).due, isFalse);
   });
   test('Goal blocks unchecked references, missing narration and failed render, then requires current files', () async {
-    final dir = Directory.systemTemp.createTempSync('creator-cut-test');
+    final dir = (Directory('build')..createSync()).createTempSync('creator-cut-test');
     final agent = AgentController(
       workspace: ws,
       dataDir: dir.path,
@@ -121,15 +182,35 @@ void main() {
     agent.bridge = media;
     try {
       final p = ws.create('History', 'Tell a story', 0);
-      Future<Data> run() =>
-          agent.runProjectGoal(project: p, objective: 'Old roads');
-      final ref = ws.addProjectSource(
+      final item = ws.startBrief(
         p,
-        title: 'A reference',
-        status: 'verified',
+        'Old roads',
+        targetDurationSec: 45,
       );
+      Future<Data> run() => agent.runProjectGoal(
+        project: p,
+        itemId: item.id,
+        objective: 'Old roads',
+      );
+      void setSourceReview(bool checked) {
+        final current = ws.contentItem(item.id)!;
+        ws.updateContentItem(
+          current.copyWith(
+            sourceRefs: [
+              {
+                'id': 'a-reference',
+                'title': 'A reference',
+                'url': 'https://example.test/reference',
+                'status': checked ? 'verified' : 'unverified',
+                'reviewedByOwner': checked,
+              },
+            ],
+          ),
+        );
+      }
+      setSourceReview(false);
       expect((await run())['status'], 'needs_input');
-      ref['reviewedByOwner'] = true;
+      setSourceReview(true);
       expect((await run())['status'], 'needs_input');
       ws.replaceProjectShots(p, [
         {
@@ -151,10 +232,24 @@ void main() {
         'awaiting_review',
         reason: stale['reason']?.toString(),
       );
+      expect(media.renderAttempts, 2);
       File(stale['files'][0]).writeAsStringSync('changed bytes');
       expect(ws.resolveApproval(stale['approvalId'], approve: true), isFalse);
       expect(stale['status'], 'needs_input');
+      media.returnPreviousNarration = true;
+      final wrongJob = await run();
+      expect(wrongJob['status'], 'failed');
+      expect(wrongJob['reason'], startsWith('Voiceover failed'));
+      expect(media.renderAttempts, 2);
+      media.returnPreviousNarration = false;
+      media.includeCaptionsPath = true;
+      media.transcriptionCalls = 0;
+      agent.vault.write(
+        'elevenlabs-api-key',
+        'sk_${List<String>.filled(24, 'A').join()}',
+      );
       final current = await run();
+      expect(media.transcriptionCalls, 0);
       expect(ws.pendingApprovals.single['action'], 'review_cut');
       expect(ws.resolveApproval(current['approvalId'], approve: true), isTrue);
       expect(current['status'], 'reviewed');
@@ -167,8 +262,9 @@ void main() {
     'A project specialist cannot request files from another project',
     () async {
       final a = ws.create('Creator', 'First', 0);
+      a['team'] = [0, 1];
       final b = ws.create('Studio', 'Other', 0);
-      final dir = Directory.systemTemp.createTempSync('creator-scope-test');
+      final dir = (Directory('build')..createSync()).createTempSync('creator-scope-test');
       try {
         final server = CreatorBridgeServer(
           workspace: ws,

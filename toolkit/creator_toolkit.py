@@ -15,10 +15,14 @@ Security invariants:
 from __future__ import annotations
 
 import asyncio
+from array import array
+from difflib import SequenceMatcher
 import html
 import importlib.util
+import hashlib
 import ipaddress
 import json
+import math
 import os
 import re
 import shutil
@@ -31,6 +35,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import wave
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from pathlib import Path
@@ -60,9 +65,19 @@ def find_bin(name: str) -> str | None:
         ):
             if candidate.is_file():
                 return str(candidate)
+        if name == "piper":
+            bundled = Path(engines).parent / "piper" / "piper" / "piper.exe"
+            if bundled.is_file():
+                return str(bundled)
     hit = shutil.which(name)
     if hit:
         return hit
+    if name == "ffprobe":
+        ffmpeg = find_bin("ffmpeg")
+        if ffmpeg:
+            sibling = Path(ffmpeg).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
+            if sibling.is_file():
+                return str(sibling)
     candidates = [
         Path(os.environ.get("USERPROFILE", "")) / ".local" / "bin" / f"{name}.exe",
         Path(os.environ.get("ProgramData", "")) / "chocolatey" / "bin" / f"{name}.exe",
@@ -77,6 +92,224 @@ def find_bin(name: str) -> str | None:
         if c.is_file():
             return str(c)
     return None
+
+
+# ---------------------------------------------------------------------------
+# Video encoder selection. The bundled FFmpeg is an LGPL build without libx264,
+# and a listed encoder can still be unusable on this machine, so only a real
+# encode counts.
+# ---------------------------------------------------------------------------
+_VIDEO_ENCODERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("libx264", ("-preset", "veryfast", "-crf", "21")),
+    ("libopenh264", ("-b:v", "5M", "-maxrate", "8M", "-g", "60")),
+    ("h264_mf", ("-b:v", "5M")),
+    ("mpeg4", ("-q:v", "3", "-g", "60")),
+)
+_ENCODER_PROBE_VERSION = 1
+_ENCODER_FAILED_TTL = 600
+
+
+class MediaStageError(Exception):
+    """A media step that failed, described without local paths."""
+
+    def __init__(self, stage: str, message: str, code: str, detail: str = "") -> None:
+        super().__init__(message)
+        self.stage = stage
+        self.code = code
+        self.detail = detail
+
+    def result(self) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "stage": self.stage,
+            "code": self.code,
+            "error": str(self),
+            **({"diagnostic": self.detail} if self.detail else {}),
+        }
+
+
+def _safe_stderr(text: str | None, limit: int = 300) -> str:
+    """FFmpeg's own words with local folders and addresses removed."""
+    raw = re.sub(r"@ (?:0x)?[0-9a-fA-F]{6,}", "", text or "")
+    raw = re.sub(r"(?:[A-Za-z]:)?[\\/](?:[^\\/:*?\"<>|\r\n]+[\\/])+", "", raw)
+    return " ".join(raw.split())[-limit:]
+
+
+def _filter_path(path: Path) -> str:
+    """A path quoted for a filter option such as subtitles=filename=..."""
+    value = str(path).replace("\\", "/").replace(":", r"\:")
+    # A quote ends the quoted part, so it is escaped between two of them.
+    return "'" + value.replace("'", r"'\\\''") + "'"
+
+
+def _listed_encoders(ffmpeg: str) -> set[str]:
+    try:
+        r = subprocess.run(
+            [ffmpeg, "-hide_banner", "-encoders"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            stdin=subprocess.DEVNULL, timeout=20,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return set()
+    return set(re.findall(r"^\s*V[A-Z.]{5}\s+(\S+)", r.stdout or "", re.M))
+
+
+def _probe_encoder(ffmpeg: str, name: str, settings: tuple[str, ...]) -> tuple[bool, str]:
+    """Encodes a tiny captioned clip with sound and decodes it again."""
+    with tempfile.TemporaryDirectory(prefix="ca-enc-") as tmp:
+        srt = Path(tmp) / "probe.srt"
+        srt.write_text("1\n00:00:00,000 --> 00:00:00,400\nCheck\n", encoding="utf-8")
+        clip = Path(tmp) / "probe.mp4"
+        base = [ffmpeg, "-nostdin", "-y", "-v", "error"]
+        try:
+            made = subprocess.run(
+                [
+                    *base,
+                    "-f", "lavfi", "-i", "color=c=gray:s=540x960:r=30:d=0.5",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=0.5",
+                    "-vf", f"subtitles={_filter_path(srt)},format=yuv420p",
+                    "-c:v", name, *settings, "-c:a", "aac",
+                    "-movflags", "+faststart", str(clip),
+                ],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                stdin=subprocess.DEVNULL, timeout=30,
+            )
+            if made.returncode != 0 or not clip.is_file() or not clip.stat().st_size:
+                return False, _safe_stderr(made.stderr)
+            read = subprocess.run(
+                [ffmpeg, "-nostdin", "-v", "error", "-xerror", "-i", str(clip),
+                 "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                stdin=subprocess.DEVNULL, timeout=30,
+            )
+            return read.returncode == 0, _safe_stderr(read.stderr)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return False, type(exc).__name__
+
+
+def _ffmpeg_identity(ffmpeg: str) -> str:
+    """Changes when the program, or a library it loads, is replaced."""
+    root = Path(ffmpeg).resolve()
+    parts = [str(_ENCODER_PROBE_VERSION), repr(_VIDEO_ENCODERS)]
+    libs = sorted(
+        f for f in root.parent.glob("*.dll")
+        if f.name.lower().startswith(("avcodec", "avfilter", "avformat", "avutil", "libopenh264"))
+    )
+    for file in [root, *libs]:
+        info = file.stat()
+        parts.append(f"{file}|{info.st_size}|{info.st_mtime_ns}")
+    return hashlib.sha256("\n".join(parts).encode("utf-8", "replace")).hexdigest()
+
+
+def _encoder_cache_file(identity: str) -> Path:
+    root = os.environ.get("CREATOR_AGENT_MEDIA_CACHE") or os.path.join(
+        tempfile.gettempdir(), "creator-agent-media"
+    )
+    return Path(root) / f"encoder-{identity[:32]}.json"
+
+
+def video_encoder(ffmpeg: str, recheck: bool = False) -> dict[str, Any]:
+    """The first encoder that really works here, remembered per FFmpeg build."""
+    identity = _ffmpeg_identity(ffmpeg)
+    cache = _encoder_cache_file(identity)
+    settings = dict(_VIDEO_ENCODERS)
+    if not recheck:
+        try:
+            saved = json.loads(cache.read_text(encoding="utf-8"))
+            if saved.get("identity") == identity:
+                if saved.get("name") in settings:
+                    return {**saved, "cached": True}
+                if 0 <= time.time() - float(saved.get("at") or 0) < _ENCODER_FAILED_TTL:
+                    return {**saved, "cached": True}
+        except (OSError, ValueError, AttributeError, TypeError):
+            pass
+    listed = _listed_encoders(ffmpeg)
+    tried: list[dict[str, Any]] = []
+    chosen = None
+    for name, options in _VIDEO_ENCODERS:
+        if name not in listed:
+            continue
+        ok, detail = _probe_encoder(ffmpeg, name, options)
+        tried.append({"name": name, "ok": ok, **({"detail": detail} if detail and not ok else {})})
+        if ok:
+            chosen = name
+            break
+    found = {"identity": identity, "name": chosen, "tried": tried, "at": time.time()}
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        part = cache.with_suffix(f".{os.getpid()}.tmp")
+        part.write_text(json.dumps(found), encoding="utf-8")
+        os.replace(part, cache)
+    except OSError:
+        pass
+    return {**found, "cached": False}
+
+
+def _encode(
+    ffmpeg: str,
+    stage: str,
+    before: list[str],
+    after: list[str],
+    output: Path,
+    timeout: int = 180,
+) -> str:
+    """Runs `before` + video encoder settings + `after` into [output].
+
+    The remembered encoder is checked again once if it stops working. Inputs
+    are never touched and a partial output is removed.
+    """
+    last = ""
+    for attempt in range(2):
+        encoder = video_encoder(ffmpeg, recheck=attempt == 1)
+        name = encoder.get("name")
+        if not name:
+            detail = "; ".join(f"{t['name']}: {t.get('detail', '')}" for t in encoder["tried"])
+            raise MediaStageError(
+                stage,
+                "Video export is not working on this device. Your inputs are kept. "
+                "Repair the app's media tools, then try again.",
+                "no_video_encoder",
+                detail or "No supported video encoder is listed.",
+            )
+        try:
+            r = subprocess.run(
+                [ffmpeg, "-nostdin", "-y", "-v", "error", *before,
+                 "-c:v", name, *dict(_VIDEO_ENCODERS)[name], *after, str(output)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                stdin=subprocess.DEVNULL, timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            output.unlink(missing_ok=True)
+            raise MediaStageError(
+                stage, f"The {stage} step took too long and was stopped. Your inputs are kept.",
+                "timeout",
+            ) from None
+        if r.returncode == 0 and output.is_file() and output.stat().st_size > 0:
+            return name
+        output.unlink(missing_ok=True)
+        last = _safe_stderr(r.stderr)
+        if not encoder.get("cached") or not re.search(r"encoder|codec", r.stderr or "", re.I):
+            break
+    raise MediaStageError(
+        stage, f"The {stage} step failed. Your inputs are kept.", "encode_failed", last
+    )
+
+
+def media_check(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
+    """Which local media programs run and whether a real export works."""
+    ffmpeg = find_bin("ffmpeg")
+    if not ffmpeg:
+        return {"ok": False, "stage": "media tools", "error": "The bundled FFmpeg is missing."}
+    found = video_encoder(ffmpeg, recheck=args.get("recheck") is True)
+    return {
+        "ok": bool(found.get("name")),
+        "ffmpeg": ffmpeg,
+        "ffprobe": find_bin("ffprobe"),
+        "videoEncoder": found.get("name"),
+        "tried": found.get("tried"),
+        "cached": found.get("cached"),
+        "listed": sorted(n for n in _listed_encoders(ffmpeg) if "264" in n or n == "mpeg4"),
+    }
 
 
 def has_py_mod(mod: str) -> bool:
@@ -284,6 +517,7 @@ def probe_capabilities(_args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
     chromium_exe = _find_chromium_exe()
     edge_tts_ok = has_py_mod("edge_tts") and has_py_mod("typing_extensions")
     pw_ok = has_py_mod("playwright") and chromium_exe is not None
+    speech_problem = _speech_problem(find_bin("whisper-cli"))
 
     tools = [
         {"id": "web_search", "name": "Web Search (Bing RSS + DDG + Wiki + HN)", "roles": ["Manager", "Researcher", "Analyst", "Social", "Producer"], "ready": True, "detail": "Stdlib key-free multi-source search"},
@@ -299,13 +533,13 @@ def probe_capabilities(_args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
         {"id": "read_pdf", "name": "PDF Text Extractor (pypdf)", "roles": ["Manager", "Researcher", "Producer"], "ready": has_py_mod("pypdf"), "detail": "pypdf text extraction" + (f" · nano-pdf slide editor={nano_pdf}" if nano_pdf else "") if has_py_mod("pypdf") else "Install pypdf"},
         {"id": "project_files", "name": "Sandboxed Project Files (list / read / write)", "roles": ["All roles"], "ready": True, "detail": "Locked strictly inside Outputs/<projectId>/"},
         {"id": "tts_generate", "name": "Voiceover", "roles": ["Producer", "Editor"], "ready": bool(find_bin("piper")) or edge_tts_ok or (os.name == "nt" and ffmpeg is not None), "detail": "Offline neural voice (Piper)" if find_bin("piper") else "Online neural voice" if edge_tts_ok else "Built-in Windows voice"},
-        {"id": "transcribe_audio", "name": "Whisper Captions (whisper.cpp / faster-whisper)", "roles": ["Producer", "Editor"], "ready": find_bin("whisper-cli") is not None or has_py_mod("faster_whisper"), "detail": "Bundled whisper.cpp small, then faster-whisper"},
+        {"id": "transcribe_audio", "name": "Whisper Captions (whisper.cpp / faster-whisper)", "roles": ["Producer", "Editor"], "ready": speech_problem is None or has_py_mod("faster_whisper"), "detail": speech_problem or "Bundled whisper.cpp small, then faster-whisper"},
         {"id": "video_edit", "name": "FFmpeg Editing (trim, reframe 9:16, captions, silence)", "roles": ["Editor"], "ready": ffmpeg is not None, "detail": f"ffmpeg={ffmpeg or 'missing'}"},
         {"id": "media_probe", "name": "Media Probe & Frame Extractor (FFmpeg)", "roles": ["Editor", "Designer"], "ready": ffmpeg is not None, "detail": f"ffmpeg={ffmpeg or 'missing'}, ffprobe={ffprobe or 'ffmpeg fallback'}"},
-        {"id": "render_hyperframes", "name": "HyperFrames HTML->MP4 9:16 Renderer", "roles": ["Editor", "Producer"], "ready": pw_ok and ffmpeg is not None, "detail": f"Chromium ({Path(chromium_exe).name}) + FFmpeg" if chromium_exe else "Missing Chromium/Chrome"},
+        {"id": "render_hyperframes", "name": "HyperFrames HTML->MP4 Renderer", "roles": ["Editor", "Producer"], "ready": pw_ok and ffmpeg is not None, "detail": f"Chromium ({Path(chromium_exe).name}) + FFmpeg" if chromium_exe else "Missing Chromium/Chrome"},
         {"id": "render_diagram", "name": "Diagram & Chart Renderer (HTML/SVG -> PNG)", "roles": ["Analyst", "Designer", "Producer"], "ready": pw_ok, "detail": "Crisp 1080x1920 / 1280x720 charts & explainer visuals"},
         {"id": "scaffold_remotion", "name": "Remotion React Video Scaffold", "roles": ["Editor"], "ready": node is not None, "detail": "Creates editable React/Remotion project from shots"},
-        {"id": "assemble_timeline", "name": "FFmpeg 1080x1920 timeline", "roles": ["Editor", "Producer"], "ready": ffmpeg is not None, "detail": "Scene assets, narration, burned captions"},
+        {"id": "assemble_timeline", "name": "FFmpeg timeline", "roles": ["Editor", "Producer"], "ready": ffmpeg is not None, "detail": "Scene assets, narration, burned captions"},
         {"id": "generate_cover", "name": "Cover & Thumbnail Designer (Pillow)", "roles": ["Designer"], "ready": has_py_mod("PIL"), "detail": "1080x1920 Shorts covers & 1280x720 thumbnails"},
     ]
     return {"ok": True, "python": sys.executable, "tools": tools, "readyCount": sum(1 for t in tools if t["ready"]), "totalCount": len(tools)}
@@ -518,6 +752,8 @@ def web_fetch(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
                     break
             except urllib.error.HTTPError as he:
                 if he.code in (301, 302, 303, 307, 308):
+                    if args.get("exactPublicSource") is True:
+                        return {"ok": False, "error": "Redirect is outside the approved source scope."}
                     nxt = urllib.parse.urljoin(cur, he.headers.get("Location", ""))
                     ok2, nxt_safe = is_safe_public_url(nxt)
                     if not ok2:
@@ -543,6 +779,27 @@ def web_fetch(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # 4. YouTube research via yt-dlp (zero API key!)
 # ---------------------------------------------------------------------------
+
+def _published_ago(stamp: Any) -> str | None:
+    """yt-dlp only knows a list entry's age as YouTube words it ("2 weeks
+    ago") and turns that into an exact-looking time. Say the age again, so a
+    rough date is never taken for a precise one."""
+    try:
+        age = max(0, int(time.time() - float(stamp)))
+    except (TypeError, ValueError):
+        return None
+    days = age // 86400
+    for size, unit in ((365, "year"), (30, "month"), (7, "week"), (1, "day")):
+        if days >= size and not (unit == "week" and days < 14):
+            count = days // size
+            return f"{count} {unit}{'' if count == 1 else 's'} ago"
+    hours = age // 3600
+    return f"{hours} hour{'' if hours == 1 else 's'} ago"
+
+
+# Asks yt-dlp for the age shown beside each entry, with no extra request.
+_YOUTUBE_AGES = ("--extractor-args", "youtubetab:approximate_date")
+
 
 def youtube_search(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
     hosted = _gateway_call("youtube_search", args)
@@ -572,7 +829,7 @@ def youtube_search(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
 
     try:
         proc = subprocess.run(
-            [ytdlp, "--dump-json", "--flat-playlist", "--no-warnings", f"ytsearch{limit}:{search_q}"],
+            [ytdlp, "--dump-json", "--flat-playlist", "--no-warnings", *_YOUTUBE_AGES, f"ytsearch{limit}:{search_q}"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=35,
         )
         if proc.returncode != 0:
@@ -593,7 +850,7 @@ def youtube_search(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
                 "viewCount": d.get("view_count"),
                 "durationSec": d.get("duration"),
                 "url": d.get("url") or (f"https://www.youtube.com/watch?v={vid}" if vid else ""),
-                "uploadDate": d.get("upload_date"),
+                "published": _published_ago(d.get("timestamp")),
             })
         return {
             "ok": True,
@@ -620,7 +877,7 @@ def youtube_channel(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
     limit = max(1, min(int(args.get("maxResults") or 10), 20))
     try:
         proc = subprocess.run(
-            [ytdlp, "--dump-json", "--flat-playlist", "--no-warnings", "--playlist-end", str(limit), target],
+            [ytdlp, "--dump-json", "--flat-playlist", "--no-warnings", *_YOUTUBE_AGES, "--playlist-end", str(limit), target],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=40,
         )
         videos = []
@@ -639,6 +896,7 @@ def youtube_channel(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
                 "viewCount": d.get("view_count"),
                 "durationSec": d.get("duration"),
                 "url": d.get("url") or (f"https://www.youtube.com/watch?v={vid}" if vid else ""),
+                "published": _published_ago(d.get("timestamp")),
             })
         if not videos and proc.returncode != 0:
             return {"ok": False, "error": (proc.stderr or "Channel fetch failed.").strip()[:300]}
@@ -848,7 +1106,7 @@ def _ffmpeg_probe(file_path: Path) -> dict[str, Any]:
     ffprobe = find_bin("ffprobe")
     if ffprobe:
         r = subprocess.run(
-            [ffprobe, "-v", "error", "-show_entries", "format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate", "-of", "json", str(file_path)],
+            [ffprobe, "-v", "error", "-show_entries", "format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate,duration", "-of", "json", str(file_path)],
             capture_output=True, text=True, timeout=20,
         )
         if r.returncode == 0 and r.stdout.strip():
@@ -874,8 +1132,71 @@ def media_probe(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
     path_str = str(args.get("path") or "").strip()
     if not path_str or not Path(path_str).is_file():
         return {"ok": False, "error": "Provide an existing local media file path."}
-    info = _ffmpeg_probe(Path(path_str))
-    return {"ok": "error" not in info, "path": path_str, "info": info}
+    file_path = Path(path_str)
+    info = _ffmpeg_probe(file_path)
+    ffmpeg = find_bin("ffmpeg")
+    if not ffmpeg:
+        return {
+            "ok": False,
+            "path": path_str,
+            "info": info,
+            "decodeOk": False,
+            "error": "The bundled FFmpeg decoder is unavailable.",
+        }
+    try:
+        duration = float((info.get("format") or {}).get("duration") or 0)
+    except (AttributeError, TypeError, ValueError):
+        duration = 0.0
+    try:
+        decoded = subprocess.run(
+            [
+                ffmpeg,
+                "-nostdin",
+                "-v",
+                "error",
+                "-xerror",
+                "-protocol_whitelist",
+                "file",
+                "-i",
+                str(file_path),
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=max(30.0, 2 * duration),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {
+            "ok": False,
+            "path": path_str,
+            "info": info,
+            "decodeOk": False,
+            "error": f"FFmpeg decode failed: {exc}",
+        }
+    decode_ok = decoded.returncode == 0
+    coverage = {}
+    if decode_ok and "narrationScenes" in args:
+        try:
+            scenes = args["narrationScenes"]
+            total = _narration_duration(scenes)
+            levels = _voice_levels(ffmpeg, file_path, total)
+            coverage["narration"] = _scene_coverage(levels, scenes)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            coverage["narration"] = {"ok": False, "error": "Could not check narration in the decoded cut."}
+    return {
+        "ok": "error" not in info and decode_ok,
+        **coverage,
+        "path": path_str,
+        "info": info,
+        "decodeOk": decode_ok,
+        **(
+            {"decodeError": decoded.stderr[-1000:]}
+            if not decode_ok
+            else {}
+        ),
+    }
 
 
 def tts_generate(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
@@ -890,6 +1211,122 @@ def tts_generate(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         rate = "+0%"
     stem = safe_slug(str(args.get("fileName") or "voiceover"), "voiceover")
     out_path = out_dir / f"{stem}-{time.time_ns()}.mp3"
+
+    eleven_key = (os.environ.get("CREATOR_AGENT_ELEVENLABS_KEY") or "").strip()
+    if eleven_key:
+        voice_id = str(args.get("elVoiceId") or "").strip()
+        if not voice_id:
+            return {"ok": False, "error": "Choose an ElevenLabs voice in Settings."}
+        url = (os.environ.get("CREATOR_AGENT_ELEVENLABS_URL") or "https://api.elevenlabs.io").rstrip("/")
+        request = urllib.request.Request(
+            f"{url}/v1/text-to-speech/{urllib.parse.quote(voice_id, safe='')}/with-timestamps?output_format=mp3_44100_128",
+            data=json.dumps({"text": text, "model_id": str(args.get("elModel") or "eleven_multilingual_v2")}).encode(),
+            headers={"xi-api-key": eleven_key, "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=45) as response:
+                result = json.loads(response.read())
+            import base64
+            out_path.write_bytes(base64.b64decode(result["audio_base64"]))
+            alignment = result.get("alignment") or result.get("normalized_alignment") or {}
+            chars = alignment.get("characters") or []
+            starts = alignment.get("character_start_times_seconds") or []
+            ends = alignment.get("character_end_times_seconds") or []
+            words: list[tuple[str, float, float]] = []
+            word: list[str] = []
+            word_start = word_end = 0.0
+            for i, char in enumerate(chars):
+                start = float(starts[i]) if i < len(starts) else word_end
+                end = float(ends[i]) if i < len(ends) else start
+                if str(char).isspace():
+                    if word:
+                        words.append(("".join(word), word_start, word_end))
+                        word.clear()
+                else:
+                    if not word:
+                        word_start = start
+                    word.append(str(char))
+                    word_end = end
+            if word:
+                words.append(("".join(word), word_start, word_end))
+            captions: list[list[tuple[str, float, float]]] = []
+            line: list[tuple[str, float, float]] = []
+            for item in words:
+                line.append(item)
+                sentence_end = bool(re.search(r"[.!?][\"')\\]]?$", item[0]))
+                if len(line) >= 7 or item[2] - line[0][1] >= 3.0 or sentence_end:
+                    captions.append(line)
+                    line = []
+            if line:
+                captions.append(line)
+
+            def timestamp(seconds: float) -> str:
+                millis = max(0, round(seconds * 1000))
+                hours, millis = divmod(millis, 3_600_000)
+                minutes, millis = divmod(millis, 60_000)
+                secs, millis = divmod(millis, 1000)
+                return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
+
+            captions_path = out_path.with_suffix(".srt")
+            captions_path.write_text(
+                "\n\n".join(
+                    f"{i}\n{timestamp(group[0][1])} --> {timestamp(group[-1][2])}\n"
+                    + " ".join(item[0] for item in group)
+                    for i, group in enumerate(captions, 1)
+                ) + ("\n" if captions else ""),
+                encoding="utf-8",
+            )
+            probe = _ffmpeg_probe(out_path)
+            duration = probe.get("format", {}).get("duration")
+            if duration is None and ends:
+                duration = max(float(value) for value in ends)
+            return {
+                "ok": True,
+                "path": str(out_path),
+                "captionsPath": str(captions_path),
+                "engine": "elevenlabs",
+                "voice": str(args.get("elVoiceName") or voice_id),
+                "durationSec": round(float(duration), 2) if duration else None,
+                "bytes": out_path.stat().st_size,
+                "characters": len(text),
+            }
+        except urllib.error.HTTPError as error:
+            body = error.read().decode("utf-8", errors="replace").lower()
+            missing_permission = (
+                error.code in (401, 403)
+                and (
+                    "missing_permissions" in body
+                    or "missing the permission" in body
+                    or "missing permission" in body
+                )
+            )
+            if missing_permission:
+                match = re.search(r"permission[s]?\s+([a-z_]+)", body)
+                if match is None:
+                    match = re.search(
+                        r"(?:missing_permissions|requested_permissions)[^a-z]+([a-z_]+)",
+                        body,
+                    )
+                permission = match.group(1) if match else "required"
+                message = (
+                    f"This ElevenLabs key is missing the {permission} permission. "
+                    "In ElevenLabs → API keys, edit the key and allow Text to Speech, "
+                    "Voices, User (read) and ElevenLabs Agents, or turn off key restrictions."
+                )
+            elif "api_key_id_used_as_api_key" in body:
+                message = "That is the key's ID; paste the key that starts with sk_."
+            elif error.code == 401 or "invalid_api_key" in body:
+                message = "ElevenLabs rejected the key."
+            elif error.code == 429:
+                message = "ElevenLabs is busy; try again shortly."
+            elif error.code == 402 or "quota" in body:
+                message = "ElevenLabs credits are used up."
+            else:
+                message = "ElevenLabs could not be reached."
+            return {"ok": False, "error": message}
+        except Exception:
+            return {"ok": False, "error": "ElevenLabs could not be reached."}
 
     hosted = _gateway_call("tts", {"text": text, "voice": voice})
     if hosted and hosted.get("ok") is True and hosted.get("audioBase64"):
@@ -1021,6 +1458,385 @@ def tts_generate(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     return {"ok": False, "error": "No TTS backend succeeded (install typing_extensions for edge-tts or ensure ffmpeg is on PATH)."}
 
 
+def _audio_peak(ffmpeg: str, path: Path) -> float | None:
+    """The loudest point in dB, or None when it cannot be read."""
+    r = subprocess.run(
+        [ffmpeg, "-nostdin", "-hide_banner", "-i", str(path), "-vn", "-af", "volumedetect", "-f", "null", "-"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=60,
+    )
+    found = re.search(r"max_volume:\s*(-?[\d.]+|-inf) dB", r.stderr or "")
+    return float(found.group(1)) if r.returncode == 0 and found else None
+
+
+def _scale_srt(src: Path, dest: Path, factor: float) -> None:
+    def moved(match: re.Match[str]) -> str:
+        h, m, sec, ms = (int(x) for x in match.groups())
+        total = max(0, round((((h * 60 + m) * 60 + sec) * 1000 + ms) * factor))
+        rest, ms = divmod(total, 1000)
+        return f"{rest // 3600:02d}:{rest // 60 % 60:02d}:{rest % 60:02d},{ms:03d}"
+
+    text = src.read_text(encoding="utf-8", errors="replace")
+    dest.write_text(re.sub(r"(\d{2}):(\d{2}):(\d{2})[,.](\d{3})", moved, text), encoding="utf-8")
+
+
+_MAX_NARRATION_SEC = 3600
+_MAX_READ_SEC = _MAX_NARRATION_SEC * 1.30
+
+
+def _narration_duration(scenes):
+    if not isinstance(scenes, list) or not 1 <= len(scenes) <= 200:
+        raise ValueError("Invalid scene count.")
+    durations = [float(s["durationSec"]) for s in scenes]
+    if any(not 1/30 <= t <= _MAX_NARRATION_SEC for t in durations) or sum(durations) > _MAX_NARRATION_SEC + .001:
+        raise ValueError("Invalid narration duration.")
+    return sum(durations)
+
+
+def _voice_levels(ffmpeg, path, duration):
+    """20 ms speech-band RMS windows. Bound the decode even for corrupt metadata."""
+    data = subprocess.check_output([
+        ffmpeg, "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+        "-i", str(path), "-vn", "-t", str(duration), "-ac", "1", "-ar", "8000",
+        "-af", "highpass=f=90,lowpass=f=3500", "-f", "s16le", "-",
+    ], timeout=90, stderr=subprocess.PIPE)
+    pcm = array("h", data)
+    if sys.byteorder != "little":
+        pcm.byteswap()
+    return [math.sqrt(sum(x*x for x in pcm[i:i+160])/160) for i in range(0, len(pcm), 160)]
+
+
+def _scene_coverage(levels, scenes):
+    """Acoustic sanity check, not ASR. Reject silence, short ticks and steady tones."""
+    findings = []
+    start = 0.0
+    for i, scene in enumerate(scenes):
+        duration = float(scene["durationSec"])
+        end = start + duration
+        windows = levels[round(start*50):round(end*50)]
+        threshold = max(100, max(windows, default=0) * .04)
+        active = [j for j, x in enumerate(windows) if x >= threshold]
+        energy = sorted(windows[j] for j in active)
+        pause = scene.get("pause") is True
+        ok = pause or (len(active) >= max(3, min(30, duration * 5))
+                       and energy[-1-len(active)//10] > 1.4 * energy[len(active)//10])
+        findings.append({
+            "scene": i+1, "startSec": round(start, 3), "endSec": round(end, 3),
+            "activeSec": len(active)/50, "intentionalPause": pause, "ok": ok,
+            "firstActiveSec": round(start + active[0]/50, 3) if active else None,
+            "lastActiveSec": round(start + (active[-1]+1)/50, 3) if active else None,
+        })
+        start = end
+    missing = [str(s["scene"]) for s in findings if not s["ok"]]
+    return {"ok": not missing, "scenes": findings,
+            "error": "No reliable speech in scene(s) " + ", ".join(missing) + "." if missing else ""}
+
+
+def _voice_parts(scenes, cues, levels, spoken):
+    """Match script to timed words, then snap internal cuts to measured quiet."""
+    def words(text):
+        return re.sub(r"[^\w]", "", text.casefold())
+
+    lines = [s["narration"].split() for s in scenes if not s.get("pause")]
+    script = [words(w) for line in lines for w in line]
+    heard = [words(c["text"]) for c in cues]
+    if not script or len(script) > 12000 or not heard or len(heard) > 15000:
+        raise ValueError("Provide timed captions for the saved script.")
+    if cues[-1]["end"] > spoken + .25 or any(a["end"] > b["start"] for a, b in zip(cues, cues[1:])):
+        raise ValueError("Caption timing does not match the recording.")
+    if script == heard:
+        lookup = {i: i for i in range(len(script))}
+    else:
+        matches = SequenceMatcher(None, script, heard, autojunk=False).get_matching_blocks()
+        lookup = {a+i: b+i for a, b, size in matches for i in range(size)}
+    boundaries = [0]
+    offset = 0
+    for line in lines:
+        hits = [lookup[j] for j in range(offset, offset+len(line)) if j in lookup]
+        if not hits or len(hits) < len(line)*.65:
+            raise ValueError("A scene could not be matched to the spoken words. Check the script and recording.")
+        offset += len(line)
+        if offset < len(script):
+            right = lookup.get(offset, hits[-1]+1)
+            if right >= len(cues) or right <= boundaries[-1]:
+                raise ValueError("Unable to locate the next spoken line.")
+            boundaries.append(right)
+    boundaries.append(len(cues))
+    cuts = [0.0]
+    for index in boundaries[1:-1]:
+        estimate = (cues[index-1]["end"] + cues[index]["start"]) / 2
+        center = round(estimate*50)
+        # Prefer a phrase break over a nearby intra-word gap.
+        quiet = [j for j in range(max(2, center-40), min(len(levels)-2, center+41))
+                 if max(levels[j-2:j+2]) < 100 and j/50 > cuts[-1]+.10]
+        if not quiet:
+            raise ValueError("No safe break between narrated scenes. Pause briefly between lines and retry.")
+        cut = min(quiet, key=lambda j: abs(j-center) + sum(x >= 100 for x in levels[max(0,j-9):j+9])*2)
+        cuts.append(cut/50)
+    cuts.append(spoken)
+    return iter((start, end, cues[a:b]) for start, end, a, b in
+                zip(cuts, cuts[1:], boundaries, boundaries[1:]))
+
+
+def _fit_reads(ffmpeg, args, out_dir):
+    """Rebase each read's captions on decoded samples, not estimated MP3 durations."""
+    parts = args["parts"]
+    if not isinstance(parts, list) or not 1 <= len(parts) <= 200:
+        raise ValueError("Invalid narration parts.")
+    rate = 48000
+    cues = []
+    with tempfile.TemporaryDirectory(dir=out_dir) as tmp:
+        source = Path(tmp) / "reads.wav"
+        with wave.open(str(source), "wb") as audio:
+            audio.setparams((1, 2, rate, 0, "NONE", ""))
+            for i, part in enumerate(parts):
+                if i:
+                    audio.writeframesraw(bytes(2 * rate // 5))
+                offset = audio.tell() / rate
+                if offset >= _MAX_READ_SEC:
+                    raise ValueError("Combined narration is too long.")
+                pcm = subprocess.check_output([
+                    ffmpeg, "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+                    "-i", part["path"], "-vn", "-t", str(_MAX_READ_SEC + 1 - offset), "-ac", "1", "-ar", str(rate),
+                    "-f", "s16le", "-",
+                ], stderr=subprocess.PIPE, timeout=90)
+                words = _srt_cues(part["srtPath"], words_per_card=1)
+                duration = len(pcm) / (rate * 2)
+                if not pcm or not words or words[-1]["end"] > duration + .25:
+                    raise ValueError(f"Check narration and timed captions for part {i+1}.")
+                for cue in words:
+                    cues.append(dict(cue, start=offset + cue["start"], end=offset + min(cue["end"], duration)))
+                audio.writeframesraw(pcm)
+                del pcm
+            spoken = audio.tell() / rate
+        return _fit_scenes(ffmpeg, source, spoken, args, out_dir, cues)
+
+
+def _scene_cards(line, start, end, at, speed, scene):
+    """Partition timed words at phrase breaks, including the cost of the last card."""
+    def ms(t):
+        return round(1000 * (at + (t - start) / speed))
+
+    # The renderer splits cards over six words. Check the final SRT milliseconds
+    # after retiming, not the source durations before the scene cut.
+    n = len(line)
+    costs = [math.inf] * n + [0]
+    choices = {}
+    for i in range(n - 1, -1, -1):
+        a = ms(start if i == 0 else line[i]["start"])
+        for j in range(i + 1, min(i + 6, n) + 1):
+            b = ms(end if j == n else line[j-1]["end"])
+            text = " ".join(c["text"] for c in line[i:j])
+            if a < ms(start) or b > ms(end) or b - a < max(500, 50 * len(text)):
+                continue
+            penalty = (5 - (j - i)) ** 2
+            if j < n and not text.endswith((".", "?", "!", ",", ";", ":")):
+                penalty += 4
+            if penalty + costs[j] < costs[i]:
+                costs[i] = penalty + costs[j]
+                choices[i] = (j, a, b, text)
+    if 0 not in choices:
+        raise ValueError(f"Scene {scene} captions are too fast to read. Shorten the line or allow more time.")
+    i = 0
+    while i < n:
+        i, a, b, text = choices[i]
+        yield a, b, text
+
+
+def _fit_scenes(ffmpeg, src, spoken, args, out_dir, cues=None):
+    scenes = args["scenes"]
+    total = _narration_duration(scenes)
+    if abs(total - float(args["targetSec"])) > .001 or spoken > _MAX_READ_SEC:
+        raise ValueError("Check the scene lengths against the recording.")
+    if cues is None:
+        cues = _srt_cues(args["srtPath"], words_per_card=1)
+    levels = _voice_levels(ffmpeg, src, spoken)
+    parts = _voice_parts(scenes, cues, levels, spoken)
+    out = out_dir / f"narration-{time.time_ns()}.wav"
+    rate = 48000
+    cards, timing = [], []
+
+    def stamp(ms):
+        return f"{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02},{ms%1000:03}"
+
+    cursor = 0.0
+    try:
+        with wave.open(str(out), "wb") as audio:
+            audio.setparams((1, 2, rate, 0, "NONE", ""))
+            for i, scene in enumerate(scenes):
+                duration = float(scene["durationSec"])
+                begin, cursor = cursor, cursor + duration
+                size = round(cursor*rate) - round(begin*rate)
+                if scene.get("pause"):
+                    audio.writeframesraw(bytes(size*2))
+                    continue
+                start, end, line = next(parts)
+                speed = max(.8, (end-start) / max(.01, duration-.06))
+                if speed > 1.30:
+                    raise ValueError(f"Scene {i+1} needs more time. Shorten the spoken line or extend the scene.")
+                data = subprocess.check_output([
+                    ffmpeg, "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+                    "-ss", str(start), "-t", str(end-start), "-i", str(src), "-vn", "-ac", "1",
+                    "-ar", str(rate), "-af", f"atempo={speed:.7f}", "-f", "s16le", "-",
+                ], stderr=subprocess.PIPE, timeout=90)
+                room = size - len(data)//2
+                if room < 0 or not data:
+                    raise ValueError(f"Speech does not fit scene {i+1} without clipping.")
+                lead = room//2
+                audio.writeframesraw(bytes(lead*2))
+                audio.writeframesraw(data)
+                audio.writeframesraw(bytes((room-lead)*2))
+                del data
+                at = begin + lead/rate
+                timing.append({"scene": i+1, "sourceStartSec": start, "sourceEndSec": end,
+                               "startSec": at, "speed": speed})
+                for a, b, text in _scene_cards(line, start, end, at, speed, i+1):
+                    cards.append(f"{len(cards)+1}\n{stamp(a)} --> {stamp(b)}\n{text}\n")
+        coverage = _scene_coverage(_voice_levels(ffmpeg, out, total), scenes)
+        if not coverage["ok"]:
+            raise ValueError(coverage["error"])
+        out.with_suffix(".srt").write_text("\n".join(cards), encoding="utf-8")
+    except Exception:
+        out.unlink(missing_ok=True)
+        raise
+    return {"ok": True, "path": str(out), "captionsPath": str(out.with_suffix(".srt")),
+            "durationSec": total, "spokenSec": sum((t["sourceEndSec"]-t["sourceStartSec"])/t["speed"] for t in timing),
+            "alignment": "estimated from timed words and audio pauses", "timing": timing, "coverage": coverage}
+
+
+def fit_narration(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
+    """Make spoken audio last exactly targetSec: slightly faster if needed, then padded with quiet."""
+    ffmpeg = find_bin("ffmpeg")
+    src = Path(str(args.get("path") or ""))
+    target = float(args.get("targetSec") or 0)
+    if not ffmpeg or not src.is_file() or not 1 <= target <= _MAX_NARRATION_SEC + .001:
+        return {"ok": False, "error": "The narration could not be timed."}
+    if "scenes" in args:
+        try:
+            if "parts" in args:
+                return _fit_reads(ffmpeg, args, out_dir)
+            spoken = float((_ffmpeg_probe(src).get("format") or {}).get("duration") or 0)
+            if not 0 < spoken <= _MAX_READ_SEC:
+                raise ValueError("Check the length of the narration recording.")
+            return _fit_scenes(ffmpeg, src, spoken, args, out_dir)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except (OSError, subprocess.SubprocessError, KeyError, TypeError, wave.Error):
+            return {"ok": False, "error": "Check the recording and timed captions for each scene."}
+    spoken = float((_ffmpeg_probe(src).get("format") or {}).get("duration") or 0)
+    peak = _audio_peak(ffmpeg, src)
+    if spoken <= 0 or peak is None or peak < -50:
+        return {"ok": False, "silent": True, "error": "The narration file has no audible speech."}
+    speed = max(1.0, spoken / max(1.0, target - 0.2))
+    if speed > 1.3:
+        return {"ok": False, "tooLong": True, "spokenSec": round(spoken, 2), "error": f"The narration takes {spoken:.0f} seconds, too long for {target:.0f}."}
+    out_path = out_dir / f"narration-{time.time_ns()}.wav"
+    r = subprocess.run(
+        [ffmpeg, "-nostdin", "-y", "-v", "error", "-i", str(src), "-vn", "-af", f"atempo={speed:.5f},apad", "-t", f"{target:.3f}", "-ar", "44100", "-c:a", "pcm_s16le", str(out_path)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120,
+    )
+    if r.returncode != 0 or not out_path.is_file():
+        out_path.unlink(missing_ok=True)
+        return {"ok": False, "error": "The narration could not be timed."}
+    result: dict[str, Any] = {"ok": True, "path": str(out_path), "durationSec": round(target, 2), "spokenSec": round(spoken / speed, 2), "speed": round(speed, 3), "peakDb": peak}
+    srt = Path(str(args.get("srtPath") or ""))
+    if srt.is_file():
+        captions = out_path.with_suffix(".srt")
+        _scale_srt(srt, captions, 1 / speed)
+        result["captionsPath"] = str(_fit_srt(captions, out_path))
+    return result
+
+
+def clip_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
+    """The sound of the creator's own recordings, joined in scene order."""
+    ffmpeg = find_bin("ffmpeg")
+    scenes = args.get("scenes") if isinstance(args.get("scenes"), list) else []
+    if not ffmpeg or not scenes:
+        return {"ok": False, "error": "There are no recordings to read."}
+    cmd = [ffmpeg, "-nostdin", "-y", "-v", "error"]
+    chain, total = [], 0.0
+    for i, scene in enumerate(scenes):
+        src = Path(str(scene.get("path") or ""))
+        if not src.is_file():
+            return {"ok": False, "error": f"The recording for scene {i + 1} is missing."}
+        if not _ffmpeg_probe(src).get("hasAudio") and not any(
+            t.get("codec_type") == "audio" for t in _ffmpeg_probe(src).get("streams") or []
+        ):
+            return {"ok": False, "silent": True, "error": f"The recording for scene {i + 1} has no sound."}
+        dur = float(scene.get("durationSec", 4.0))
+        if not math.isfinite(dur) or dur < 1/30:
+            return {"ok": False, "error": "Each recording must last at least one frame."}
+        total += dur
+        cmd += ["-i", str(src)]
+        chain.append(f"[{i}:a:0]aresample=44100,aformat=channel_layouts=stereo,apad,atrim=0:{dur:.3f},asetpts=PTS-STARTPTS[a{i}]")
+    labels = "".join(f"[a{i}]" for i in range(len(chain)))
+    out_path = out_dir / f"recorded-{time.time_ns()}.wav"
+    cmd += ["-filter_complex", ";".join(chain) + f";{labels}concat=n={len(chain)}:v=0:a=1[out]", "-map", "[out]", "-c:a", "pcm_s16le", str(out_path)]
+    if len(subprocess.list2cmdline(cmd)) > 30000:
+        return {"ok": False, "error": "Split the recordings into shorter chapters."}
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120 + total * 2)
+    if r.returncode != 0 or not out_path.is_file():
+        out_path.unlink(missing_ok=True)
+        return {"ok": False, "error": "The sound of the recordings could not be read."}
+    peak = _audio_peak(ffmpeg, out_path)
+    if peak is None or peak < -50:
+        return {"ok": False, "silent": True, "error": "The recordings have no audible speech."}
+    return {"ok": True, "path": str(out_path), "durationSec": round(total, 2), "peakDb": peak}
+
+
+def _fit_srt(raw: Path, media: Path) -> Path:
+    """A copy of recognised captions that stays inside the media and never overlaps.
+
+    The recogniser's own file is left as it was for diagnosis."""
+    duration = float((_ffmpeg_probe(media).get("format") or {}).get("duration") or 0)
+    if duration <= 0:
+        return raw
+    def sec(h: str, m: str, s: str, ms: str) -> float:
+        return int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000
+    text = raw.read_text(encoding="utf-8", errors="replace")
+    cues = sorted(
+        ((sec(*m.groups()[:4]), sec(*m.groups()[4:8]), m.group(9).strip()) for m in re.finditer(_SRT_CUE, text, re.S)),
+        key=lambda c: c[0],
+    )
+    cues = [c for c in cues if c[0] < duration and c[2]]
+    fitted, carried = [], []
+    for i, (start, end, words) in enumerate(cues):
+        end = min(end, duration, cues[i + 1][0] if i + 1 < len(cues) else duration)
+        carried.append(words)
+        if end <= start:
+            continue
+        fitted.append((start, end, " ".join(carried)))
+        carried = []
+
+    def stamp(t: float) -> str:
+        ms = int(t * 1000 + 1e-6)
+        return f"{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02},{ms%1000:03}"
+
+    out = raw.with_name(raw.stem + "-fitted.srt")
+    out.write_text("".join(f"{i}\n{stamp(a)} --> {stamp(b)}\n{words}\n\n" for i, (a, b, words) in enumerate(fitted, 1)), encoding="utf-8")
+    return out
+
+
+_VC_DLLS = ("vcruntime140.dll", "msvcp140.dll", "vcomp140.dll")
+
+
+def _speech_problem(whisper: str | None) -> str | None:
+    """The one thing missing for local captions, in words the creator can act on."""
+    if not whisper:
+        return "The speech engine (whisper-cli) is missing. Reinstall Creator Agent to restore it."
+    model = os.environ.get("CREATOR_AGENT_WHISPER_MODEL") or str(
+        Path(os.environ.get("CREATOR_AGENT_ENGINES") or ".") / "ggml-small.bin"
+    )
+    if not Path(model).is_file():
+        return f"The speech model ({Path(model).name}) is missing. Reinstall Creator Agent to restore it."
+    if os.name == "nt":
+        folders = [Path(whisper).parent, Path(os.environ.get("SystemRoot") or r"C:\Windows") / "System32"]
+        missing = [n for n in _VC_DLLS if not any((f / n).is_file() for f in folders)]
+        if missing:
+            return (f"Windows is missing {', '.join(missing)}. Install the Microsoft Visual C++ Redistributable (x64) "
+                    "from https://aka.ms/vs/17/release/vc_redist.x64.exe, then try again.")
+    return None
+
+
 def transcribe_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     media_path = Path(str(args.get("path") or ""))
     if not media_path.is_file():
@@ -1031,14 +1847,29 @@ def transcribe_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             Path(os.environ.get("CREATOR_AGENT_ENGINES") or ".") / "ggml-small.bin"
         )
         srt_base = out_dir / f"{safe_slug(media_path.stem)}-{int(time.time())}"
-        cmd = [whisper, "-m", model, "-f", str(media_path), "-osrt", "-of", str(srt_base), "-l", str(args.get("lang") or "en")]
+        audio = media_path
+        if media_path.suffix.lower() not in (".wav", ".mp3", ".flac", ".ogg"):
+            # whisper-cli reads audio only, so a video's sound is unpacked first.
+            audio = Path(str(srt_base) + ".wav")
+            subprocess.run(
+                [find_bin("ffmpeg") or "ffmpeg", "-y", "-v", "error", "-i", str(media_path),
+                 "-vn", "-ac", "1", "-ar", "16000", str(audio)],
+                capture_output=True, timeout=120,
+            )
+        cmd = [whisper, "-m", model, "-f", str(audio), "-osrt", "-of", str(srt_base), "-l", str(args.get("lang") or "en")]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        if audio != media_path:
+            audio.unlink(missing_ok=True)
         srt_path = Path(str(srt_base) + ".srt")
         if proc.returncode == 0 and srt_path.is_file():
             text = srt_path.read_text(encoding="utf-8", errors="replace")
-            return {"ok": True, "engine": "whisper.cpp", "srtPath": str(srt_path), "text": text[:8000], "model": "small"}
+            return {"ok": True, "engine": "whisper.cpp", "srtPath": str(_fit_srt(srt_path, media_path)), "rawSrtPath": str(srt_path), "text": text[:8000], "model": "small"}
     if not has_py_mod("faster_whisper"):
-        return {"ok": False, "error": "whisper.cpp and faster-whisper are both unavailable."}
+        problem = _speech_problem(whisper)
+        # STATUS_DLL_NOT_FOUND
+        if not problem and proc.returncode in (0xC0000135, -1073741515):
+            problem = "A speech library beside whisper-cli is missing. Reinstall Creator Agent to restore it."
+        return {"ok": False, "error": problem or "The speech engine could not read this recording."}
     model_size = str(args.get("model") or "small")
     if model_size not in ("tiny", "base", "small"):
         model_size = "small"
@@ -1059,7 +1890,8 @@ def transcribe_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         srt_path.write_text("\n".join(srt_lines), encoding="utf-8")
         return {
             "ok": True,
-            "srtPath": str(srt_path),
+            "srtPath": str(_fit_srt(srt_path, media_path)),
+            "rawSrtPath": str(srt_path),
             "language": info.language,
             "segments": seg_list[:120],
             "text": " ".join(x["text"] for x in seg_list)[:8000],
@@ -1103,15 +1935,29 @@ def _pick_font(size: int, bold: bool = True):
         if bold else
         [r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf"]
     )
+    candidates += [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]
     for c in candidates:
         if Path(c).is_file():
             return ImageFont.truetype(c, size)
     return ImageFont.load_default()
 
 
+COVER_PALETTES = {
+    "twilight": ((16, 22, 42), (76, 49, 118), (242, 160, 123), (191, 169, 255)),
+    "crimson": ((24, 14, 20), (112, 26, 48), (255, 196, 120), (255, 122, 140)),
+    "emerald": ((11, 28, 28), (18, 84, 72), (245, 204, 128), (98, 224, 182)),
+    "paper": ((244, 239, 230), (218, 208, 192), (180, 83, 45), (30, 36, 52)),
+}
+
+
 def generate_cover(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     if not has_py_mod("PIL"):
         return {"ok": False, "error": "Pillow (PIL) is not installed."}
+    if "layout" in args or args.get("format") in ("square", "feed"):
+        return _private_output("generate_cover")(args, out_dir)
     from PIL import Image, ImageDraw
 
     title = str(args.get("title") or "Untitled Short").strip()
@@ -1122,13 +1968,7 @@ def generate_cover(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     bg_path = str(args.get("backgroundImage") or "").strip()
 
     w, h = (1280, 720) if fmt == "landscape" else (1080, 1920)
-    palettes = {
-        "twilight": ((16, 22, 42), (76, 49, 118), (242, 160, 123), (191, 169, 255)),
-        "crimson": ((24, 14, 20), (112, 26, 48), (255, 196, 120), (255, 122, 140)),
-        "emerald": ((11, 28, 28), (18, 84, 72), (245, 204, 128), (98, 224, 182)),
-        "paper": ((244, 239, 230), (218, 208, 192), (180, 83, 45), (30, 36, 52)),
-    }
-    top_c, bot_c, accent_c, badge_c = palettes.get(palette, palettes["twilight"])
+    top_c, bot_c, accent_c, badge_c = COVER_PALETTES.get(palette, COVER_PALETTES["twilight"])
     is_light = palette == "paper"
     text_c = (20, 24, 36) if is_light else (246, 247, 251)
     sub_c = (66, 74, 92) if is_light else (196, 204, 222)
@@ -1172,6 +2012,9 @@ def generate_cover(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     title_font = _pick_font(104 if fmt == "short" else 84, bold=True)
     max_chars = 15 if fmt == "short" else 20
     lines = textwrap.wrap(title, width=max_chars)[:5]
+    while max_chars > 1 and any(draw.textlength(line, font=title_font) > w - 160 for line in lines):
+        max_chars -= 1
+        lines = textwrap.wrap(title, width=max_chars)[:5]
     ty = by + bh + 95
     for line in lines:
         draw.text((80, ty), line, font=title_font, fill=text_c)
@@ -1183,16 +2026,102 @@ def generate_cover(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             draw.text((80, ty + 32), line, font=sub_font, fill=sub_c)
             ty += 56 if fmt == "short" else 44
 
-    out_path = out_dir / f"cover-{safe_slug(title)}-{int(time.time())}.png"
+    out_path = out_dir / f"cover-{safe_slug(title)}-{time.time_ns()}.png"
     img.save(str(out_path), "PNG", optimize=True)
     return {"ok": True, "path": str(out_path), "width": w, "height": h, "palette": palette, "title": title}
 
 
 # ---------------------------------------------------------------------------
-# 8. Editor: HyperFrames-style deterministic HTML/CSS -> 1080x1920 MP4
+# 8. Editor: HyperFrames-style deterministic HTML/CSS -> MP4
 # ---------------------------------------------------------------------------
 
-def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str = "twilight") -> tuple[str, float]:
+_SRT_CUE = r"(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})[^\n]*\n(.*?)(?=\n\s*\n|\Z)"
+
+
+def _srt_cues(path: str, words_per_card: int = 6) -> list[dict[str, Any]]:
+    """Spoken lines with their times, cut into cards short enough to read."""
+    def sec(h: str, m: str, s: str, ms: str) -> float:
+        return int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000
+    text = Path(path).read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    cues: list[dict[str, Any]] = []
+    for m in re.finditer(_SRT_CUE, text, re.S):
+        start, end = sec(*m.groups()[:4]), sec(*m.groups()[4:8])
+        words = m.group(9).split()
+        if not words or end <= start:
+            continue
+        cards = max(1, math.ceil(len(words) / words_per_card))
+        size = math.ceil(len(words) / cards)
+        for i in range(0, len(words), size):
+            part = words[i:i + size]
+            cues.append({
+                "start": round(start + (end - start) * i / len(words), 3),
+                "end": round(start + (end - start) * min(len(words), i + size) / len(words), 3),
+                "text": " ".join(part),
+            })
+    return cues
+
+
+def _same_words(a: str, b: str) -> bool:
+    """True when the short line [a] is already said word for word in [b]."""
+    plain = lambda s: " ".join(re.findall(r"[a-z0-9']+", s.lower()))
+    return bool(plain(a)) and f" {plain(a)} " in f" {plain(b)} "
+
+
+def _diagram_html(spec: Any) -> str:
+    """A simple drawn diagram. Anything it does not understand is left out."""
+    if not isinstance(spec, dict):
+        return ""
+    kind = str(spec.get("type") or "")
+    labels = [html.escape(str(x).strip()[:44]) for x in (spec.get("labels") or []) if str(x).strip()][:5]
+    if kind == "number" and labels:
+        rest = f'<div class="num-label step">{labels[1]}</div>' if len(labels) > 1 else ""
+        return f'<div class="number step">{labels[0]}</div>{rest}'
+    if kind == "steps" and len(labels) >= 2:
+        return '<div class="steps">' + '<div class="arrow step"></div>'.join(f'<div class="box step">{x}</div>' for x in labels) + "</div>"
+    if kind == "timeline" and len(labels) >= 2:
+        return '<div class="timeline">' + "".join(f'<div class="stop step"><i></i><span>{x}</span></div>' for x in labels) + "</div>"
+    if kind == "compare" and len(labels) >= 2:
+        half = math.ceil(len(labels) / 2)
+        side = lambda items, c: f'<div class="side {c} step"><b>{items[0]}</b>' + "".join(f"<span>{x}</span>" for x in items[1:]) + "</div>"
+        return f'<div class="compare">{side(labels[:half], "one")}{side(labels[half:], "two")}</div>'
+    if kind != "drawing":
+        return ""
+    out = []
+    for shape in [s for s in (spec.get("shapes") or []) if isinstance(s, dict)][:24]:
+        try:
+            n = lambda k, d=0.0: max(-20.0, min(120.0, float(shape.get(k, d))))
+            style = 'class="step fill"' if shape.get("fill") else 'class="step"'
+            what = shape.get("shape")
+            if what == "circle":
+                out.append(f'<circle {style} cx="{n("x")}" cy="{n("y")}" r="{abs(n("r", 5))}"/>')
+            elif what == "rect":
+                out.append(f'<rect {style} x="{n("x")}" y="{n("y")}" width="{abs(n("w", 10))}" height="{abs(n("h", 10))}" rx="1"/>')
+            elif what == "line":
+                out.append(f'<line {style} x1="{n("x1")}" y1="{n("y1")}" x2="{n("x2")}" y2="{n("y2")}"/>')
+            elif what == "arrow":
+                out.append(f'<line {style} x1="{n("x1")}" y1="{n("y1")}" x2="{n("x2")}" y2="{n("y2")}" marker-end="url(#tip)"/>')
+            elif what == "arc":
+                r, a, b = abs(n("r", 10)), math.radians(float(shape.get("from", 180))), math.radians(float(shape.get("to", 360)))
+                x, y = n("x"), n("y")
+                large = 1 if abs(b - a) > math.pi else 0
+                out.append(f'<path {style} d="M {x + r * math.cos(a):.2f} {y + r * math.sin(a):.2f} A {r} {r} 0 {large} 1 {x + r * math.cos(b):.2f} {y + r * math.sin(b):.2f}"/>')
+            elif what == "polygon":
+                points = " ".join(f"{float(x):.2f},{float(y):.2f}" for x, y in (shape.get("points") or [])[:12])
+                if points:
+                    out.append(f'<polygon {style} points="{points}"/>')
+            elif what == "text" and str(shape.get("text") or "").strip():
+                out.append(f'<text class="step" x="{n("x")}" y="{n("y")}">{html.escape(str(shape["text"]).strip()[:24])}</text>')
+        except (TypeError, ValueError):
+            continue
+    if len(out) < 2:
+        return ""
+    return ('<svg class="drawing" viewBox="0 0 100 100"><defs><marker id="tip" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto">'
+            '<path class="tip" d="M0 0L10 5L0 10z"/></marker></defs>' + "".join(out) + "</svg>")
+
+
+def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str = "twilight",
+                            cues: list[dict[str, Any]] | None = None, *,
+                            width: int = 1080, height: int = 1920) -> tuple[str, float]:
     themes = {
         "twilight": ("#0d1324", "#1e2948", "#f6f7fb", "#bfa9ff", "#62e0b6"),
         "editorial": ("#14110f", "#2a201b", "#f8f4ed", "#ffb86c", "#f97316"),
@@ -1200,134 +2129,157 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
     }
     bg1, bg2, fg, acc1, acc2 = themes.get(theme, themes["twilight"])
     total = 0.0
-    normalized = []
+    scenes, blocks = [], []
+    last_graphic = None
+    plain = ("middle", "low", "high")
     for i, s in enumerate(shots):
-        dur = float(s.get("durationSec") or 4)
-        dur = max(1.5, min(dur, 15.0))
-        normalized.append({
-            "index": i + 1,
-            "start": round(total, 3),
-            "end": round(total + dur, 3),
-            "duration": dur,
-            "visual": str(s.get("visual") or ""),
-            "narration": str(s.get("narration") or ""),
-            "caption": str(s.get("caption") or s.get("narration") or s.get("visual") or f"Scene {i+1}"),
-        })
+        dur = s.get("durationSec", 4)
+        if type(dur) not in (float, int) or not 1/30 <= dur <= 3600:
+            raise ValueError(f"Scene {i+1} needs a duration of one frame to one hour.")
+        if total + dur > 3600 + 1e-6:
+            raise ValueError("Split the plan into cuts of up to one hour.")
+        spoken = str(s.get("narration") or "").strip()
+        headline = str(s.get("caption") or "").strip()
+        diagram = _diagram_html(s.get("diagram"))
+        # Older automatic cuts sent empty caption and narration without a
+        # pause flag. Keep their own cue boundaries, but hold the last graphic.
+        pause = s.get("intentionalPause", "caption" in s and "narration" in s)
+        if pause and not (spoken or headline or diagram):
+            end = round(total + dur, 9)
+            if last_graphic is not None:
+                last_graphic["holdUntil"] = end
+            blocks.append(f'<section id="s{i}"></section>')
+            scenes.append({"index": i + 1, "caption": "", "start": round(total, 9), "end": end, "words": ""})
+            total += dur
+            continue
+        if diagram and _same_words(headline, spoken):
+            headline = ""
+        if not headline and not diagram:
+            # Nothing separate to show: the words themselves carry the scene.
+            headline = spoken or str(s.get("visual") or "").strip()
+        layout = "drawn" if diagram else plain[i % len(plain)]
+        size = 148 if len(headline) <= 22 else 118 if len(headline) <= 48 else 88 if len(headline) <= 90 else 64
+        if diagram:
+            size = min(size, 104)
+        blocks.append(
+            f'<section class="scene {layout}" id="s{i}"><div class="rule step"></div>'
+            + (f'<h1 class="step" style="font-size:{size}px">{html.escape(headline)}</h1>' if headline else "")
+            + (f'<div class="diagram">{diagram}</div>' if diagram else "") + "</section>"
+        )
+        scenes.append({"index": len(scenes) + 1, "caption": headline, "start": round(total, 9), "end": round(total + dur, 9), "words": headline if _same_words(headline, spoken) else ""})
+        last_graphic = scenes[-1]
         total += dur
-    scenes_json = json.dumps(normalized, ensure_ascii=False)
-    safe_title = html.escape(title)
+    if cues is None:
+        cues = []
+        for s, shot in zip(scenes, shots):
+            words = str(shot.get("narration") or "").split()
+            for j in range(0, len(words), 6):
+                span = s["end"] - s["start"]
+                cues.append({"start": s["start"] + span * j / len(words), "end": s["start"] + span * min(len(words), j + 6) / len(words), "text": " ".join(words[j:j + 6])})
+    # Captions stop with the picture and one card leaves before the next arrives.
+    cues = sorted((c for c in cues if c["start"] < total), key=lambda c: c["start"])
+    for cue, after in zip(cues, cues[1:] + [{"start": total}]):
+        cue["end"] = min(cue["end"], after["start"], total)
+    # Never print the same words twice at once.
+    for cue in cues:
+        at = next((s for s in scenes if s["start"] <= (cue["start"] + cue["end"]) / 2 < s["end"]), None)
+        if at and at["words"] and _same_words(cue["text"], at["words"]):
+            cue["text"] = ""
+    data = lambda v: json.dumps(v, ensure_ascii=False).replace("</", "<\\/")
     doc = f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=1080,height=1920,initial-scale=1" />
-<title>{safe_title}</title>
+<title>{html.escape(title)}</title>
 <style>
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   html, body {{
-    width: 1080px; height: 1920px; overflow: hidden;
+    width: {width}px; height: {height}px; overflow: hidden; color: {fg};
     font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
     background: linear-gradient(165deg, {bg1} 0%, {bg2} 65%, {bg1} 100%);
-    color: {fg};
   }}
-  .orb {{
-    position: absolute; border-radius: 50%; filter: blur(90px); opacity: 0.34;
-    background: radial-gradient(circle, {acc1}, transparent 70%);
-    width: 760px; height: 760px; top: -180px; right: -220px;
+  .orb {{ position: absolute; border-radius: 50%; width: 900px; height: 900px; filter: blur(110px); opacity: .32; }}
+  #orb1 {{ background: radial-gradient(circle, {acc1}, transparent 70%); top: -260px; right: -300px; }}
+  #orb2 {{ background: radial-gradient(circle, {acc2}, transparent 70%); bottom: -260px; left: -320px; }}
+  .scene {{ position: absolute; inset: 210px 96px 610px 96px; display: flex; flex-direction: column; gap: 52px; opacity: 0; }}
+  .middle {{ justify-content: center; align-items: center; text-align: center; }}
+  .low {{ justify-content: flex-end; align-items: flex-start; }}
+  .high {{ justify-content: flex-start; align-items: flex-end; text-align: right; }}
+  .drawn {{ justify-content: space-between; }}
+  .rule {{ width: 132px; height: 14px; border-radius: 7px; background: {acc2}; flex: none; }}
+  .high .rule {{ background: {acc1}; }}
+  h1 {{ font-weight: 800; line-height: 1.04; letter-spacing: -3px; text-wrap: balance; overflow-wrap: anywhere; }}
+  .diagram {{ flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; align-items: stretch; }}
+  .steps {{ display: flex; flex-direction: column; align-items: center; gap: 14px; }}
+  .box {{ width: 100%; padding: 30px 40px; border-radius: 26px; font-size: 54px; font-weight: 700; text-align: center; background: rgba(255,255,255,.09); border: 4px solid {acc1}; }}
+  .arrow {{ width: 0; height: 0; border: 20px solid transparent; border-top: 28px solid {acc2}; border-bottom: 0; }}
+  .timeline {{ display: flex; flex-direction: column; gap: 54px; border-left: 8px solid {acc1}; margin-left: 26px; }}
+  .stop {{ display: flex; align-items: center; gap: 40px; font-size: 56px; font-weight: 700; margin-left: -26px; }}
+  .stop i {{ width: 44px; height: 44px; border-radius: 50%; background: {acc2}; flex: none; }}
+  .compare {{ display: flex; gap: 36px; align-items: stretch; }}
+  .side {{ flex: 1; padding: 44px 32px; border-radius: 30px; background: rgba(255,255,255,.08); display: flex; flex-direction: column; gap: 26px; font-size: 44px; }}
+  .side b {{ font-size: 56px; line-height: 1.1; }}
+  .one {{ border-top: 12px solid {acc1}; }} .two {{ border-top: 12px solid {acc2}; }}
+  .number {{ font-size: 300px; font-weight: 900; line-height: .95; letter-spacing: -12px; color: {acc2}; text-align: center; }}
+  .num-label {{ font-size: 60px; font-weight: 700; text-align: center; margin-top: 30px; }}
+  .drawing {{ width: 100%; height: 100%; }}
+  .drawing * {{ fill: none; stroke: {acc1}; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }}
+  .drawing .fill {{ fill: rgba(191,169,255,.24); }} .drawing .tip {{ fill: {acc2}; stroke: none; }}
+  .drawing line {{ stroke: {acc2}; }}
+  .drawing text {{ fill: {fg}; stroke: none; font-size: 6px; font-weight: 700; text-anchor: middle; }}
+  #said {{ position: absolute; left: 96px; right: 96px; bottom: 400px; min-height: 150px; display: flex; align-items: center; justify-content: center; }}
+  #said span {{ font-size: 60px; font-weight: 700; line-height: 1.22; text-align: center; text-wrap: balance; padding: 16px 34px; border-radius: 24px; background: rgba(5,8,18,.72); }}
+  @media (max-height: 1350px) {{
+    .scene {{ inset: 8% 8% 28%; gap: 2vh; }}
+    .steps {{ gap: 8px; }}
+    .box {{ padding: 10px 16px; font-size: 40px; }}
+    .timeline {{ gap: 22px; }}
+    .stop {{ font-size: 42px; }}
+    .side {{ padding: 18px; gap: 12px; }}
+    #said {{ left: 8%; right: 8%; bottom: 7%; min-height: 16%; }}
+    #said span {{ font-size: 48px; overflow-wrap: anywhere; }}
   }}
-  .orb2 {{
-    position: absolute; border-radius: 50%; filter: blur(110px); opacity: 0.25;
-    background: radial-gradient(circle, {acc2}, transparent 70%);
-    width: 680px; height: 680px; bottom: -160px; left: -200px;
-  }}
-  .hud {{
-    position: absolute; top: 82px; left: 74px; right: 74px;
-    display: flex; justify-content: space-between; align-items: center;
-    font-size: 30px; letter-spacing: 2px; text-transform: uppercase;
-    color: rgba(246,247,251,0.72);
-  }}
-  .pill {{
-    padding: 12px 26px; border-radius: 999px;
-    background: rgba(255,255,255,0.09); border: 2px solid rgba(255,255,255,0.16);
-    color: {acc1}; font-weight: 700;
-  }}
-  .stage {{
-    position: absolute; inset: 220px 74px 250px 74px;
-    display: flex; flex-direction: column; justify-content: center;
-    gap: 44px;
-  }}
-  .kicker {{
-    font-size: 38px; font-weight: 700; letter-spacing: 4px;
-    text-transform: uppercase; color: {acc2};
-  }}
-  .headline {{
-    font-size: 86px; font-weight: 800; line-height: 1.07;
-    letter-spacing: -2px; text-wrap: balance;
-  }}
-  .narration {{
-    font-size: 46px; line-height: 1.35; color: rgba(246,247,251,0.88);
-    padding: 36px 40px; border-radius: 30px;
-    background: rgba(255,255,255,0.07);
-    border: 2px solid rgba(255,255,255,0.14);
-  }}
-  .visual-tag {{
-    font-size: 30px; color: rgba(246,247,251,0.62);
-    font-style: italic;
-  }}
-  .progress-wrap {{
-    position: absolute; left: 74px; right: 74px; bottom: 112px;
-    height: 14px; border-radius: 999px; background: rgba(255,255,255,0.14); overflow: hidden;
-  }}
-  .progress-bar {{ height: 100%; width: 0%; background: linear-gradient(90deg, {acc1}, {acc2}); border-radius: 999px; }}
-  .brand {{
-    position: absolute; left: 74px; right: 74px; bottom: 52px;
-    font-size: 28px; color: rgba(246,247,251,0.58);
-    display: flex; justify-content: space-between;
+  @media (orientation: landscape) {{
+    .drawn {{ display: grid; grid-template-columns: 2fr 3fr; grid-template-rows: auto 1fr; column-gap: 5vw; }}
+    .drawn h1 {{ align-self: center; }}
+    .diagram {{ grid-area: 1 / 2 / 3 / 3; min-width: 0; }}
   }}
 </style>
 </head>
 <body>
-  <div class="orb" id="orb1"></div>
-  <div class="orb2" id="orb2"></div>
-  <div class="hud">
-    <span>{safe_title}</span>
-    <span class="pill" id="badge">SCENE 1 / {len(normalized)}</span>
-  </div>
-  <main class="stage" id="stage">
-    <div class="kicker" id="kicker">SCENE 1</div>
-    <h1 class="headline" id="headline"></h1>
-    <div class="narration" id="narration"></div>
-    <div class="visual-tag" id="visual"></div>
-  </main>
-  <div class="progress-wrap"><div class="progress-bar" id="bar"></div></div>
-  <div class="brand"><span>CREATOR AGENT · HYPERFRAMES</span><span id="timer">0.0s / {total:.1f}s</span></div>
+  <div class="orb" id="orb1"></div><div class="orb" id="orb2"></div>
+  {"".join(blocks)}
+  <div id="said"><span></span></div>
 <script>
-  const SCENES = {scenes_json};
-  const TOTAL = {total:.3f};
+  const SCENES = {data(scenes)}, CUES = {data(cues)}, TOTAL = {total:.3f};
+  const views = SCENES.map((_, i) => document.getElementById('s' + i));
+  const parts = views.map(v => [...v.querySelectorAll('.step')]);
+  const said = document.querySelector('#said span');
+  // Long words and many labels shrink until everything stays inside the margins.
+  views.forEach(v => {{ for (let z = 1; z > .5 && (v.scrollHeight > v.clientHeight + 60 || v.scrollWidth > v.clientWidth + 8); z -= .05) {{
+    v.querySelectorAll('h1, .box, .stop, .side, .number').forEach(e => {{ e.dataset.size ??= parseFloat(getComputedStyle(e).fontSize); e.style.fontSize = e.dataset.size * z + 'px'; }});
+  }} }});
+  const ease = x => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
   window.__renderAt = function(t) {{
-    const clamped = Math.max(0, Math.min(TOTAL, t));
-    let sc = SCENES[SCENES.length - 1];
-    for (const s of SCENES) {{
-      if (clamped >= s.start && clamped < s.end) {{ sc = s; break; }}
-    }}
-    const localT = (clamped - sc.start) / Math.max(0.1, sc.duration);
-    const fadeIn = Math.min(1, localT / 0.14);
-    const fadeOut = Math.min(1, (1 - localT) / 0.1);
-    const opacity = Math.max(0, Math.min(fadeIn, fadeOut));
-    const lift = (1 - fadeIn) * 44;
-    const stage = document.getElementById('stage');
-    stage.style.opacity = opacity.toFixed(3);
-    stage.style.transform = `translateY(${{lift.toFixed(1)}}px)`;
-    document.getElementById('badge').textContent = `SCENE ${{sc.index}} / ${{SCENES.length}}`;
-    document.getElementById('kicker').textContent = `BEAT 0${{sc.index}} · ${{sc.duration.toFixed(0)}}S`;
-    document.getElementById('headline').textContent = sc.caption;
-    document.getElementById('narration').textContent = sc.narration || sc.visual;
-    document.getElementById('narration').style.display = (sc.narration || sc.visual) ? 'block' : 'none';
-    document.getElementById('visual').textContent = sc.visual ? `Visual note: ${{sc.visual}}` : '';
-    document.getElementById('bar').style.width = `${{((clamped / Math.max(0.1, TOTAL)) * 100).toFixed(2)}}%`;
-    document.getElementById('timer').textContent = `${{clamped.toFixed(1)}}s / ${{TOTAL.toFixed(1)}}s`;
-    document.getElementById('orb1').style.transform = `translate(${{Math.sin(clamped * 0.6) * 45}}px, ${{Math.cos(clamped * 0.4) * 35}}px)`;
-    document.getElementById('orb2').style.transform = `translate(${{Math.cos(clamped * 0.5) * 40}}px, ${{Math.sin(clamped * 0.4) * 35}}px)`;
+    const now = Math.max(0, Math.min(TOTAL, t)) + 1e-8;
+    SCENES.forEach((s, i) => {{
+      const on = now >= s.start && (now < (s.holdUntil ?? s.end) || i === SCENES.length - 1);
+      const last = i === SCENES.length - 1;
+      const brief = s.end - s.start < 1;
+      views[i].style.opacity = !on ? 0 : last || brief || s.holdUntil ? 1 : ease((s.end - now) / .25);
+      if (!on) return;
+      parts[i].forEach((e, n) => {{
+        const p = brief || n < 2 ? 1 : ease((Math.min(now, s.end) - s.start - Math.min(n * .16, (s.end - s.start) * .4)) / .45);
+        e.style.opacity = p;
+        if (!e.ownerSVGElement) e.style.transform = `translateY(${{((1 - p) * 46).toFixed(1)}}px)`;
+      }});
+    }});
+    const cue = CUES.find(c => now >= c.start && now < c.end && c.text);
+    said.textContent = cue ? cue.text : '';
+    said.style.display = cue ? '' : 'none';
+    if (TOTAL > 60) return;
+    orb1.style.transform = `translate(${{Math.sin(now * .6) * 60}}px, ${{Math.cos(now * .4) * 50}}px)`;
+    orb2.style.transform = `translate(${{Math.cos(now * .5) * 60}}px, ${{Math.sin(now * .4) * 50}}px)`;
   }};
   window.__renderAt(0);
 </script>
@@ -1337,20 +2289,67 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
     return doc, total
 
 
+def _capture_composition(page, folder: Path, fps: int, count: int) -> tuple[list[str], int, str]:
+    # Long cuts hold their background. Capture only animation ranges and cue
+    # changes; FFmpeg holds each static frame to the next absolute boundary.
+    frames = page.evaluate("""([fps, count]) => {
+      if (TOTAL <= 60) return null;
+      const index = t => Math.ceil(t * fps - 1e-6);
+      const changes = new Set([0]);
+      SCENES.forEach((s, i) => {
+        const stop = index(s.end);
+        changes.add(index(s.start));
+        if (s.end-s.start < 1) return;
+        const settle = parts[i].length <= 2 ? index(s.start) :
+          index(s.start + Math.min(.16 * parts[i].length, (s.end-s.start)*.4) + .45);
+        for (let f=index(s.start); f<Math.min(settle+1, stop); ++f) changes.add(f);
+        if (i < SCENES.length - 1)
+          for (let f=index(s.end-.25); f<stop; ++f) changes.add(f);
+      });
+      for (const c of CUES) { changes.add(index(c.start)); changes.add(index(c.end)); }
+      return [...changes].filter(f => f >= 0 && f < count).sort((a,b) => a-b);
+    }""", [fps, count])
+    indices = frames if frames else range(count)
+    manifest = []
+    for n, idx in enumerate(indices):
+        if n % 60 == 0 and shutil.disk_usage(folder).free < 128 * 1024**2:
+            raise OSError("Not enough room for frame capture. Free disk space and retry.")
+        name = f"f_{idx:05d}.jpg"
+        page.evaluate("t => window.__renderAt(t)", idx / fps)
+        page.screenshot(path=str(folder / name), type="jpeg", quality=88)
+        if frames:
+            end = frames[n+1] if n+1 < len(frames) else count
+            # FFmpeg 4.4 lacks concat's per-file framerate option. Use one
+            # default JPEG tick (1/25 s) per source frame, then restore fps
+            # before converting to 30 fps so adjacent inserts stay distinct.
+            manifest.extend([f"file {name}", f"duration {(end - idx) / 25:.2f}"])
+    if not frames:
+        return ["-framerate", str(fps), "-i", str(folder / "f_%05d.jpg")], count, ""
+    # Only generated numeric frame names enter this manifest, never media paths.
+    manifest.append(f"file {name}")
+    path = folder / "frames.ffconcat"
+    path.write_text("\n".join(manifest) + "\n", encoding="ascii")
+    return ["-f", "concat", "-i", str(path)], len(frames), f"settb=AVTB,setpts=PTS*25/{fps},"
+
+
 def render_hyperframes(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     ffmpeg = find_bin("ffmpeg")
     if not ffmpeg or not has_py_mod("playwright"):
         return {"ok": False, "error": "Playwright Chromium and FFmpeg are both required for HyperFrames rendering."}
     title = str(args.get("title") or "Creator Short").strip()
     shots = args.get("shots")
-    if not isinstance(shots, list) or not shots:
+    if not isinstance(shots, list) or not shots or not all(isinstance(s, dict) for s in shots):
         return {"ok": False, "error": "Provide at least 1 shot in shots[]."}
+    vw, vh = args.get("width", 1080), args.get("height", 1920)
+    if type(vw) is not int or type(vh) is not int or (vw, vh) not in (
+            (1080, 1920), (1920, 1080), (1080, 1080), (1080, 1350)):
+        return {"ok": False, "error": "Choose a portrait, landscape, square or 4:5 canvas."}
     theme = str(args.get("theme") or "twilight")
     audio_path = str(args.get("audioPath") or "").strip()
     fps = max(8, min(int(args.get("fps") or 12), 30))
 
-    if len(shots)>12:
-        return {"ok": False, "error": "Split the plan into cuts of 12 scenes or fewer."}
+    if len(shots) > 200:
+        return {"ok": False, "error": "Split the plan into cuts of 200 scenes or fewer."}
     def audio_info(path):
         probe = _ffmpeg_probe(path)
         present = probe.get("hasAudio") or any(t.get("codec_type")=="audio" for t in probe.get("streams", []))
@@ -1360,9 +2359,15 @@ def render_hyperframes(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         if not Path(audio_path).is_file():
             return {"ok": False, "error": "Voiceover file is missing."}
         audio_sec, present = audio_info(Path(audio_path))
-        if not present or not 0 < audio_sec <= 600:
-            return {"ok": False, "error": "Provide a readable voiceover of up to 10 minutes."}
-    doc, total_sec = _build_hyperframes_html(title, shots, theme=theme)
+        if not present or not 0 < audio_sec <= 3600:
+            return {"ok": False, "error": "Provide a readable voiceover of up to one hour."}
+    captions = str(args.get("captionsPath") or "").strip()
+    cues = _srt_cues(captions) if captions and Path(captions).is_file() else None
+    try:
+        doc, total_sec = _build_hyperframes_html(title, shots, theme=theme, cues=cues or None,
+                                                 width=vw, height=vh)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
     target_sec = max(total_sec, audio_sec)
     stamp = time.time_ns()
     slug = safe_slug(title, "short")
@@ -1370,49 +2375,35 @@ def render_hyperframes(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     mp4_path = out_dir / f"hyperframes-{slug}-{stamp}.mp4"
     html_path.write_text(doc, encoding="utf-8")
 
-    # Fast deterministic frame capture scaled neatly (540x960 upscale or native 1080x1920)
     scale = float(args.get("scale") or 1.0)
-    vw, vh = (1080, 1920)
-    frame_count = max(1, int(total_sec * fps))
+    if any(s.get("durationSec", 4) < 1 / fps for s in shots):
+        fps = 30
+    frame_count = max(1, round(total_sec * fps))
 
     chromium_exe = _find_chromium_exe()
     if not chromium_exe:
         return {"ok": False, "error": "No Chromium/Chrome executable found for HyperFrames rendering."}
     from playwright.sync_api import sync_playwright
 
-    with tempfile.TemporaryDirectory(prefix="ca-hf-") as frames_dir:
+    with tempfile.TemporaryDirectory(prefix="ca-hf-", dir=out_dir) as frames_dir:
         try:
             with sync_playwright() as p:
                 browser = p.chromium.launch(headless=True, executable_path=chromium_exe)
                 try:
                     page = browser.new_page(viewport={"width": vw, "height": vh}, device_scale_factor=1.0 if scale >= 0.99 else 0.5)
                     page.goto(html_path.as_uri(), wait_until="load")
-                    for idx in range(frame_count):
-                        t = idx / fps
-                        page.evaluate(f"window.__renderAt({t:.4f})")
-                        page.screenshot(path=os.path.join(frames_dir, f"f_{idx:05d}.jpg"), type="jpeg", quality=88)
+                    before, captured, clock = _capture_composition(page, Path(frames_dir), fps, frame_count)
                 finally:
                     browser.close()
 
-            cmd = [
-                ffmpeg, "-y", "-v", "error",
-                "-framerate", str(fps),
-                "-i", os.path.join(frames_dir, "f_%05d.jpg"),
-            ]
             if audio_path:
-                cmd += ["-i", audio_path, "-map", "0:v:0", "-map", "1:a:0", "-af", "apad", "-c:a", "aac"]
-            # Spread the scenes across the full narration. Pad any rounding gap.
-            timing = f"setpts={target_sec * fps / frame_count:.8f}*PTS,tpad=stop_mode=clone:stop_duration=1,"
-            cmd += ["-t", str(target_sec)]
-            cmd += [
-                "-vf", timing + "fps=30,scale=1080:1920:flags=lanczos,format=yuv420p",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
-                "-movflags", "+faststart",
-                str(mp4_path),
-            ]
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
-            if r.returncode != 0 or not mp4_path.is_file():
-                return {"ok": False, "error": f"FFmpeg encode failed: {(r.stderr or '')[:300]}"}
+                before += ["-i", audio_path, "-map", "0:v:0", "-map", "1:a:0", "-af", "apad", "-c:a", "aac"]
+            # Hold the last picture for a voice tail without moving earlier cuts.
+            timing = clock + f"fps=30,tpad=stop_mode=clone:stop_duration={target_sec-total_sec+1}"
+            before += ["-t", str(target_sec)]
+            before += ["-vf", f"scale={vw}:{vh}:flags=lanczos,format=yuv420p," + timing]
+            encoder = _encode(ffmpeg, "final export", before, ["-movflags", "+faststart"], mp4_path,
+                              timeout=180 + math.ceil(3 * target_sec))
             duration, has_audio = audio_info(mp4_path)
             if (audio_path and not has_audio) or duration + 0.1 < target_sec:
                 return {"ok": False, "error": "Cut is incomplete. Check scene timing and voiceover."}
@@ -1421,14 +2412,17 @@ def render_hyperframes(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
                 "path": str(mp4_path),
                 "compositionHtml": str(html_path),
                 "durationSec": round(duration, 2),
-                "width": 1080,
-                "height": 1920,
+                "width": vw,
+                "height": vh,
                 "hasAudio": has_audio,
-                "framesRendered": frame_count,
+                "framesRendered": captured,
+                "videoEncoder": encoder,
                 "bytes": mp4_path.stat().st_size,
             }
+        except MediaStageError as exc:
+            return exc.result()
         except Exception as exc:
-            return {"ok": False, "error": f"HyperFrames render failed: {exc}"}
+            return {"ok": False, "stage": "scene drawing", "error": f"HyperFrames render failed: {_safe_stderr(str(exc))}"}
 
 
 # ---------------------------------------------------------------------------
@@ -1474,7 +2468,7 @@ export const ShortComposition: React.FC = () => {
         offset += dur;
         return (
           <Sequence key={i} from={from} durationInFrames={dur}>
-            <SceneCard index={i + 1} caption={s.caption || s.visual || 'Scene'} narration={s.narration || ''} />
+            <SceneCard caption={s.caption || s.visual || 'Scene'} narration={s.narration || ''} />
           </Sequence>
         );
       })}
@@ -1482,12 +2476,11 @@ export const ShortComposition: React.FC = () => {
   );
 };
 
-const SceneCard: React.FC<{ index: number; caption: string; narration: string }> = ({ index, caption, narration }) => {
+const SceneCard: React.FC<{ caption: string; narration: string }> = ({ caption, narration }) => {
   const frame = useCurrentFrame();
   const opacity = interpolate(frame, [0, 12], [0, 1], { extrapolateRight: 'clamp' });
   return (
     <AbsoluteFill style={{ justifyContent: 'center', padding: 80, opacity }}>
-      <div style={{ fontSize: 34, color: '#62e0b6', letterSpacing: 4, fontWeight: 700 }}>SCENE {index}</div>
       <div style={{ fontSize: 78, fontWeight: 800, marginTop: 24, lineHeight: 1.1 }}>{caption}</div>
       {narration ? <div style={{ fontSize: 42, opacity: 0.86, marginTop: 40 }}>{narration}</div> : null}
     </AbsoluteFill>
@@ -1742,33 +2735,44 @@ def video_edit(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     if not src.is_file():
         return {"ok": False, "error": "Source video file not found."}
     stem = safe_slug(src.stem, "edit")
-    stamp = int(time.time())
-    out_path = out_dir / f"{stem}-{op or 'edit'}-{stamp}.mp4"
+    out_path = out_dir / f"{stem}-{safe_slug(op, 'edit')}-{time.time_ns()}.mp4"
+    after = ["-c:a", "aac", "-movflags", "+faststart"]
+    encoder = None
 
-    if op == "trim":
-        start_s = max(0.0, float(args.get("startSec") or 0.0))
-        dur_s = max(1.0, min(float(args.get("durationSec") or 15.0), 180.0))
-        cmd = [ffmpeg, "-y", "-v", "error", "-ss", f"{start_s:.2f}", "-i", str(src), "-t", f"{dur_s:.2f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-c:a", "aac", "-movflags", "+faststart", str(out_path)]
-    elif op == "reframe_vertical":
-        vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,format=yuv420p"
-        cmd = [ffmpeg, "-y", "-v", "error", "-i", str(src), "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-c:a", "aac", "-movflags", "+faststart", str(out_path)]
-    elif op == "burn_captions":
-        srt = Path(str(args.get("srtPath") or ""))
-        if not srt.is_file():
-            return {"ok": False, "error": "Valid srtPath is required for burn_captions."}
-        esc_srt = str(srt).replace("\\", "/").replace(":", r"\:")
-        vf = f"subtitles='{esc_srt}':force_style='FontName=Segoe UI,FontSize=20,Bold=1,Outline=2,Alignment=2,MarginV=64'"
-        cmd = [ffmpeg, "-y", "-v", "error", "-i", str(src), "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-c:a", "copy", "-movflags", "+faststart", str(out_path)]
-    elif op == "normalize_audio":
-        cmd = [ffmpeg, "-y", "-v", "error", "-i", str(src), "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-c:v", "copy", "-c:a", "aac", "-movflags", "+faststart", str(out_path)]
-    else:
-        return {"ok": False, "error": "Supported operations: trim, reframe_vertical, burn_captions, normalize_audio."}
-
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
-    if r.returncode != 0 or not out_path.is_file():
-        return {"ok": False, "error": f"FFmpeg {op} failed: {(r.stderr or '')[:300]}"}
+    try:
+        if op == "trim":
+            start_s = max(0.0, float(args.get("startSec") or 0.0))
+            dur_s = max(1.0, min(float(args.get("durationSec") or 15.0), 180.0))
+            before = ["-ss", f"{start_s:.2f}", "-i", str(src), "-t", f"{dur_s:.2f}", "-pix_fmt", "yuv420p"]
+            encoder = _encode(ffmpeg, "trim", before, after, out_path)
+        elif op == "reframe_vertical":
+            vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,format=yuv420p"
+            encoder = _encode(ffmpeg, "reframe", ["-i", str(src), "-vf", vf], after, out_path)
+        elif op == "burn_captions":
+            srt = Path(str(args.get("srtPath") or ""))
+            if not srt.is_file():
+                return {"ok": False, "error": "Valid srtPath is required for burn_captions."}
+            vf = f"subtitles={_filter_path(srt)}:force_style='FontName=Segoe UI,FontSize=20,Bold=1,Outline=2,Alignment=2,MarginV=64',format=yuv420p"
+            encoder = _encode(ffmpeg, "captions", ["-i", str(src), "-vf", vf], after, out_path)
+        elif op == "normalize_audio":
+            cmd = [ffmpeg, "-nostdin", "-y", "-v", "error", "-i", str(src), "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-c:v", "copy", *after, str(out_path)]
+            r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=180)
+            if r.returncode != 0 or not out_path.is_file():
+                out_path.unlink(missing_ok=True)
+                raise MediaStageError("audio levels", "The audio levels step failed. Your inputs are kept.", "encode_failed", _safe_stderr(r.stderr))
+        else:
+            return {"ok": False, "error": "Supported operations: trim, reframe_vertical, burn_captions, normalize_audio."}
+    except MediaStageError as exc:
+        return exc.result()
     probe = _ffmpeg_probe(out_path)
-    return {"ok": True, "operation": op, "path": str(out_path), "bytes": out_path.stat().st_size, "info": probe}
+    return {
+        "ok": True,
+        "operation": op,
+        "path": str(out_path),
+        "bytes": out_path.stat().st_size,
+        "info": probe,
+        **({"videoEncoder": encoder} if encoder else {}),
+    }
 
 
 def render_diagram(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
@@ -1838,83 +2842,17 @@ def render_diagram(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             return {"ok": False, "error": f"Diagram render failed: {exc}"}
 
 
+def timeline_module():
+    # Embeddable Windows Python uses a ._pth file excluding the script folder.
+    folder = str(Path(__file__).resolve().parent)
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    import timeline_render
+    return timeline_render
+
+
 def assemble_timeline(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
-    """Build a 1080x1920 cut from scene assets, narration, and timed captions."""
-    ffmpeg = find_bin("ffmpeg")
-    if not ffmpeg:
-        return {"ok": False, "error": "Bundled FFmpeg is missing. Repair the install."}
-    scenes = args.get("scenes") if isinstance(args.get("scenes"), list) else []
-    if not scenes:
-        return {"ok": False, "error": "At least one scene with an asset path is required."}
-    audio = Path(str(args.get("audioPath") or ""))
-    srt = Path(str(args.get("srtPath") or ""))
-    stamp = int(time.time())
-    work = out_dir / f"timeline-{stamp}"
-    work.mkdir(parents=True, exist_ok=True)
-    parts: list[Path] = []
-    for idx, scene in enumerate(scenes[:12], start=1):
-        src = Path(str(scene.get("path") or scene.get("assetPath") or ""))
-        if not src.is_file():
-            return {"ok": False, "error": f"Scene {idx} is missing its asset."}
-        dur = max(1.0, min(float(scene.get("durationSec") or 4.0), 20.0))
-        part = work / f"scene-{idx:02d}.mp4"
-        suffix = src.suffix.lower()
-        if suffix in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
-            vf = (
-                "scale=1080:1920:force_original_aspect_ratio=increase,"
-                "crop=1080:1920,zoompan=z='min(zoom+0.0008,1.08)':d="
-                f"{int(dur * 30)}:s=1080x1920:fps=30,setsar=1,format=yuv420p"
-            )
-            cmd = [ffmpeg, "-y", "-v", "error", "-loop", "1", "-i", str(src), "-t", f"{dur:.2f}", "-vf", vf, "-an", str(part)]
-        else:
-            vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,format=yuv420p"
-            cmd = [ffmpeg, "-y", "-v", "error", "-i", str(src), "-t", f"{dur:.2f}", "-vf", vf, "-an", str(part)]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-        if proc.returncode != 0 or not part.is_file():
-            return {"ok": False, "error": f"Scene {idx} failed: {(proc.stderr or '')[:240]}"}
-        parts.append(part)
-    total = sum(max(1.0, min(float(scene.get("durationSec") or 4.0), 20.0)) for scene in scenes[:12])
-    concat_list = work / "concat.txt"
-    concat_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in parts), encoding="utf-8")
-    silent = work / "silent.mp4"
-    proc = subprocess.run(
-        [ffmpeg, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(silent)],
-        capture_output=True, text=True, timeout=120,
-    )
-    if proc.returncode != 0 or not silent.is_file():
-        return {"ok": False, "error": f"Concat failed: {(proc.stderr or '')[:240]}"}
-    mixed = out_dir / f"short-{stamp}.mp4"
-    cmd = [ffmpeg, "-y", "-v", "error", "-i", str(silent)]
-    if audio.is_file():
-        # Keep the scene timeline. Pad short narration instead of cutting the picture.
-        cmd += ["-i", str(audio), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-c:a", "aac", "-af", "apad", "-t", f"{total:.2f}"]
-    else:
-        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-an"]
-    if srt.is_file():
-        esc = str(srt).replace("\\", "/").replace(":", r"\:")
-        cmd += ["-vf", f"subtitles='{esc}':force_style='FontName=Inter,FontSize=28,Bold=1,Outline=3,Alignment=2,MarginV=120'"]
-    cmd += ["-movflags", "+faststart", str(mixed)]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
-    if proc.returncode != 0 or not mixed.is_file():
-        return {"ok": False, "error": f"Timeline mix failed: {(proc.stderr or '')[:240]}"}
-    probe = _ffmpeg_probe(mixed)
-    video = (probe.get("streams") or [{}])[0]
-    width = video.get("width")
-    height = video.get("height")
-    has_audio = any(s.get("codec_type") == "audio" for s in probe.get("streams") or [])
-    duration = float((probe.get("format") or {}).get("duration") or 0)
-    ready = width == 1080 and height == 1920 and has_audio and srt.is_file()
-    return {
-        "ok": True,
-        "path": str(mixed),
-        "width": width,
-        "height": height,
-        "hasAudio": has_audio,
-        "hasCaptions": srt.is_file(),
-        "durationSec": round(duration, 2),
-        "ready": ready,
-        "bytes": mixed.stat().st_size,
-    }
+    return timeline_module().assemble_legacy(args, out_dir)
 
 
 def github_activity(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
@@ -1959,8 +2897,11 @@ DISPATCH = {
     "write_project_file": write_project_file,
     "tts_generate": tts_generate,
     "transcribe_audio": transcribe_audio,
+    "fit_narration": fit_narration,
+    "clip_audio": clip_audio,
     "video_edit": video_edit,
     "media_probe": media_probe,
+    "media_check": media_check,
     "extract_frames": extract_frames,
     "generate_cover": generate_cover,
     "render_hyperframes": render_hyperframes,
@@ -1970,13 +2911,112 @@ DISPATCH = {
 }
 
 
+def analyze_footage(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
+    # Embedded Python intentionally omits the script directory from sys.path.
+    sibling = Path(__file__).resolve().with_name("footage_analyzer.py")
+    if not sibling.is_file() or sibling.resolve().parent != sibling.parent:
+        return {"ok": False, "error": "The bundled footage analyzer is missing or invalid."}
+    spec = importlib.util.spec_from_file_location("footage_analyzer", sibling)
+    if spec is None or spec.loader is None:
+        return {"ok": False, "error": "Could not load the bundled footage analyzer."}
+    analyzer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(analyzer)
+    AnalysisError = analyzer.AnalysisError
+
+    def scoped_file(asset: dict[str, Any], key: str) -> Path:
+        raw = asset.get(key)
+        excluded = {"shared-browser", "browser-profiles", "site-data", "footage_analysis"}
+        if not isinstance(raw, str) or any(
+            not part or part in {".", ".."} or part.endswith((".", " "))
+            or part.lower() in excluded or re.search(r'[<>:"|?*\x00-\x1f]', part)
+            for part in re.split(r"[/\\]", raw)
+        ):
+            raise AnalysisError(f"{key} must be a local file in the project output.")
+        path = out_dir.joinpath(*re.split(r"[/\\]", raw)).resolve(strict=True)
+        if not path.is_file() or not path.is_relative_to(out_dir):
+            raise AnalysisError(f"{key} must be a local file in the project output.")
+        if any(part.lower() in excluded for part in path.relative_to(out_dir).parts):
+            raise AnalysisError("The selected path is not project media.")
+        return path
+
+    try:
+        batch = "assets" in args
+        assets = args.get("assets") if batch else [args]
+        if not isinstance(assets, list) or any(not isinstance(asset, dict) for asset in assets):
+            raise AnalysisError("assets must be a list of project-relative media entries.")
+        paths = [
+            (scoped_file(asset, "path"),
+             scoped_file(asset, "srtPath") if asset.get("srtPath") is not None else None)
+            for asset in assets
+        ]
+        if not paths:
+            return {"ok": True, "assets": []}
+        ffmpeg, ffprobe = find_bin("ffmpeg"), find_bin("ffprobe")
+        if not ffmpeg or not ffprobe:
+            raise AnalysisError("FFmpeg and FFprobe are required for local footage analysis.")
+        measured = [
+            analyzer.analyze_asset(media, transcript, ffmpeg=ffmpeg, ffprobe=ffprobe)
+            for media, transcript in paths
+        ]
+        if not batch:
+            return {"ok": True, **measured[0]}
+        return {"ok": True, "assets": [
+            {**result, **{key: asset[key] for key in ("assetId", "role") if key in asset}}
+            for asset, result in zip(assets, measured)
+        ]}
+    except AnalysisError as error:
+        return {"ok": False, "error": str(error)}
+    except (OSError, ValueError, RuntimeError):
+        return {"ok": False, "error": "Could not read a local project media or SRT file."}
+
+
+DISPATCH["analyze_footage"] = analyze_footage
+
+TIMELINE_COMMANDS = {"timeline_render", "timeline_stems", "timeline_check", "captions_export", "sync_find"}
+for command in TIMELINE_COMMANDS:
+    DISPATCH[command] = lambda args, root, name=command: timeline_module().execute(name, args, root)
+
+
+def _private_output(tool):
+    def produce(args, out_dir):
+        # Embedded Python's ._pth can omit the directory of the entry script.
+        here = str(Path(__file__).resolve().parent)
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        try:
+            if tool == "generate_cover":
+                from visual_assets import render_cover
+                return render_cover(args, out_dir)
+            if tool == "visual_render":
+                from visual_assets import visual_render
+                return visual_render(args, out_dir)
+            from packages import package_build, package_open
+            return (package_build if tool == "package_build" else package_open)(args, out_dir)
+        except MediaStageError as exc:
+            return exc.result()
+        except Exception:
+            return MediaStageError("private output", "Check the selected files and details.", "missing_input").result()
+    return produce
+
+
+for _command in ("visual_render", "package_build", "package_open"):
+    DISPATCH[_command] = _private_output(_command)
+
+
 def main() -> None:
     try:
         raw = sys.stdin.read()
         req = json.loads(raw) if raw.strip() else {}
         tool = str(req.get("tool") or "").strip()
         args = req.get("args") if isinstance(req.get("args"), dict) else {}
-        out_dir = ensure_out_dir(req.get("outputDir"))
+        if (tool in {"analyze_footage", "visual_render", "package_build", "package_open"} or tool in TIMELINE_COMMANDS) and not req.get("outputDir"):
+            print(json.dumps({"ok": False, "error": "An explicit project output directory is required."}))
+            return
+        # Package checks need the original root, before resolving any links.
+        if tool in {"package_build", "package_open"}:
+            out_dir = Path(req["outputDir"])
+        else:
+            out_dir = ensure_out_dir(req.get("outputDir"))
         fn = DISPATCH.get(tool)
         if not fn:
             print(json.dumps({"ok": False, "error": f"Unknown toolkit command: {tool}"}))
@@ -1988,4 +3028,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    sys.modules.setdefault("creator_toolkit", sys.modules[__name__])
     main()

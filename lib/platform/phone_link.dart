@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'gateway_client.dart';
 import 'phone_sync.dart';
@@ -95,9 +96,18 @@ class PhoneLink {
     }
     if (address != gateway.url) {
       vault.delete('gateway-install-token');
+      if ((vault.read('gateway-install-address') ?? gateway.url) != address) {
+        vault.delete('gateway-install-id');
+      }
       workspace.data.remove('phoneLink');
     }
+    if (health['companionOnly'] == true) {
+      vault.write('gateway-companion', address);
+    } else {
+      vault.delete('gateway-companion');
+    }
     vault.write('gateway-url', address);
+    vault.write('gateway-install-address', address);
     try {
       await gateway.ensureToken();
     } catch (e) {
@@ -119,6 +129,7 @@ class PhoneLink {
     }
     vault.delete('gateway-url');
     vault.delete('gateway-install-token');
+    vault.delete('gateway-companion');
     workspace.data.remove('phoneLink');
     workspace.save();
     return null;
@@ -138,6 +149,76 @@ class PhoneLink {
   }
 
   Future<Data> status() => _call('pair_status');
+
+  Future<Data> allowPhoneResearch(bool enabled) async {
+    if (!gateway.configured || isReader || Platform.isAndroid ||
+        (enabled && (_state['eraseDue'] == true || workspace.data['allPaused'] == true))) {
+      return {'ok': false, 'error': 'Check the desktop pairing and pause settings.'};
+    }
+    return _call('research_phone', {'enabled': enabled});
+  }
+
+  Future<bool> _hasSourceAccess() async {
+    if (!gateway.configured) return false;
+    if (!isReader) return !Platform.isAndroid;
+    final result = await status();
+    return result['ok'] == true && result['linkedToOther'] == true &&
+        result['phoneResearch'] == true && isReader;
+  }
+
+  // This permission belongs to a single topic, not to phone sync, a chat
+  // transcript or a connected research account.
+  Future<Data> scheduleSourceCheck({
+    required String topic,
+    required DateTime when,
+    required String requestId,
+    required bool confirmed,
+  }) async {
+    final query = topic.trim();
+    final address = gateway.url;
+    final phone = isReader;
+    bool allowed() => confirmed && phone == isReader && gateway.configured &&
+        address == gateway.url && _state['eraseDue'] != true &&
+        workspace.data['allPaused'] != true &&
+        !workspace.containsProtectedContent(query) &&
+        !workspace.carriesForgotten(query);
+    if (!allowed() || query.isEmpty || query.length > 160 ||
+        RegExp(r'[\x00-\x1f@]|https?:|www\.|(?:token|key|password)\s*[:=]|\w+_live_', caseSensitive: false).hasMatch(query) ||
+        SecretVault.redact(query) != query) {
+      return {'ok': false, 'error': 'Check sharing, pause settings and the public topic. Leave out private details, links and credentials.'};
+    }
+    if (!await _hasSourceAccess() || !allowed()) {
+      return {'ok': false, 'error': 'Allow source checks from the paired desktop first.'};
+    }
+    final health = await gateway.health();
+    if (!allowed() || health['ok'] != true || health['publicResearch'] != true) {
+      return {'ok': false, 'error': 'Background research is unavailable. No topic sent.'};
+    }
+    return _call('job_enqueue', {
+      'kind': 'research',
+      if (phone) 'fromPhone': true,
+      'consent': 'public-wikipedia',
+      'requestId': requestId,
+      'payload': {'query': query, 'runAt': when.millisecondsSinceEpoch},
+    });
+  }
+
+  Future<Data> sourceChecks() async {
+    if (!await _hasSourceAccess()) return {'ok': false};
+    final reply = await _call('job_list');
+    if (reply['ok'] != true || reply['jobs'] is! List) return {'ok': false};
+    return {
+      'ok': true,
+      'jobs': (reply['jobs'] as List).whereType<Data>()
+          .where((j) => j['kind'] == 'research' && j['payload'] is Map && j['runAt'] is int)
+          .toList().reversed.toList(),
+    };
+  }
+
+  Future<Data> cancelSourceCheck(String jobId) async {
+    if (!await _hasSourceAccess()) return {'ok': false};
+    return _call('research_cancel', {'id': jobId});
+  }
 
   Future<String?> setBrief(bool on) async {
     final before = briefEnabled;
@@ -282,6 +363,7 @@ class PhoneLink {
 
   Future<String?> _collect() async {
     if ((await status())['linkedToOther'] == false) {
+      shared.unlinked();
       _state.remove('reader');
       workspace.save();
       return 'Your PC removed this phone. Enter a new code to connect again.';

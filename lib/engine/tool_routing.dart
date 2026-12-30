@@ -1,10 +1,14 @@
 import 'role_capabilities.dart';
+import 'turn_policy.dart';
+import '../tools/skill.dart' show matchesFootageSkill;
 
-/// Advice for the model, scoped to the active role. It never runs a tool.
+/// Advice for the model, scoped to the active role. It never runs a tool and
+/// grants nothing: [limits] are enforced separately where tools run.
 class ToolRoute {
-  const ToolRoute(this.tools, this.instruction);
+  const ToolRoute(this.tools, this.instruction, [this.limits = TurnLimits.none]);
   final List<String> tools;
   final String instruction;
+  final TurnLimits limits;
   bool get needsTools => tools.isNotEmpty;
   String get guidance => tools.isEmpty
       ? instruction
@@ -17,11 +21,34 @@ bool desktopIntent(String text) => RegExp(
   caseSensitive: false,
 ).hasMatch(text);
 
+/// Reads the creator's own words only: quoted text is never a request. The
+/// creator's limits are applied to whatever plan the words suggest.
 ToolRoute routeCreatorTurn(
   String input,
   String agent, {
   bool followUp = false,
+  bool monidReady = false,
+  bool tregReady = false,
 }) {
+  final limits = TurnLimits.parse(input);
+  if (limits.noTools || limits.offlineOnly) return ToolRoute(const [], limits.guidance, limits);
+  final own = unquoted(input).replaceAll(RegExp(r'[ \t]+'), ' ').trim();
+  final plan = _route(
+    own,
+    agent,
+    followUp,
+    monidReady && !limits.excludedProviders.contains('monid'),
+    tregReady && !limits.excludedProviders.contains('treg'),
+  );
+  if (!limits.any) return plan;
+  return ToolRoute(
+    [for (final t in plan.tools) if (limits.refuses(t) == null) t],
+    [plan.instruction, limits.guidance].where((x) => x.isNotEmpty).join(' '),
+    limits,
+  );
+}
+
+ToolRoute _route(String input, String agent, bool followUp, bool monidReady, bool tregReady) {
   final text = input.trim().toLowerCase();
   bool has(String pattern) => RegExp(pattern).hasMatch(text);
   bool allowed(String tool) => canRoleUseTool(agent, tool);
@@ -30,7 +57,7 @@ ToolRoute routeCreatorTurn(
     if (usable.isEmpty) {
       return ToolRoute(
         ['ca_list_tools'].where(allowed).toList(),
-        'Explain the missing capability and suggest the appropriate specialist.',
+        'Explain which capability is missing and what can still be done.',
       );
     }
     return ToolRoute(
@@ -39,14 +66,6 @@ ToolRoute routeCreatorTurn(
     );
   }
 
-  if (has(
-    r"\b(no tools?|without (?:using )?(?:any )?tools?|don.t (?:browse|search|use tools)|do not (?:browse|search|use tools)|offline only|just explain|no web|no browsing|don.t open|do not open)\b",
-  )) {
-    return const ToolRoute(
-      [],
-      'Respect the explicit restriction. Answer from supplied context only. Do not call tools.',
-    );
-  }
   final query = RegExp(
     r'^(?:please )?search (youtube|reddit|the web|x|twitter) for ([^\r\n]+)$',
     caseSensitive: false,
@@ -101,6 +120,16 @@ ToolRoute routeCreatorTurn(
       'Open the exact address and report the actual page.',
     );
   }
+  if (allowed('ca_visuals') &&
+      has(r'\b(make|create|render|design|choose|select|revise|edit|change|redo|export|open|reopen)\b') &&
+      has(r'\b(covers?|thumbnails?|carousels?|slides?|story sequence|feed image|square still|private package)\b') &&
+      !matchesFootageSkill(agent, input)) {
+    return plan(
+      agent == 'creator-manager' ? 'ca_visuals ca_delegate_to_role' :
+          has(r'\b(covers?|thumbnails?)\b') ? 'ca_visuals ca_generate_cover' : 'ca_visuals',
+      'Use the visual package tool for editable designs. Delegate project work to the Project manager. Check artwork before private review and export only reviewed work.',
+    );
+  }
   if (has(r'\b(transcript|transcribe|subtitles?|captions?)\b') &&
       has(r'youtu\.?be')) {
     return plan(
@@ -115,6 +144,14 @@ ToolRoute routeCreatorTurn(
     return plan(
       'ca_browser_snapshot ca_browser_act',
       'Reuse this project and role’s tab. Read fresh refs with screenshot false. Ask which page if no tab is open. Verify any change.',
+    );
+  }
+  if (has(r'\b(linkedin|facebook)\b') &&
+      RegExp(r'\b(posts?|posted|published|updates?)\b').hasMatch(text.replaceAll(RegExp(r'https?://\S+'), '')) &&
+      has(r'https?://|\b(check|find|search|latest|recent|trending|show|research)\b')) {
+    return plan(
+      '${tregReady ? 'ca_social_channel_posts ' : ''}ca_web_search',
+      'Read only a supplied public profile or company URL. If missing, ask for that URL or label public web examples as a substitute. Never infer a LinkedIn-wide ranking.',
     );
   }
   if (has(
@@ -183,8 +220,14 @@ ToolRoute routeCreatorTurn(
     );
   }
   if (has(
-    r'\b(research|trends?|trending|competitors?|verify|latest|search|look up|fact.?check|today|news|find out|sources?)\b',
+    r'\b(research|trends?|trending|competitors?|verify|latest|search|look up|fact.?check|today|news|find out|sources?|monid|treg)\b',
   )) {
+    if (agent == 'creator-manager' && has(r'\bproject\b')) {
+      return plan(
+        'ca_list_projects ca_find_project ca_delegate_to_role',
+        'Resolve the exact project and active item first. Send project work only to its Project manager with projectId and itemId; never send directly to Researcher or fall back to the first project.',
+      );
+    }
     final source = has(r'youtube|shorts')
         ? 'ca_youtube_search ca_youtube_channel'
         : has(r'reddit')
@@ -196,9 +239,66 @@ ToolRoute routeCreatorTurn(
         : has(r'\brss\b')
         ? 'ca_feed_fetch'
         : 'ca_web_search';
+    final saveSource = agent == 'researcher'
+        ? 'ca_propose_sources'
+        : 'ca_add_source';
+    final platformResearch = has(
+      r'\b(youtube|you\.?tube|shorts?|tiktok|reddit)\b',
+    );
+    if (has(r'\b(instagram|reels?|threads|x|twitter|google trends)\b')) {
+      final social = tregReady || platformResearch && monidReady;
+      return plan(
+        '${social ? 'ca_social_search ' : ''}$source ca_web_search ca_web_fetch $saveSource',
+        '${tregReady ? 'Use Treg Free for supported searches.' : 'Treg Free is unavailable.'} '
+        '${platformResearch && monidReady ? 'Use Monid for YouTube, Reddit and TikTok. ' : ''}'
+        'Cite retrieved URLs and label public web substitutes. Stop on a permission block.',
+      );
+    }
+    if (has(r'\b(linkedin|facebook)\b') && !platformResearch) {
+      return plan(
+        'ca_web_search ca_web_fetch $saveSource',
+        'Ask for a public profile or company link, or label public web examples as a substitute. Never infer a platform-wide ranking.',
+      );
+    }
+    if (has(r'\bmonid\b') && !monidReady) {
+      return plan(
+        '$source ca_web_search ca_web_fetch ca_browser_open $saveSource',
+        'Monid is not connected; say so in one line and use the free direct tools. Prefer matching source tools, read primary sources, and cite retrieved URLs.',
+      );
+    }
+    if (monidReady && (platformResearch || has(r'\bmonid\b'))) {
+      final network = has(r'\btiktok\b')
+          ? 'TikTok'
+          : has(r'\breddit\b')
+          ? 'Reddit'
+          : 'YouTube';
+      return plan(
+        'ca_social_search ca_social_post ca_social_transcript ca_social_comments $source ca_web_search ca_web_fetch ca_browser_open $saveSource',
+        'Use Monid tools automatically for public $network evidence; infer the network from the request (default YouTube) and do not ask the creator first. Fall back to direct free tools if Monid returns a limit or error. Read primary sources and cite retrieved URLs.',
+      );
+    }
+    if (monidReady) {
+      return plan(
+        'ca_social_search $source ca_web_search ca_web_fetch ca_browser_open $saveSource',
+        'Use Monid public search alongside web search for relevant evidence. Default Monid to YouTube when no network is specified. Read primary sources and cite retrieved URLs.',
+      );
+    }
     return plan(
-      '$source ca_web_search ca_web_fetch ca_browser_open ca_add_source',
+      '$source ca_web_search ca_web_fetch ca_browser_open $saveSource',
       'Prefer matching source tools. Run independent searches together. Read primary sources, cite retrieved URLs and escalate dynamic pages to the browser.',
+    );
+  }
+  if (allowed('ca_timeline') && has(r'\b(timeline|rough cut|edit plan|(?:trim|split|align|move|hold|reorder) (?:the )?(?:clip|shot|track)|preview cut|finish cut|split screen)\b') &&
+      !has(r'\b(analy[sz]e|advice|research only)\b')) {
+    return plan(
+      'ca_timeline ca_get_shots',
+      'Read the current timeline. Make only the requested changes. A queued render is still in progress.',
+    );
+  }
+  if (allowed('ca_analyze_footage') && matchesFootageSkill(agent, input)) {
+    return plan(
+      'ca_list_project_files ca_analyze_footage',
+      'Use the active item and authorized local copies. Return measured evidence, the private edit plan and only missing coverage. Do not render as part of footage analysis.',
     );
   }
   if (has(
@@ -229,10 +329,15 @@ ToolRoute routeCreatorTurn(
         : has(r'\b(trim|edit)\b')
         ? 'ca_media_probe ca_video_edit ca_extract_frames'
         : 'ca_get_shots ca_set_shots ca_media_search ca_render_hyperframes ca_assemble_timeline ca_media_probe';
-    return plan(
-      '$tools ca_delegate_to_role',
-      'Use the matching production step only. Delegate missing capabilities with a project ID. Verify real output files before claiming completion.',
-    );
+    return agent == 'creator-manager'
+        ? plan(
+            '$tools ca_delegate_to_role',
+            'Hand workspace production to its Project manager with the project ID if needed. Verify real output files before claiming completion.',
+          )
+        : plan(
+            tools,
+            'Use the matching production step only. Name any missing input or capability. Verify real output files before claiming completion.',
+          );
   }
   if (has(r'\b(draft|linkedin|tweet|post|angles?|ideas?)\b')) {
     return plan(

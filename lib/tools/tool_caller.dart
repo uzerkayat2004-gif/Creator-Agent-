@@ -13,9 +13,15 @@ class ToolCaller {
 
   bool get isManager => projectId == null;
 
+  ToolCaller inWorkspace(String id) => ToolCaller._(thread, agentId, role, id);
+
   /// Null when the chat, project or role is unknown, or when the claimed role
   /// does not match the chat. Nothing is assumed: no match means no access.
-  static ToolCaller? resolve(Workspace workspace, Map caller) {
+  static ToolCaller? resolve(
+    Workspace workspace,
+    Map caller, {
+    bool scoped = false,
+  }) {
     final session = caller['sessionKey'];
     if (session is! String || session.isEmpty) return null;
     final thread = workspace.threadKeyForSession(session);
@@ -29,7 +35,10 @@ class ToolCaller {
       final role = int.tryParse(parts.last);
       if (role == null || role < 0 || role >= roleAgentIds.length) return null;
       final project = workspace.find(parts.first);
-      if (project == null || !(project['team'] as List).contains(role)) return null;
+      if (project == null) return null;
+      if (!effectiveProjectRoles(workspace, project).activeRoles.contains(role)) {
+        return null;
+      }
       found = ToolCaller._(thread, roleAgentIds[role], role, parts.first);
     }
     final claimed = caller['agentId'];

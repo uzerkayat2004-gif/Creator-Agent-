@@ -215,6 +215,13 @@ void main() {
     final ws = Workspace(sqlite3.openInMemory());
     addTearDown(ws.dispose);
     final p = ws.create('Launch', 'Posts', 1), other = ws.create('Other', 'Posts', 1);
+    p
+      ..remove('policy')
+      ..remove('workspacePolicy');
+    other
+      ..remove('policy')
+      ..remove('workspacePolicy');
+    ws.data['migrationState'] = {'status': 'legacy'};
     final post = ws.post('Setup', 'Old X', 'Old LinkedIn', 'test', 'home', projectId: '${p["id"]}');
     final host = CreatorBridgeServer(workspace: ws, dataDir: '');
     Future<Map> edit(String text, {String thread = 'home', String channel = 'X'}) => host.dispatch(
@@ -258,6 +265,7 @@ void main() {
 
   test('A reply cut off by closing the app becomes retryable', () async {
     final ws = Workspace(sqlite3.openInMemory());
+    ws.data['dailyBriefShownDate'] = DateTime.now().toIso8601String().substring(0, 10);
     addTearDown(ws.dispose);
     final dir = Directory.systemTemp.createTempSync('recover-');
     addTearDown(() => dir.deleteSync(recursive: true));

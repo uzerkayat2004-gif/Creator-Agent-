@@ -60,6 +60,7 @@ String generateSkills(String root) {
       ..writeln('    roles: ${literal(s['roles'])},')
       ..writeln('    tools: ${literal(s['tools'])},')
       ..writeln('    blocks: ${literal(s['blocks'])},')
+      ..writeln('    mandatory: ${s['mandatory'] == true},')
       ..writeln('    trigger: ${literal(s['trigger'])},')
       ..writeln('    instructions: ${literal(parts[3]!.trim())},')
       ..writeln('  ),');

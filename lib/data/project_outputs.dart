@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'workspace.dart';
+import 'workspace_contracts.dart';
 
 typedef ProjectFileReader = Future<List<ProjectOutputFile>> Function(Directory);
 
@@ -11,11 +12,32 @@ class ProjectOutputFile {
   final DateTime modified;
 }
 
-Future<List<ProjectOutputFile>> readProjectFiles(Directory root) async {
+Future<List<ProjectOutputFile>> readProjectFiles(Directory root) =>
+    _readFiles(root);
+
+Future<List<ProjectOutputFile>> readItemFiles(
+  Directory workspaceOutputRoot,
+  String itemId,
+) async {
+  final root = Directory(
+    WorkspaceContractCompat.itemOutputDir(workspaceOutputRoot.path, itemId),
+  );
+  bool allowed(String path) => WorkspaceContractCompat.isCanonicalItemPath(
+    workspaceOutputRoot.path,
+    itemId,
+    path,
+  );
+  return allowed(root.path) ? _readFiles(root, allowed: allowed) : const [];
+}
+
+Future<List<ProjectOutputFile>> _readFiles(
+  Directory root, {
+  bool Function(String)? allowed,
+}) async {
   if (!await root.exists()) return const [];
   final files = <ProjectOutputFile>[];
   await for (final entry in root.list(recursive: true, followLinks: false)) {
-    if (entry is! File) continue;
+    if (entry is! File || allowed?.call(entry.path) == false) continue;
     final stat = await entry.stat();
     if (stat.type == FileSystemEntityType.file) {
       files.add(ProjectOutputFile(entry.path, stat.size, stat.modified));

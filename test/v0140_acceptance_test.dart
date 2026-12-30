@@ -42,10 +42,10 @@ void main() {
     expect(ws.messages('home').where((m) => m['me'] != true && m['origin'] == 'local'), isEmpty);
   });
 
-  test('R6 every project uses the five-role roster', () {
+  test('R6 every new project starts with the manager', () {
     for (var kind = 0; kind < kinds.length; kind++) {
       final project = ws.create('Project $kind', 'Goal', kind);
-      expect(project['team'], [0, 1, 4, 5, 6]);
+      expect(project['team'], [0]);
     }
   });
 
@@ -116,6 +116,17 @@ void main() {
     expect(exported, isNot(contains('alarm code')));
   });
 
+  test('daily briefs default on for new and migrated workspaces', () {
+    expect(ws.dailyEnabled, isTrue);
+    final db = sqlite3.openInMemory();
+    final created = Workspace(db);
+    created.data.remove('offerDailyBrief');
+    created.save();
+    final migrated = Workspace(db);
+    expect(migrated.dailyEnabled, isTrue);
+    migrated.dispose();
+  });
+
   test('R15 daily brief runs once after a missed morning and records last run', () {
     final morning = DateTime(2026, 6, 8, 8, 30);
     final late = DateTime(2026, 6, 8, 10, 15);
@@ -125,6 +136,18 @@ void main() {
     expect(ws.messages('home').single['body'], contains('Last brief run'));
     expect(ws.checkIn(late.add(const Duration(hours: 2))), isFalse);
     expect(Workspace(ws.db).checkIn(late), isFalse);
+  });
+
+  test('first-message brief bypasses schedule and quiet-hours checks', () {
+    ws.data['dailyMinute'] = 540;
+    ws.data['quietHoursStart'] = 22;
+    ws.data['quietHoursEnd'] = 7;
+    final firstMessage = DateTime(2026, 6, 8, 2);
+
+    expect(ws.checkIn(firstMessage, onFirstMessage: true), isTrue);
+    expect(ws.messages('home').single['source'], 'Morning brief');
+    expect(ws.messages('home').single['body'], isNot(contains('Last brief run')));
+    expect(ws.checkIn(firstMessage, onFirstMessage: true), isFalse);
   });
 
   test('R15 time zone change uses the creator local clock', () {
@@ -177,16 +200,22 @@ void main() {
     );
   });
 
-  test('R23 founder prompt prepares private drafts once', () async {
+  // The profile goal is guidance, not something that happened today: the
+  // evening prompt asks for a real moment once and writes no draft from it.
+  test('R23 evening prompt asks once and drafts nothing from the profile', () async {
     ws.data['profile'] = {'founder': 'Share the Android build lesson'};
+    ws.data['ideaPrompt'] = true; // the prompt is opt-in
     ws.data['offerDailyBrief'] = false;
     ws.data['localAlerts'] = false;
     final at = DateTime(2026, 6, 8, 17, 5);
+    final before = ws.messages('home').length;
     await ctrl.runChecks(at);
-    expect(ws.rows('posts'), hasLength(1));
-    expect(ws.messages('home').last['body'], contains('Nothing was posted'));
+    expect(ws.rows('posts'), isEmpty);
+    expect(ws.messages('home'), hasLength(before + 1));
+    expect(ws.messages('home').last['body'], contains('Nothing was drafted or posted'));
     await ctrl.runChecks(at.add(const Duration(minutes: 10)));
-    expect(ws.rows('posts'), hasLength(1));
+    expect(ws.rows('posts'), isEmpty);
+    expect(ws.messages('home'), hasLength(before + 1));
   });
 
   test('R26 step-by-step preference yields three recording requests', () {

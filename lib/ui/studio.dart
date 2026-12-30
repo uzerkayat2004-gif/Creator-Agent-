@@ -20,7 +20,7 @@ extension _Studio on _DeskState {
         choose(
           c,
           'Draft a post',
-          'Turn one real experience into distinct X & LinkedIn drafts',
+          'Turn one real experience into private drafts for the places you choose',
           Icons.edit_note,
           studio,
         ),
@@ -28,7 +28,7 @@ extension _Studio on _DeskState {
           choose(
             c,
             clip(p['source'].toString(), 68),
-            '${p["origin"]}${p["angle"] != null ? " · ${p["angle"]}" : ""} · ${p["at"].toString().substring(0, 10)}',
+            '${FounderDrafts.draftChannels(p).join(', ')} · ${p["origin"]}${p["angle"] != null ? " · ${p["angle"]}" : ""} · ${p["at"].toString().substring(0, 10)}',
             Icons.description_outlined,
             () => editPost(p),
           ),
@@ -38,7 +38,8 @@ extension _Studio on _DeskState {
 
   Future<void> studio() async {
     String source = input.text.trim(), lesson = '', angle = '';
-    final mode = await panel<String>('One story, two posts', (c, u) {
+    final places = <String>{'X', 'LinkedIn'};
+    final mode = await panel<String>('One story, your choice of places', (c, u) {
       final previous = ws.repeated(source);
       final secret = ctrl.isBlockedContent('$source $lesson $angle');
       return [
@@ -54,7 +55,7 @@ extension _Studio on _DeskState {
           lines: 3,
         ),
         field(
-          'What did you learn or change?',
+          'What did you learn or change? (optional)',
           (s) => u(() => lesson = s.trim()),
           lines: 2,
         ),
@@ -62,6 +63,21 @@ extension _Studio on _DeskState {
           'Angle tag (optional, helps check repetition)',
           (s) => u(() => angle = s.trim()),
         ),
+        Text('Where is it for?', style: caption),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final place in const ['X', 'LinkedIn', 'Instagram', 'YouTube', 'TikTok', 'Newsletter', 'Podcast'])
+              FilterChip(
+                label: Text(place),
+                selected: places.contains(place),
+                onSelected: (on) => u(() => on ? places.add(place) : places.remove(place)),
+              ),
+          ],
+        ),
+        gap,
         if (previous != null) ...[
           Text(
             'Similar to a recent story · $previous\nPick a fresh example or angle to avoid repeating yourself.',
@@ -77,7 +93,7 @@ extension _Studio on _DeskState {
           gap,
         ],
         FilledButton(
-          onPressed: source.isEmpty || lesson.isEmpty || secret
+          onPressed: source.isEmpty || places.isEmpty || secret
               ? null
               : () => Navigator.pop(c, 'local'),
           child: const Text('Make local drafts'),
@@ -86,7 +102,7 @@ extension _Studio on _DeskState {
           TextButton.icon(
             onPressed: !ctrl.isConnected
                 ? modelSettings
-                : source.isEmpty || secret
+                : source.isEmpty || places.isEmpty || secret
                 ? null
                 : () => Navigator.pop(c, 'ai'),
             icon: const Icon(Icons.auto_awesome),
@@ -98,33 +114,40 @@ extension _Studio on _DeskState {
           ),
         gap,
         Text(
-          'Local drafts combine only your exact words into two starting templates. AI drafting uses the model you chose in Models.',
+          'Local drafts combine only your exact words into starting drafts. AI drafting uses the model you chose in Models.',
           style: caption,
         ),
       ];
     });
     if (!mounted || mode == null) return;
     if (mode == 'ai') {
-      final prompt =
-          'Story:\n$source\n\nLesson:\n$lesson${angle.isNotEmpty ? "\n\nAngle: $angle" : ""}\n\nWrite genuinely distinct X (<=280 chars) and LinkedIn drafts using only these facts.';
+      final pair = places.length == 2 && places.containsAll(const {'X', 'LinkedIn'});
+      final facts = 'Story:\n$source${lesson.isEmpty ? "" : "\n\nLesson:\n$lesson"}${angle.isNotEmpty ? "\n\nAngle: $angle" : ""}';
+      final prompt = pair
+          ? '$facts\n\nWrite genuinely distinct X (<=280 chars) and LinkedIn drafts using only these facts.'
+          : '$facts\n\nMake private drafts of this for ${places.join(', ')} only, using only these facts.';
       final res = await ctrl.sendMessage(
         rawText: prompt,
         threadKey: thread,
         project: project,
         roleIdx: agent,
         forceAi: true,
-        isPairDraft: true,
+        isPairDraft: pair,
+        review: ws.chatMode==chatModeReview ? (payload)=>_confirmSend(payload) : null,
       );
       if (res.message != null) tell(res.message!);
       refresh();
       return;
     }
-    final post = ws.post(
-      source,
-      clip('$lesson\n\n$source', 280),
-      '$source\n\nWhat I learned\n$lesson',
-      'Local template',
-      thread,
+    final full = lesson.isEmpty ? source : '$source\n\nWhat I learned\n$lesson';
+    final post = ws.saveDrafts(
+      source: source,
+      drafts: {
+        for (final place in places)
+          place: place == 'X' ? clip(lesson.isEmpty ? source : '$lesson\n\n$source', 280) : full,
+      },
+      origin: 'Local template',
+      key: thread,
       projectId: project?['id']?.toString(),
       angle: angle,
     );
@@ -138,8 +161,36 @@ extension _Studio on _DeskState {
   /// - Independent revision saving (editing X leaves LinkedIn untouched)
   /// - One-channel AI revision buttons
   /// - Optional "Why did you edit?" saved straight into Memory as an active lesson!
+  Future<String?> _correctStoryDialog(BuildContext context, String story) {
+    var text = story;
+    return showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Correct the story'),
+        content: SizedBox(
+          width: 460,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Your drafts keep their words. Any that no longer match are marked for you to check.', style: small),
+              gap,
+              field('What happened', (s) => text = s, initial: story, lines: 5),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, text.trim().isEmpty ? null : text), child: const Text('Save story')),
+        ],
+      ),
+    );
+  }
+
   Future<void> editPost(Data post) async {
-    String platform = 'X';
+    final open = FounderDrafts.draftChannels(post);
+    if (open.isEmpty) return;
+    String platform = open.first;
     String value = (post[platform] as List).last.toString();
     String editReason = '';
     bool rememberLesson = false;
@@ -150,8 +201,10 @@ extension _Studio on _DeskState {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, u) {
           final isWide = MediaQuery.sizeOf(ctx).width >= 760;
-          final xVersions = post['X'] as List;
-          final liVersions = post['LinkedIn'] as List;
+          final places = FounderDrafts.draftChannels(post);
+          final needs = ws.draftNeeds(post, platform);
+          final problems = ws.draftProblems(post, platform);
+          final files = ws.draftFiles(post, platform);
           final versions = post[platform] as List;
           final changed = value != versions.last.toString();
           final secret = ctrl.isBlockedContent(value);
@@ -206,57 +259,36 @@ extension _Studio on _DeskState {
                           children: [
                             Text('Source · ${post["source"]}', style: caption),
                             gap,
-                            if (isWide)
+                            if (isWide && places.length > 1)
                               Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Expanded(
-                                    child: pane(
-                                      Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Text('X', style: label),
-                                              const Spacer(),
-                                              Text('v${xVersions.length} · ${xVersions.last.toString().characters.length}/280', style: caption),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 6),
-                                          Text(xVersions.last.toString(), style: small),
-                                        ],
+                                  for (final (i, ch) in places.take(3).indexed) ...[
+                                    if (i > 0) const SizedBox(width: 10),
+                                    Expanded(
+                                      child: pane(
+                                        Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                Expanded(child: Text(ch, style: label)),
+                                                Text(
+                                                  'v${(post[ch] as List).length} · ${FounderDrafts.draftOf(post, ch).characters.length}${ch == 'X' ? '/280' : ' chars'}',
+                                                  style: caption,
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 6),
+                                            Text(FounderDrafts.draftOf(post, ch), style: small),
+                                          ],
+                                        ),
+                                        color: studioCard,
+                                        borderColor: platform == ch ? iris : line,
+                                        padding: const EdgeInsets.all(12),
                                       ),
-                                      color: platform == 'X'
-                                          ? studioCard
-                                          : studioCard,
-                                      borderColor: platform == 'X' ? iris : line,
-                                      padding: const EdgeInsets.all(12),
                                     ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: pane(
-                                      Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Text('LinkedIn', style: label),
-                                              const Spacer(),
-                                              Text('v${liVersions.length} · ${liVersions.last.toString().characters.length} chars', style: caption),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 6),
-                                          Text(liVersions.last.toString(), style: small),
-                                        ],
-                                      ),
-                                      color: platform == 'LinkedIn'
-                                          ? studioCard
-                                          : studioCard,
-                                      borderColor: platform == 'LinkedIn' ? iris : line,
-                                      padding: const EdgeInsets.all(12),
-                                    ),
-                                  ),
+                                  ],
                                 ],
                               ),
                             gap,
@@ -264,7 +296,7 @@ extension _Studio on _DeskState {
                               spacing: 8,
                               runSpacing: 4,
                               children: [
-                                for (final ch in channels.take(2))
+                                for (final ch in places)
                                   ChoiceChip(
                                     label: Text('Edit $ch'),
                                     selected: platform == ch,
@@ -272,21 +304,21 @@ extension _Studio on _DeskState {
                                         ? null
                                         : (_) => u(() {
                                             platform = ch;
-                                            value = (post[ch] as List).last.toString();
+                                            value = FounderDrafts.draftOf(post, ch);
                                             edit++;
                                           }),
                                   ),
                                 if (ctrl.isConnected)
                                   ActionChip(
                                     avatar: Icon(Icons.auto_awesome, size: 15, color: iris),
-                                    label: Text(platform == 'X' ? 'Shorten X only' : 'Tighten LinkedIn only'),
+                                    label: Text(platform == 'X' ? 'Shorten X only' : 'Tighten $platform only'),
                                     onPressed: () {
                                       Navigator.pop(ctx);
                                       unawaited(
                                         send(
                                           platform == 'X'
-                                              ? 'Revise ONLY this X draft to be sharper and strictly under 240 characters. Keep the facts unchanged and do not rewrite LinkedIn:\n\n$value'
-                                              : 'Tighten ONLY this LinkedIn draft so it reads more clearly. Keep the facts unchanged, add no new lesson and do not rewrite X:\n\n$value',
+                                              ? 'Revise ONLY this X draft to be sharper and strictly under 240 characters. Keep the facts unchanged and do not rewrite any other version:\n\n$value'
+                                              : 'Tighten ONLY this $platform draft so it reads more clearly. Keep the facts unchanged, add no new lesson and do not rewrite any other version:\n\n$value',
                                           true,
                                         ),
                                       );
@@ -306,6 +338,10 @@ extension _Studio on _DeskState {
                               '${value.characters.length} characters${platform == "X" && value.characters.length > 280 ? " · Over 280" : ""}',
                               style: caption,
                             ),
+                            Text(ws.draftStatus(post, platform), style: caption),
+                            if (needs.isNotEmpty) Text('Still needed: ${needs.join(', ')}', style: caption),
+                            for (final p in problems) Text(p, style: TextStyle(color: amber)),
+                            for (final f in files) Text('Attached: ${f["name"]} · permission ${f["rights"]}', style: caption),
                             if (versions.length > 1)
                               Wrap(
                                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -360,7 +396,7 @@ extension _Studio on _DeskState {
                                   onPressed: !changed || secret || value.trim().isEmpty
                                       ? null
                                       : () {
-                                          ws.reviseDraftChannel(post, platform, value);
+                                          ws.editDraft(post, platform, value);
                                           if (editReason.isNotEmpty) {
                                             final notes = ((post['editNotes'] ??= <Data>[]) as List).cast<Data>();
                                             notes.insert(0, {'at': now(), 'channel': platform, 'reason': editReason});
@@ -390,6 +426,115 @@ extension _Studio on _DeskState {
                                         },
                                   icon: const Icon(Icons.copy, size: 16),
                                   label: const Text('Copy draft'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: secret || changed
+                                      ? null
+                                      : () {
+                                          ws.reviewDraft(post, platform, keep: true);
+                                          refresh();
+                                          u(() {});
+                                        },
+                                  icon: const Icon(Icons.check, size: 16),
+                                  label: const Text('Keep'),
+                                ),
+                                if (!ctrl.phoneLink.isReader)
+                                  OutlinedButton.icon(
+                                    onPressed: secret || changed || ws.draftReview(post, platform) != 'approved'
+                                        ? null
+                                        : () => _prepareRelease(post, platform),
+                                    icon: const Icon(Icons.event_available_outlined, size: 16),
+                                    label: const Text('Release review'),
+                                  ),
+                                OutlinedButton.icon(
+                                  onPressed: changed
+                                      ? null
+                                      : () {
+                                          ws.reviewDraft(post, platform, keep: false);
+                                          refresh();
+                                          u(() {});
+                                        },
+                                  icon: const Icon(Icons.close, size: 16),
+                                  label: const Text('Set aside'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () async {
+                                    final path = await AttachmentService(dataDir: ctrl.dataDir).pickPath();
+                                    if (path == null || !ctx.mounted) return;
+                                    try {
+                                      final owned = await confirm('Attachment rights', 'Do you own this file and have permission to include it in a release? You can keep it privately without confirming.', 'I own this file');
+                                      if (!ctx.mounted) return;
+                                      ws.attachDraftFile(post, platform, path, rights: owned ? 'creatorOwned' : null);
+                                    } on ArgumentError catch (e) {
+                                      tell('${e.message}');
+                                    }
+                                    refresh();
+                                    u(() {});
+                                  },
+                                  icon: const Icon(Icons.attach_file, size: 16),
+                                  label: const Text('Attach file'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: secret || changed
+                                      ? null
+                                      : () {
+                                          try {
+                                            final folder = ws.exportDrafts(post, '${ctrl.dataDir}${Platform.pathSeparator}exports');
+                                            tell('Exported. Nothing was posted.');
+                                            openFileDirect(folder.path);
+                                          } on StateError catch (e) {
+                                            tell(e.message);
+                                          } on FileSystemException {
+                                            tell('Could not write the export. Check free space and try again.');
+                                          }
+                                          refresh();
+                                          u(() {});
+                                        },
+                                  icon: const Icon(Icons.folder_zip_outlined, size: 16),
+                                  label: const Text('Export all'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: changed
+                                      ? null
+                                      : () async {
+                                          final text = await _correctStoryDialog(ctx, '${post['source']}');
+                                          if (text == null || !ctx.mounted) return;
+                                          if (ctrl.isBlockedContent(text)) return tell('That contains a private word or possible credential.');
+                                          ws.correctStory(post, text);
+                                          refresh();
+                                          u(() {});
+                                        },
+                                  icon: const Icon(Icons.edit_note, size: 16),
+                                  label: const Text('Correct the story'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: changed
+                                      ? null
+                                      : () async {
+                                          final from = DateTime.now();
+                                          final d = await showDatePicker(context: ctx, firstDate: from, lastDate: from.add(const Duration(days: 365)), initialDate: from.add(const Duration(days: 1)));
+                                          if (d == null || !ctx.mounted) return;
+                                          final t = await chooseTime(9 * 60);
+                                          if (t == null || !ctx.mounted) return;
+                                          final at = DateTime(d.year, d.month, d.day, t ~/ 60, t % 60);
+                                          if (!at.isAfter(DateTime.now())) return tell('Choose a time that is still ahead.');
+                                          ws.remindDraft(post, platform, at);
+                                          refresh();
+                                          u(() {});
+                                        },
+                                  icon: const Icon(Icons.notifications_none, size: 16),
+                                  label: const Text('Remind me'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: changed
+                                      ? null
+                                      : () {
+                                          ws.markDraftPostedByCreator(post, platform);
+                                          refresh();
+                                          u(() {});
+                                        },
+                                  icon: const Icon(Icons.done_all, size: 16),
+                                  label: const Text('I posted this'),
                                 ),
                               ],
                             ),

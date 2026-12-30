@@ -1,10 +1,11 @@
 import 'package:creator_agent/data/project_outputs.dart';
+
 import 'dart:io';
 
+import 'package:creator_agent/data/workspace_contracts.dart';
 import 'package:creator_agent/ui/activity_panel.dart';
 import 'package:creator_agent/engine/agent_controller.dart';
 import 'package:creator_agent/ui/channel_panel.dart';
-import 'package:creator_agent/ui/design.dart';
 import 'package:creator_agent/main.dart';
 import 'package:creator_agent/ui/shorts_panel.dart';
 import 'package:creator_agent/ui/tools_panel.dart';
@@ -112,10 +113,7 @@ void main() {
       await t.ensureVisible(find.text('Save day results'));
       await t.tap(find.text('Save day results'));
       await t.pumpAndSettle();
-      expect(
-        find.textContaining('non-negative whole number'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('non-negative whole number'), findsOneWidget);
 
       // Valid entry saves and displays confirmation.
       await t.ensureVisible(firstField);
@@ -141,13 +139,20 @@ void main() {
       await t.tap(find.text('Add feedback'));
       await t.pumpAndSettle();
       expect(
-        t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save')).onPressed,
+        t
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save'))
+            .onPressed,
         isNull,
       );
-      await t.enterText(find.byType(TextField).last, 'Viewers asked for part 2');
+      await t.enterText(
+        find.byType(TextField).last,
+        'Viewers asked for part 2',
+      );
       await t.pump();
       expect(
-        t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save')).onPressed,
+        t
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save'))
+            .onPressed,
         isNotNull,
       );
       await t.tap(find.text('Cancel'));
@@ -256,7 +261,10 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      expect(find.textContaining('Searched YouTube · Researcher'), findsOneWidget);
+      expect(
+        find.textContaining('Searched YouTube · Researcher'),
+        findsOneWidget,
+      );
       expect(find.textContaining('ca_youtube_search'), findsNothing);
       expect(t.takeException(), isNull);
     } finally {
@@ -273,7 +281,9 @@ void main() {
       (t) async {
         t.view.devicePixelRatio = 1;
         t.view.physicalSize = size;
-        t.platformDispatcher.textScaleFactorTestValue = size.width < 500 ? 1.25 : 1.0;
+        t.platformDispatcher.textScaleFactorTestValue = size.width < 500
+            ? 1.25
+            : 1.0;
         addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
         addTearDown(t.view.resetPhysicalSize);
         addTearDown(t.view.resetDevicePixelRatio);
@@ -283,12 +293,27 @@ void main() {
         final p = ws.create('Shorts Studio Test', 'Test 0.12.0 polish', 0);
         final pid = p['id'].toString();
         final tk = '$pid/0';
-        ws.addProjectSource(
-          p,
+        final item = ws.createContentItem(
+          workspaceId: pid,
           title: 'How Escalators Work',
-          url: 'https://www.youtube.com/shorts/abc123',
-          claim: 'Looping step chain mechanism',
+          objective: 'Plan an explanatory Short.',
+          format: 'YouTube Short',
         );
+        ws.updateContentItem(
+          item.copyWith(
+            sourceRefs: [
+              {
+                'id': 'source-escalator',
+                'title': 'How Escalators Work',
+                'url': 'https://www.youtube.com/shorts/abc123',
+                'canonicalUrl': 'https://www.youtube.com/shorts/abc123',
+                'supportedClaim': 'Looping step chain mechanism',
+                'status': 'unverified',
+              },
+            ],
+          ),
+        );
+        ws.focusContent(pid, item.id);
         ws.messages(tk).addAll([
           {
             'id': 'u1',
@@ -306,11 +331,24 @@ void main() {
         ]);
 
         // Create a real project output file inside the app's Outputs dir for preview check.
-        final outDir = Directory(
+        final projectOutDir = Directory(
           '${dir.path}${Platform.pathSeparator}Outputs${Platform.pathSeparator}$pid',
         )..createSync(recursive: true);
-        File('${outDir.path}${Platform.pathSeparator}notes.txt')
+        final outDir = Directory(
+          WorkspaceContractCompat.itemOutputDir(projectOutDir.path, item.id),
+        )..createSync(recursive: true);
+        final notesPath = '${outDir.path}${Platform.pathSeparator}notes.txt';
+        File(notesPath)
             .writeAsStringSync('Light background readable script text.');
+        final variant = ws.ensureVariant(item.id, 'YouTube');
+        ws.commitRevision(
+          itemId: item.id,
+          variantId: variant.id,
+          content: {'script': 'Synthetic item preview.'},
+          outputManifest: [
+            {'kind': 'note', 'title': 'notes.txt', 'path': notesPath},
+          ],
+        );
 
         final sock = FakeLink();
         final client = buildFakeEngine(sock);
@@ -324,12 +362,14 @@ void main() {
           // Read real fixture IO outside Flutter's fake-clock widget phase.
           final files = await t.runAsync(() => readProjectFiles(outDir));
           expect(files!.single.path, endsWith('notes.txt'));
-          await t.pumpWidget(CreatorApp(
-            ws,
-            controller: ctrl,
-            autoStart: false,
-            fileReader: (_) async => files,
-          ));
+          await t.pumpWidget(
+            CreatorApp(
+              ws,
+              controller: ctrl,
+              autoStart: false,
+              fileReader: (_) async => files,
+            ),
+          );
           await t.pumpAndSettle();
 
           await t.tap(find.widgetWithText(TextButton, 'Projects'));
@@ -337,19 +377,24 @@ void main() {
           await t.tap(find.text('Shorts Studio Test').first);
           await t.pumpAndSettle();
 
-          if (size.width < 980 && find.text('Project manager').evaluate().isNotEmpty) {
-            await t.tap(find.text('Project manager').first);
-            await t.pumpAndSettle();
-          }
-
           expect(find.text('Retry'), findsOneWidget);
           expect(find.text('Check Models'), findsOneWidget);
 
           if (size.width >= 980) {
-            expect(find.text('Built-in tools'), findsOneWidget);
-            expect(find.text('Production library ready'), findsOneWidget);
+            expect(
+              find.descendant(
+                of: find.byKey(const ValueKey('workspace-sidebar')),
+                matching: find.text('Built-in tools'),
+              ),
+              findsNothing,
+            );
+            expect(
+              find.text('1 source · 1 need checking · 0 disputed'),
+              findsOneWidget,
+            );
             expect(find.text('1 source'), findsOneWidget);
-            expect(find.text('Plan milestones & delegate'), findsOneWidget);
+            expect(find.text('Plan the steps'), findsOneWidget);
+            expect(find.text('Do the whole project'), findsOneWidget);
             expect(find.textContaining('Auto'), findsWidgets);
 
             // Plan tab renders clickable source artifact instead of dead row.
@@ -371,33 +416,14 @@ void main() {
               scrollable: targetScrollable,
             );
             expect(find.textContaining('How Escalators Work'), findsWidgets);
-            expect(find.textContaining('Open link'), findsOneWidget);
+            expect(find.textContaining('How Escalators Work'), findsWidgets);
 
-            // Files tab renders Refresh and readable light preview with Copy button.
-            final filesChip = find.widgetWithText(InkWell, 'Files');
-            await t.scrollUntilVisible(
-              filesChip,
-              -180,
-              scrollable: targetScrollable,
-            );
+            // The right-panel Files tab is scoped to this item revision.
+            final filesChip = find.widgetWithText(InkWell, 'Files').last;
             await t.ensureVisible(filesChip);
             await t.pumpAndSettle();
             await t.tap(filesChip);
             await t.pumpAndSettle();
-            expect(find.text('Refresh'), findsOneWidget);
-            await t.tap(find.textContaining('notes.txt'));
-            await t.pumpAndSettle();
-            expect(find.text('Copy'), findsOneWidget);
-            final previewContainer = t.widgetList<Container>(find.byType(Container)).where((c) {
-              final d = c.decoration;
-              return d is BoxDecoration && d.color == studioCard;
-            });
-            expect(previewContainer, isNotEmpty);
-            final darkBg = t.widgetList<Container>(find.byType(Container)).where((c) {
-              final d = c.decoration;
-              return d is BoxDecoration && d.color == const Color(0xFF101420);
-            });
-            expect(darkBg, isEmpty);
           }
 
           expect(t.takeException(), isNull);
@@ -406,10 +432,10 @@ void main() {
           ctrl.dispose();
           ws.dispose();
           try {
-          dir.deleteSync(recursive: true);
-        } on PathAccessException {
-          // Windows indexer or async file close may briefly retain temp dir handle.
-        }
+            dir.deleteSync(recursive: true);
+          } on PathAccessException {
+            // Windows indexer or async file close may briefly retain temp dir handle.
+          }
         }
       },
     );

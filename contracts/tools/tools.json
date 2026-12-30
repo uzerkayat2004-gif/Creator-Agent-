@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contract": "0.15.0-tools.3",
+  "contract": "0.16.9-tools.8",
   "tools": [
     {
       "id": "ca_list_tools",
@@ -99,6 +99,11 @@
             "minLength": 1,
             "maxLength": 4000
           },
+          "itemId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
           "role": {
             "type": "string",
             "enum": [
@@ -122,7 +127,7 @@
     {
       "id": "ca_create_project",
       "label": "Create project",
-      "description": "Create a Creator Agent project idempotently (returns existing record if the name matches).",
+      "description": "Set up a project the creator has clearly agreed to. The app carries over the agreed plan from the chat. Returns the existing record when it is already set up.",
       "effect": "write",
       "roles": [
         "creator-manager"
@@ -151,8 +156,77 @@
               "Channel review",
               "General",
               "Live stream",
-              "Daily content"
+              "Daily content",
+              "Reels / TikTok",
+              "Long video"
             ]
+          }
+        }
+      }
+    },
+    {
+      "id": "ca_state_goal",
+      "label": "Start what the creator asked",
+      "description": "Tell the app what the creator's current message asks for when you understand it and the app has not already acted: a different wording, a slip or another language. Call it before reading any outside page. The app checks it against the creator's own words and then starts, sets up, revises, saves, pauses, cancels or resumes the private work itself. It never publishes. Do not use it for questions, stories or feelings.",
+      "effect": "write",
+      "roles": [
+        "creator-manager",
+        "project-manager"
+      ],
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "goal",
+          "quote"
+        ],
+        "properties": {
+          "goal": {
+            "type": "string",
+            "enum": [
+              "make",
+              "revise",
+              "setup",
+              "save",
+              "status",
+              "pause",
+              "cancel",
+              "resume"
+            ]
+          },
+          "quote": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 600,
+            "description": "The creator's exact words that ask for it, copied from the current message."
+          },
+          "about": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "The subject, in the creator's exact words."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "short_video",
+              "long_video",
+              "carousel",
+              "thread",
+              "article",
+              "image",
+              "audio",
+              "text"
+            ]
+          },
+          "item": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "The saved item it concerns, by title or id."
+          },
+          "project": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "The project the creator named, from Main Chat only."
           }
         }
       }
@@ -382,20 +456,19 @@
     },
     {
       "id": "ca_record_draft",
-      "label": "Save private draft pair",
-      "description": "Save genuinely distinct private X and LinkedIn drafts with repetition checking. Never publishes.",
+      "label": "Save private drafts",
+      "description": "Save private drafts of one story for exactly the destinations the creator asked for: one, a few or a new kind of place. X uses xText, LinkedIn uses linkedInText, everything else goes in drafts. Put slides, scenes, chapters or segments in parts. Never publishes. Add reading for the creator's message.",
       "effect": "write",
       "roles": [
         "creator-manager",
+        "project-manager",
         "social-manager"
       ],
       "input": {
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "source",
-          "xText",
-          "linkedInText"
+          "source"
         ],
         "properties": {
           "source": {
@@ -420,6 +493,128 @@
           "angle": {
             "type": "string",
             "maxLength": 4000
+          },
+          "format": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "drafts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "channel",
+                "text"
+              ],
+              "properties": {
+                "channel": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 12000
+                },
+                "parts": {
+                  "type": "array",
+                  "maxItems": 60,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "scene": {
+                        "type": "string"
+                      },
+                      "framing": {
+                        "type": "string"
+                      },
+                      "seconds": {
+                        "type": "number"
+                      },
+                      "audio": {
+                        "type": "string"
+                      },
+                      "needs": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "reading": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ],
+            "description": "Your reading of the creator's own message you are answering, by meaning and in any language: what kind of story it tells and the choices its words make. A classification only.",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "founder_setback",
+                  "founder_win",
+                  "founder_story",
+                  "product_demo",
+                  "history_story",
+                  "tutorial",
+                  "personal",
+                  "other"
+                ]
+              },
+              "once": {
+                "type": "boolean",
+                "description": "True when they said it is only for this time."
+              },
+              "choices": {
+                "type": "array",
+                "maxItems": 12,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "dimension",
+                    "value"
+                  ],
+                  "properties": {
+                    "dimension": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "value": {
+                      "type": "string",
+                      "maxLength": 40,
+                      "description": "One of the fixed values, seconds for duration, or not_stated."
+                    },
+                    "only_for": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "avoid": {
+                      "type": "boolean"
+                    },
+                    "words": {
+                      "type": "string",
+                      "maxLength": 300,
+                      "description": "The creator's exact words that make this choice."
+                    }
+                  }
+                },
+                "description": "Only what they plainly asked for, never your own idea or someone else's words. format: text, thread, short_video, long_video, carousel, image, article, story, shot_list; presence: faceless, on_camera; voice: narration, reaction, none; visual_style: picture_led, screen_recording, animation; captions: plain, animated, on, none; tone, length, emoji, hashtags, call_to_action, perspective, destination, duration."
+              }
+            }
           }
         }
       }
@@ -427,10 +622,11 @@
     {
       "id": "ca_revise_draft",
       "label": "Revise one draft",
-      "description": "Add a new version of one channel of a private draft. The other channel and all older versions stay unchanged. Read the draft first and pass the version number you edited. Never publishes.",
+      "description": "Add a new version of one channel of a private draft. Every other channel and all older versions stay unchanged. Read the draft first and pass the version number you edited. Never publishes. Pass baseVersion 0 to add a channel this story does not have yet. Leave text out to only record a corrected story, a clip for a shot list scene, or where and when the creator wants it posted. That stays a wish: nothing is posted.",
       "effect": "write",
       "roles": [
         "creator-manager",
+        "project-manager",
         "social-manager"
       ],
       "input": {
@@ -438,9 +634,7 @@
         "additionalProperties": false,
         "required": [
           "postId",
-          "channel",
-          "text",
-          "baseVersion"
+          "channel"
         ],
         "properties": {
           "postId": {
@@ -450,24 +644,126 @@
           },
           "channel": {
             "type": "string",
-            "enum": [
-              "X",
-              "LinkedIn"
-            ]
+            "minLength": 1,
+            "maxLength": 60
           },
           "text": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 5000
+            "maxLength": 12000
           },
           "baseVersion": {
             "type": "integer",
-            "minimum": 1,
+            "minimum": 0,
             "maximum": 10000
           },
           "reason": {
             "type": "string",
             "maxLength": 500
+          },
+          "correctedSource": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 12000
+          },
+          "wantedAccount": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "wantedAt": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "remindAt": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "clip": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "scene": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "reading": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ],
+            "description": "Your reading of the creator's own message you are answering, by meaning and in any language: what kind of story it tells and the choices its words make. A classification only.",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "founder_setback",
+                  "founder_win",
+                  "founder_story",
+                  "product_demo",
+                  "history_story",
+                  "tutorial",
+                  "personal",
+                  "other"
+                ]
+              },
+              "once": {
+                "type": "boolean",
+                "description": "True when they said it is only for this time."
+              },
+              "choices": {
+                "type": "array",
+                "maxItems": 12,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "dimension",
+                    "value"
+                  ],
+                  "properties": {
+                    "dimension": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "value": {
+                      "type": "string",
+                      "maxLength": 40,
+                      "description": "One of the fixed values, seconds for duration, or not_stated."
+                    },
+                    "only_for": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "avoid": {
+                      "type": "boolean"
+                    },
+                    "words": {
+                      "type": "string",
+                      "maxLength": 300,
+                      "description": "The creator's exact words that make this choice."
+                    }
+                  }
+                },
+                "description": "Only what they plainly asked for, never your own idea or someone else's words. format: text, thread, short_video, long_video, carousel, image, article, story, shot_list; presence: faceless, on_camera; voice: narration, reaction, none; visual_style: picture_led, screen_recording, animation; captions: plain, animated, on, none; tone, length, emoji, hashtags, call_to_action, perspective, destination, duration."
+              }
+            }
+          },
+          "restoreVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Put an earlier version's words back as a new version."
+          },
+          "account": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "The account this one version is for."
+          },
+          "skipUntil": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Leave this one version out until this date."
           }
         }
       }
@@ -479,6 +775,7 @@
       "effect": "read",
       "roles": [
         "creator-manager",
+        "project-manager",
         "social-manager"
       ],
       "input": {
@@ -501,7 +798,7 @@
     {
       "id": "ca_memory_search",
       "label": "Search creator memory",
-      "description": "Search active preferences, historical decisions, and lessons within caller scope.",
+      "description": "Search active preferences, historical decisions, and lessons within caller scope. Evidence lines say who said it, when, and whether it is still in force. If insufficient is true, say nothing is on record.",
       "effect": "read",
       "roles": [
         "creator-manager",
@@ -534,7 +831,7 @@
     {
       "id": "ca_memory_save",
       "label": "Save memory item",
-      "description": "Store a preference, decision, or lesson. Superseded preferences move to historical status.",
+      "description": "Store a preference, decision, or lesson. Superseded preferences move to historical status. What you save is your note until the creator confirms it; an audience comment or your own inference is never the creator's decision. With only reading and no text it saves no memory: it notes what the creator's message is and returns how they usually make that kind.",
       "effect": "write",
       "roles": [
         "creator-manager",
@@ -549,10 +846,7 @@
       "input": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "category",
-          "text"
-        ],
+        "required": [],
         "properties": {
           "category": {
             "type": "string",
@@ -586,6 +880,96 @@
           "reason": {
             "type": "string",
             "maxLength": 4000
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "preference",
+              "platform_voice",
+              "temporary",
+              "project_decision",
+              "production_version",
+              "audience_request",
+              "measurement",
+              "hypothesis",
+              "rejected_idea",
+              "lesson"
+            ]
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "X",
+              "LinkedIn",
+              "YouTube"
+            ]
+          },
+          "account": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "reading": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ],
+            "description": "Your reading of the creator's own message you are answering, by meaning and in any language: what kind of story it tells and the choices its words make. A classification only.",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "founder_setback",
+                  "founder_win",
+                  "founder_story",
+                  "product_demo",
+                  "history_story",
+                  "tutorial",
+                  "personal",
+                  "other"
+                ]
+              },
+              "once": {
+                "type": "boolean",
+                "description": "True when they said it is only for this time."
+              },
+              "choices": {
+                "type": "array",
+                "maxItems": 12,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "dimension",
+                    "value"
+                  ],
+                  "properties": {
+                    "dimension": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "value": {
+                      "type": "string",
+                      "maxLength": 40,
+                      "description": "One of the fixed values, seconds for duration, or not_stated."
+                    },
+                    "only_for": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "avoid": {
+                      "type": "boolean"
+                    },
+                    "words": {
+                      "type": "string",
+                      "maxLength": 300,
+                      "description": "The creator's exact words that make this choice."
+                    }
+                  }
+                },
+                "description": "Only what they plainly asked for, never your own idea or someone else's words. format: text, thread, short_video, long_video, carousel, image, article, story, shot_list; presence: faceless, on_camera; voice: narration, reaction, none; visual_style: picture_led, screen_recording, animation; captions: plain, animated, on, none; tone, length, emoji, hashtags, call_to_action, perspective, destination, duration."
+              }
+            }
           }
         }
       }
@@ -671,7 +1055,7 @@
     {
       "id": "ca_delegate_to_role",
       "label": "Delegate to specialist role",
-      "description": "Route a scoped task to a persistent specialist thread inside a project via OpenClaw. Returns verified findings and marks the delegation completed.",
+      "description": "Hand a scoped task to a specialist chat inside a project. Returns the specialist's reply plus an evidence block listing only the steps and files the app itself recorded.",
       "effect": "delegate",
       "roles": [
         "creator-manager",
@@ -707,6 +1091,39 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4000
+          },
+          "itemId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "purpose": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "constraints": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "requestId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "deadlineSeconds": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 210
           },
           "waitForReply": {
             "type": "boolean"
@@ -760,6 +1177,7 @@
       "effect": "network",
       "roles": [
         "creator-manager",
+        "project-manager",
         "researcher",
         "social-manager"
       ],
@@ -827,6 +1245,8 @@
       "description": "Fetch recent Shorts or videos from a public YouTube @handle or channel URL via yt-dlp.",
       "effect": "network",
       "roles": [
+        "creator-manager",
+        "project-manager",
         "researcher",
         "analyst"
       ],
@@ -859,6 +1279,8 @@
       "description": "Extract public captions/transcript text from a YouTube video URL via yt-dlp (no API key).",
       "effect": "network",
       "roles": [
+        "creator-manager",
+        "project-manager",
         "researcher",
         "producer"
       ],
@@ -1007,8 +1429,7 @@
       "description": "Record a verified, disputed, or unverified source URL and claim inside a project.",
       "effect": "write",
       "roles": [
-        "researcher",
-        "producer"
+        "project-manager"
       ],
       "input": {
         "type": "object",
@@ -1050,6 +1471,95 @@
       }
     },
     {
+      "id": "ca_propose_sources",
+      "label": "Propose public sources",
+      "description": "Save public evidence candidates in the current Researcher assignment report. Candidates remain unverified and are not written to the item.",
+      "effect": "write",
+      "roles": [
+        "researcher"
+      ],
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sources"
+        ],
+        "properties": {
+          "sources": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "url",
+                "summary",
+                "supportedClaim",
+                "provider",
+                "confidence",
+                "limits"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 8,
+                  "maxLength": 4000
+                },
+                "summary": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4000
+                },
+                "supportedClaim": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "provider": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "publishedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 80
+                },
+                "observedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 80
+                },
+                "confidence": {
+                  "type": "string",
+                  "enum": [
+                    "low",
+                    "medium",
+                    "high"
+                  ]
+                },
+                "limits": {
+                  "type": "string",
+                  "maxLength": 1000
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "id": "ca_get_shots",
       "label": "Get project shots",
       "description": "Read the ordered scene/shot plan for the active project.",
@@ -1076,6 +1586,7 @@
       "description": "Save an ordered scene/shot plan with durations, visuals, narration, captions, and asset status.",
       "effect": "write",
       "roles": [
+        "project-manager",
         "producer",
         "editor"
       ],
@@ -1132,6 +1643,7 @@
       "description": "Save an observation, clearly labeled hypothesis, and testable creator experiment.",
       "effect": "write",
       "roles": [
+        "project-manager",
         "analyst"
       ],
       "input": {
@@ -1176,6 +1688,7 @@
       "description": "Generate a free neural MP3 narration track via edge-tts and attach it as a project artifact.",
       "effect": "media",
       "roles": [
+        "project-manager",
         "producer",
         "editor"
       ],
@@ -1216,6 +1729,7 @@
       "description": "Run local faster-whisper speech-to-text on an audio/video file inside Creator Agent outputs to produce SRT captions.",
       "effect": "media",
       "roles": [
+        "project-manager",
         "producer",
         "editor"
       ],
@@ -1252,6 +1766,7 @@
       "description": "Inspect duration, dimensions, and audio stream presence of a local video or audio file via FFmpeg.",
       "effect": "read",
       "roles": [
+        "project-manager",
         "editor"
       ],
       "input": {
@@ -1270,11 +1785,327 @@
       }
     },
     {
+      "id": "ca_timeline",
+      "label": "Edit a private timeline",
+      "description": "Read the active item before editing. On explicit request only, import a current edit plan, edit at integer frames, preview or finish privately. Supply the version read. Optional ops use {op,id,start,end,assetId,sourceIn} for replace, {op,id,frame} for split or reorder, {op,id,text} for caption, {op,scale} for captionSize. For align use one op {op,id,referenceId} to measure audio or {op,id,sourceMarker,targetMarker} with supplied timeline frames. Never guess markers. Check status before reporting a render.",
+      "effect": "media",
+      "roles": [
+        "project-manager"
+      ],
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "projectId",
+          "itemId",
+          "action"
+        ],
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "itemId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "read",
+              "import",
+              "edit",
+              "preview",
+              "finish",
+              "status",
+              "pause",
+              "resume",
+              "retry",
+              "cancel",
+              "undo",
+              "redo",
+              "pin"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "planVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "variant": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "captions": {
+            "type": "string",
+            "enum": ["clean", "burned"]
+          },
+          "ops": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "ca_analyze_footage",
+      "label": "Analyze project footage and plan shots",
+      "description": "Measure project-relative footage locally, compare takes, flag missing coverage and rights, and save an inspectable edit plan and shot sheet. Does not render or upload media.",
+      "effect": "media",
+      "roles": [
+        "project-manager",
+        "producer",
+        "editor"
+      ],
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "projectId",
+          "itemId",
+          "assets"
+        ],
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "itemId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "assets": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
+                },
+                "assetId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "role": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "srtPath": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
+                },
+                "rightsStatus": {
+                  "type": "string",
+                  "enum": [
+                    "creatorOwned",
+                    "ccLicensed",
+                    "publicDomain",
+                    "permittedReference",
+                    "unknownReviewRequired",
+                    "restrictedDoNotCopy"
+                  ]
+                }
+              }
+            }
+          },
+          "analyzeOnly": {
+            "type": "boolean",
+            "default": true
+          },
+          "includeFullScript": {
+            "type": "boolean",
+            "default": false
+          },
+          "brief": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "shots": {
+                "type": "array",
+                "maxItems": 12,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "shotRole",
+                    "purpose",
+                    "framing",
+                    "action",
+                    "durationSec",
+                    "lighting",
+                    "microphone"
+                  ],
+                  "properties": {
+                    "shotRole": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "purpose": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    },
+                    "framing": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    },
+                    "action": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    },
+                    "durationSec": {
+                      "type": "number",
+                      "minimum": 0.1,
+                      "maximum": 600
+                    },
+                    "lighting": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    },
+                    "microphone": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    },
+                    "separateScreenAndFaceTracks": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              "fullScript": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              }
+            }
+          },
+          "visualReferences": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sourceLink",
+                "sceneSupported",
+                "suggestedUse"
+              ],
+              "properties": {
+                "sourceLink": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048
+                },
+                "sceneSupported": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 400
+                },
+                "suggestedUse": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 400
+                },
+                "attribution": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 400
+                },
+                "license": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 400
+                },
+                "primaryRightsEvidence": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "evidenceRef": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "documentedStatus": {
+                  "type": "string",
+                  "enum": [
+                    "creatorOwned",
+                    "ccLicensed",
+                    "publicDomain",
+                    "permittedReference",
+                    "unknownReviewRequired",
+                    "restrictedDoNotCopy"
+                  ]
+                },
+                "competitorClip": {
+                  "type": "boolean"
+                },
+                "restrictions": {
+                  "type": "array",
+                  "maxItems": 8,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 400
+                  }
+                },
+                "alternatives": {
+                  "type": "array",
+                  "maxItems": 8,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 400
+                  }
+                }
+              }
+            }
+          },
+          "plannedBeats": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          }
+        }
+      }
+    },
+    {
       "id": "ca_extract_frames",
       "label": "Extract video keyframes (FFmpeg)",
       "description": "Extract evenly spaced JPG review frames from a local video file via FFmpeg.",
       "effect": "media",
       "roles": [
+        "project-manager",
         "editor",
         "designer"
       ],
@@ -1303,11 +2134,636 @@
       }
     },
     {
-      "id": "ca_generate_cover",
-      "label": "Generate Shorts cover / thumbnail PNG",
-      "description": "Design a crisp 1080x1920 vertical Shorts cover or 1280x720 landscape thumbnail PNG locally via Pillow and save it as a project cover option.",
+      "id": "ca_visuals",
+      "label": "Design and package private artwork",
+      "description": "Render pages with a chosen family or custom layers (grid 0..1000, box x y width height, path points x y). Supply channel and kind. Use postId, channel and revision to revise one complete page by ID, choose a cover by pageId, or export after private review. Reopen by itemId and packagePath. Omit accountRef for a local draft. A picture requires a linked, cleared imageId.",
       "effect": "media",
       "roles": [
+        "creator-manager",
+        "project-manager"
+      ],
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "channel"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "profile",
+              "render",
+              "revise",
+              "choose",
+              "export",
+              "open"
+            ]
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "itemId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "postId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cover",
+              "thumbnail",
+              "still",
+              "feed",
+              "document",
+              "carousel",
+              "story"
+            ]
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "png",
+              "jpeg"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000
+          },
+          "caption": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "accountRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pages": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "family",
+                "title",
+                "altText"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "family": {
+                  "type": "string",
+                  "enum": [
+                    "type",
+                    "number",
+                    "quote",
+                    "comparison",
+                    "steps",
+                    "chart",
+                    "annotated",
+                    "bleed",
+                    "split",
+                    "custom"
+                  ]
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 180
+                },
+                "body": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "number": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32
+                },
+                "items": {
+                  "type": "array",
+                  "maxItems": 5,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  }
+                },
+                "altText": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "caption": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "imageId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "focus": {
+                  "type": "array",
+                  "maxItems": 2,
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "fit": {
+                  "type": "string",
+                  "enum": [
+                    "cover",
+                    "contain"
+                  ]
+                },
+                "labels": {
+                  "type": "array",
+                  "maxItems": 5,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  }
+                },
+                "values": {
+                  "type": "array",
+                  "maxItems": 5,
+                  "items": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "points": {
+                  "type": "array",
+                  "maxItems": 200,
+                  "items": {
+                    "type": "array",
+                    "maxItems": 2,
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1000
+                    }
+                  }
+                },
+                "layers": {
+                  "type": "array",
+                  "maxItems": 60,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "kind"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "text",
+                          "number",
+                          "rect",
+                          "ellipse",
+                          "path",
+                          "polygon",
+                          "icon",
+                          "chart",
+                          "image"
+                        ]
+                      },
+                      "box": {
+                        "type": "array",
+                        "maxItems": 4,
+                        "items": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1000
+                        }
+                      },
+                      "color": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 20
+                      },
+                      "text": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      },
+                      "face": {
+                        "type": "string",
+                        "enum": [
+                          "sans",
+                          "mono",
+                          "serif"
+                        ]
+                      },
+                      "bold": {
+                        "type": "boolean"
+                      },
+                      "headline": {
+                        "type": "boolean"
+                      },
+                      "maxSize": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000
+                      },
+                      "align": {
+                        "type": "string",
+                        "enum": [
+                          "left",
+                          "right",
+                          "center"
+                        ]
+                      },
+                      "points": {
+                        "type": "array",
+                        "maxItems": 200,
+                        "items": {
+                          "type": "array",
+                          "maxItems": 2,
+                          "items": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1000
+                          }
+                        }
+                      },
+                      "stroke": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000
+                      },
+                      "icon": {
+                        "type": "string",
+                        "enum": [
+                          "check",
+                          "arrow",
+                          "cross",
+                          "plus"
+                        ]
+                      },
+                      "fit": {
+                        "type": "string",
+                        "enum": [
+                          "cover",
+                          "contain"
+                        ]
+                      },
+                      "labels": {
+                        "type": "array",
+                        "maxItems": 5,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40
+                        }
+                      },
+                      "values": {
+                        "type": "array",
+                        "maxItems": 5,
+                        "items": {
+                          "type": "number",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "page": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "family",
+              "title",
+              "altText"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "family": {
+                "type": "string",
+                "enum": [
+                  "type",
+                  "number",
+                  "quote",
+                  "comparison",
+                  "steps",
+                  "chart",
+                  "annotated",
+                  "bleed",
+                  "split",
+                  "custom"
+                ]
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 180
+              },
+              "body": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "number": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32
+              },
+              "items": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                }
+              },
+              "altText": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "caption": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "imageId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "focus": {
+                "type": "array",
+                "maxItems": 2,
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              },
+              "fit": {
+                "type": "string",
+                "enum": [
+                  "cover",
+                  "contain"
+                ]
+              },
+              "labels": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                }
+              },
+              "values": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "points": {
+                "type": "array",
+                "maxItems": 200,
+                "items": {
+                  "type": "array",
+                  "maxItems": 2,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000
+                  }
+                }
+              },
+              "layers": {
+                "type": "array",
+                "maxItems": 60,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "text",
+                        "number",
+                        "rect",
+                        "ellipse",
+                        "path",
+                        "polygon",
+                        "icon",
+                        "chart",
+                        "image"
+                      ]
+                    },
+                    "box": {
+                      "type": "array",
+                      "maxItems": 4,
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000
+                      }
+                    },
+                    "color": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 20
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "face": {
+                      "type": "string",
+                      "enum": [
+                        "sans",
+                        "mono",
+                        "serif"
+                      ]
+                    },
+                    "bold": {
+                      "type": "boolean"
+                    },
+                    "headline": {
+                      "type": "boolean"
+                    },
+                    "maxSize": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1000
+                    },
+                    "align": {
+                      "type": "string",
+                      "enum": [
+                        "left",
+                        "right",
+                        "center"
+                      ]
+                    },
+                    "points": {
+                      "type": "array",
+                      "maxItems": 200,
+                      "items": {
+                        "type": "array",
+                        "maxItems": 2,
+                        "items": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1000
+                        }
+                      }
+                    },
+                    "stroke": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1000
+                    },
+                    "icon": {
+                      "type": "string",
+                      "enum": [
+                        "check",
+                        "arrow",
+                        "cross",
+                        "plus"
+                      ]
+                    },
+                    "fit": {
+                      "type": "string",
+                      "enum": [
+                        "cover",
+                        "contain"
+                      ]
+                    },
+                    "labels": {
+                      "type": "array",
+                      "maxItems": 5,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 40
+                      }
+                    },
+                    "values": {
+                      "type": "array",
+                      "maxItems": 5,
+                      "items": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "pageId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "style": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "background": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 7
+              },
+              "ink": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 7
+              },
+              "accent": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 7
+              },
+              "palette": {
+                "type": "string",
+                "enum": [
+                  "twilight",
+                  "crimson",
+                  "emerald",
+                  "paper"
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "sans",
+                  "mono",
+                  "serif"
+                ]
+              }
+            }
+          },
+          "packagePath": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        }
+      }
+    },
+    {
+      "id": "ca_generate_cover",
+      "label": "Generate Shorts cover / thumbnail PNG",
+      "description": "Design a local PNG cover or thumbnail. Use editorial or spotlight for phone-checked typography without badges or background images. Square and feed use these layouts.",
+      "effect": "media",
+      "roles": [
+        "project-manager",
         "designer"
       ],
       "input": {
@@ -1334,11 +2790,20 @@
             "type": "string",
             "maxLength": 40
           },
+          "layout": {
+            "type": "string",
+            "enum": [
+              "editorial",
+              "spotlight"
+            ]
+          },
           "format": {
             "type": "string",
             "enum": [
               "short",
-              "landscape"
+              "landscape",
+              "square",
+              "feed"
             ]
           },
           "palette": {
@@ -1359,10 +2824,11 @@
     },
     {
       "id": "ca_render_hyperframes",
-      "label": "Render HyperFrames 9:16 MP4",
-      "description": "Render a deterministic animated 1080x1920 MP4 Short from the project's shots (or provided shots) using HTML/CSS + Playwright Chromium + FFmpeg, optionally muxing voiceover audio.",
+      "label": "Render HyperFrames MP4",
+      "description": "Render a deterministic animated MP4 from project or supplied shots with optional voiceover. Choose width and height together: 1080x1920 (default), 1920x1080, 1080x1080 or 1080x1350.",
       "effect": "media",
       "roles": [
+        "project-manager",
         "editor"
       ],
       "input": {
@@ -1389,6 +2855,18 @@
             "type": "string",
             "maxLength": 4000
           },
+          "captionsPath": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "width": {
+            "type": "integer",
+            "enum": [1080, 1920]
+          },
+          "height": {
+            "type": "integer",
+            "enum": [1080, 1350, 1920]
+          },
           "fps": {
             "type": "integer",
             "minimum": 8,
@@ -1413,6 +2891,12 @@
                 "caption": {
                   "type": "string",
                   "maxLength": 4000
+                },
+                "intentionalPause": {
+                  "type": "boolean"
+                },
+                "diagram": {
+                  "type": "object"
                 }
               },
               "additionalProperties": false
@@ -1447,10 +2931,11 @@
     },
     {
       "id": "ca_assemble_timeline",
-      "label": "Assemble 1080x1920 Short timeline",
-      "description": "Build a real 1080x1920 cut from scene assets, narration audio, and timed SRT captions using bundled FFmpeg. Prefer this for history Shorts.",
+      "label": "Assemble a video timeline",
+      "description": "Build a private cut with scene audio, optional replacement narration and timed SRT. Defaults to 1080x1920 with padding. Set even width and height for other formats.",
       "effect": "media",
       "roles": [
+        "project-manager",
         "producer",
         "editor"
       ],
@@ -1469,6 +2954,23 @@
           "srtPath": {
             "type": "string",
             "maxLength": 4000
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 64,
+            "maximum": 4096
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 64,
+            "maximum": 4096
+          },
+          "fit": {
+            "type": "string",
+            "enum": ["pad", "contain", "cover"]
+          },
+          "includeClipAudio": {
+            "type": "boolean"
           },
           "scenes": {
             "type": "array",
@@ -1762,13 +3264,7 @@
       "effect": "browser",
       "roles": [
         "creator-manager",
-        "project-manager",
-        "researcher",
-        "analyst",
-        "social-manager",
-        "producer",
-        "editor",
-        "designer"
+        "project-manager"
       ],
       "input": {
         "type": "object",
@@ -1798,6 +3294,7 @@
       "description": "Search royalty-free Wikimedia Commons & Openverse images (zero API key) for Shorts B-roll and history visuals.",
       "effect": "network",
       "roles": [
+        "project-manager",
         "researcher",
         "producer",
         "editor",
@@ -1829,6 +3326,7 @@
       "description": "Download a public image/audio/subtitle asset strictly inside the active project's output folder (SSRF-safe, 12MB max).",
       "effect": "network",
       "roles": [
+        "project-manager",
         "researcher",
         "producer",
         "editor",
@@ -2061,6 +3559,7 @@
       "description": "Run real local FFmpeg edits: trim, reframe_vertical (1080x1920), burn_captions (.srt), or normalize_audio.",
       "effect": "media",
       "roles": [
+        "project-manager",
         "editor"
       ],
       "input": {
@@ -2108,6 +3607,7 @@
       "description": "Render a crisp 1280x720 or 1080x1920 explainer diagram or data chart PNG via Chromium.",
       "effect": "media",
       "roles": [
+        "project-manager",
         "analyst",
         "producer",
         "designer"
@@ -2149,6 +3649,179 @@
                 "string"
               ]
             }
+          }
+        }
+      }
+    },
+    {
+      "id": "ca_social_search",
+      "label": "Public social search",
+      "description": "Search public YouTube, Reddit and TikTok (through Monid) or Instagram, X and Threads (through Treg Free), or Google keyword trends. The app picks the provider; never ask the creator which. To compare several networks in one answer, list the others in alsoNetworks. This never runs a paid provider.",
+      "effect": "network",
+      "roles": ["creator-manager", "project-manager", "researcher"],
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "network",
+          "query"
+        ],
+        "properties": {
+          "network": {"type": "string", "enum": ["youtube", "reddit", "tiktok", "instagram", "x", "threads", "google-trends"]},
+          "alsoNetworks": {"type": "array", "maxItems": 5, "items": {"type": "string", "enum": ["youtube", "reddit", "tiktok", "instagram", "x", "threads"]}},
+          "query": {"type": "string", "minLength": 1, "maxLength": 300},
+          "limit": {"type": "integer", "minimum": 1, "maximum": 25},
+          "postedWithin": {"type": "string", "enum": ["yesterday", "this-week", "this-month", "this-year", "all-time"]},
+          "sort": {"type": "string", "enum": ["relevance", "new", "top", "comments", "most-liked", "date-posted"]}
+        }
+      }
+    },
+    {
+      "id": "ca_social_post",
+      "label": "Monid public post details",
+      "description": "Read one public YouTube video, Reddit post or TikTok video through Monid's free API.",
+      "effect": "network",
+      "roles": ["creator-manager", "project-manager", "researcher"],
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "network",
+          "id"
+        ],
+        "properties": {
+          "network": {
+            "type": "string",
+            "enum": [
+              "youtube",
+              "reddit",
+              "tiktok"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500
+          }
+        }
+      }
+    },
+    {
+      "id": "ca_social_comments",
+      "label": "Monid public post comments",
+      "description": "Read comments from a public YouTube, Reddit or TikTok post through Monid's free API. Commenter names are discarded.",
+      "effect": "network",
+      "roles": ["creator-manager", "project-manager", "researcher"],
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "network",
+          "id"
+        ],
+        "properties": {
+          "network": {
+            "type": "string",
+            "enum": [
+              "youtube",
+              "reddit",
+              "tiktok"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25
+          }
+        }
+      }
+    },
+    {
+      "id": "ca_social_channel",
+      "label": "Monid public channel profile",
+      "description": "Read a public YouTube or TikTok creator channel, or a relevant public Reddit creator profile, through Monid's free API.",
+      "effect": "network",
+      "roles": ["creator-manager", "project-manager", "researcher"],
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "network",
+          "handle"
+        ],
+        "properties": {
+          "network": {
+            "type": "string",
+            "enum": [
+              "youtube",
+              "reddit",
+              "tiktok"
+            ]
+          },
+          "handle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        }
+      }
+    },
+    {
+      "id": "ca_social_channel_posts",
+      "label": "Public channel and page posts",
+      "description": "Read public YouTube channel videos, TikTok creator videos or subreddit posts (through Monid), or LinkedIn member or company posts and Facebook page posts (through Treg Free; give the full profile or page link as handle).",
+      "effect": "network",
+      "roles": ["creator-manager", "project-manager", "researcher"],
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "network",
+          "handle"
+        ],
+        "properties": {
+          "network": {"type": "string", "enum": ["youtube", "reddit", "tiktok", "linkedin", "facebook"]},
+          "handle": {"type": "string", "minLength": 2, "maxLength": 500},
+          "limit": {"type": "integer", "minimum": 1, "maximum": 25},
+          "postedWithin": {"type": "string", "enum": ["yesterday", "this-week", "this-month", "this-year", "all-time"]},
+          "sort": {"type": "string", "enum": ["hot", "new", "top"]}
+        }
+      }
+    },
+    {
+      "id": "ca_social_transcript",
+      "label": "Monid public transcript",
+      "description": "Read a public YouTube or TikTok transcript through Monid's free API.",
+      "effect": "network",
+      "roles": ["creator-manager", "project-manager", "researcher"],
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "network",
+          "id"
+        ],
+        "properties": {
+          "network": {
+            "type": "string",
+            "enum": [
+              "youtube",
+              "tiktok"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 11,
+            "maxLength": 500
+          },
+          "language": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{2}$"
           }
         }
       }

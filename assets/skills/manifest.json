@@ -3,6 +3,69 @@
   "source": "Written for Creator Agent. Six replace the playbooks from 87c5e8a.",
   "skills": [
     {
+      "id": "footage-analysis",
+      "version": 2,
+      "roles": [
+        "project-manager",
+        "producer",
+        "editor"
+      ],
+      "tools": [
+        "ca_analyze_footage",
+        "ca_media_probe",
+        "ca_extract_frames",
+        "ca_list_project_files",
+        "ca_read_project_file",
+        "ca_get_shots",
+        "ca_set_shots"
+      ],
+      "blocks": [
+        "ca_visuals",
+        "ca_timeline",
+        "ca_render_hyperframes",
+        "ca_assemble_timeline",
+        "ca_video_edit"
+      ],
+      "trigger": "\\b(which take (should|would|do) (i|we) (use|keep|pick)|best take|analy[sz]e (only|(?:(?:this|my|the|our) )?footage)|(?:review|compare) (?:my|the|our) (?:camera |video )?takes|(?:check|review) (?:my|the|this) screen recording|rough edit plan|pacing advice)\\b",
+      "examples": [
+        "Which take should I use?",
+        "Can you check my screen recording for bad audio?",
+        "Analyze only; give me a rough edit plan."
+      ],
+      "counterExamples": [
+        "Render the approved Short",
+        "Take a note about the release"
+      ]
+    },
+    {
+      "id": "visual-rights-director",
+      "version": 1,
+      "roles": [
+        "project-manager",
+        "producer",
+        "editor",
+        "designer"
+      ],
+      "tools": [
+        "ca_analyze_footage",
+        "ca_media_search",
+        "ca_get_shots",
+        "ca_set_shots",
+        "ca_list_project_files"
+      ],
+      "blocks": [],
+      "trigger": "\\b(what am i missing to shoot|reshoot|director notes|b-?roll rights|can i use this clip|check (the )?asset rights|visual coverage|missing angle)\\b",
+      "examples": [
+        "What am I missing to shoot?",
+        "Can I use this clip for B-roll?",
+        "Give me director notes for the missing angle."
+      ],
+      "counterExamples": [
+        "Make a cover for the approved draft",
+        "Check yesterday’s post metrics"
+      ]
+    },
+    {
       "id": "privacy-filtering",
       "version": 1,
       "roles": [
@@ -48,6 +111,7 @@
         "ca_browser_act",
         "ca_computer_act"
       ],
+      "mandatory": true,
       "trigger": "\\b(incident|outage|backlash|public (apology|correction)|wrong (post|link|video) (went|is) (out|live)|leaked)\\b",
       "examples": [
         "The wrong link is live, help me fix it"
@@ -74,6 +138,7 @@
         "ca_browser_act",
         "ca_computer_act"
       ],
+      "mandatory": true,
       "trigger": "\\b(did (it|that|the post|my post) (go|get) (out|live|posted|published)|was (it|that|the post) (posted|published)|posted twice|double.?post(ed)?|not sure (if|whether) (it|that) (was )?(sent|posted|published))\\b",
       "examples": [
         "Did the post go out?",
@@ -113,10 +178,7 @@
       "id": "youtube-shorts-research",
       "version": 1,
       "roles": [
-        "creator-manager",
-        "project-manager",
-        "researcher",
-        "producer"
+        "researcher"
       ],
       "tools": [
         "ca_youtube_search",
@@ -124,9 +186,10 @@
         "ca_youtube_transcript",
         "ca_web_search",
         "ca_reddit_search",
-        "ca_add_source"
+        "ca_propose_sources"
       ],
       "blocks": [
+        "ca_visuals",
         "ca_render_hyperframes",
         "ca_video_edit",
         "ca_assemble_timeline",
@@ -218,9 +281,29 @@
       ]
     },
     {
-      "id": "cover-design",
+      "id": "carousel-design",
       "version": 1,
       "roles": [
+        "project-manager",
+        "creator-manager"
+      ],
+      "tools": [
+        "ca_visuals"
+      ],
+      "blocks": [],
+      "trigger": "\\b(carousels?|story sequence|feed image|square still|private package|revise (?:a |the )?(?:page|slide))\\b",
+      "examples": [
+        "Make a carousel of my garden notes"
+      ],
+      "counterExamples": [
+        "Find me reference photos"
+      ]
+    },
+    {
+      "id": "cover-design",
+      "version": 2,
+      "roles": [
+        "creator-manager",
         "project-manager",
         "designer"
       ],
@@ -228,7 +311,8 @@
         "ca_extract_frames",
         "ca_media_search",
         "ca_download_asset",
-        "ca_generate_cover"
+        "ca_generate_cover",
+        "ca_visuals"
       ],
       "blocks": [],
       "trigger": "\\bthumbnails?\\b|\\b(make|design|create|new|another|change|redo)\\b.{0,25}\\bcovers?\\b|\\bcover (image|design|art|options?)\\b",
@@ -244,6 +328,7 @@
       "version": 1,
       "roles": [
         "creator-manager",
+        "project-manager",
         "social-manager",
         "producer"
       ],
@@ -291,9 +376,7 @@
       "version": 1,
       "roles": [
         "creator-manager",
-        "project-manager",
-        "researcher",
-        "producer"
+        "project-manager"
       ],
       "tools": [
         "ca_web_search",
@@ -302,6 +385,7 @@
         "ca_read_pdf"
       ],
       "blocks": [
+        "ca_visuals",
         "ca_render_hyperframes",
         "ca_video_edit",
         "ca_assemble_timeline",
@@ -321,6 +405,7 @@
       "version": 1,
       "roles": [
         "creator-manager",
+        "project-manager",
         "social-manager"
       ],
       "tools": [
@@ -386,6 +471,23 @@
       ]
     },
     {
+      "id": "monid-public-research",
+      "version": 1,
+      "roles": ["project-manager", "researcher"],
+      "tools": [
+        "ca_social_search",
+        "ca_social_post",
+        "ca_social_comments",
+        "ca_social_channel",
+        "ca_social_channel_posts",
+        "ca_social_transcript"
+      ],
+      "blocks": [],
+      "trigger": "\\b(monid|public social (research|sources)|youtube reddit tiktok)\\b",
+      "examples": ["Use Monid only to compare public YouTube sources"],
+      "counterExamples": ["Search the web normally"]
+    },
+    {
       "id": "editorial-quality",
       "version": 1,
       "roles": [
@@ -408,6 +510,161 @@
       ],
       "counterExamples": [
         "Review my analytics"
+      ]
+    },
+    {
+      "id": "story-structure",
+      "version": 1,
+      "roles": [
+        "project-manager"
+      ],
+      "tools": [
+        "ca_get_shots",
+        "ca_set_shots"
+      ],
+      "blocks": [],
+      "trigger": "\\b(?:story beats|beat sheet|story arc|opening moment)\\b",
+      "examples": [
+        "Give this demo a story arc"
+      ],
+      "counterExamples": [
+        "I like the drum beat"
+      ]
+    },
+    {
+      "id": "take-selection",
+      "version": 1,
+      "roles": [
+        "project-manager"
+      ],
+      "tools": [
+        "ca_analyze_footage",
+        "ca_media_probe"
+      ],
+      "blocks": [],
+      "trigger": "\\b(?:pick (?:a|the best) take|compare (?:the )?takes|take selection|alternate takes)\\b",
+      "examples": [
+        "Compare takes before cutting"
+      ],
+      "counterExamples": [
+        "Take a break"
+      ]
+    },
+    {
+      "id": "precision-cuts",
+      "version": 1,
+      "roles": [
+        "project-manager"
+      ],
+      "tools": [
+        "ca_timeline",
+        "ca_media_probe"
+      ],
+      "blocks": [],
+      "trigger": "\\b(?:precision cuts?|ripple delete|[jl][- ]cuts?|trim to frame|frame accurate)\\b",
+      "examples": [
+        "Try a J-cut into the next question"
+      ],
+      "counterExamples": [
+        "A price cut"
+      ]
+    },
+    {
+      "id": "dialogue-mix",
+      "version": 1,
+      "roles": [
+        "project-manager"
+      ],
+      "tools": [
+        "ca_media_probe",
+        "ca_timeline"
+      ],
+      "blocks": [],
+      "trigger": "\\b(?:duck (?:the )?music|audio mix|mix (?:the )?dialogue|speech levels|clipping audio)\\b",
+      "examples": [
+        "Level the speech levels"
+      ],
+      "counterExamples": [
+        "Clip my last stream"
+      ]
+    },
+    {
+      "id": "caption-timing",
+      "version": 1,
+      "roles": [
+        "project-manager"
+      ],
+      "tools": [
+        "ca_timeline",
+        "ca_transcribe_audio",
+        "ca_read_project_file"
+      ],
+      "blocks": [],
+      "trigger": "\\b(?:caption (?:timing|sync|size)|smaller captions|retime (?:the )?(?:subtitles|captions)|subtitle cues)\\b",
+      "examples": [
+        "Retime the subtitles after this cut"
+      ],
+      "counterExamples": [
+        "Caption my photo"
+      ]
+    },
+    {
+      "id": "story-graphics",
+      "version": 1,
+      "roles": [
+        "project-manager"
+      ],
+      "tools": [
+        "ca_render_diagram",
+        "ca_generate_cover"
+      ],
+      "blocks": [],
+      "trigger": "\\b(?:lower thirds?|motion graphics|annotated (?:map|diagram)|map overlay)\\b",
+      "examples": [
+        "Add an annotated map"
+      ],
+      "counterExamples": [
+        "Map out my week"
+      ]
+    },
+    {
+      "id": "platform-composition",
+      "version": 1,
+      "roles": [
+        "project-manager"
+      ],
+      "tools": [
+        "ca_timeline",
+        "ca_get_shots",
+        "ca_media_probe"
+      ],
+      "blocks": [],
+      "trigger": "\\b(?:platform composition|recompose|safe (?:zones?|areas?)|square (?:version|cut)|landscape version)\\b",
+      "examples": [
+        "Recompose the demo for a square cut"
+      ],
+      "counterExamples": [
+        "Square the total"
+      ]
+    },
+    {
+      "id": "cut-review",
+      "version": 1,
+      "roles": [
+        "project-manager"
+      ],
+      "tools": [
+        "ca_timeline",
+        "ca_extract_frames",
+        "ca_media_probe"
+      ],
+      "blocks": [],
+      "trigger": "\\b(?:editorial review|review (?:my|the|this) (?:rough )?cut|check (?:my|the) edit)\\b",
+      "examples": [
+        "Review the rough cut"
+      ],
+      "counterExamples": [
+        "Review my account"
       ]
     }
   ]

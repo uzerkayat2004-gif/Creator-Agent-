@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.18.0+2040 · Phase 5 personal build
+
+- Bring the research, editing, release review and recovery work into the installed Windows app.
+- Pair a phone with the private companion. Desktop owners can grant and revoke access to public source checks separately from project sharing.
+- Resume work across restarts, inspect server results and cancel checks. The local companion requires a running computer. Hosting is optional and stays disabled.
+- Keep model calls and publication out of the restricted companion. Test draft persistence using opt-in live model checks and repeatable offline fixtures.
+
+## 0.17.1+38 · Windows local build
+
+- Questions about what is winning, most watched or trending now are always looked up, on every platform you name. What could not be checked is said, and figures or winners no source backs are left out.
+- Views, scores and likes from different platforms are never turned into one overall winner.
+- Every result is checked by itself: subject, date, length and views. “This week” starts on Monday in your time zone; “the last seven days” ends now.
+- Saved results are read correctly in Main Chat and in projects with approved access. Zero, missing and old figures are told apart.
+- The morning brief takes projects and platforms in turn, two a day, and names the ones still waiting.
+
+## 0.16.6+33 · Windows local build
+
+- Includes the 0.16.5 project sidebar, optional Researcher, first-message morning brief and voice call changes.
+- In a project's manager chat, try “New short: Roman bridges” or “New item: Launch notes”. To resume an item, select it in the sidebar or type “Revise item: Roman bridges”. Start Goal also distinguishes new content from a revision. A new item has its own scenes, references, covers and versions.
+- Project X and LinkedIn drafts keep separate revision histories. Existing unassigned Main Chat posts stay in their original library.
+- The optional Researcher can use public search tools. A comparison of approved links records excerpts, source links and potentially conflicting numbers for review. It never marks an excerpt as a verified fact.
+- To let a project manager use saved counts on this device, say “Allow local metrics for YouTube”, “Allow local metrics for X” or “Allow local metrics for LinkedIn”. One channel per project for up to 30 days. “Review local metrics” checks recent saved observations. “Revoke local metrics” ends that access. This does not grant live access to social accounts.
+- Review mode covers the outgoing chat payload. Pausing scheduled work leaves manual chat available. Stopped replies and forgotten details are checked before saving. A browser action cannot establish publication, and a voice track cannot establish a video render.
+
+## 0.16.2+29
+
+- Simpler interface: the Activity page, search button, "Your work" card and brief buttons are gone; the app logo opens Settings; a clearer browser icon.
+- The morning brief now arrives with your first message of the day instead of at a set time.
+- Projects have a left sidebar listing their items, and a one-line header.
+- Settings are grouped into Accounts, Phone, Safety and App; technical tools moved to Troubleshooting.
+
+## 0.16.1+28
+
+- Adding an ElevenLabs key now says exactly why a key fails (key ID instead of key, missing key permissions, rejected key, no connection). The key is checked before it is saved, and a saved key is no longer removed when ElevenLabs is briefly unreachable.
+
+## 0.16.0+27
+
+- One manager per workspace, with separate content items and versions; older projects move over with a backup.
+- Fixes from the engine repair: project and memory privacy, interrupted-action recovery, account changes, phone requests, long-term memory and tool selection.
+- ElevenLabs: add a key in Settings > Voice for natural voiceovers with matching captions and for live calls that ask your manager.
+
+## 0.15.3+26
+
+- Minimizing keeps Creator Agent in the taskbar. It used to hide in the tray, which looked like the app had closed. The X button still hides it in the tray, and now says so the first time.
+
 ## 0.15.2+25
 
 - A plain greeting such as "hey" now goes to the AI. It used to get an instant ready-made reply naming your next task.

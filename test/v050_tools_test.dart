@@ -18,17 +18,21 @@ void main() {
     final dir = Directory.systemTemp.createTempSync('ca-v050-bridge-');
     final ws = Workspace(sqlite3.openInMemory());
     final p = ws.create('YouTube Shorts Test', 'Build a viral Short', 0);
+    final item = ws.createContentItem(workspaceId: p['id'] as String, title: 'Hooks');
+    ws.updateContentItem(item.copyWith(stage: 'researchOnly'));
     ws.add('${p["id"]}/1', 'Verified source note', source: 'Researcher');
     final bridge = CreatorBridgeServer(
       workspace: ws,
       dataDir: dir.path,
+      assignmentItem: (thread) => thread == '${p["id"]}/0' ? ws.contentItem(item.id) : null,
     );
     try {
-      // Researcher cannot create projects, delegate, or render videos.
+      // A research-only manager cannot create projects or render videos.
+      final manager = {'sessionKey': ws.sessionKeyFor('${p["id"]}/0'), 'agentId': 'project-manager'};
       final resDenyCreate = await bridge.dispatch(
         'ca_create_project',
         {'name': 'Sneaky'},
-        {'sessionKey': ws.sessionKeyFor('${p["id"]}/1'), 'agentId': 'researcher'},
+        manager,
       );
       expect(resDenyCreate['ok'], false);
       expect(resDenyCreate['error'].toString(), contains('permission'));
@@ -36,17 +40,18 @@ void main() {
       final resDenyRender = await bridge.dispatch(
         'ca_render_hyperframes',
         {'projectId': p['id']},
-        {'sessionKey': ws.sessionKeyFor('${p["id"]}/1'), 'agentId': 'researcher'},
+        manager,
       );
       expect(resDenyRender['ok'], false);
+      expect(resDenyRender['error'], contains('permission'));
 
-      // Researcher CAN add a source in its own project.
+      // The manager can add a source in its own project.
       final resAddSource = await bridge.dispatch(
         'ca_add_source',
         {'title': 'YouTube Study', 'url': 'https://example.com', 'status': 'verified'},
-        {'sessionKey': ws.sessionKeyFor('${p["id"]}/1'), 'agentId': 'researcher'},
+        manager,
       );
-      expect(resAddSource['ok'], true);
+      expect(resAddSource['ok'], true, reason: '$resAddSource');
       expect(ws.projectSources(p).length, 1);
 
       // Main Chat (creator-manager) CAN read specialist threads across projects.
@@ -58,7 +63,7 @@ void main() {
       expect(threadRead['ok'], true);
       expect((threadRead['messages'] as List).last['body'], contains('Verified source note'));
 
-      // Designer cannot generate TTS narration.
+      // The archived designer session cannot generate TTS narration.
       final desDeny = await bridge.dispatch(
         'ca_tts_generate',
         {'text': 'hello'},
@@ -71,14 +76,14 @@ void main() {
     }
   });
 
-  test('Live stream and Daily content project kinds infer properly with full specialist teams', () {
+  test('Live stream and Daily content infer correctly and start with a manager', () {
     expect(Workspace.infer('Plan my Friday live stream on OBS'), 4);
     expect(kinds[4], 'Live stream');
-    expect(teams[4], [0, 1, 4, 5, 6]);
+    expect(teams[4], [0]);
 
     expect(Workspace.infer('Build a daily content pipeline automation'), 5);
     expect(kinds[5], 'Daily content');
-    expect(teams[5], [0, 1, 4, 5, 6]);
+    expect(teams[5], [0]);
   });
 
   test('a new conversation starts with the role briefing', () {
@@ -96,6 +101,7 @@ void main() {
     ws.chatMode = chatModeDirect;
     ws.data['activeOpenClawModel'] = 'antigravity-cli/gemini-helium-high';
     final p = ws.create('Shorts Lab', 'Research hooks', 0);
+    ws.startBrief(p, 'Research hooks');
     final ctrl = AgentController(
       workspace: ws,
       dataDir: dir.path,

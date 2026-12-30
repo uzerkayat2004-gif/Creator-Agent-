@@ -4,12 +4,20 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:sqlite3/open.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../engine/intent.dart';
+import '../engine/read_intent.dart';
+import '../engine/public_links.dart';
 import '../ui/live_sky.dart' show sunElevation;
 import '../engine/upgrade_backup.dart';
+import 'memory_meaning.dart';
+import 'memory_vocabulary.dart';
+import 'publishing.dart' show ReleaseCoordinator;
+import 'workspace_contracts.dart';
+import 'evidence.dart';
 
 part 'post_reviews.dart';
 part 'continuity.dart';
@@ -17,6 +25,20 @@ part 'product_contract.dart';
 part 'round2.dart';
 part 'attention.dart';
 part 'posting_rules.dart';
+part 'memory_records.dart';
+part 'founder_drafts.dart';
+part 'home_work.dart';
+part 'memory_learning.dart';
+part 'memory_reading.dart';
+part 'learning_cycle.dart';
+part 'automations.dart';
+part 'next_step.dart';
+part 'input_requests.dart';
+part 'forgetting.dart';
+part 'workspace_items.dart';
+part 'evidence_store.dart';
+part 'active_content.dart';
+part 'workspace_migration.dart';
 
 typedef Data = Map<String, dynamic>;
 
@@ -57,16 +79,20 @@ const kinds = [
   'General',
   'Live stream',
   'Daily content',
+  'Reels / TikTok',
+  'Long video',
 ];
-/// Every project kind uses the same five-role roster: manager, researcher,
-/// producer, editor, designer. Analyst and social drafting stay behind the manager.
+
+/// Initial visible roles by project kind. Historical roles retain their IDs.
 const teams = [
-  [0, 1, 4, 5, 6],
-  [0, 1, 4, 5, 6],
-  [0, 1, 4, 5, 6],
-  [0, 1, 4, 5, 6],
-  [0, 1, 4, 5, 6],
-  [0, 1, 4, 5, 6],
+  productRoster,
+  productRoster,
+  productRoster,
+  productRoster,
+  productRoster,
+  productRoster,
+  productRoster,
+  productRoster,
 ];
 const channels = ['X', 'LinkedIn', 'YouTube'];
 
@@ -85,16 +111,49 @@ String clip(String s, int n) {
       .replaceFirst(RegExp(r'[.…\s]+$'), '');
   return '$head…';
 }
+
 String day(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+/// What an approval asks for, in the creator's words.
+String approvalTitle(Map approval) {
+  final action = '${approval['action'] ?? 'approval'}';
+  if (action == 'review_cut') return 'Watch your private video';
+  final said = switch (action) {
+    'publish' => 'Publish',
+    'outreach' => 'Send a message',
+    'phone_request' => 'Request from your phone',
+    _ => action.replaceAll('_', ' ').replaceFirstMapped(RegExp('^.'), (m) => m[0]!.toUpperCase()),
+  };
+  final where = '${approval['destination'] ?? ''}'.trim();
+  return where.isEmpty ? said : '$said · $where';
+}
+
 String dateLabel(DateTime d) =>
     '${const ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][d.weekday - 1]}, ${const ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.month - 1]} ${d.day}';
 String now() => DateTime.now().toIso8601String();
 String longDate(DateTime d) {
-  const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const days = [
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday',
+    'Sunday',
+  ];
   const months = [
-    'January', 'February', 'March', 'April', 'May', 'June', 'July',
-    'August', 'September', 'October', 'November', 'December',
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
   ];
   return '${days[d.weekday - 1]}, ${months[d.month - 1]} ${d.day}';
 }
@@ -119,7 +178,10 @@ String contentHash(String input) {
 /// Map a local thread key to a stable agent ID and session key.
 ({String agentId, String sessionKey}) routeForThread(String threadKey) {
   if (threadKey == 'home') {
-    return (agentId: 'creator-manager', sessionKey: 'agent:creator-manager:main');
+    return (
+      agentId: 'creator-manager',
+      sessionKey: 'agent:creator-manager:main',
+    );
   }
   final parts = threadKey.split('/');
   final rawProjectId = parts.first.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '');
@@ -127,16 +189,19 @@ String contentHash(String input) {
   final boundedRole = roleIndex.clamp(0, roleAgentIds.length - 1);
   final agentId = roleAgentIds[boundedRole];
   final projectHash = contentHash(rawProjectId).substring(0, 12);
-  return (
-    agentId: agentId,
-    sessionKey: 'agent:$agentId:project-$projectHash',
-  );
+  return (agentId: agentId, sessionKey: 'agent:$agentId:project-$projectHash');
 }
 
 class Workspace {
   final Database db;
   final String? dbPath;
   late Data data;
+  String? _savedContent;
+
+  /// Creator messages not yet read for preferences, and the clock that dates
+  /// what is learned from them.
+  final typed = <({String key, Data msg})>[];
+  DateTime Function() readClock = DateTime.now;
 
   static Workspace disk(String dir) {
     Directory(dir).createSync(recursive: true);
@@ -173,16 +238,26 @@ class Workspace {
     if (r.isEmpty) {
       data = _defaultState();
     } else {
-      final decoded = jsonDecode(r.first['content'] as String);
+      _savedContent = r.first['content'] as String;
+      final decoded = jsonDecode(_savedContent!);
       if (decoded is! Map) throw StateError('Unrecognized workspace format');
       data = Map<String, dynamic>.from(decoded);
       _migrate();
+      redactOldAudit();
     }
+    data['auditPolicy'] = 2;
+    applyForgotten();
   }
 
   static Data _defaultState() => {
     'schema': 2,
     'projects': <Data>[],
+    'contentItems': <Data>[],
+    'contentVariants': <Data>[],
+    'contentRevisions': <Data>[],
+    'workspaceAssets': <Data>[],
+    'releaseIntents': <Data>[],
+    'migrationState': {'version': 0, 'status': 'idle'},
     'threads': <String, dynamic>{},
     'tasks': <Data>[],
     'drafts': <String, dynamic>{},
@@ -239,6 +314,11 @@ class Workspace {
       throw StateError('Unrecognized workspace format (schema=$schema)');
     }
     data['projects'] ??= <Data>[];
+    data['contentItems'] ??= <Data>[];
+    data['contentVariants'] ??= <Data>[];
+    data['contentRevisions'] ??= <Data>[];
+    data['workspaceAssets'] ??= <Data>[];
+    data['releaseIntents'] ??= <Data>[];
     data['threads'] ??= <String, dynamic>{};
     data['tasks'] ??= <Data>[];
     data['drafts'] ??= <String, dynamic>{};
@@ -260,17 +340,20 @@ class Workspace {
     data['keepWarmInTray'] ??= true;
     data['goals'] ??= <Data>[];
     for (final approval in approvals) {
-      if (approval['requestedBy']=='goal-runner' && approval['action']=='publish' && approval['status']=='pending') {
-        approval['status']='superseded';
-        approval['note']='Legacy goal requires a fresh private review.';
-        approval['resolvedAt']=now();
+      if (approval['requestedBy'] == 'goal-runner' &&
+          approval['action'] == 'publish' &&
+          approval['status'] == 'pending') {
+        approval['status'] = 'superseded';
+        approval['note'] = 'Legacy goal requires a fresh private review.';
+        approval['resolvedAt'] = now();
       }
     }
-    for(final g in goals.where((g)=>g['status']=='running')){
-      g['status']='interrupted';
-      g['reason']='Interrupted by restart. Inspect existing files before retrying.';
-      for(final step in (g['steps'] as List? ?? [])){
-        if(step['status']=='running')step['status']='error';
+    for (final g in goals.where((g) => g['status'] == 'running')) {
+      g['status'] = 'interrupted';
+      g['reason'] =
+          'Interrupted by restart. Inspect existing files before retrying.';
+      for (final step in (g['steps'] as List? ?? [])) {
+        if (step['status'] == 'running') step['status'] = 'error';
       }
     }
     data['roleModels'] ??= <String, dynamic>{};
@@ -297,11 +380,21 @@ class Workspace {
     data['dailyBriefShownDate'] ??= '';
     data['lastBriefAt'] ??= '';
     for (final project in projects) {
-      project['team'] = [0, 1, 4, 5, 6];
+      initializeProjectPolicy(project);
     }
     if (data['chatMode'] == null) {
       // Existing workspaces keep review-before-send until the owner changes it.
       data['chatMode'] = chatModeReview;
+    }
+    // Older builds copied a memory's first words into the history. Forgetting
+    // the memory left that copy behind, so every such excerpt is removed.
+    for (final row in rows('audit')) {
+      final detail = row['detail'];
+      if (row['action'] == 'memory_saved' &&
+          detail is String &&
+          detail.contains('): ')) {
+        row['detail'] = detail.substring(0, detail.indexOf('): ') + 1);
+      }
     }
     if (schema == 1) {
       data['schema'] = 2;
@@ -309,7 +402,8 @@ class Workspace {
         actor: 'system',
         action: 'workspace_migrated',
         outcome: 'ok',
-        detail: 'Upgraded local schema v1 -> v2 while preserving existing records.',
+        detail:
+            'Upgraded local schema v1 -> v2 while preserving existing records.',
       );
       save();
     }
@@ -349,10 +443,25 @@ class Workspace {
     });
   }
 
-  void _commitSave() => db.execute(
-    'INSERT OR REPLACE INTO local_state(id,content) VALUES(1,?)',
-    [jsonEncode(data)],
-  );
+  void _commitSave() {
+    final content = jsonEncode(data);
+    if (_savedContent == null) {
+      db.execute('INSERT OR IGNORE INTO local_state(id,content) VALUES(1,?)', [
+        content,
+      ]);
+    } else {
+      db.execute('UPDATE local_state SET content=? WHERE id=1 AND content=?', [
+        content,
+        _savedContent,
+      ]);
+    }
+    if (db.updatedRows != 1) {
+      throw const UpgradeException(
+        'Your data was changed by another window. Reopen this workspace before saving.',
+      );
+    }
+    _savedContent = content;
+  }
 
   void save() {
     _saveTimer?.cancel();
@@ -396,8 +505,8 @@ class Workspace {
   /// Smart reasoning effort mode: `auto` picks low for quick chat/follow-ups,
   /// medium for planning/scripts/drafts, and high for deep research/strategy.
   String get thinkingMode => (data['thinkingMode'] as String?) ?? 'auto';
-  set thinkingMode(String v) => data['thinkingMode'] =
-      RegExp(r'^[a-z]{2,12}$').hasMatch(v) ? v : 'auto';
+  set thinkingMode(String v) =>
+      data['thinkingMode'] = RegExp(r'^[a-z]{2,12}$').hasMatch(v) ? v : 'auto';
 
   /// Hark-style ambient sky mode: `auto` follows local clock seamlessly
   /// (dawn 5-6, morning 7-11, afternoon 12-16, dusk 17-19, night 20-4).
@@ -407,15 +516,20 @@ class Workspace {
   String resolveSkyPhase([DateTime? when]) {
     final mode = skyMode;
     if (mode == 'day' || mode == 'morning') return 'morning';
-    if (mode == 'dawn' || mode == 'afternoon' || mode == 'dusk' || mode == 'night') {
+    if (mode == 'dawn' ||
+        mode == 'afternoon' ||
+        mode == 'dusk' ||
+        mode == 'night') {
       return mode;
     }
     final time = when ?? DateTime.now();
     final place = data['skyPlace'];
     if (place is Map && place['lat'] is num && place['lon'] is num) {
-      final lat = (place['lat'] as num).toDouble(), lon = (place['lon'] as num).toDouble();
+      final lat = (place['lat'] as num).toDouble(),
+          lon = (place['lon'] as num).toDouble();
       final height = sunElevation(time, lat, lon);
-      final rising = sunElevation(time.add(const Duration(minutes: 5)), lat, lon) > height;
+      final rising =
+          sunElevation(time.add(const Duration(minutes: 5)), lat, lon) > height;
       if (height < -5) return 'night';
       if (height < 7) return rising ? 'dawn' : 'dusk';
       return rising ? 'morning' : 'afternoon';
@@ -432,7 +546,9 @@ class Workspace {
     final p = resolveSkyPhase();
     return p == 'morning' || p == 'afternoon';
   }
-  set isDayTheme(bool dayMode) => data['themeMode'] = dayMode ? 'morning' : 'night';
+
+  set isDayTheme(bool dayMode) =>
+      data['themeMode'] = dayMode ? 'morning' : 'night';
 
   Data createGoal({
     required String projectId,
@@ -497,7 +613,7 @@ class Workspace {
       if (e.value == sessionKey) return e.key.toString();
     }
     for (final p in projects) {
-      for (final int roleIdx in (p['team'] as List)) {
+      for (final int roleIdx in effectiveProjectRoles(this, p).activeRoles) {
         final key = '${p['id']}/$roleIdx';
         if (routeForThread(key).sessionKey == sessionKey) return key;
       }
@@ -556,6 +672,7 @@ class Workspace {
       'sourceCards': ?sourceCards,
     };
     messages(key).add(msg);
+    if (me) typed.add((key: key, msg: msg));
     return msg;
   }
 
@@ -563,7 +680,54 @@ class Workspace {
       messages(key).where((m) => m['id'] == msgId).firstOrNull;
 
   Data? find(String? i) =>
-      i == null ? null : projects.where((p) => p['id'] == i).firstOrNull;
+      i == null
+      ? null
+      : i == HomeWork.id
+      ? homeWorkIfAny
+      : projects.where((p) => p['id'] == i).firstOrNull;
+
+  static void initializeProjectPolicy(Data project) {
+    project['policy'] ??= _mutableWorkspaceRecord(
+      WorkspacePolicy.fromLegacyProject(project).toJson(),
+    );
+    final policy = WorkspacePolicy.fromLegacyProject(project);
+    project['team'] ??= [0, if (policy.optionalResearchEnabled) 1];
+  }
+
+  bool setResearcherEnabled(Data project, bool enabled) {
+    final policy = WorkspacePolicy.fromLegacyProject(project);
+    if (policy.optionalResearchEnabled == enabled) return false;
+    project['policy'] = policy
+        .copyWith(
+          optionalResearchEnabled: enabled,
+          visibleRoles: [0, if (enabled) 1],
+          retiredRoles: {
+            ...policy.retiredRoles.where((role) => role != 1),
+            2,
+            3,
+            4,
+            5,
+            6,
+          }.toList(),
+          policyVersion: policy.policyVersion + 1,
+        )
+        .toJson();
+    project['team'] = [0, if (enabled) 1];
+    if (!enabled) {
+      for (final assignment in delegations.where(
+        (record) =>
+            record['projectId'] == project['id'] &&
+            record['role'] == 1 &&
+            const ['queued', 'running', 'waiting'].contains(record['status']),
+      )) {
+        assignment['status'] = 'cancelled';
+        assignment['reason'] = 'Researcher disabled by the creator.';
+        assignment['updatedAt'] = now();
+      }
+    }
+    save();
+    return true;
+  }
 
   static int infer(String s) {
     if (RegExp(
@@ -577,6 +741,13 @@ class Workspace {
       caseSensitive: false,
     ).hasMatch(s)) {
       return 5;
+    }
+    final format = namedFormat(s);
+    if (format == 'long_video') return 7;
+    if (format == 'short_video' &&
+        namedDestinations(s).any(const {'instagram', 'tiktok'}.contains) &&
+        !namedDestinations(s).contains('youtube')) {
+      return 6;
     }
     if (RegExp(
       'short|youtube|video|film|reel',
@@ -614,17 +785,15 @@ class Workspace {
       'id': id(),
       'goal': goal.trim(),
       'kind': boundedKind,
-      'team': [0, 1, 4, 5, 6],
+      'team': [...teams[boundedKind]],
       'steps': <Data>[],
       'at': now(),
       'closed': false,
       'backlog': backlog,
     };
+    initializeProjectPolicy(p);
     projects.insert(0, p);
-    // Register stable session mappings for all team roles.
-    for (final int roleIdx in p['team']) {
-      sessionKeyFor('${p['id']}/$roleIdx');
-    }
+    sessionKeyFor('${p['id']}/0');
     add(
       '${p['id']}/0',
       goal.trim().isEmpty
@@ -726,7 +895,7 @@ class Workspace {
   }
 
   void archiveProject(Data p, {required bool closed}) {
-    if(closed)invalidateCutReviews(p,'Project archived.');
+    if (closed) invalidateCutReviews(p, 'Project archived.');
     p['closed'] = closed;
     if (closed) {
       // Automatically pause project routines on archive.
@@ -735,6 +904,17 @@ class Workspace {
           r['enabled'] = false;
           r['pausedReason'] = 'Project archived';
         }
+      }
+      for (final schedule in rows('creatorSchedules').where(
+        (row) =>
+            row['kind'] == 'monitor' &&
+            row['projectId'] == p['id'] &&
+            row['enabled'] == true,
+      )) {
+        schedule
+          ..['enabled'] = false
+          ..['status'] = 'Stopped'
+          ..['reason'] = 'Project archived';
       }
     }
     recordAudit(
@@ -760,11 +940,33 @@ class Workspace {
   }) {
     final cleaned = clean(text);
     if (cleaned.isEmpty) throw ArgumentError('Memory text cannot be empty');
+    final normalizedReason = reason?.trim().isNotEmpty == true
+        ? clean(reason!)
+        : null;
+    final existing = supersedesId == null || supersedesId.isEmpty
+        ? memoryItems
+              .where(
+                (m) =>
+                    m['category'] == category &&
+                    m['text'] == cleaned &&
+                    m['source'] == source &&
+                    m['projectId'] == projectId &&
+                    m['private'] == isPrivate &&
+                    m['status'] == 'active' &&
+                    m['expiresAt'] ==
+                        (expiresAt?.isNotEmpty == true ? expiresAt : null) &&
+                    m['reason'] == normalizedReason,
+              )
+              .firstOrNull
+        : null;
+    if (existing != null) return existing;
     if (supersedesId != null && supersedesId.isNotEmpty) {
       final old = memoryItems.where((m) => m['id'] == supersedesId).firstOrNull;
       if (old != null) {
-        if(old['projectId']!=projectId || old['status']!='active'){
-          throw ArgumentError('Only a current memory in the same scope can be replaced.');
+        if (old['projectId'] != projectId || old['status'] != 'active') {
+          throw ArgumentError(
+            'Only a current memory in the same scope can be replaced.',
+          );
         }
         suppressOrigin(old);
         old['status'] = 'historical';
@@ -782,7 +984,7 @@ class Workspace {
       'status': 'active',
       'supersedesId': ?supersedesId,
       if (expiresAt != null && expiresAt.isNotEmpty) 'expiresAt': expiresAt,
-      if (reason != null && reason.trim().isNotEmpty) 'reason': clean(reason),
+      'reason': ?normalizedReason,
       'createdAt': now(),
     };
     memoryItems.insert(0, record);
@@ -791,7 +993,8 @@ class Workspace {
       projectId: projectId,
       action: 'memory_saved',
       outcome: 'ok',
-      detail: '$category (${isPrivate ? 'private' : 'shared'}): ${clip(cleaned, 80)}',
+      // The memory's words never go into the history, so forgetting it leaves no copy.
+      detail: '$category (${isPrivate ? 'private' : 'shared'}) ${record['id']}',
     );
     return record;
   }
@@ -799,13 +1002,26 @@ class Workspace {
   void forgetMemory(String memoryId) {
     final m = memoryItems.where((x) => x['id'] == memoryId).firstOrNull;
     if (m == null) return;
+    recheckWorkUsing(memoryId);
+    if (forgetPattern(m)) {
+      _memoryChanged(m, 'memory_forgotten', narrows: true);
+      return;
+    }
     suppressOrigin(m);
+    final linked = m['thread'] is String
+        ? findMessageById(m['thread'], '${m['messageId']}')
+        : null;
+    if (linked != null) linked['body'] = Forgetting.removed;
+    noteForgotten('${m['text']}');
     m['status'] = 'forgotten';
     m['text'] = '[Removed by owner]';
     m['forgottenAt'] = now();
-    for (final post in rows('posts')) {
-      post['needsRecheck'] = true;
+    data['privacyEdits'] = ((data['privacyEdits'] as num?)?.toInt() ?? 0) + 1;
+    for (final key in ['reason', 'field', 'evidence', 'choices', 'storyClass', 'preparesPrivately']) {
+      m.remove(key);
     }
+    purgeForgotten();
+    recheckDependents(m);
     recordAudit(
       actor: 'creator',
       projectId: m['projectId']?.toString(),
@@ -843,7 +1059,9 @@ class Workspace {
       if (q.isEmpty) return true;
       final text = m['text'].toString().toLowerCase();
       final cat = m['category'].toString().toLowerCase();
-      return text.contains(q) || cat.contains(q) || q.split(' ').any((w) => w.length > 2 && text.contains(w));
+      return text.contains(q) ||
+          cat.contains(q) ||
+          q.split(' ').any((w) => w.length > 2 && text.contains(w));
     }).toList();
   }
 
@@ -859,7 +1077,9 @@ class Workspace {
     String actor = 'agent',
     String? releaseDigest,
   }) {
-    final hash = contentHash('$action|$destination|$contentVersion|$preview${releaseDigest ?? ''}');
+    final hash = contentHash(
+      '$action|$destination|$contentVersion|$preview${releaseDigest ?? ''}',
+    );
     final duplicate = approvals
         .where((a) => a['status'] == 'pending' && a['contentHash'] == hash)
         .firstOrNull;
@@ -878,7 +1098,9 @@ class Workspace {
       'status': 'pending',
       'requestedBy': actor,
       'createdAt': now(),
-      'expiresAt': DateTime.now().add(const Duration(days: 7)).toIso8601String(),
+      'expiresAt': DateTime.now()
+          .add(const Duration(days: 7))
+          .toIso8601String(),
     };
     approvals.insert(0, record);
     recordAudit(
@@ -893,54 +1115,113 @@ class Workspace {
     return record;
   }
 
-  String productionVersion(Data p)=>contentHash(jsonEncode([p['name'],p['goal'],projectSources(p),projectShots(p)]));
-  String mediaVersion(List<String> paths){
-    final stamps=<String>[];
-    for(final path in paths){
-      final stat=File(path).statSync();
-      if(stat.type!=FileSystemEntityType.file||stat.size<=0)return '';
+  String productionVersion(Data p) => contentHash(
+    jsonEncode([p['name'], p['goal'], projectSources(p), projectShots(p)]),
+  );
+  String goalInputVersion(ContentItem item) => contentHash(
+    jsonEncode([
+      item.title,
+      item.objective,
+      item.stopPoint,
+      item.format,
+      item.targetDurationSec,
+      item.sourceRefs,
+      item.shots,
+      item.reusableAssetRefs,
+    ]),
+  );
+  String mediaVersion(List<String> paths) {
+    final stamps = <String>[];
+    for (final path in paths) {
+      final stat = File(path).statSync();
+      if (stat.type != FileSystemEntityType.file || stat.size <= 0) return '';
       stamps.add('$path|${stat.size}|${stat.modified.microsecondsSinceEpoch}');
     }
     return contentHash(stamps.join('\n'));
   }
-  void invalidateCutReviews(Data project,String reason){
-    for(final goal in goals.where((g)=>g['projectId']==project['id']&&g['status']=='awaiting_review'&&g['approvalId']!=null)){
-      goal['status']='needs_input';
-      goal['reason']=reason;
-      for(final a in pendingApprovals.where((a)=>a['id']==goal['approvalId']).toList()){
-        a['status']='superseded';
-        a['note']=reason;
-        a['resolvedAt']=now();
+
+  void invalidateCutReviews(Data project, String reason) {
+    for (final goal in goals.where(
+      (g) =>
+          g['projectId'] == project['id'] &&
+          g['status'] == 'awaiting_review' &&
+          g['approvalId'] != null &&
+          (project['closed'] == true ||
+              g['itemId'] == null ||
+              g['itemId'] == project['workingItemId'] ||
+              g['legacyInputs'] == true),
+    )) {
+      goal['status'] = 'needs_input';
+      goal['reason'] = reason;
+      for (final a
+          in pendingApprovals
+              .where((a) => a['id'] == goal['approvalId'])
+              .toList()) {
+        a['status'] = 'superseded';
+        a['note'] = reason;
+        a['resolvedAt'] = now();
       }
     }
   }
 
-  bool resolveApproval(String approvalId, {required bool approve, String? note}) {
+  bool resolveApproval(
+    String approvalId, {
+    required bool approve,
+    String? note,
+  }) {
     final a = approvals.where((x) => x['id'] == approvalId).firstOrNull;
     if (a == null || a['status'] != 'pending') return false;
-    final goal=goals.where((g)=>g['approvalId']==approvalId).firstOrNull;
-    if(goal!=null && approve){
-      final project=find(goal['projectId']);
-      if(project==null||project['closed']==true||goal['version']!=productionVersion(project)||goal['fileVersion']!=mediaVersion((goal['files'] as List).cast<String>())){
-        goal['status']='needs_input';
-        goal['reason']='Files or production inputs changed. Run the goal again.';
-        a['status']='superseded';
-        a['resolvedAt']=now();
+    final releases = ReleaseCoordinator(this);
+    if (releaseIntent(approvalId) != null) {
+      return approve
+          ? releases.approveReleaseIntent(
+              approvalId,
+              fingerprint: a['approvalFingerprint'] as String? ?? '',
+              note: note,
+            )
+          : releases.denyReleaseIntent(approvalId, note: note);
+    }
+    final goal = goals.where((g) => g['approvalId'] == approvalId).firstOrNull;
+    if (goal != null && approve) {
+      final project = find(goal['projectId']);
+      final item = contentItem('${goal['itemId']}');
+      final inputsChanged = goal['itemId'] == null
+          ? project == null || goal['version'] != productionVersion(project)
+          : item == null ||
+                item.archived ||
+                item.workspaceId != goal['projectId'] ||
+                item.currentRevisionId != goal['revisionId'] ||
+                goalInputVersion(item) != goal['inputVersion'] ||
+                (goal['legacyInputs'] == true &&
+                    (project == null ||
+                        goal['legacyVersion'] != productionVersion(project)));
+      if (project == null ||
+          project['closed'] == true ||
+          inputsChanged ||
+          goal['fileVersion'] !=
+              mediaVersion((goal['files'] as List).cast<String>())) {
+        goal['status'] = 'needs_input';
+        goal['reason'] =
+            'Files or production inputs changed. Run the goal again.';
+        a['status'] = 'superseded';
+        a['resolvedAt'] = now();
         return false;
       }
     }
     final exp = DateTime.tryParse(a['expiresAt']?.toString() ?? '');
     if (approve && exp != null && exp.isBefore(DateTime.now())) {
       a['status'] = 'expired';
-      if(goal!=null){goal['status']='expired';}
+      if (goal != null) {
+        goal['status'] = 'expired';
+      }
       a['resolvedAt'] = now();
       return false;
     }
-    if(goal!=null){
-      goal['status']=approve?'reviewed':'changes_requested';
-      goal['updatedAt']=now();
-      (goal['steps'] as List).last['status']=approve?'done':'blocked';
-      if(!approve)goal['reason']='Revise the cut and request a new review.';
+    if (goal != null) {
+      goal['status'] = approve ? 'reviewed' : 'changes_requested';
+      goal['updatedAt'] = now();
+      (goal['steps'] as List).last['status'] = approve ? 'done' : 'blocked';
+      if (!approve) goal['reason'] = 'Revise the cut and request a new review.';
     }
     a['status'] = approve ? 'approved' : 'denied';
     a['resolvedAt'] = now();
@@ -1009,6 +1290,10 @@ class Workspace {
     String? postId,
     String? summary,
   }) {
+    final project = find(projectId);
+    final itemId = postId != null
+        ? (rows('posts').where((p) => p['id'] == postId).firstOrNull?['itemId'])
+        : (project == null ? null : workingRecord(project)?['id']);
     final existingCount = artifacts
         .where((a) => a['projectId'] == projectId && a['kind'] == kind)
         .length;
@@ -1021,6 +1306,7 @@ class Workspace {
       'path': ?path,
       'postId': ?postId,
       'summary': ?summary,
+      if (itemId != null) 'itemId': itemId,
       'version': existingCount + 1,
       'createdAt': now(),
     };
@@ -1050,7 +1336,7 @@ class Workspace {
       'destination': ?destination,
       'version': ?version,
       'outcome': outcome,
-      if (detail != null) 'detail': clip(detail, 240),
+      if (detail != null) 'detail': auditSafe(clip(detail, 240)),
       'cost': ?cost,
     });
     if (list.length > 300) {
@@ -1060,12 +1346,18 @@ class Workspace {
 
   // --- YouTube Short Sources, Shots & Covers (VID-01..04) ---
 
-  List<Data> projectSources(Data p) =>
-      ((p['sources'] ??= <Data>[]) as List).cast<Data>();
-  List<Data> projectShots(Data p) =>
-      ((p['shots'] ??= <Data>[]) as List).cast<Data>();
-  List<Data> projectCovers(Data p) =>
-      ((p['covers'] ??= <Data>[]) as List).cast<Data>();
+  List<Data> projectSources(Data p) => activeInputs(p, 'sourceRefs', 'sources');
+  List<Data> projectShots(Data p) => activeInputs(p, 'shots', 'shots');
+  List<Data> projectCovers(Data p) {
+    final key = workingRecord(p)?['id'];
+    if (key == null) return ((p['covers'] ??= <Data>[]) as List).cast<Data>();
+    return itemCovers(p, key as String);
+  }
+
+  List<Data> itemCovers(Data p, String key) =>
+      ((((p['itemCovers'] ??= <String, dynamic>{}) as Map)[key] ??= <Data>[])
+              as List)
+          .cast<Data>();
 
   Data addProjectSource(
     Data p, {
@@ -1097,15 +1389,20 @@ class Workspace {
     return item;
   }
 
-  void replaceProjectShots(Data p, List<Data> shots) {
-    invalidateCutReviews(p,'Shot list changed. Review a fresh cut.');
-    p['shots'] = shots;
+  void replaceProjectShots(Data p, List<Data> shots, {String by = 'Creator'}) {
+    invalidateCutReviews(p, 'Shot list changed. Review a fresh cut.');
+    final next = List<Data>.from(shots);
+    projectShots(p)
+      ..clear()
+      ..addAll(next);
+    syncShotRequests(p, role: by);
     addArtifact(
       projectId: p['id'].toString(),
       role: 4,
       kind: 'shot_list',
       title: '${p["name"]} shot list (${shots.length})',
-      summary: '${shots.fold<int>(0, (s, x) => s + ((x["durationSec"] as num?)?.toInt() ?? 0))}s planned',
+      summary:
+          '${shots.fold<num>(0, (s, x) => s + (x["durationSec"] as num? ?? 0)).round()}s planned',
     );
     recordAudit(
       actor: 'creator',
@@ -1143,12 +1440,18 @@ class Workspace {
   }
 
   void selectProjectCover(Data p, String coverId) {
-    invalidateCutReviews(p,'Cover changed. Review a fresh cut.');
+    invalidateCutReviews(p, 'Cover changed. Review a fresh cut.');
     for (final c in projectCovers(p)) {
       c['selected'] = c['id'] == coverId;
     }
     // Invalidate any pending release approval for this project when cover changes (ROL-05).
-    for (final a in pendingApprovals.where((x) => x['projectId'] == p['id'])) {
+    for (final a in pendingApprovals.where(
+      (x) =>
+          x['projectId'] == p['id'] &&
+          (x['action'] != 'review_cut' ||
+              x['itemId'] == null ||
+              x['itemId'] == p['legacyGoalItemId']),
+    )) {
       a['status'] = 'superseded';
       a['note'] = 'Cover selection changed — review updated preview.';
       a['resolvedAt'] = now();
@@ -1163,7 +1466,12 @@ class Workspace {
     if (linked != null) return linked;
     final text = '${item['text']}';
     final at = RegExp(r'\b(?:\d{1,2}:)?\d{1,2}:[0-5]\d\b').firstMatch(text)?[0];
-    final made = task(clip('${at == null ? '' : '$at '}Check on ${item['channel']}: $text', 200))!;
+    final made = task(
+      clip(
+        '${at == null ? '' : '$at '}Check on ${item['channel']}: $text',
+        200,
+      ),
+    )!;
     item['taskId'] = made['id'];
     save();
     return made;
@@ -1179,9 +1487,12 @@ class Workspace {
     final cleaned = clean(text);
     // Deduplicate identical comments (RES-01).
     final dup = feedbackItems
-        .where((f) =>
-            f['channel'] == channel &&
-            clean(f['text'].toString()).toLowerCase() == cleaned.toLowerCase())
+        .where(
+          (f) =>
+              f['channel'] == channel &&
+              clean(f['text'].toString()).toLowerCase() ==
+                  cleaned.toLowerCase(),
+        )
         .firstOrNull;
     if (dup != null) return dup;
     final rec = <String, dynamic>{
@@ -1232,7 +1543,13 @@ class Workspace {
     final key = day(on);
     rows('metrics')
       ..removeWhere((m) => m['day'] == key && m['channel'] == channel)
-      ..add({'day': key, 'channel': channel, 'count': count, 'source': source, if (rounded) 'rounded': true});
+      ..add({
+        'day': key,
+        'channel': channel,
+        'count': count,
+        'source': source,
+        if (rounded) 'rounded': true,
+      });
     save();
   }
 
@@ -1261,7 +1578,12 @@ class Workspace {
       if (ch == null || count == null || count < 0) continue;
       final dateKey = day(d);
       metricRows.removeWhere((m) => m['day'] == dateKey && m['channel'] == ch);
-      metricRows.add({'day': dateKey, 'channel': ch, 'count': count, 'source': 'csv_import'});
+      metricRows.add({
+        'day': dateKey,
+        'channel': ch,
+        'count': count,
+        'source': 'csv_import',
+      });
       imported++;
     }
     return imported;
@@ -1278,7 +1600,8 @@ class Workspace {
       final firstThisMonth = DateTime(today.year, today.month, 1);
       end = firstThisMonth.subtract(const Duration(days: 1));
       start = DateTime(end.year, end.month, 1);
-      heading = '## Monthly review · ${start.year}-${start.month.toString().padLeft(2, "0")}';
+      heading =
+          '## Monthly review · ${start.year}-${start.month.toString().padLeft(2, "0")}';
     } else {
       end = today.subtract(const Duration(days: 1));
       start = end.subtract(const Duration(days: 6));
@@ -1289,7 +1612,11 @@ class Workspace {
       final on = day(publishedAt(r));
       return on.compareTo(day(start)) >= 0 && on.compareTo(day(end)) <= 0;
     }).toList();
-    lines.add(posted.isEmpty ? 'No posts logged in this period.' : '${posted.length} post${posted.length == 1 ? '' : 's'} logged:');
+    lines.add(
+      posted.isEmpty
+          ? 'No posts logged in this period.'
+          : '${posted.length} post${posted.length == 1 ? '' : 's'} logged:',
+    );
     for (final r in posted.take(5)) {
       lines.add('- ${r["channel"]} · ${clip(r["title"].toString(), 80)}');
     }
@@ -1299,8 +1626,14 @@ class Workspace {
       int sum = 0;
       int daysRecorded = 0;
       var rounded = false;
-      for (var d = start; !d.isAfter(end); d = DateTime(d.year, d.month, d.day + 1)) {
-        final hit = results.where((r) => r['day'] == day(d) && r['channel'] == ch).firstOrNull;
+      for (
+        var d = start;
+        !d.isAfter(end);
+        d = DateTime(d.year, d.month, d.day + 1)
+      ) {
+        final hit = results
+            .where((r) => r['day'] == day(d) && r['channel'] == ch)
+            .firstOrNull;
         if (hit != null) {
           sum += (hit['count'] as num).toInt();
           daysRecorded++;
@@ -1312,7 +1645,9 @@ class Workspace {
       if (daysRecorded == 0) {
         lines.add('- $ch · No data recorded ($totalDays days missing)');
       } else {
-        lines.add('- $ch · ${rounded ? 'about ' : ''}$sum $unit ($daysRecorded/$totalDays days recorded)');
+        lines.add(
+          '- $ch · ${rounded ? 'about ' : ''}$sum $unit ($daysRecorded/$totalDays days recorded)',
+        );
       }
     }
     final open = tasks.where((t) => t['done'] != true).toList();
@@ -1325,28 +1660,49 @@ class Workspace {
         lines.add('- ${clip(t["text"].toString(), 90)}');
       }
     }
-    final openFeedback = feedbackItems.where((f) => f['status'] == 'open').toList();
+    final openFeedback = feedbackItems
+        .where((f) => f['status'] == 'open')
+        .toList();
     if (openFeedback.isNotEmpty) {
       lines.add('\n### Audience feedback (${openFeedback.length} open)');
       for (final f in openFeedback.take(3)) {
-        lines.add('• [${f["channel"]} ${f["kind"]}] ${clip(f["text"].toString(), 90)}');
+        lines.add(
+          '• [${f["channel"]} ${f["kind"]}] ${clip(f["text"].toString(), 90)}',
+        );
       }
     }
-    final activeExp = experiments.where((e) => e['status'] != 'dismissed').toList();
+    final activeExp = experiments
+        .where((e) => e['status'] != 'dismissed')
+        .toList();
     if (activeExp.isNotEmpty) {
       lines.add('\n### Experiments (${activeExp.length})');
       for (final e in activeExp.take(2)) {
-        lines.add('• [${e["channel"]}] ${clip(e["experiment"].toString(), 90)} (${e["status"]})');
+        lines.add(
+          '• [${e["channel"]}] ${clip(e["experiment"].toString(), 90)} (${e["status"]})',
+        );
       }
     }
-    final samples=evidenceSummary(asOf:DateTime(end.year,end.month,end.day+1).subtract(const Duration(microseconds:1)),from:start);
-    if(samples.isNotEmpty)lines.add('\n### Post checks · manual observations\n$samples');
+    final samples = evidenceSummary(
+      asOf: DateTime(
+        end.year,
+        end.month,
+        end.day + 1,
+      ).subtract(const Duration(microseconds: 1)),
+      from: start,
+    );
+    if (samples.isNotEmpty) {
+      lines.add('\n### Post checks · manual observations\n$samples');
+    }
     return lines.join('\n');
   }
 
   // --- Comparable Window Channel Review (BRF-01..03) ---
 
-  Map<String, dynamic> channelReview({String? channel, int windowDays = 7, DateTime? asOf}) {
+  Map<String, dynamic> channelReview({
+    String? channel,
+    int windowDays = 7,
+    DateTime? asOf,
+  }) {
     final ref = asOf ?? DateTime.now();
     final todayDate = DateTime(ref.year, ref.month, ref.day);
     final results = rows('metrics');
@@ -1363,7 +1719,9 @@ class Workspace {
       for (int i = 1; i <= windowDays; i++) {
         final d = day(todayDate.subtract(Duration(days: i)));
         currentDays.add(d);
-        final hit = results.where((r) => r['day'] == d && r['channel'] == ch).firstOrNull;
+        final hit = results
+            .where((r) => r['day'] == d && r['channel'] == ch)
+            .firstOrNull;
         if (hit != null) {
           currentSum += (hit['count'] as num).toInt();
           currentCount++;
@@ -1373,7 +1731,9 @@ class Workspace {
       for (int i = windowDays + 1; i <= windowDays * 2; i++) {
         final d = day(todayDate.subtract(Duration(days: i)));
         priorDays.add(d);
-        final hit = results.where((r) => r['day'] == d && r['channel'] == ch).firstOrNull;
+        final hit = results
+            .where((r) => r['day'] == d && r['channel'] == ch)
+            .firstOrNull;
         if (hit != null) {
           priorSum += (hit['count'] as num).toInt();
           priorCount++;
@@ -1419,7 +1779,9 @@ class Workspace {
     }
     final results = rows('metrics');
     if (results.isEmpty) {
-      out.add('\n### Yesterday ($yesterday) · Channel totals\nNo data recorded yet. Add your numbers in Channel review.');
+      out.add(
+        '\n### Yesterday ($yesterday) · Channel totals\nNo data recorded yet. Add your numbers in Channel review.',
+      );
     } else {
       out.add('\n### Yesterday ($yesterday) · Channel totals');
     }
@@ -1428,8 +1790,19 @@ class Workspace {
           .where((r) => r['day'] == yesterday && r['channel'] == c)
           .firstOrNull;
       if (r == null) {
-        final earlier=results.where((v)=>v['channel']==c&&v['day'].toString().compareTo(yesterday)<0).map((v)=>v['day'].toString()).toList()..sort();
-        out.add('- $c · No data${earlier.isEmpty?" recorded":" for yesterday · last entry ${earlier.last}"}');
+        final earlier =
+            results
+                .where(
+                  (v) =>
+                      v['channel'] == c &&
+                      v['day'].toString().compareTo(yesterday) < 0,
+                )
+                .map((v) => v['day'].toString())
+                .toList()
+              ..sort();
+        out.add(
+          '- $c · No data${earlier.isEmpty ? " recorded" : " for yesterday · last entry ${earlier.last}"}',
+        );
         continue;
       }
       final prior = results
@@ -1440,21 +1813,31 @@ class Workspace {
                 x['channel'] == c,
           )
           .firstOrNull;
-      final delta = prior == null ? null : (r['count'] as num) - (prior['count'] as num);
+      final delta = prior == null
+          ? null
+          : (r['count'] as num) - (prior['count'] as num);
       out.add(
-        '- $c · ${r['count']} ${c == "YouTube" ? "views" : "impressions"}${delta == null ? "" : " (${delta >= 0 ? '+' : ''}$delta vs previous day)"} · ${r["source"]=="csv_import"?"CSV import":"manual"}',
+        '- $c · ${r['count']} ${c == "YouTube" ? "views" : "impressions"}${delta == null ? "" : " (${delta >= 0 ? '+' : ''}$delta vs previous day)"} · ${r["source"] == "csv_import" ? "CSV import" : "manual"}',
       );
     }
-    final reviews=dueChecks(today);
-    if(reviews.isNotEmpty){
+    final reviews = dueChecks(today);
+    if (reviews.isNotEmpty) {
       out.add('\n### Post reviews due · ${reviews.length}');
-      for(final item in reviews.take(3)){
-        out.add('- ${item["channel"]} · ${nextCheck(item,today).label} · ${clip(item["title"],60)}');
+      for (final item in reviews.take(3)) {
+        out.add(
+          '- ${item["channel"]} · ${nextCheck(item, today).label} · ${clip(item["title"], 60)}',
+        );
       }
     }
-    final samples=evidenceSummary(asOf:today,from:DateTime(today.year,today.month,today.day-1),limit:3);
-    if(samples.isNotEmpty)out.add('\n### Recent post checks · manual\n$samples');
-    out.add('\n### Next action\n${nextAction(today)}');
+    final samples = evidenceSummary(
+      asOf: today,
+      from: DateTime(today.year, today.month, today.day - 1),
+      limit: 3,
+    );
+    if (samples.isNotEmpty) {
+      out.add('\n### Recent post checks · manual\n$samples');
+    }
+    out.addAll(reportTail(today));
     return out.join('\n');
   }
 
@@ -1506,8 +1889,11 @@ class Workspace {
         final matches = lowTarget.isEmpty
             ? <Data>[]
             : active
-                .where((p) => lowTarget.contains(p['name'].toString().toLowerCase()))
-                .toList();
+                  .where(
+                    (p) =>
+                        lowTarget.contains(p['name'].toString().toLowerCase()),
+                  )
+                  .toList();
         if (matches.length > 1) {
           add(
             key,
@@ -1528,15 +1914,15 @@ class Workspace {
           );
           return 'status';
         }
+        add(key, brief(), source: 'Daily brief', origin: 'local');
+        return 'status';
+      case MessageKind.brief:
         add(
           key,
-          brief(),
+          todayReport(DateTime.now()),
           source: 'Daily brief',
           origin: 'local',
         );
-        return 'status';
-      case MessageKind.brief:
-        add(key, brief(), source: 'Daily brief', origin: 'local');
         return 'brief';
       case MessageKind.help:
         add(
@@ -1580,16 +1966,17 @@ class Workspace {
     }
   }
 
-  String? repeated(String text) {
+  String? repeated(String text, {bool Function(Data post)? where}) {
     Set<String> terms(String s) => s
         .toLowerCase()
         .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
         .where((w) => w.length > 3)
         .toSet();
     final a = terms(text);
-    for (final post in rows('posts').take(20)) {
+    for (final post in rows('posts').where(where ?? (_) => true).take(20)) {
       final b = terms(post['source'].toString());
-      if (clean(text).toLowerCase() == clean(post['source'].toString()).toLowerCase() ||
+      if (clean(text).toLowerCase() ==
+              clean(post['source'].toString()).toLowerCase() ||
           (a.length >= 3 &&
               b.isNotEmpty &&
               a.intersection(b).length / min(a.length, b.length) >= .65)) {
@@ -1609,38 +1996,15 @@ class Workspace {
     String? angle,
     bool emitBubble = true,
   }) {
-    final p = <String, dynamic>{
-      'id': id(),
-      'at': now(),
-      'source': source,
-      'origin': origin,
-      'projectId': ?projectId,
-      if (angle != null && angle.trim().isNotEmpty) 'angle': clean(angle),
-      'editNotes': <Data>[],
-      'X': [x],
-      'LinkedIn': [linked],
-    };
-    rows('posts').insert(0, p);
-    if (projectId != null) {
-      addArtifact(
-        projectId: projectId,
-        role: 3,
-        kind: 'draft',
-        title: clip(source, 60),
-        postId: p['id'],
-        summary: 'X & LinkedIn draft pair ($origin)',
-      );
-    }
-    if (emitBubble) {
-      add(
-        key,
-        'Two private drafts · $origin',
-        post: p['id'],
-        source: 'Draft studio',
-        origin: 'local',
-      );
-    }
-    return p;
+    return saveDrafts(
+      source: source,
+      drafts: {'X': x, 'LinkedIn': linked},
+      origin: origin,
+      key: key,
+      projectId: projectId,
+      angle: angle,
+      emitBubble: emitBubble,
+    );
   }
 
   String export() {

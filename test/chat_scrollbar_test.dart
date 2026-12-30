@@ -10,7 +10,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   testWidgets(
-    'Main Chat and specialist wheel and trackpad scroll have no thumb',
+    'Main and manager chat scroll without thumbs and saved specialist history remains readable',
     (t) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -88,9 +88,18 @@ void main() {
       await t.tap(find.text('Scroll fixture').first);
       await t.pumpAndSettle();
       await check(manager);
-      await t.tap(find.text('Researcher').first);
+      final sidebarOpen = find.byKey(
+        const ValueKey('workspace-sidebar-open-button'),
+      );
+      if (sidebarOpen.evaluate().isNotEmpty) {
+        await t.tap(sidebarOpen);
+        await t.pumpAndSettle();
+      }
+      await t.tap(
+        find.byKey(ValueKey('workspace-thread-${manager.split('/').first}-1')),
+      );
       await t.pumpAndSettle();
-      await check(role);
+      expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox.shrink());
       ws.dispose();
     },

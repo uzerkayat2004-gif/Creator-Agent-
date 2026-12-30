@@ -19,23 +19,14 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  testWidgets('R8 profile editor shows every field and provenance', (t) async {
+  testWidgets('R8 Settings no longer exposes profile fields', (t) async {
     final w = Workspace(sqlite3.openInMemory());
     w.profile['name'] = 'Uzer';
     await pumpApp(t, w);
-    await t.tap(find.byTooltip('Settings (Ctrl+,)'));
+    await t.tap(find.byTooltip('Settings'));
     await t.pumpAndSettle();
-    await t.tap(find.text('Profile fields'));
-    await t.pumpAndSettle();
-    expect(find.text('Creator profile'), findsWidgets);
-    expect(find.textContaining('LinkedIn tone'), findsWidgets);
-    expect(find.textContaining('X voice'), findsWidgets);
-    expect(find.textContaining('History narration'), findsWidgets);
-    await t.tap(find.text('Inferred').first);
-    await t.pumpAndSettle();
-    expect(find.text('Confirmed'), findsOneWidget);
-    await t.tapAt(const Offset(4, 4));
-    await t.pumpAndSettle();
+    expect(find.text('Profile fields'), findsNothing);
+    expect(find.text('Creator profile'), findsNothing);
     await t.pumpWidget(const SizedBox());
     w.dispose();
   });
@@ -69,7 +60,7 @@ void main() {
     w.dispose();
   });
 
-  testWidgets('R12 What I remember inspection and correction', (t) async {
+  testWidgets('R12 quick actions do not expose What I remember', (t) async {
     final w = Workspace(sqlite3.openInMemory());
     w.profile['name'] = 'Uzer';
     final saved = w.saveMemory(
@@ -80,14 +71,7 @@ void main() {
     await pumpApp(t, w);
     await t.tap(find.byTooltip('Create or quick actions'));
     await t.pumpAndSettle();
-    await t.ensureVisible(find.textContaining('What I remember'));
-    await t.tap(find.textContaining('What I remember'));
-    await t.pumpAndSettle();
-    expect(find.text('What I remember'), findsWidgets);
-    expect(find.textContaining('cricket stream'), findsWidgets);
-    await t.tap(find.text('Manage memory'));
-    await t.pumpAndSettle();
-    expect(find.text('Memory & routines'), findsWidgets);
+    expect(find.textContaining('What I remember'), findsNothing);
     w.saveMemory(
       category: 'decision',
       text: 'Cricket streams now start in the morning.',
@@ -109,7 +93,9 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Football notes'), findsWidgets);
 
-    await t.tap(find.byTooltip('Back to projects'));
+    await t.tap(find.text('Main chat'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(TextButton, 'Projects'));
     await t.pumpAndSettle();
     await t.enterText(find.byType(TextField).first, 'Football');
     await t.pumpAndSettle();
@@ -117,11 +103,11 @@ void main() {
     await t.pumpAndSettle();
     expect(w.active.single['id'], project['id']);
 
-    await t.tap(find.widgetWithText(TextButton, 'Chat'));
+    expect(find.widgetWithText(TextButton, 'Activity'), findsNothing);
+    final state = t.state(find.byType(Desk)) as dynamic;
+    state.go(Scene.activity);
     await t.pumpAndSettle();
-    await t.tap(find.widgetWithText(TextButton, 'Activity'));
-    await t.pumpAndSettle();
-    expect(find.text('Activity'), findsWidgets);
+    expect(find.widgetWithText(TextButton, 'Chat'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
     w.dispose();
   });
@@ -135,45 +121,24 @@ void main() {
       reason: 'Same launch angle as the last post.',
     );
     await pumpApp(t, w);
-    await t.tap(find.byTooltip('Settings (Ctrl+,)'));
+    await t.tap(find.byTooltip('Create or quick actions'));
     await t.pumpAndSettle();
-    // Ideas live on Today / quick actions. Open Today from the home surface if present.
-    await t.tap(find.byTooltip('Close'));
-    await t.pumpAndSettle();
+    expect(find.text('Ideas'), findsNothing);
     final verdict = w.evaluateIdeaAngle('Launch the football kit history short this week');
     expect(verdict['rejected'], true);
     await t.pumpWidget(const SizedBox());
     w.dispose();
   });
 
-  testWidgets('R60 due reminder can open Channel review', (t) async {
+  testWidgets('R60 quick actions omit Channel review', (t) async {
     final w = Workspace(sqlite3.openInMemory());
     w.profile['name'] = 'Uzer';
     w.data['quietHoursStart'] = 0;
     w.data['quietHoursEnd'] = 0;
-    w.trackRelease(
-      title: 'Roman roads cut',
-      channel: 'YouTube',
-      account: 'Main',
-      format: 'Short',
-      published: DateTime.now().subtract(const Duration(hours: 25)),
-    );
-    expect(w.alertIfDue(DateTime.now()), isTrue);
     await pumpApp(t, w);
-    expect(find.textContaining('Needs your attention'), findsWidgets);
-    await t.dragUntilVisible(
-      find.text('Channel review'),
-      find.byType(ListView).first,
-      const Offset(0, -120),
-    );
+    await t.tap(find.byTooltip('Create or quick actions'));
     await t.pumpAndSettle();
-    await t.tap(find.text('Channel review'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('Posts · 1 due'));
-    await t.pumpAndSettle();
-    expect(find.textContaining('Roman roads cut'), findsWidgets);
-    w.observeRelease(w.releases.single, observed: DateTime.now(), count: 88, lesson: 'Held the opening.', asOf: DateTime.now());
-    expect(w.checks(w.releases.single), isNotEmpty);
+    expect(find.text('Channel review'), findsNothing);
     await t.pumpWidget(const SizedBox());
     w.dispose();
   });
@@ -194,7 +159,7 @@ void main() {
     await t.tap(review);
     await t.pumpAndSettle();
     expect(find.text('Approvals & decisions'), findsWidgets);
-    expect(find.bySemanticsLabel(RegExp('Approve publish')), findsWidgets);
+    expect(find.bySemanticsLabel(RegExp('Approve: Publish')), findsWidgets);
     await t.sendKeyEvent(LogicalKeyboardKey.tab);
     await t.pump();
     final approve = find.text('Approve');

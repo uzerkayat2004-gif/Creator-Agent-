@@ -17,21 +17,25 @@ class ActivityPanel extends StatefulWidget {
     required this.workspace,
     required this.controller,
     required this.onOpenThread,
+    this.onOpenItem,
     this.onOpenLink,
     required this.onOpenTools,
     required this.onOpenModels,
     required this.onOpenApprovals,
     required this.onChanged,
+    this.onRetryDelegation,
   });
 
   final Workspace workspace;
   final AgentController controller;
   final void Function(String threadKey) onOpenThread;
+  final ValueChanged<String>? onOpenItem;
   final void Function(String link)? onOpenLink;
   final VoidCallback onOpenTools;
   final VoidCallback onOpenModels;
   final VoidCallback onOpenApprovals;
   final VoidCallback onChanged;
+  final Future<void> Function(String delegationId)? onRetryDelegation;
 
   @override
   State<ActivityPanel> createState() => _ActivityPanelState();
@@ -96,6 +100,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
     final subColor = muted;
 
     return SmoothScroll(builder: (scroll) => ListView(controller: scroll, 
+      key: const ValueKey('activity-list'),
       padding: const EdgeInsets.only(top: 12, bottom: 28),
       children: [
         Wrap(
@@ -117,7 +122,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
                   ),
                 ),
                 Text(
-                  'See what your agents are doing, what they finished and what needs your approval.',
+                  'See work in progress, completed steps and what needs your approval.',
                   style: small.copyWith(color: subColor),
                 ),
               ],
@@ -208,6 +213,17 @@ class _ActivityPanelState extends State<ActivityPanel> {
                   label: const Text('Pause all work'),
                 ),
         ),
+        if (widget.onOpenItem case final openItem?)
+          for (final job in goals.where((job) =>
+              job['status'] == 'needs_input' && job['itemId'] is String).take(4))
+            ListTile(
+              title: Text('${job['reason'] ?? 'This item needs your input'}'),
+              subtitle: Text('${job['title'] ?? 'Workspace item'}'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => openItem(job['itemId'] as String),
+            ),
+        gap,
+        _automations(),
         gap,
         // 1. Live active runs
         pane(
@@ -299,7 +315,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
                             statusBadge(r.effortLabel, color: mint),
                             statusBadge(clip(r.route, 26), color: muted),
                             if (r.toolRound > 0)
-                              statusBadge('Tool round ${r.toolRound}/3', color: amber),
+                              statusBadge('Tool step ${r.toolRound} of ${AgentController.maxToolCalls}', color: amber),
                           ],
                         ),
                         if (r.liveSteps.isNotEmpty) ...[
@@ -358,7 +374,7 @@ class _ActivityPanelState extends State<ActivityPanel> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '${a["action"]} · ${a["destination"]} (${a["contentVersion"]})',
+                            approvalTitle(a),
                             style: label.copyWith(fontSize: 13.5),
                           ),
                           const SizedBox(height: 3),
@@ -410,7 +426,21 @@ class _ActivityPanelState extends State<ActivityPanel> {
                     child: goalProgressCard(
                       goal: g,
                       onRun: null,
-                      onOpen: () => widget.onOpenThread('${g["projectId"]}/0'),
+                      onStop: widget.controller.work.canStop(g)
+                          ? () => widget.controller.work.stop(g)
+                          : null,
+                      onContinue: widget.controller.work.canContinue(g)
+                          ? () => widget.controller.work.resume(g)
+                          : null,
+                      openLabel: g['itemId'] is String && widget.onOpenItem != null ? 'Open item' : 'Open',
+                      onOpen: () {
+                        final itemId = g['itemId'];
+                        if (itemId is String && widget.onOpenItem != null) {
+                          widget.onOpenItem!(itemId);
+                        } else {
+                          widget.onOpenThread('${g["projectId"]}/0');
+                        }
+                      },
                     ),
                   ),
               ],
@@ -428,16 +458,58 @@ class _ActivityPanelState extends State<ActivityPanel> {
                 Text('No work has been handed to a specialist yet.', style: small)
               else
                 for (final d in delegations.take(8))
-                  tile(
-                    '${roles[(d["role"] as int).clamp(0, roles.length - 1)]} · ${d["status"]}',
-                    clip(d['summary']?.toString().isNotEmpty == true ? d['summary'].toString() : d['instruction'].toString(), 96),
-                    Icons.swap_horiz_rounded,
-                    () => widget.onOpenThread('${d["projectId"]}/${d["role"]}'),
-                    iconColor: d['status'] == 'completed'
-                        ? mint
-                        : d['status'] == 'running'
-                        ? amber
-                        : coral,
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      tile(
+                        '${roles[(d["role"] as int).clamp(0, roles.length - 1)]} · ${d["status"]}',
+                        clip(d['summary']?.toString().isNotEmpty == true ? d['summary'].toString() : d['instruction'].toString(), 96),
+                        Icons.swap_horiz_rounded,
+                        () => widget.onOpenThread(
+                          d['toThread']?.toString() ??
+                              '${d["projectId"]}/${d["role"]}',
+                        ),
+                        iconColor: const ['complete', 'completed']
+                                .contains(d['status'])
+                            ? mint
+                            : const ['queued', 'running', 'waiting']
+                                    .contains(d['status'])
+                                ? amber
+                                : coral,
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(left: 10, bottom: 5),
+                        child: Wrap(
+                          spacing: 4,
+                          children: [
+                            TextButton(
+                              onPressed: () => widget.onOpenThread(
+                                d['toThread']?.toString() ??
+                                    '${d["projectId"]}/${d["role"]}',
+                              ),
+                              child: const Text('Review'),
+                            ),
+                            if (const [
+                              'failed',
+                              'cancelled',
+                              'interrupted',
+                              'stale',
+                              'timeout',
+                            ].contains(d['status']))
+                              TextButton(
+                                onPressed: widget.onRetryDelegation == null
+                                    ? null
+                                    : () => unawaited(
+                                          widget.onRetryDelegation!(
+                                            d['id'].toString(),
+                                          ),
+                                        ),
+                                child: const Text('Retry'),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
             ],
           ),
@@ -593,6 +665,23 @@ class _ActivityPanelState extends State<ActivityPanel> {
                       ),
                     ),
                   ),
+                  if (a.key.startsWith('decision-')) ...[
+                    if (a.key != 'decision-interrupted')
+                      TextButton(
+                        onPressed: () async {
+                          await widget.controller.settleDecision(a.key.substring(9), run: true);
+                          widget.onChanged();
+                        },
+                        child: Text(a.key == 'decision-account' ? 'Allow' : 'Run now'),
+                      ),
+                    TextButton(
+                      onPressed: () async {
+                        await widget.controller.settleDecision(a.key.substring(9), run: false);
+                        widget.onChanged();
+                      },
+                      child: Text(a.key == 'decision-interrupted' ? 'Checked' : a.key == 'decision-account' ? 'Keep paused' : 'Skip'),
+                    ),
+                  ],
                   PopupMenuButton<DateTime>(
                     tooltip: 'Remind me later',
                     icon: Icon(Icons.snooze_rounded, size: 18, color: muted),
@@ -614,6 +703,75 @@ class _ActivityPanelState extends State<ActivityPanel> {
       ),
       gapLg,
     ];
+  }
+
+  /// Every automation with what it may do, its last result and its own pause.
+  Widget _automations() {
+    final ws = widget.workspace;
+    final time = DateTime.now();
+    final all = ws.automations();
+    final on = all.where((a) => a.on).length;
+    return pane(
+      Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: EdgeInsets.zero,
+          title: Text('Automations', style: label),
+          subtitle: Text(ws.paused ? 'All paused' : '$on of ${all.length} on', style: caption),
+          children: [
+            for (final a in all)
+              Builder(builder: (_) {
+                final held = ws.heldReason(a.id, time, quiet: false);
+                final last = ws.lastRun(a.id);
+                final builtIn = !a.id.contains(':');
+                final stopped = held != null && held != 'Paused with all work';
+                return ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: Text(a.name, style: small.copyWith(color: ink)),
+                  subtitle: Text(held ?? 'On', style: caption),
+                  trailing: a.id == 'retry' || builtIn && !a.on
+                      ? null
+                      : TextButton(
+                          onPressed: () {
+                            stopped ? ws.resumeAutomation(a.id) : ws.pauseAutomation(a.id);
+                            setState(() {});
+                            widget.onChanged();
+                          },
+                          child: Text(stopped ? 'Resume' : 'Pause'),
+                        ),
+                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                  childrenPadding: const EdgeInsets.only(bottom: 10),
+                  children: [
+                    for (final line in [
+                      'Purpose · ${a.purpose}',
+                      'Trigger · ${a.trigger}',
+                      'Scope · ${a.scope}',
+                      'Needs · ${a.prerequisites}',
+                      'May do · ${a.actions}',
+                      'Budget · ${a.budget}',
+                      'Repeats · ${a.recurrence}',
+                      if (last == null) 'Last result · has not run yet',
+                      if (last != null) ...[
+                        'Last result · ${last["outcome"]} · ${day(DateTime.parse(last["at"]))} ${clock(last["at"])}',
+                        'Triggered by · ${last["trigger"]}',
+                        'Checked · ${last["checked"]}',
+                        'Changed · ${last["changed"]}',
+                        if ('${last["remains"]}'.isNotEmpty) 'Remains · ${last["remains"]}',
+                        if ('${last["owner"]}'.isNotEmpty) 'Why you are needed · ${last["owner"]}',
+                      ],
+                    ])
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Padding(padding: const EdgeInsets.only(top: 3), child: Text(line, style: caption)),
+                      ),
+                  ],
+                );
+              }),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _metricPill({

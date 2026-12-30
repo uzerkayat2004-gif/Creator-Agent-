@@ -15,6 +15,10 @@ extension AttentionList on Workspace {
     if (closeAfterDays == 0 || p['closed'] == true || steps.isEmpty) return false;
     if (steps.any((s) => s['done'] != true)) return false;
     if (tasks.any((t) => t['project'] == p['id'] && t['done'] != true)) return false;
+    // Nothing may still be waiting: a decision, a scheduled release or a request.
+    if (approvals.any((a) => a['projectId'] == p['id'] && a['status'] == 'pending')) return false;
+    if (publicationSchedules.any((s) => s['projectId'] == p['id'] && s['status'] == 'scheduled locally')) return false;
+    if (openInputs('${p["id"]}').isNotEmpty) return false;
     DateTime? last;
     for (final s in steps) {
       final at = DateTime.tryParse('${s['doneAt'] ?? s['at']}');
@@ -58,6 +62,15 @@ extension AttentionList on Workspace {
         seen: contentHash('${g["reason"]}'),
       ));
     }
+    for (final r in openInputs()) {
+      found.add((
+        key: 'input-${r["id"]}',
+        title: '${find(r["projectId"])?["name"]} needs · ${clip(inputLine(r), 150)}',
+        link: 'project:${r["projectId"]}',
+        seen: '',
+      ));
+    }
+    found.addAll(_decisions());
     for (final t in tasks) {
       final due = t['due']?.toString();
       if (t['done'] == true || due == null || due.compareTo(today) > 0) continue;
@@ -101,6 +114,33 @@ extension AttentionList on Workspace {
     }).toList();
   }
 
+  /// One unresolved decision per cause, however many jobs share the cause.
+  List<Attention> _decisions() {
+    final jobs = [...creatorSchedules, ...routines];
+    List<Data> of(String cause) => jobs.where((j) => j['decision'] == cause).toList();
+    String count(List<Data> list, String one, String many) => list.length == 1 ? '“${list.single["name"]}” $one' : '${list.length} $many';
+    final out = <Attention>[];
+    void add(String cause, String Function(List<Data>) title) {
+      final list = of(cause);
+      if (list.isEmpty) return;
+      out.add((
+        key: 'decision-$cause',
+        title: title(list),
+        link: 'decision:$cause',
+        seen: contentHash(list.map((j) => '${j["id"]}${j["lastAt"] ?? j["missedDay"] ?? ""}').join(',')),
+      ));
+    }
+
+    add('interrupted', (l) => 'Decide · ${count(l, "stopped part-way", "scheduled turns stopped part-way")} · check the chat before running again');
+    add('missed', (l) => 'Decide · ${count(l, "was missed", "scheduled turns were missed")} while the app or your AI was unavailable · run now or skip');
+    add('account', (l) => 'Decide · ${count(l, "is paused", "automations are paused")} because the model or account changed');
+    return out;
+  }
+
+  /// The jobs behind one decision.
+  List<Data> decisionJobs(String cause) =>
+      [...creatorSchedules, ...routines].where((j) => j['decision'] == cause).toList();
+
   /// Everything new since the last phone notice, as one notice. Nothing is
   /// returned or marked as told during quiet hours, so it arrives afterwards.
   Notice? noticeDue(DateTime time) {
@@ -108,12 +148,14 @@ extension AttentionList on Workspace {
     final first = data['noticed'] == null;
     final noticed = (data['noticed'] ??= <String, dynamic>{}) as Map;
     final home = messages('home');
-    final waiting = attention(time);
-    final keys = [for (final a in waiting) '${a.key}@${a.seen}'];
+    // While all work is paused only a problem with a post is reported. The
+    // rest stays unmarked, so it is told after the creator resumes.
+    final waiting = paused ? attention(time).where((a) => a.key.startsWith('incident-')).toList() : attention(time);
     final told = ((noticed['keys'] as List?) ?? const []).toSet();
+    final keys = [if (paused) ...told, for (final a in waiting) '${a.key}@${a.seen}'];
     final fresh = [for (final a in waiting) if (!told.contains('${a.key}@${a.seen}')) a];
     final from = home.lastIndexWhere((m) => m['id'] == noticed['last']) + 1;
-    final replies = first || from == 0 && noticed['last'] != null
+    final replies = paused || first || from == 0 && noticed['last'] != null
         ? const <Data>[]
         : home
               .skip(from)
@@ -124,8 +166,8 @@ extension AttentionList on Workspace {
                     !'${m["body"]}'.startsWith('Needs your attention'),
               )
               .toList();
-    noticed['keys'] = keys;
-    noticed['last'] = home.lastOrNull?['id'];
+    noticed['keys'] = keys.toSet().toList();
+    if (!paused) noticed['last'] = home.lastOrNull?['id'];
     if (fresh.isEmpty && replies.isEmpty) return null;
     save();
     String line(Data m) => clip(clean('${m["body"]}'), 160);

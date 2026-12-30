@@ -6,7 +6,16 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -26,6 +35,7 @@ import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.EventChannel
 import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -34,6 +44,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 class MainActivity : FlutterActivity() {
+    private var reviewPlayer: ReviewPlayer? = null
     private val pickRequest = 7142
     private val speechRequest = 7143
     private val notifyPermission = 7144
@@ -48,9 +59,21 @@ class MainActivity : FlutterActivity() {
     private var recognizerFailures = 0
     private var voice: TextToSpeech? = null
     private var spoken: MethodChannel.Result? = null
+    private val audioPermission = 7146
+    private var audioStart: MethodChannel.Result? = null
+    private var audioSink: EventChannel.EventSink? = null
+    private var audioRecord: AudioRecord? = null
+    private var audioTrack: AudioTrack? = null
+    private var audioThread: Thread? = null
+    private var audioManager: AudioManager? = null
+    private var previousAudioMode = AudioManager.MODE_NORMAL
+    private var audioRate = 16000
+    private var echoCanceler: AcousticEchoCanceler? = null
+    private var noiseSuppressor: NoiseSuppressor? = null
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        reviewPlayer = ReviewPlayer(engine, File(noBackupFilesDir, "Outputs"))
         captureLink(intent)
         MethodChannel(engine.dartExecutor.binaryMessenger, "studio.creator/storage")
             .setMethodCallHandler { call, result ->
@@ -157,6 +180,27 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        MethodChannel(engine.dartExecutor.binaryMessenger, "studio.creator/audio")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "startCapture" -> startAudioCapture(result)
+                    "stopCapture" -> { stopAudioCapture(); result.success(null) }
+                    "play" -> { playAudio(call.arguments as? ByteArray ?: byteArrayOf()); result.success(null) }
+                    "flush" -> { flushAudio(); result.success(null) }
+                    "setPlaybackRate" -> {
+                        audioRate = call.arguments as? Int ?: 16000
+                        releaseAudioTrack()
+                        result.success(null)
+                    }
+                    "close" -> { closeAudio(); result.success(null) }
+                    else -> result.notImplemented()
+                }
+            }
+        EventChannel(engine.dartExecutor.binaryMessenger, "studio.creator/audio/capture")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) { audioSink = events }
+                override fun onCancel(arguments: Any?) { audioSink = null }
+            })
         MethodChannel(engine.dartExecutor.binaryMessenger, "studio.creator/links")
             .setMethodCallHandler { call, result ->
                 if (call.method == "consume") {
@@ -217,6 +261,93 @@ class MainActivity : FlutterActivity() {
             listenAgain(own, 0)
         }
         result.success(true)
+    }
+
+    private fun startAudioCapture(result: MethodChannel.Result) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            audioStart = result
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), audioPermission)
+            return
+        }
+        stopAudioCapture()
+        try {
+            audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            previousAudioMode = audioManager?.mode ?: AudioManager.MODE_NORMAL
+            audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
+            val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            val record = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000,
+                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 6400))
+            if (record.state != AudioRecord.STATE_INITIALIZED) {
+                record.release()
+                result.success(false)
+                return
+            }
+            audioRecord = record
+            if (AcousticEchoCanceler.isAvailable()) echoCanceler = AcousticEchoCanceler.create(record.audioSessionId)?.also { it.enabled = true }
+            if (NoiseSuppressor.isAvailable()) noiseSuppressor = NoiseSuppressor.create(record.audioSessionId)?.also { it.enabled = true }
+            record.startRecording()
+            val running = record
+            audioThread = Thread {
+                val buffer = ByteArray(3200)
+                while (audioRecord === running) {
+                    val count = running.read(buffer, 0, buffer.size)
+                    if (count > 0) {
+                        val chunk = buffer.copyOf(count)
+                        main.post { if (audioRecord === running) audioSink?.success(chunk) }
+                    }
+                }
+            }.apply { name = "creator-call-audio"; start() }
+            result.success(true)
+        } catch (_: Exception) {
+            closeAudio()
+            result.success(false)
+        }
+    }
+
+    private fun stopAudioCapture() {
+        val record = audioRecord
+        audioRecord = null
+        try { record?.stop() } catch (_: Exception) { }
+        record?.release()
+        audioThread = null
+        echoCanceler?.release()
+        noiseSuppressor?.release()
+        echoCanceler = null
+        noiseSuppressor = null
+    }
+
+    private fun playAudio(bytes: ByteArray) {
+        if (bytes.isEmpty()) return
+        try {
+            val track = audioTrack ?: run {
+                val min = AudioTrack.getMinBufferSize(audioRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                AudioTrack.Builder()
+                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .setAudioFormat(AudioFormat.Builder().setSampleRate(audioRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                    .setBufferSizeInBytes(maxOf(min, 6400))
+                    .setTransferMode(AudioTrack.MODE_STREAM).build()
+                    .also { audioTrack = it; it.play() }
+            }
+            track.write(bytes, 0, bytes.size)
+        } catch (_: Exception) { }
+    }
+
+    private fun flushAudio() {
+        audioTrack?.let { try { it.pause(); it.flush(); it.play() } catch (_: Exception) { } }
+    }
+
+    private fun releaseAudioTrack() {
+        audioTrack?.let { try { it.stop() } catch (_: Exception) { }; it.release() }
+        audioTrack = null
+    }
+
+    private fun closeAudio() {
+        stopAudioCapture()
+        releaseAudioTrack()
+        audioManager?.mode = previousAudioMode
+        audioManager = null
     }
 
     private fun listenAgain(own: SpeechRecognizer, delay: Long) {
@@ -281,6 +412,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == audioPermission) {
+            val pendingAudio = audioStart ?: return
+            audioStart = null
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startAudioCapture(pendingAudio)
+            else pendingAudio.success(false)
+            return
+        }
         if (requestCode != callPermission) return
         val pending = callStart ?: return
         callStart = null
@@ -289,6 +427,7 @@ class MainActivity : FlutterActivity() {
 
     // The microphone never stays on while the app is out of sight.
     override fun onStop() {
+        reviewPlayer?.pause()
         super.onStop()
         if (recognizer != null) {
             stopCall()
@@ -299,7 +438,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        reviewPlayer?.dispose()
         stopCall()
+        closeAudio()
         voice?.shutdown()
         voice = null
         super.onDestroy()

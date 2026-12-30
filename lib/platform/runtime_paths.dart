@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'app_version.dart';
 import 'component_update.dart';
 
 /// Portable lookup for bundled engines.
@@ -10,6 +11,11 @@ class RuntimePaths {
   RuntimePaths._();
 
   static String get exeDir => File(Platform.resolvedExecutable).parent.path;
+
+  /// Windows PowerShell by full path, so it starts whatever PATH holds.
+  static String get windowsPowerShell =>
+      '${Platform.environment['SystemRoot'] ?? r'C:\Windows'}'
+      r'\System32\WindowsPowerShell\v1.0\powershell.exe';
 
   static List<String> get searchRoots {
     final roots = <String>[];
@@ -107,6 +113,8 @@ class RuntimePaths {
     if (python != null) env['CREATOR_AGENT_PYTHON'] = python;
     final ffmpeg = engine('ffmpeg');
     if (ffmpeg != null) env['CREATOR_AGENT_FFMPEG'] = ffmpeg;
+    final ffprobe = engine('ffprobe');
+    if (ffprobe != null) env['CREATOR_AGENT_FFPROBE'] = ffprobe;
     final whisper = engine('whisper-cli') ?? engine('main');
     if (whisper != null) env['CREATOR_AGENT_WHISPER'] = whisper;
     final browsers = firstExistingDir([
@@ -119,5 +127,5 @@ class RuntimePaths {
     return env;
   }
 
-  static String creatorAgentVersionSafe() => '0.15.2';
+  static String creatorAgentVersionSafe() => creatorAgentVersionLabel;
 }

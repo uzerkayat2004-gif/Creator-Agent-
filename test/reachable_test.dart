@@ -27,14 +27,15 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  Future<void> menu(WidgetTester t, String name) async {
-    await press(t, find.byTooltip('Create or quick actions'));
-    await press(t, find.text(name).last);
-  }
-
   Future<void> today(WidgetTester t, String name) async {
     await press(t, find.byTooltip('Today summary'));
     await press(t, find.text(name).last);
+  }
+
+  Future<void> social(WidgetTester t, String action) async {
+    await press(t, find.byTooltip('Settings'));
+    await press(t, find.text('Social accounts'));
+    await press(t, find.text(action).last);
   }
 
   Future<void> close(WidgetTester t) async {
@@ -51,19 +52,19 @@ void main() {
       of: find.ancestor(of: find.text('Why bridges hum'), matching: find.byType(Column)).first,
       matching: find.widgetWithText(TextButton, name),
     );
-    await menu(t, 'Ideas');
+    await press(t, find.text('Ideas').last);
     await press(t, button('Save'));
     expect(idea['status'], 'saved');
     idea['status'] = 'open';
     Navigator.of(t.element(find.text('Ideas').last)).pop();
     await t.pumpAndSettle();
-    await menu(t, 'Ideas');
+    await press(t, find.text('Ideas').last);
     await press(t, button('Dismiss'));
     expect(find.text('Why bridges hum'), findsNothing);
     idea['status'] = 'open';
     Navigator.of(t.element(find.text('Ideas').last)).pop();
     await t.pumpAndSettle();
-    await menu(t, 'Ideas');
+    await press(t, find.text('Ideas').last);
     await press(t, button('Adapt'));
     expect(desk.input.text, contains('Why bridges hum'));
     expect(ws.projects, isEmpty);
@@ -74,7 +75,7 @@ void main() {
     await open(t);
     final f = ws.addFeedback(channel: 'YouTube', kind: 'complaint', text: 'No sound at 0:31');
     Future<void> draft() async {
-      await today(t, 'Channel review');
+      await social(t, 'Your channel results');
       await press(t, find.textContaining('Feedback').first);
       await press(t, find.text('Draft a reply'));
     }
@@ -94,14 +95,14 @@ void main() {
     final a = ws.createApproval(action: 'publish', destination: 'YouTube', preview: 'Cut 1', contentVersion: 'v1', projectId: '${p['id']}');
     desk.enter(p);
     await t.pumpAndSettle();
-    await press(t, find.textContaining('Bridge film · ').last);
+    await press(t, find.byTooltip('Project settings'));
     await press(t, find.text('Archive project'));
     expect(find.text('Archive project?'), findsNothing);
     expect(find.textContaining('Decide the 1 waiting approval'), findsOneWidget);
     expect(p['closed'], isNot(true));
     expect(a['status'], 'pending');
     a['status'] = 'rejected';
-    await press(t, find.textContaining('Bridge film · ').last);
+    await press(t, find.byTooltip('Project settings'));
     await press(t, find.text('Archive project'));
     await press(t, find.widgetWithText(FilledButton, 'Archive'));
     expect(p['closed'], isTrue);
@@ -127,7 +128,7 @@ void main() {
     final p = ws.create('Build notes', 'Public notes', 0);
     ws.post('Cut setup to three steps.', 'Cut setup to three steps.', 'linked text', 'You', 'home', projectId: '${p['id']}');
     await open(t);
-    await menu(t, 'Posting rules');
+    await social(t, 'Posting rules');
     await press(t, find.text('Add a rule'));
     await press(t, find.text('Save rule'));
     expect(find.text('Choose at least one project.'), findsOneWidget);
@@ -145,7 +146,7 @@ void main() {
   testWidgets('REL-05 a wrong post is reported from its card', (t) async {
     ws.trackRelease(title: 'Bridge short', channel: 'X', account: 'me', format: 'Text', published: DateTime.now().subtract(const Duration(hours: 2)));
     await open(t);
-    await today(t, 'Channel review');
+    await social(t, 'Your channel results');
     await press(t, find.text('Posts'));
     await press(t, find.text('Report a problem'));
     await t.enterText(find.widgetWithText(TextFormField, 'What is wrong? (wrong file, wrong claim…)'), 'Wrong file');
@@ -159,22 +160,22 @@ void main() {
     await close(t);
   });
 
-  testWidgets('SEC-05 the history can be searched and shows who, result and cost', (t) async {
-    ws.recordAudit(actor: 'researcher', action: 'ai_reply', destination: 'Google', outcome: 'ok', cost: 'Uses your Google plan.');
-    ws.recordAudit(actor: 'creator', action: 'task_added', outcome: 'ok', detail: 'Buy a lens');
+  testWidgets('SEC-05 Activity routes to chat and is not in the switcher', (t) async {
     await open(t);
-    await press(t, find.text('Activity').first);
-    await t.enterText(find.byKey(const Key('find-action')), 'researcher google');
+    expect(find.widgetWithText(TextButton, 'Activity'), findsNothing);
+    desk.go(Scene.activity);
     await t.pumpAndSettle();
-    expect(find.textContaining('Buy a lens'), findsNothing);
-    await press(t, find.textContaining('Replied').last);
-    expect(find.textContaining('Cost: Uses your Google plan.'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, 'Chat'), findsOneWidget);
+    expect(find.byKey(const ValueKey('activity-list')), findsNothing);
     await close(t);
   });
 
   testWidgets('BRF-05 the review days are chosen from the day settings', (t) async {
     await open(t);
-    await press(t, find.text('Check-ins').evaluate().isEmpty ? find.text('Up next') : find.text('Check-ins'));
+    await t.enterText(find.byType(TextField).last, '/memory');
+    await press(t, find.byTooltip('Send message'));
+    await t.pumpAndSettle();
+    await press(t, find.text('Check-ins'));
     await press(t, find.byKey(const Key('weekly-day')));
     await press(t, find.text('Wednesday').last);
     expect(ws.weeklyDay, 3);

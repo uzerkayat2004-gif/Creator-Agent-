@@ -1,10 +1,25 @@
 import 'package:creator_agent/data/workspace.dart';
+import 'package:creator_agent/main.dart';
 import 'package:creator_agent/ui/onboarding.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets('an in-progress interview does not auto-open on launch', (t) async {
+    final ws = Workspace(sqlite3.openInMemory());
+    ws.data['interview'] = {'name': 'Ari'};
+    ws.data['interviewStep'] = 2;
+
+    await t.pumpWidget(CreatorApp(ws, autoStart: true));
+    await t.pump(const Duration(milliseconds: 250));
+
+    expect(find.textContaining('Setup · Step'), findsNothing);
+
+    await t.pumpWidget(const SizedBox());
+    ws.dispose();
+  });
+
   testWidgets('ACC-02 setup resumes after a restart and keeps every answer', (t) async {
     final db = sqlite3.openInMemory();
     var ws = Workspace(db);

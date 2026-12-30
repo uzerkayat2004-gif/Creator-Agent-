@@ -99,10 +99,19 @@ class SharedFolder {
     if (saved == null) return null;
     try {
       // A folder swapped for a link to somewhere else is not what was shared.
-      return _same(Directory(saved).resolveSymbolicLinksSync(), saved) ? saved : null;
+      final real = Directory(saved).resolveSymbolicLinksSync();
+      return _same(real, saved) && !_tooWide(real) ? real : null;
     } on FileSystemException {
       return null;
     }
+  }
+
+  /// Returns the resolved path of an existing file in the shared folder.
+  String? sourceFile(Data project, String file) {
+    final root = _root(project);
+    if (root == null) return null;
+    final resolved = _resolve(root, file);
+    return resolved != null && FileSystemEntity.isFileSync(resolved) ? resolved : null;
   }
 
   Map<String, dynamic> list(Data project, [String folder = '']) {

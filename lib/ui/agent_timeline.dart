@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'artwork_preview.dart';
 import 'design.dart';
 import '../data/workspace.dart';
 
@@ -21,6 +22,7 @@ String humanizeToolName(String raw, {String status = 'done'}) {
       failed ? '$base failed' : (running ? ing : ed);
 
   return switch (t) {
+    'ca_state_goal' => pick('Checking your request', 'Checked your request', 'Request check'),
     'ai_reply' => pick('Replying', 'Replied', 'Reply'),
     'ca_youtube_search' => pick('Searching YouTube', 'Searched YouTube', 'YouTube search'),
     'ca_youtube_channel' => pick('Checking YouTube channel', 'Checked YouTube channel', 'Channel check'),
@@ -49,7 +51,7 @@ String humanizeToolName(String raw, {String status = 'done'}) {
     'ca_media_probe' => pick('Inspecting media', 'Inspected media', 'Media probe'),
     'ca_extract_frames' => pick('Extracting keyframes', 'Extracted keyframes', 'Frame extract'),
     'ca_generate_cover' => pick('Generating cover PNG', 'Generated cover PNG', 'Cover design'),
-    'ca_render_hyperframes' => pick('Rendering 9:16 MP4', 'Rendered 9:16 MP4', 'HyperFrames render'),
+    'ca_render_hyperframes' => pick('Rendering MP4', 'Rendered MP4', 'HyperFrames render'),
     'ca_render_diagram' => pick('Rendering diagram PNG', 'Rendered diagram PNG', 'Diagram render'),
     'ca_scaffold_remotion' => pick('Scaffolding Remotion', 'Scaffolded Remotion', 'Remotion scaffold'),
     'ca_read_pdf' => pick('Reading PDF', 'Read PDF', 'PDF read'),
@@ -402,7 +404,7 @@ class _AgentStepTimelineState extends State<AgentStepTimeline> {
                         borderRadius: BorderRadius.circular(99),
                       ),
                       child: Text(
-                        'R${widget.toolRound}/3',
+                        'Step ${widget.toolRound}',
                         style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w700,
@@ -781,8 +783,8 @@ Widget inlineMediaCard({
               onTap: onPlay,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 210),
-                child: Image.file(
-                  File(filePath),
+                child: Image(
+                  image: artworkPreview(filePath),
                   fit: BoxFit.cover,
                   errorBuilder: (_, _, _) => const SizedBox(
                     height: 80,
@@ -912,6 +914,9 @@ Widget goalProgressCard({
   required Data goal,
   required VoidCallback? onRun,
   required VoidCallback? onOpen,
+  String openLabel = 'Open',
+  VoidCallback? onStop,
+  VoidCallback? onContinue,
 }) {
   final steps = ((goal['steps'] as List?) ?? const []).cast<Data>();
   final done = steps.where((s) => s['status'] == 'done').length;
@@ -974,7 +979,7 @@ Widget goalProgressCard({
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    '${s["role"]}: ${s["title"]}',
+                    '${s["title"]}',
                     style: caption.copyWith(
                       color: s['status'] == 'done' ? ink : muted,
                     ),
@@ -990,7 +995,10 @@ Widget goalProgressCard({
             padding: const EdgeInsets.only(top: 8),
             child: Text(goal['reason'], style: small.copyWith(color: amber)),
           ),
-        if (onRun != null || onOpen != null) ...[
+        if (onRun != null ||
+            onOpen != null ||
+            onStop != null ||
+            onContinue != null) ...[
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
@@ -1001,10 +1009,22 @@ Widget goalProgressCard({
                   icon: const Icon(Icons.play_arrow_rounded, size: 16),
                   label: const Text('Run goal'),
                 ),
+              if (onStop != null)
+                TextButton.icon(
+                  onPressed: onStop,
+                  icon: const Icon(Icons.stop_rounded, size: 16),
+                  label: const Text('Stop'),
+                ),
+              if (onContinue != null)
+                TextButton.icon(
+                  onPressed: onContinue,
+                  icon: const Icon(Icons.play_arrow_rounded, size: 16),
+                  label: Text(goal['status'] == 'failed' ? 'Retry' : 'Continue'),
+                ),
               if (onOpen != null)
                 TextButton(
                   onPressed: onOpen,
-                  child: const Text('Open'),
+                  child: Text(openLabel),
                 ),
             ],
           ),

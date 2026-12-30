@@ -46,70 +46,6 @@ extension _ManagerPanel on _DeskState {
     return false;
   }
 
-  Widget managerCard() {
-    final scheduled = ctrl.schedules.where((j) => j['enabled'] == true).length;
-    final topTask = ws.tasks.where((t) => t['done'] != true).firstOrNull;
-    final focus = ws.pendingFocus.trim();
-    final duplicatesTopTask = topTask != null &&
-        focus.toLowerCase().contains(
-          clip(topTask['text'].toString(), 24).replaceAll('…', '').toLowerCase(),
-        );
-    return Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: Material(
-        color: glassTile,
-        borderRadius: BorderRadius.circular(13),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(13),
-          onTap: managerSettings,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.schedule_rounded,
-                      size: 15,
-                      color: iris,
-                    ),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Text(
-                        duplicatesTopTask ? 'Check-ins' : 'Up next',
-                        style: label.copyWith(fontSize: 13.5),
-                      ),
-                    ),
-                    Icon(Icons.tune_rounded, size: 16, color: muted),
-                  ],
-                ),
-                if (!duplicatesTopTask && focus.isNotEmpty) ...[
-                  const SizedBox(height: 5),
-                  Text(
-                    focus,
-                    style: small,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-                const SizedBox(height: 5),
-                Text(
-                  [
-                    if (ws.dailyEnabled) 'Brief · ${ws.dailyTime}',
-                    if (scheduled > 0) '$scheduled scheduled',
-                    if (!ws.dailyEnabled && scheduled == 0) 'Set up check-ins',
-                  ].join('  ·  '),
-                  style: caption.copyWith(color: iris),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   Future<int?> chooseTime(int minute) async {
     final t = await showTimePicker(
       context: context,
@@ -118,71 +54,62 @@ extension _ManagerPanel on _DeskState {
     return t == null ? null : t.hour * 60 + t.minute;
   }
 
-  void contextPanel() {
-    final query = input.text.trim();
-    final hits = ws.recall(thread, query);
-    final memories = ws.rankedMemories(query, project?['id']);
-    panel<void>(
-      'What I remember',
+  Future<void> correctOwnMessage(String thread, Data m) async {
+    var words = '${m['body']}';
+    final yes = await panel<bool>(
+      'Correct this message',
       (c, u) => [
+        TextFormField(initialValue: words, minLines: 2, maxLines: 8, onChanged: (s) => u(() => words = s)),
+        const SizedBox(height: 6),
         Text(
-          '${_chatTitle(thread)} · ${memories.length} saved notes · ${hits.length} excerpts',
-          style: label,
-        ),
-        gap,
-        Text(
-          'Selected for your current draft. Messages can also use your creator profile, project details and the provider’s own session.',
+          'What was learned from the old words is replaced. Replies and drafts below keep their words.',
           style: small,
         ),
         gap,
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            FilledButton(
-              onPressed: () {
-                Navigator.pop(c);
-                memoryAndRoutines();
-              },
-              child: const Text('Manage memory'),
-            ),
-            OutlinedButton(
-              onPressed: () {
-                Navigator.pop(c);
-                recallPanel();
-              },
-              child: const Text('Search chats'),
-            ),
-            OutlinedButton(
-              onPressed: () {
-                Navigator.pop(c);
-                managerSettings();
-              },
-              child: const Text('Check-ins'),
-            ),
-          ],
+        FilledButton(
+          onPressed: words.trim().isEmpty ? null : () => Navigator.pop(c, true),
+          child: const Text('Save correction'),
         ),
-        gap,
-        if (memories.isEmpty && hits.isEmpty)
-          Text(
-            'Use /remember to save a preference. Shared conversation excerpts appear after a successful send.',
-            style: small,
-          ),
-        for (final m in memories) ...[
-          Text('${m["category"]} · ${m["status"]}', style: caption),
-          Text(clip(m['text'], 320)),
-          gap,
-        ],
-        for (final r in hits.reversed) ...[
-          Text(
-            '${r["speaker"]} · ${r["title"]} · ${r["at"].toString().split('T').first}',
-            style: caption,
-          ),
-          Text(r['text'], style: small),
-          gap,
-        ],
       ],
     );
+    if (yes != true) return;
+    if (ws.correctMessage(thread, '${m['id']}', words)) refresh();
+  }
+
+  Future<void> _chooseCheckInTopic() async {
+    final open = [for (final p in ws.projects) if (p['closed'] != true && effectiveProjectRoles(ws, p).activeRoles.contains(1)) p];
+    if (open.isEmpty) {
+      tell('Turn on the Researcher in a project first.');
+      return;
+    }
+    var topic = '', pid = '${open.first['id']}';
+    final yes = await panel<bool>(
+      'Topic to look up',
+      (c, u) => [
+        field('Public topic', (s) => u(() => topic = s), lines: 1),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final p in open)
+              ChoiceChip(
+                label: Text('${p['name']}'),
+                selected: pid == '${p['id']}',
+                onSelected: (_) => u(() => pid = '${p['id']}'),
+              ),
+          ],
+        ),
+        FilledButton(
+          onPressed: topic.trim().isEmpty ? null : () => Navigator.pop(c, true),
+          child: const Text('Allow this look-up'),
+        ),
+      ],
+    );
+    if (yes != true) return;
+    try {
+      ctrl.setCheckInResearch(projectId: pid, topic: topic);
+    } on FormatException catch (e) {
+      tell(e.message);
+    }
   }
 
   void managerSettings() {
@@ -215,6 +142,108 @@ extension _ManagerPanel on _DeskState {
             u(() {});
           },
         ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Founder check-in'),
+          subtitle: Text(
+            'One short question or idea from your own work. Off by default. It never posts.',
+            style: small,
+          ),
+          value: ws.eveningPrompt,
+          onChanged: (v) {
+            ws.setCheckIn(on: v);
+            refresh();
+            u(() {});
+          },
+        ),
+        if (ws.eveningPrompt) ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              OutlinedButton.icon(
+                icon: const Icon(Icons.schedule, size: 18),
+                label: Text('Ask at · ${clockLabel(ws.checkInTime)}'),
+                onPressed: () async {
+                  final t = await chooseTime(ws.checkInTime);
+                  if (t == null || !c.mounted) return;
+                  ws.setCheckIn(time: t);
+                  refresh();
+                  u(() {});
+                },
+              ),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.skip_next_outlined, size: 18),
+                label: const Text('Skip next'),
+                onPressed: () {
+                  ws.skipCheckIn(DateTime.now());
+                  tell('The next check-in is skipped.');
+                },
+              ),
+              OutlinedButton.icon(
+                icon: Icon(ws.heldReason('evening', DateTime.now(), quiet: false) == null ? Icons.pause_outlined : Icons.play_arrow_outlined, size: 18),
+                label: Text(ws.heldReason('evening', DateTime.now(), quiet: false) == null ? 'Pause' : 'Resume'),
+                onPressed: () {
+                  ws.heldReason('evening', DateTime.now(), quiet: false) == null ? ws.pauseCheckIn() : ws.resumeCheckIn();
+                  refresh();
+                  u(() {});
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final (days, name) in const [(1, 'Daily'), (3, 'Every 3 days'), (7, 'Weekly')])
+                ChoiceChip(
+                  label: Text(name),
+                  selected: ws.checkInEvery == days,
+                  onSelected: (_) {
+                    ws.setCheckIn(every: days);
+                    refresh();
+                    u(() {});
+                  },
+                ),
+            ],
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Draft privately if I do not answer'),
+            subtitle: Text(
+              'Uses one story you already cleared for sharing. Saves nothing if there is none.',
+              style: small,
+            ),
+            value: ws.privateDraftRule,
+            onChanged: (v) {
+              ws.setCheckIn(draftWhenQuiet: v);
+              refresh();
+              u(() {});
+            },
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Look up one topic if I do not answer'),
+            subtitle: Text(
+              ws.checkInResearch == null
+                  ? 'A free search of public videos, kept privately in a project. Nothing is drafted or posted.'
+                  : 'Looks up “${ws.checkInResearch!['topic']}” and keeps the results privately in ${ws.find('${ws.checkInResearch!['projectId']}')?['name'] ?? 'its project'}.',
+              style: small,
+            ),
+            value: ws.checkInResearch != null,
+            onChanged: (v) async {
+              if (v) {
+                await _chooseCheckInTopic();
+              } else {
+                ctrl.setCheckInResearch();
+              }
+              if (!c.mounted) return;
+              refresh();
+              u(() {});
+            },
+          ),
+          gap,
+        ],
         for (final (key, name, fallback) in const [
           ('quietHoursStart', 'Quiet from', 22 * 60),
           ('quietHoursEnd', 'Quiet until', 8 * 60),
@@ -274,7 +303,7 @@ extension _ManagerPanel on _DeskState {
           contentPadding: EdgeInsets.zero,
           title: const Text('Daily brief in Main Chat'),
           subtitle: Text(
-            'Local data only. Includes your weekly and monthly reviews.',
+            'Comes with your first message of the day, at any hour. Includes your weekly and monthly reviews.',
             style: small,
           ),
           value: ws.dailyEnabled,
@@ -285,21 +314,9 @@ extension _ManagerPanel on _DeskState {
             if (v) unawaited(ctrl.runChecks());
           },
         ),
-        OutlinedButton.icon(
-          icon: const Icon(Icons.access_time, size: 18),
-          label: Text('Brief time · ${ws.dailyTime} local'),
-          onPressed: () async {
-            final t = await chooseTime(ws.dailyMinute);
-            if (t == null || !c.mounted) return;
-            ws.data['dailyMinute'] = t;
-            refresh();
-            u(() {});
-          },
-        ),
-        gap,
         ...reviewDayControls(u),
         Text(
-          'Checks run while the app is open or in the Windows tray. If you miss the time, the app checks again later that day.',
+          'The brief checks your projects and their public topics when you write. Other checks run while the app is open or in the Windows tray.',
           style: caption,
         ),
         gap,
@@ -316,7 +333,7 @@ extension _ManagerPanel on _DeskState {
             icon: const Icon(Icons.add, size: 18),
             label: const Text('Schedule a chat task'),
           ),
-          for (final job in ctrl.schedules) ...[
+          for (final job in ctrl.schedules.where(CreatorSchedule.isTurn)) ...[
             gap,
             pane(
               Column(
@@ -326,12 +343,15 @@ extension _ManagerPanel on _DeskState {
                     contentPadding: EdgeInsets.zero,
                     title: Text(job['name']),
                     subtitle: Text(
-                      '${job["cadence"]} · ${_time(job["minute"])}\n${job["status"]}',
+                      job['status'] == 'paused_migration'
+                          ? 'Paused after upgrade · Create a new schedule with an explicit scope.'
+                          : '${job["cadence"]} · ${_time(job["minute"])}\n${job["status"]}',
                       style: caption,
                     ),
                     value: job['enabled'] == true,
                     onChanged:
-                        job['cadence'] == 'Once' && job['lastDay'] != null ||
+                        job['status'] == 'paused_migration' ||
+                            job['cadence'] == 'Once' && job['lastDay'] != null ||
                             job['model'] != ctrl.activeModel
                         ? null
                         : (v) {
@@ -503,7 +523,15 @@ extension _ManagerPanel on _DeskState {
                 SelectableText(r['text'], style: small),
                 Wrap(
                   children: [
-                    TextButton(
+                    if (isHistoricalSpecialistThread(ws, r['thread'] as String))
+                      TextButton(
+                        onPressed: () {
+                          Navigator.pop(c);
+                          _openThreadKey(r['thread'] as String);
+                        },
+                        child: const Text('Open read-only history'),
+                      )
+                    else TextButton(
                       onPressed: () {
                         Navigator.pop(c);
                         input.text = [

@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../platform/runtime_paths.dart';
+
 typedef FoundNumber = ({int value, bool rounded, String line});
 
 /// Reads the text in a picture with the reader built into Windows. The picture
@@ -29,7 +31,7 @@ $result = Wait ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
 $result.Lines | ForEach-Object { $_.Text }
 ''';
     final res = await Process.run(
-      'powershell.exe',
+      RuntimePaths.windowsPowerShell,
       ['-NoProfile', '-NonInteractive', '-Command', script],
       environment: {'CA_PICTURE': path.replaceAll('/', r'\')},
       stdoutEncoding: utf8,

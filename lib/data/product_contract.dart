@@ -1,8 +1,7 @@
 part of 'workspace.dart';
 
-/// Fixed user-facing project roster for this upgrade (R6, R24–R29).
-/// Analyst and Social manager stay as internal capabilities behind the manager.
-const productRoster = [0, 1, 4, 5, 6];
+/// New workspaces start with the manager visible.
+const productRoster = [0];
 
 const roleAbout = [
   'I run this project’s plan, coordinate specialists, and bring decisions and blockers to you.',
@@ -79,6 +78,7 @@ extension ProductContract on Workspace {
         if ((draft[key]?.toString() ?? '').trim().isNotEmpty) key: 'creator-confirmed',
     };
     data['profile'] = next;
+    learnFromProfile();
     if ((draft['hours'] ?? '').toString().trim().isNotEmpty) {
       data['briefHoursNote'] = draft['hours'];
     }
@@ -171,7 +171,7 @@ extension ProductContract on Workspace {
 
   /// R11: a one-off request is not a standing preference.
   bool isOneOffRequest(String text) {
-    return RegExp(
+    return oneOffCue.hasMatch(text) || RegExp(
       r'\b(just this once|for this (?:email|draft|post|message)|one[- ]off|only this time|today only)\b',
       caseSensitive: false,
     ).hasMatch(text);
@@ -297,12 +297,18 @@ extension ProductContract on Workspace {
     post['updatedAt'] = now();
     // An approval covers the exact text the owner saw.
     for (final a in approvals) {
+      if (a['variantId'] != null &&
+          (a['itemId'] != post['itemId'] ||
+              a['destination']?.toString().toLowerCase() != channel.toLowerCase())) {
+        continue;
+      }
       if (a['preview'] == previous && (a['status'] == 'pending' || a['status'] == 'approved')) {
         a['status'] = 'superseded';
         a['note'] = 'The $channel draft changed';
         a['resolvedAt'] = now();
       }
     }
+    indexFounderDraft(post);
   }
 
   /// R17: cluster repeated audience requests into one labeled experiment.

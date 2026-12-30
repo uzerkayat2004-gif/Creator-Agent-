@@ -9,7 +9,7 @@ import '../platform/voice_call.dart';
 class CallScreen extends StatefulWidget {
   const CallScreen({super.key, required this.call, required this.onApprovals});
 
-  final VoiceCall call;
+  final CallSession call;
   final VoidCallback onApprovals;
 
   @override
@@ -17,7 +17,7 @@ class CallScreen extends StatefulWidget {
 }
 
 class _CallScreenState extends State<CallScreen> {
-  VoiceCall get call => widget.call;
+  CallSession get call => widget.call;
 
   @override
   void initState() {
@@ -33,6 +33,15 @@ class _CallScreenState extends State<CallScreen> {
     } else {
       setState(() {});
     }
+  }
+
+  Future<void> _endCall() async {
+    try {
+      await call.end();
+    } catch (_) {}
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) navigator.pop();
   }
 
   @override
@@ -89,11 +98,15 @@ class _CallScreenState extends State<CallScreen> {
                   CallPhase.speaking => 'Speaking',
                   CallPhase.muted => 'Muted',
                   CallPhase.dropped => 'Call dropped',
-                  CallPhase.unavailable => 'No microphone',
+                  CallPhase.unavailable =>
+                    call.note.toLowerCase().contains('microphone')
+                        ? 'No microphone'
+                        : "Call couldn't start",
                   CallPhase.ended => 'Call ended',
                 },
                 style: label.copyWith(fontSize: 18),
               ),
+              Text(call.voiceLabel, style: caption),
               if (call.heard.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Text(
@@ -138,12 +151,12 @@ class _CallScreenState extends State<CallScreen> {
                     ),
                   if (phase == CallPhase.speaking || phase == CallPhase.thinking)
                     OutlinedButton(
-                      onPressed: () => unawaited(call.onPhrase('stop')),
+                      onPressed: () => unawaited(call.stopSpeaking()),
                       child: const Text('Stop'),
                     ),
                   FilledButton.icon(
                     style: FilledButton.styleFrom(backgroundColor: coral),
-                    onPressed: () => unawaited(call.end()),
+                    onPressed: () => unawaited(_endCall()),
                     icon: const Icon(Icons.call_end_rounded, size: 18),
                     label: const Text('End call'),
                   ),

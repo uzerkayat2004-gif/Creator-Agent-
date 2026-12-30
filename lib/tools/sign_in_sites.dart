@@ -8,6 +8,7 @@ const signInSites = <String, String>{
   'instagram': 'Instagram',
   'facebook': 'Facebook',
   'tiktok': 'TikTok',
+  'threads': 'Threads',
 };
 
 const _hosts = <String, String>{
@@ -19,6 +20,7 @@ const _hosts = <String, String>{
   'instagram.com': 'instagram',
   'facebook.com': 'facebook',
   'tiktok.com': 'tiktok',
+  'threads.net': 'threads',
 };
 
 final _signInPage = RegExp(
@@ -43,6 +45,7 @@ Map<String, dynamic>? signInAsked(
   String project = 'home',
   String role = 'creator-manager',
 }) {
+  if (result['anonymous'] == true) return null;
   final asked = result['signIn'];
   if (asked is Map && signInSites.containsKey(asked['site']))
     return Map<String, dynamic>.from(asked);

@@ -6,7 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   for (final size in [const Size(1280, 720), const Size(360, 760)]) {
-    testWidgets('Profile, private drafts and independent changes $size', (
+    testWidgets('Private drafts and independent changes $size', (
       t,
     ) async {
       t.view.devicePixelRatio = 1;
@@ -16,6 +16,7 @@ void main() {
       addTearDown(t.view.resetPhysicalSize);
       addTearDown(t.view.resetDevicePixelRatio);
       final w = Workspace(sqlite3.openInMemory());
+      w.profile['name'] = 'Mia';
       await t.pumpWidget(CreatorApp(w));
       await t.pumpAndSettle();
       Future<void> hit(String text) async {
@@ -27,17 +28,6 @@ void main() {
         await t.pumpAndSettle();
       }
 
-      await t.tap(find.byTooltip('Settings (Ctrl+,)'));
-      await t.pumpAndSettle();
-      await hit('Creator profile');
-      await t.enterText(find.byType(TextField).last, 'Mia');
-      await hit('Next');
-      for (int i = 0; i < 12; i++) {
-        await hit('Skip');
-      }
-      await hit('Review summary');
-      await hit('Save profile');
-      expect(w.profile['name'], 'Mia');
       await hit('Draft a post');
       await t.enterText(
         find.byType(TextFormField).first,

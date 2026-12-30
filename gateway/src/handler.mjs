@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { consume, remaining } from './quota.mjs';
 import { assertPublicHttpUrl } from './ssrf.mjs';
 import {
@@ -12,6 +12,7 @@ import {
 } from './oauth.mjs';
 import {
   enqueueJob,
+  allowPhoneResearch,
   listJobs,
   pairComplete,
   pairRemove,
@@ -19,11 +20,137 @@ import {
   pairStatus,
   syncPull,
   syncPush,
+  ownerOf,
   workerTick,
 } from './sync.mjs';
+import { loadStore, saveStore } from './store.mjs';
 import { syncErase, syncExchange } from './shared.mjs';
+import { cancelResearch, researchEnabled } from './research.mjs';
 
-const installs = new Map();
+// A companion gateway runs no model, publishing or paid adapter routes.
+const companionTools = new Set([
+  'pair_start','pair_complete','pair_status','pair_remove','sync_push',
+  'sync_pull','sync_exchange','sync_erase','job_list','job_enqueue',
+  'research_cancel','research_phone',
+]);
+
+// Results by install and request id, so a request delivered twice does its
+// work once. Kept in memory only: replies are never written to disk here, and
+// a restart forgets them.
+const answered = new Map();
+const REQUEST_TTL_MS = 24 * 60 * 60 * 1000;
+const REQUEST_LIMIT = 2000;
+const RESULT_LIMIT = 256 * 1024;
+
+function sorted(value) {
+  if (Array.isArray(value)) return value.map(sorted);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().map((k) => [k, sorted(value[k])]));
+  }
+  return value;
+}
+
+export function resetRequestsForTests() {
+  answered.clear();
+}
+
+/** Calls that change something outside the gateway: their ids outlive a restart. */
+const lasting = new Set(['publish']);
+const RECEIPT_LIMIT = 4096;
+
+function remember(key, row) {
+  const store = loadStore();
+  const kept = Object.entries(store.requests || {}).filter(([, r]) => Date.now() - r.at < 30 * 86400000).slice(-500);
+  store.requests = Object.fromEntries(kept);
+  if (row) store.requests[key] = row;
+  else delete store.requests[key];
+  saveStore(store);
+}
+
+const unknown = (error) => ({
+  ok: false,
+  outcomeUnknown: true,
+  error: error || 'This was started earlier and its outcome is not known. Check the destination before sending it again.',
+});
+
+/**
+ * Runs `work` once per (install, requestId). The same id with the same input
+ * and the same owner gets the first result; the same id with anything else is
+ * refused. A known failure may be tried again. A failure after the outside
+ * call began is kept as unknown and is never run again under that id. A
+ * request without an id runs as before.
+ */
+async function once(installId, kind, body, work) {
+  const id = body.requestId;
+  if (id === undefined || id === null) return work();
+  if (typeof id !== 'string' || !/^[\w.:-]{8,128}$/.test(id)) {
+    const err = new Error('requestId is not valid.');
+    err.status = 400;
+    throw err;
+  }
+  const { requestId, ...input } = body;
+  // The owner is part of the input: after a link changes, an old id reuses nothing.
+  const owner = ownerOf(loadStore(), installId);
+  const hash = createHash('sha256').update(`${kind}|${owner}|${JSON.stringify(sorted(input))}`).digest('hex');
+  const key = `${installId}:${id}`;
+  const keep = kind === 'tool' && lasting.has(String(body.tool || ''));
+  const now = Date.now();
+  for (const [k, v] of answered) {
+    if (now - v.at > REQUEST_TTL_MS || answered.size > REQUEST_LIMIT) answered.delete(k);
+    else break;
+  }
+  const refuse = () => {
+    const err = new Error('This request id was already used for something else.');
+    err.status = 409;
+    throw err;
+  };
+  const seen = answered.get(key);
+  if (seen) {
+    if (seen.hash !== hash) refuse();
+    const first = await seen.result.catch((err) => {
+      if (err.uncertain) return unknown(err.message);
+      throw err;
+    });
+    return { ...first, requestId: id, repeated: true };
+  }
+  if (keep) {
+    const saved = loadStore().requests?.[key];
+    if (saved) {
+      if (saved.hash !== hash) refuse();
+      // Started before a restart: finished with a receipt, or never heard of again.
+      return { ...(saved.result || unknown()), requestId: id, repeated: true };
+    }
+    remember(key, { hash, at: now });
+  }
+  let full;
+  const entry = { hash, at: now, result: null };
+  entry.result = (async () => {
+    full = await work();
+    // A large result is not kept; a repeat is told it ran instead of running again.
+    return JSON.stringify(full).length > RESULT_LIMIT
+      ? { ok: false, alreadyDone: true, error: 'This already ran. Its result is no longer kept.' }
+      : full;
+  })();
+  entry.result.catch(() => {});
+  answered.set(key, entry);
+  try {
+    await entry.result;
+  } catch (err) {
+    if (err.uncertain) {
+      if (keep) remember(key, { hash, at: now, result: unknown(err.message) });
+      throw err;
+    }
+    // A known failure did nothing, so the same id may try again.
+    answered.delete(key);
+    if (keep) remember(key, null);
+    throw err;
+  }
+  if (keep) {
+    const small = JSON.stringify(full).length <= RECEIPT_LIMIT;
+    remember(key, { hash, at: now, result: small ? full : { ok: false, alreadyDone: true, error: 'This already ran. Its result is no longer kept.' } });
+  }
+  return { ...full, requestId: id };
+}
 
 function json(status, body) {
   return {
@@ -70,6 +197,10 @@ function bearer(req) {
 
 export async function handle(req) {
   const url = new URL(req.url, 'http://gateway.local');
+  const companion = process.env.GATEWAY_COMPANION_ONLY === '1';
+  if (companion && !['/health','/v1/install','/v1/quota','/v1/tool'].includes(url.pathname)) {
+    return json(403, {ok:false, error:'Unavailable in companion mode.'});
+  }
   if (req.method === 'GET' && (url.pathname === '/oauth/callback' || url.pathname === '/v1/oauth/callback')) {
     const out = await oauthCallback(url);
     return {
@@ -83,7 +214,9 @@ export async function handle(req) {
     return json(200, {
       ok: true,
       service: 'creator-agent-gateway',
-      keys: {
+      publicResearch: researchEnabled(),
+      companionOnly: companion,
+      keys: companion ? {} : {
         exa: Boolean(process.env.EXA_API_KEY),
         youtube: Boolean(process.env.YOUTUBE_DATA_API_KEY),
         ideogram: Boolean(process.env.IDEOGRAM_API_KEY),
@@ -95,10 +228,14 @@ export async function handle(req) {
 
   if (req.method === 'POST' && url.pathname === '/v1/install') {
     const body = await readBody(req);
-    const installId = String(body.installId || randomBytes(12).toString('hex'));
+    // Existing signed tokens remain valid. A registration secret is distinct
+    // from the identifier in a receipt or token. Never mint for a supplied ID.
+    const input = body?.installId;
+    const seed = typeof input === 'string' && /^[A-Za-z0-9_-]{43}$/.test(input)
+      ? input : randomBytes(32).toString('base64url');
+    const installId = createHmac('sha256', secret()).update('device:' + seed).digest('hex');
     const token = mintInstallToken(installId);
-    installs.set(installId, { createdAt: Date.now() });
-    return json(200, { ok: true, installId, token, quota: remaining(installId) });
+    return json(200, { ok: true, installId, token, companionOnly: companion, quota: remaining(installId) });
   }
 
   const installId = verifyInstallToken(bearer(req));
@@ -110,10 +247,20 @@ export async function handle(req) {
 
   if (req.method === 'POST' && url.pathname === '/v1/tool') {
     const body = await readBody(req);
+    if (companion && (!companionTools.has(body?.tool) ||
+        (body.tool === 'job_enqueue' && body.args?.kind !== 'research'))) {
+      return json(403, {ok:false, error:'Unavailable in companion mode.'});
+    }
+    // These endpoints have live permissions and their own conflict or job
+    // keys. A previously cached reply must never outlive a phone grant.
     try {
-      const result = await runTool(installId, body);
+      if (['pair_status','job_list','sync_pull','sync_exchange'].includes(body?.tool)) {
+        return json(200, await runTool(installId, body));
+      }
+      const result = await once(installId, 'tool', body, () => runTool(installId, body));
       return json(200, result);
     } catch (err) {
+      if (err.uncertain) return json(502, unknown(err.message));
       return json(err.status || 400, { ok: false, error: err.message });
     }
   }
@@ -121,8 +268,10 @@ export async function handle(req) {
   if (req.method === 'POST' && url.pathname === '/v1/chat') {
     const body = await readBody(req);
     try {
-      consume(installId, 'chat', 1);
-      const result = await runChat(body);
+      const result = await once(installId, 'chat', body, () => {
+        consume(installId, 'chat', 1);
+        return runChat(body);
+      });
       return json(200, result);
     } catch (err) {
       return json(err.status || 400, { ok: false, error: err.message });
@@ -195,6 +344,10 @@ async function runTool(installId, body) {
       return enqueueJob(args, installId);
     case 'job_list':
       return listJobs(installId);
+    case 'research_cancel':
+      return cancelResearch(installId, args.id);
+    case 'research_phone':
+      return allowPhoneResearch(installId, args.enabled);
     case 'worker_tick':
       return { ok: true, ran: workerTick().ran };
     case 'adapter_render':
@@ -538,6 +691,19 @@ async function adapterRender(args) {
   };
 }
 
+/** A send that got no usable answer may still have gone out. */
+async function sendOut(url, init, read = (res) => res.json()) {
+  try {
+    const res = await fetch(url, init);
+    return { res, data: await read(res) };
+  } catch (cause) {
+    throw Object.assign(new Error('The platform did not answer, so this may or may not have been posted.'), {
+      uncertain: true,
+      cause,
+    });
+  }
+}
+
 async function publish(args) {
   const provider = String(args.provider || '');
   const token = String(args.accessToken || '').trim();
@@ -573,12 +739,11 @@ async function publish(args) {
     if (!start.ok) throw new Error(`YouTube upload start HTTP ${start.status}`);
     const location = start.headers.get('location');
     const bytes = Buffer.from(args.mediaBase64, 'base64');
-    const uploaded = await fetch(location, {
+    const { res: uploaded, data } = await sendOut(location, {
       method: 'PUT',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'video/mp4' },
       body: bytes,
     });
-    const data = await uploaded.json();
     if (!uploaded.ok) throw new Error(data.error?.message || `YouTube upload HTTP ${uploaded.status}`);
     return {
       ok: true,
@@ -592,7 +757,7 @@ async function publish(args) {
     };
   }
   if (provider === 'linkedin') {
-    const res = await fetch('https://api.linkedin.com/v2/ugcPosts', {
+    const { res, data } = await sendOut('https://api.linkedin.com/v2/ugcPosts', {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'X-Restli-Protocol-Version': '2.0.0' },
       body: JSON.stringify({
@@ -606,18 +771,16 @@ async function publish(args) {
         },
         visibility: { 'com.linkedin.ugc.MemberNetworkVisibility': 'PUBLIC' },
       }),
-    });
-    const data = await res.json().catch(() => ({}));
+    }, (r) => r.json().catch(() => ({})));
     if (!res.ok) throw new Error(data.message || `LinkedIn HTTP ${res.status}`);
     return { ok: true, receipt: { id: data.id, provider: 'linkedin', verified: true } };
   }
   if (provider === 'x') {
-    const res = await fetch('https://api.twitter.com/2/tweets', {
+    const { res, data } = await sendOut('https://api.twitter.com/2/tweets', {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify({ text: body.slice(0, 280) }),
     });
-    const data = await res.json();
     if (!res.ok) throw new Error(data.detail || data.title || `X HTTP ${res.status}`);
     return { ok: true, receipt: { id: data.data?.id, provider: 'x', verified: true } };
   }

@@ -192,7 +192,7 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
 
   Future<void> _addShot() async {
     String visual = '', narration = '', captionText = '', assetStatus = 'needed';
-    int durationSec = 6;
+    num? durationSec = 6;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -221,13 +221,18 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
                   onChanged: (v) => captionText = v,
                 ),
                 gap,
-                Text('Duration · ${durationSec}s'),
-                Slider(
-                  min: 2,
-                  max: 20,
-                  divisions: 18,
-                  value: durationSec.toDouble(),
-                  onChanged: (v) => u(() => durationSec = v.round()),
+                TextFormField(
+                  initialValue: '6',
+                  decoration: InputDecoration(
+                    labelText: 'Duration (seconds)',
+                    errorText: durationSec == null ? 'Use one frame to one hour.' : null,
+                  ),
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (v) => u(() {
+                    final seconds = num.tryParse(v);
+                    durationSec = seconds != null && seconds >= 1 / 30 && seconds <= 3600
+                        ? seconds : null;
+                  }),
                 ),
                 Wrap(
                   spacing: 6,
@@ -246,7 +251,7 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
             FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
+              onPressed: durationSec == null ? null : () => Navigator.pop(ctx, true),
               child: const Text('Add scene'),
             ),
           ],
@@ -314,10 +319,10 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
     final sources = ws.projectSources(p);
     final shots = ws.projectShots(p);
     final covers = ws.projectCovers(p);
-    final totalSec = shots.fold<int>(
+    final totalSec = shots.fold<num>(
       0,
-      (sum, s) => sum + ((s['durationSec'] as num?)?.toInt() ?? 0),
-    );
+      (sum, s) => sum + (s['durationSec'] as num? ?? 0),
+    ).round();
     final neededCount = shots.where((s) => s['assetStatus'] == 'needed').length;
 
     return Dialog(
@@ -428,9 +433,9 @@ class _ShortsProductionPanelState extends State<ShortsProductionPanel> {
                                           visualDensity: VisualDensity.compact,
                                           icon: Icon(by < 0 ? Icons.remove : Icons.add, size: 18),
                                           onPressed: () {
-                                            final now = (shots[i]['durationSec'] as num?)?.toInt() ?? 4;
-                                            final next = (now + by).clamp(2, 15);
-                                            if (next == now) return;
+                                            final now = shots[i]['durationSec'] as num? ?? 4;
+                                            final next = now + by;
+                                            if (next < 1 / 30 || next > 3600) return;
                                             shots[i]['durationSec'] = next;
                                             ws.replaceProjectShots(p, shots);
                                             _commit();

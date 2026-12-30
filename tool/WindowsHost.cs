@@ -13,9 +13,9 @@ using System.Linq;
 [assembly: AssemblyProduct("Creator Agent")]
 [assembly: AssemblyCompany("Uzer Kayat")]
 [assembly: AssemblyDescription("Creator Agent")]
-[assembly: AssemblyVersion("0.15.2.0")]
-[assembly: AssemblyFileVersion("0.15.2.25")]
-[assembly: AssemblyInformationalVersion("0.15.2")]
+[assembly: AssemblyVersion("0.18.0.2040")]
+[assembly: AssemblyFileVersion("0.18.0.2040")]
+[assembly: AssemblyInformationalVersion("0.18.0+2040")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 Uzer Kayat")]
 
 sealed class CreatorWindow : Form {
@@ -41,6 +41,8 @@ sealed class CreatorWindow : Form {
     static extern bool FlutterDesktopViewControllerHandleTopLevelWindowProc(IntPtr c, IntPtr h, int m, IntPtr w, IntPtr l, out IntPtr result);
     [DllImport("user32.dll")] static extern IntPtr SetParent(IntPtr child, IntPtr parent);
     [DllImport("user32.dll")] static extern bool MoveWindow(IntPtr h, int left, int top, int w, int height, bool repaint);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int index, int value);
     [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr h);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attr, ref int value, int size);
@@ -72,6 +74,7 @@ sealed class CreatorWindow : Form {
     bool flushingBrowser;
     bool browserFlushed;
     bool allowExit;
+    bool trayHintShown;
 
     public CreatorWindow(bool minimized) {
         Environment.SetEnvironmentVariable("CREATOR_BROWSER_EXIT_EVENT", browserExit);
@@ -89,7 +92,7 @@ sealed class CreatorWindow : Form {
         menu.Items.Add("Quit", null, (s, e) => { allowExit = true; Close(); });
         tray = new NotifyIcon {
             Icon = Icon,
-            Text = "Creator Agent",
+            Text = Text,
             ContextMenuStrip = menu,
             Visible = true
         };
@@ -136,6 +139,8 @@ sealed class CreatorWindow : Form {
         if (controller == IntPtr.Zero) throw new Exception("Could not create the application window.");
         child = FlutterDesktopViewGetHWND(FlutterDesktopViewControllerGetView(controller));
         SetParent(child, Handle);
+        // Without WS_CLIPSIBLINGS a Flutter frame paints over the video above it.
+        SetWindowLong(child, -16, GetWindowLong(child, -16) | 0x04000000);
         UpdateChild();
         playerMessages = OnPlayerMessage;
         FlutterDesktopMessengerSetCallback(FlutterDesktopEngineGetMessenger(instance), "studio.creator/player", playerMessages, IntPtr.Zero);
@@ -184,7 +189,6 @@ sealed class CreatorWindow : Form {
         base.OnResize(e);
         if (WindowState == FormWindowState.Minimized) {
             if (player != null) player.Run(new[] { "pause" });
-            Hide();
         }
     }
 
@@ -193,6 +197,10 @@ sealed class CreatorWindow : Form {
             e.Cancel = true;
             if (player != null) player.Run(new[] { "pause" });
             Hide();
+            if (!trayHintShown && tray != null) {
+                trayHintShown = true;
+                tray.ShowBalloonTip(4000, "Creator Agent is still running", "Double-click this icon to open it. Right-click and choose Quit to close it.", ToolTipIcon.Info);
+            }
             return;
         }
         // Tray Quit and app updates can destroy Flutter before Dart's async
@@ -273,7 +281,12 @@ sealed class VideoSurface {
     System.Windows.Interop.HwndSource window;
     System.Windows.Controls.MediaElement media;
     bool playing = true;
-    volatile string state = "0\t0\t0\t0\t0\tok";
+    // The window stays hidden, so the app's still shows, until a frame is up.
+    bool opened, shown;
+    int[] rect;
+    double start;
+    readonly System.Diagnostics.Stopwatch waited = new System.Diagnostics.Stopwatch();
+    volatile string state = "0\t0\t0\t0\t0\tok\t0";
 
     public VideoSurface(IntPtr parent, string path, Action refocus) {
         this.refocus = refocus;
@@ -293,7 +306,7 @@ sealed class VideoSurface {
 
     void Post(Action work) {
         loop.BeginInvoke(new Action(() => {
-            try { work(); } catch { state = "0\t0\t0\t0\t0\tfailed"; }
+            try { work(); } catch { state = "0\t0\t0\t0\t0\tfailed\t0"; }
         }));
     }
 
@@ -312,7 +325,12 @@ sealed class VideoSurface {
         };
         bool failed = false;
         media.MediaFailed += (s, e) => { failed = true; playing = false; Report(true); };
-        media.MediaEnded += (s, e) => { playing = false; media.Pause(); };
+        media.MediaEnded += (s, e) => { playing = false; media.Pause(); Reveal(); };
+        media.MediaOpened += (s, e) => {
+            opened = true;
+            if (start > 0) media.Position = TimeSpan.FromMilliseconds(start);
+            waited.Start();
+        };
         var back = new System.Windows.Controls.Grid { Background = System.Windows.Media.Brushes.Black };
         back.Children.Add(media);
         back.MouseLeftButtonUp += (s, e) => { Toggle(); refocus(); };
@@ -322,6 +340,27 @@ sealed class VideoSurface {
         var clock = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         clock.Tick += (s, e) => { if (media == null) clock.Stop(); else Report(failed); };
         clock.Start();
+        // The position only moves once frames are being presented. A paused or
+        // stalled video is shown after a moment so it can never stay hidden.
+        var first = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(15) };
+        first.Tick += (s, e) => {
+            if (media == null || shown || failed) { first.Stop(); return; }
+            if (opened && (playing && media.Position.TotalMilliseconds > start || waited.ElapsedMilliseconds > (playing ? 3000 : 1500))) Reveal();
+        };
+        first.Start();
+    }
+
+    void Reveal() {
+        if (shown) return;
+        shown = true;
+        Show();
+        Report(false);
+    }
+
+    // Top of the siblings, no focus change, shown only once there is a frame.
+    void Show() {
+        if (window == null || rect == null) return;
+        SetWindowPos(window.Handle, IntPtr.Zero, rect[0], rect[1], rect[2], rect[3], (uint)(shown ? 0x0010 | 0x0040 : 0x0010));
     }
 
     void Report(bool failed) {
@@ -333,7 +372,8 @@ sealed class VideoSurface {
             length.ToString("0", plain),
             media.NaturalVideoWidth.ToString(plain),
             media.NaturalVideoHeight.ToString(plain),
-            failed ? "failed" : "ok"
+            failed ? "failed" : "ok",
+            shown ? "1" : "0"
         });
     }
 
@@ -345,8 +385,7 @@ sealed class VideoSurface {
     }
 
     public void Place(int x, int y, int w, int h) {
-        // Top of the siblings, no focus change, shown.
-        Post(() => { if (window != null) SetWindowPos(window.Handle, IntPtr.Zero, x, y, w, h, 0x0010 | 0x0040); });
+        Post(() => { rect = new[] { x, y, w, h }; Show(); });
     }
 
     public void Close() {
@@ -366,7 +405,10 @@ sealed class VideoSurface {
             if (media == null) return;
             if (c[0] == "play") { if (!playing) Toggle(); }
             else if (c[0] == "pause") { if (playing) Toggle(); }
-            else if (c[0] == "seek") media.Position = TimeSpan.FromMilliseconds(value);
+            else if (c[0] == "seek") {
+                if (!shown) start = value;
+                media.Position = TimeSpan.FromMilliseconds(value);
+            }
             else if (c[0] == "volume") media.Volume = value;
             else if (c[0] == "speed") media.SpeedRatio = value;
         });

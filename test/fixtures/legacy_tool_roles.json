@@ -59,10 +59,12 @@
  ],
  "ca_record_draft": [
   "M",
+  "P",
   "S"
  ],
  "ca_list_recent_drafts": [
   "M",
+  "P",
   "S"
  ],
  "ca_memory_search": [
@@ -110,6 +112,7 @@
  ],
  "ca_web_fetch": [
   "M",
+  "P",
   "R",
   "S"
  ],
@@ -121,10 +124,14 @@
   "U"
  ],
  "ca_youtube_channel": [
+  "M",
+  "P",
   "R",
   "A"
  ],
  "ca_youtube_transcript": [
+  "M",
+  "P",
   "R",
   "U"
  ],
@@ -144,8 +151,7 @@
   "R"
  ],
  "ca_add_source": [
-  "R",
-  "U"
+  "P"
  ],
  "ca_get_shots": [
   "P",
@@ -153,37 +159,46 @@
   "E"
  ],
  "ca_set_shots": [
+  "P",
   "U",
   "E"
  ],
  "ca_add_experiment": [
+  "P",
   "A"
  ],
  "ca_tts_generate": [
+  "P",
   "U",
   "E"
  ],
  "ca_transcribe_audio": [
+  "P",
   "U",
   "E"
  ],
  "ca_media_probe": [
+  "P",
   "E"
  ],
  "ca_extract_frames": [
+  "P",
   "E",
   "D"
  ],
  "ca_generate_cover": [
+  "P",
   "D"
  ],
  "ca_render_hyperframes": [
+  "P",
   "E"
  ],
  "ca_scaffold_remotion": [
   "E"
  ],
  "ca_assemble_timeline": [
+  "P",
   "U",
   "E"
  ],
@@ -248,12 +263,14 @@
   "D"
  ],
  "ca_media_search": [
+  "P",
   "R",
   "U",
   "E",
   "D"
  ],
  "ca_download_asset": [
+  "P",
   "R",
   "U",
   "E",
@@ -295,9 +312,11 @@
   "U"
  ],
  "ca_video_edit": [
+  "P",
   "E"
  ],
  "ca_render_diagram": [
+  "P",
   "A",
   "U",
   "D"
@@ -306,5 +325,41 @@
   "M",
   "R",
   "S"
+ ],
+ "ca_reschedule_task": [
+  "M",
+  "P"
+ ],
+ "ca_revise_draft": [
+  "M",
+  "P",
+  "S"
+ ],
+ "ca_propose_sources": [
+  "R"
+ ],
+ "ca_sign_in_request": [
+  "M",
+  "P"
+ ],
+ "ca_list_shared_folder": [
+  "M",
+  "P",
+  "R",
+  "A",
+  "S",
+  "U",
+  "E",
+  "D"
+ ],
+ "ca_copy_shared_file": [
+  "M",
+  "P",
+  "R",
+  "A",
+  "S",
+  "U",
+  "E",
+  "D"
  ]
 }

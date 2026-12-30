@@ -68,7 +68,7 @@ extension _PostingUi on _DeskState {
       at = at.add(const Duration(days: 1));
     }
     at = DateTime(at.year, at.month, at.day, 0, rule['from'] as int);
-    final drafts = ws.rows('posts').take(8).toList();
+    final drafts = ws.rows('posts').where((p) => FounderDrafts.draftChannels(p).contains(channel)).take(8).toList();
     panel<void>('What this rule covers', (c, u) => [
       Text('Checked as if it is ${day(at)} ${clockLabel(rule['from'] as int)}. Nothing is posted.', style: small),
       gap,
@@ -320,7 +320,7 @@ extension _PostingUi on _DeskState {
   Future<void> archiveProjectDialog(Data p) async {
     final waiting = ws.pendingApprovals.where((a) => a['projectId'] == p['id']).length;
     if (waiting > 0) {
-      tell('Decide the $waiting waiting approval${waiting == 1 ? '' : 's'} for this project in Activity first.');
+      tell('Decide the $waiting waiting approval${waiting == 1 ? '' : 's'} for this project in Approvals first.');
       return;
     }
     final posts = ws.rows('publications').where((j) =>

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:creator_agent/tools/browser_service.dart';
@@ -95,6 +94,87 @@ void main() {
       }
     }
   });
+  test('production routes use the workspace manager, not a specialist', () {
+    final main = routeCreatorTurn('make a cover', 'creator-manager');
+    expect(main.tools, contains('ca_delegate_to_role'));
+    expect(main.guidance, contains('Project manager'));
+
+    final manager = routeCreatorTurn('make a cover', 'project-manager');
+    expect(manager.tools, contains('ca_generate_cover'));
+    expect(manager.tools, isNot(contains('ca_delegate_to_role')));
+
+    final unavailable = routeCreatorTurn('make a cover', 'researcher');
+    expect(unavailable.guidance, contains('which capability is missing'));
+    expect(unavailable.guidance, isNot(contains('specialist')));
+  });
+
+  test('Monid readiness routes platform research automatically', () {
+    const ownerPrompt =
+        'Use Monid to find recent YouTube Shorts about Roman bridges';
+    final ready = routeCreatorTurn(
+      ownerPrompt,
+      'project-manager',
+      monidReady: true,
+    );
+    expect(ready.tools.take(4), [
+      'ca_social_search',
+      'ca_social_post',
+      'ca_social_transcript',
+      'ca_social_comments',
+    ]);
+    expect(ready.tools, contains('ca_youtube_search'));
+    expect(ready.guidance, contains('do not ask the creator first'));
+    expect(ready.guidance, contains('default YouTube'));
+
+    final notReady = routeCreatorTurn(ownerPrompt, 'project-manager');
+    expect(notReady.tools, isNot(contains(startsWith('ca_social_'))));
+    expect(notReady.tools, contains('ca_youtube_search'));
+    expect(
+      notReady.guidance,
+      contains(
+        'Monid is not connected; say so in one line and use the free direct tools.',
+      ),
+    );
+
+    final trending = routeCreatorTurn(
+      'research trending Shorts about Roman bridges',
+      'researcher',
+      monidReady: true,
+    );
+    expect(trending.tools.first, 'ca_social_search');
+    expect(trending.tools, contains('ca_youtube_search'));
+    final trendingWithoutMonid = routeCreatorTurn(
+      'research trending Shorts about Roman bridges',
+      'researcher',
+    );
+    expect(
+      trendingWithoutMonid.tools,
+      isNot(contains(startsWith('ca_social_'))),
+    );
+  });
+
+  test('generic Monid research is additive and Main Chat stays delegated', () {
+    final generic = routeCreatorTurn(
+      'research Roman bridge construction',
+      'project-manager',
+      monidReady: true,
+    );
+    expect(generic.tools, contains('ca_social_search'));
+    expect(generic.tools, contains('ca_web_search'));
+
+    final main = routeCreatorTurn(
+      'Use Monid to research my project',
+      'creator-manager',
+      monidReady: true,
+    );
+    expect(main.tools, [
+      'ca_list_projects',
+      'ca_find_project',
+      'ca_delegate_to_role',
+    ]);
+    expect(main.tools, isNot(contains('ca_social_search')));
+  });
+
   test('direct reads, browser, local UI and casual turns stay distinct', () {
     ToolRoute route(String prompt) =>
         routeCreatorTurn(prompt, 'creator-manager', followUp: true);
@@ -193,7 +273,7 @@ void main() {
     final ws = Workspace(sqlite3.openInMemory());
     final page = _Page(dir.path);
     final browser = _Browser(dataDir: dir.path);
-    final bridge = CreatorBridgeServer(dataDir: dir.path, 
+    final bridge = CreatorBridgeServer(dataDir: dir.path,
       workspace: ws,
       toolkit: page,
       browser: browser,

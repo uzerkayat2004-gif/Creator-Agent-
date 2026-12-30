@@ -7,10 +7,22 @@ import 'package:creator_agent/data/proactive.dart';
 import 'package:creator_agent/data/publishing.dart';
 import 'package:creator_agent/platform/update_service.dart';
 import 'package:creator_agent/data/workspace.dart';
+import 'package:creator_agent/platform/runtime_paths.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  test('the file dialog starts Windows PowerShell without PATH', () async {
+    final shell = RuntimePaths.windowsPowerShell;
+    expect(File(shell).isAbsolute, isTrue);
+    final result = await Process.run(
+      shell,
+      ['-NoProfile', '-NonInteractive', '-Command', "'ready'"],
+      environment: {'PATH': ''},
+    );
+    expect('${result.stdout}'.trim(), 'ready');
+  }, testOn: 'windows');
+
   late Workspace ws;
   late Directory dir;
 

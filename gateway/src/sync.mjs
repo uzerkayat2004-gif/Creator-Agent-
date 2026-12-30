@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { loadStore, saveStore } from './store.mjs';
+import { queueResearch, researchTick, researchEnabled, removeChecks } from './research.mjs';
 
 const pairTtlMs = 600000;
 const maxPairAttempts = 10;
@@ -13,6 +14,7 @@ export function ownerOf(store, installId) {
 export function pairStart(args, installId) {
   const code = randomBytes(4).toString('hex');
   const store = loadStore();
+  if (store.links[installId]) return {ok:false, error:'Only the original owner can pair another device.'};
   for (const [key, row] of Object.entries(store.pairs)) {
     if (Date.now() - row.createdAt > pairTtlMs) delete store.pairs[key];
   }
@@ -43,6 +45,9 @@ export function pairComplete(args, installId) {
   if (row.installId === installId) {
     return { ok: false, error: 'Enter this code on the other device.' };
   }
+  if (store.links[installId] || store.links[row.installId] || Object.values(store.links).includes(installId)) {
+    return {ok:false, error:'Disconnect the old pairing before switching workspaces.'};
+  }
   attempts.delete(installId);
   row.complete = true;
   row.peerInstallId = installId;
@@ -55,16 +60,39 @@ export function pairComplete(args, installId) {
 export function pairStatus(installId) {
   const store = loadStore();
   const owner = ownerOf(store, installId);
+  const grants = store.sync[owner]?.researchPhones ?? [];
   return {
     ok: true,
     linkedToOther: owner !== installId,
+    phoneResearch: owner === installId ? grants.length > 0 : grants.includes(installId),
+    ...(owner === installId ? {researchPeers: grants.length} : {}),
     peers: Object.values(store.links).filter((x) => x === owner).length,
   };
+}
+
+// Authorize only already paired devices. A later pairing never inherits access.
+export function allowPhoneResearch(owner, enabled) {
+  const store = loadStore();
+  const peers = Object.keys(store.links).filter(id => store.links[id] === owner);
+  if (store.links[owner] || typeof enabled !== 'boolean' ||
+      (enabled && (!researchEnabled() || !peers.length))) {
+    return {ok:false, error:'Enable the gateway worker and pair a phone from the desktop first.'};
+  }
+  const group = (store.sync[owner] ??= {version:0, records:{}});
+  group.researchPhones = enabled ? peers : [];
+  if (!enabled) removeChecks(store, j => j.installId === owner && !!j.phone);
+  saveStore(store);
+  return pairStatus(owner);
 }
 
 /** Unlinks this device, or every device linked to it when it owns the records. */
 export function pairRemove(installId) {
   const store = loadStore();
+  removeChecks(store, j => j.installId === installId || j.phone === installId);
+  const group = store.sync[ownerOf(store, installId)];
+  if (group?.researchPhones) {
+    group.researchPhones = store.links[installId] ? group.researchPhones.filter(id => id !== installId) : [];
+  }
   if (store.links[installId]) {
     delete store.links[installId];
   } else {
@@ -82,6 +110,7 @@ export function pairRemove(installId) {
 export function syncPush(args, deviceId) {
   const store = loadStore();
   const installId = ownerOf(store, deviceId);
+  if (installId !== deviceId) return {ok:false,error:'Only the desktop can update brief snapshots.'};
   const incoming = args.records && typeof args.records === 'object' ? args.records : {};
   const current = store.sync[installId] || { version: 0, records: {} };
   const conflicts = [];
@@ -115,6 +144,15 @@ export function syncPull(deviceId) {
 export function enqueueJob(args, deviceId) {
   const store = loadStore();
   const installId = ownerOf(store, deviceId);
+  if (args.kind === 'research') {
+    const phone = installId !== deviceId;
+    if (phone !== (args.fromPhone === true) ||
+        (phone && !store.sync[installId]?.researchPhones?.includes(deviceId))) {
+      return {ok:false, error:'Check phone access on the desktop.'};
+    }
+    return queueResearch(store, installId, args, Date.now(), phone ? deviceId : null);
+  }
+  if (args.kind && args.kind !== 'brief') return { ok: false, error: 'Unsupported job.' };
   const job = {
     id: randomBytes(6).toString('hex'),
     installId,
@@ -206,7 +244,7 @@ export function workerTick({ now = Date.now() } = {}) {
   const ran = [];
   const added = scheduleBriefs(store, now);
   for (const job of store.jobs) {
-    if (job.status !== 'queued') continue;
+    if (job.status !== 'queued' || job.kind === 'research') continue;
     if (job.kind === 'brief') {
       let brief = null;
       let error = 'Your PC has not synced any work yet.';
@@ -224,17 +262,25 @@ export function workerTick({ now = Date.now() } = {}) {
     ran.push(job);
   }
   if (ran.length || added) {
-    store.jobs = store.jobs.slice(-200);
+    const recent = new Set(store.jobs.filter(j => j.kind !== 'research').slice(-200));
+    store.jobs = store.jobs.filter(j => j.kind === 'research' || recent.has(j));
     saveStore(store);
   }
   return { ok: true, ran: ran.length, jobs: ran };
 }
 
 /** Install ids act as credentials, so a linked device never sees another one. */
-const publicJob = ({ installId, ...job }) => job;
+const publicJob = ({ installId, phone, ...job }) => phone ? {...job, fromPhone:true} : job;
 
 export function listJobs(deviceId) {
   const store = loadStore();
   const installId = ownerOf(store, deviceId);
-  return { ok: true, jobs: store.jobs.filter((j) => j.installId === installId).map(publicJob) };
+  return { ok: true, jobs: store.jobs.filter(j => j.installId === installId &&
+    (j.kind !== 'research' || deviceId === installId ||
+      (j.phone === deviceId && store.sync[installId]?.researchPhones?.includes(deviceId)))).map(publicJob) };
+}
+
+export async function runWorker() {
+  const { ran } = workerTick();
+  return { ran: ran + await researchTick() };
 }
