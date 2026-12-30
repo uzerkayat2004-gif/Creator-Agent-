@@ -349,6 +349,54 @@ void main() {
       other.dispose();
     },
   );
+  test(
+    'one edited platform stays blocked while its sibling finishes',
+    () async {
+      final x = make();
+      final linked = make(c: 'LinkedIn');
+      expect(x['group'], linked['group']);
+      o.decide(x, 'approve');
+      o.decide(linked, 'approve');
+      w.editDraft(post, 'LinkedIn', 'Reconsider this wording.');
+      await o.tick();
+      expect(x['state'], 'rehearsed');
+      expect(linked['state'], 'blocked');
+      expect(lab.sent, 1);
+      expect(lab.requests.single['path'], '/2/tweets');
+      expect(lab.requests.single['body'], isNot(contains('test launch')));
+      await o.tick();
+      expect(lab.sent, 1);
+    },
+  );
+  test('marking a draft private cancels eligibility', () async {
+    final x = make();
+    o.decide(x, 'approve');
+    post['private'] = true;
+    await o.tick();
+    expect(x['state'], 'blocked');
+    expect(() => make(), throwsStateError);
+    expect(lab.sent, 0);
+  });
+  test('restart does not reset the founder rule cap', () async {
+    final r = o.founderRule('alice', 'general');
+    for (var i = 0; i < 3; i++) {
+      final j = o.prepare(
+        post,
+        'X',
+        at: clock,
+        account: 'alice',
+        rule: r['id'],
+      );
+      o.decide(j, 'approve');
+      await o.tick();
+      expect(j['state'], i == 2 ? 'blocked' : 'rehearsed');
+      clock = clock.add(const Duration(days: 1));
+      w.dispose();
+      open();
+      post = w.rows('posts').single;
+    }
+    expect(lab.sent, 2);
+  });
   test('missed and paused slots do not run on wake', () async {
     final j = make(delay: 5);
     o.decide(j, 'approve');

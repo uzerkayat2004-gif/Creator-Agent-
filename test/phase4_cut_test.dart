@@ -1,5 +1,3 @@
-import 'package:creator_agent/engine/creator_ops.dart';
-
 import 'dart:io';
 
 import 'package:creator_agent/data/workspace.dart';
@@ -137,6 +135,13 @@ void main() {
     await o.tick();
     expect(j['state'], 'ready', reason: j['reason']);
     final out = o.exportSelected(j, root);
+    final folder = Platform.environment['PHASE4_EVIDENCE'];
+    if (folder != null) {
+      final saved = Directory('$folder/render')..createSync(recursive: true);
+      for (final f in out.listSync().whereType<File>()) {
+        f.copySync('${saved.path}/${f.uri.pathSegments.last}');
+      }
+    }
     expect(out.listSync().where((f) => f.path.endsWith('.mp4')), hasLength(1));
     expect(out.listSync().where((f) => f.path.endsWith('.zip')), isEmpty);
     final lab = o.prepare(
