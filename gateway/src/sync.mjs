@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { loadStore, saveStore } from './store.mjs';
+import { queueResearch, researchTick } from './research.mjs';
 
 const pairTtlMs = 600000;
 const maxPairAttempts = 10;
@@ -65,6 +66,7 @@ export function pairStatus(installId) {
 /** Unlinks this device, or every device linked to it when it owns the records. */
 export function pairRemove(installId) {
   const store = loadStore();
+  store.jobs = store.jobs.filter(j => j.kind !== 'research' || j.installId !== installId);
   if (store.links[installId]) {
     delete store.links[installId];
   } else {
@@ -115,6 +117,11 @@ export function syncPull(deviceId) {
 export function enqueueJob(args, deviceId) {
   const store = loadStore();
   const installId = ownerOf(store, deviceId);
+  if (args.kind === 'research') {
+    if (installId !== deviceId) return { ok: false, error: 'Only the owner can request research.' };
+    return queueResearch(store, installId, args);
+  }
+  if (args.kind && args.kind !== 'brief') return { ok: false, error: 'Unsupported job.' };
   const job = {
     id: randomBytes(6).toString('hex'),
     installId,
@@ -206,7 +213,7 @@ export function workerTick({ now = Date.now() } = {}) {
   const ran = [];
   const added = scheduleBriefs(store, now);
   for (const job of store.jobs) {
-    if (job.status !== 'queued') continue;
+    if (job.status !== 'queued' || job.kind === 'research') continue;
     if (job.kind === 'brief') {
       let brief = null;
       let error = 'Your PC has not synced any work yet.';
@@ -224,7 +231,8 @@ export function workerTick({ now = Date.now() } = {}) {
     ran.push(job);
   }
   if (ran.length || added) {
-    store.jobs = store.jobs.slice(-200);
+    const recent = new Set(store.jobs.filter(j => j.kind !== 'research').slice(-200));
+    store.jobs = store.jobs.filter(j => j.kind === 'research' || recent.has(j));
     saveStore(store);
   }
   return { ok: true, ran: ran.length, jobs: ran };
@@ -236,5 +244,11 @@ const publicJob = ({ installId, ...job }) => job;
 export function listJobs(deviceId) {
   const store = loadStore();
   const installId = ownerOf(store, deviceId);
-  return { ok: true, jobs: store.jobs.filter((j) => j.installId === installId).map(publicJob) };
+  return { ok: true, jobs: store.jobs.filter(j => j.installId === installId &&
+    (j.kind !== 'research' || deviceId === installId)).map(publicJob) };
+}
+
+export async function runWorker() {
+  const { ran } = workerTick();
+  return { ran: ran + await researchTick() };
 }

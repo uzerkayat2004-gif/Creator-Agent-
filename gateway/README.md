@@ -46,6 +46,18 @@ The PC shares nothing until you turn on one of two switches:
 
 Profile text, other chats, other drafts and private topics stay on the PC. Erasing everything on the PC also erases the gateway's copy.
 
+## Phase 5 development · background source checks
+
+This optional prototype supports a one-time English Wikipedia lookup of an explicitly confirmed public topic. It does not measure social trends, summarize a private project or publish. The existing desktop research routes are unchanged. A gateway on the same laptop will stop when the laptop sleeps or shuts down.
+
+For local development, run one Node 24 server on loopback with a private persistent GATEWAY_DATA_DIR, GATEWAY_RESEARCH=1 and GATEWAY_WORKER=1. Keep the server running. Its built-in timer checks for work every minute by default. Do not run another worker against the same JSON store. The queue requires a single writer. Do not expose the development gateway to the public internet or use a serverless process with temporary disk for this workflow.
+
+In a development build, open Settings → Connect a phone → Background source checks on the desktop connected to that server. Choose the next check, one hour or eight hours. Review the exact query and confirm. Refresh status to read the excerpts and source links or cancel a pending check. Each task requires separate consent. A queued job is not proof of remote execution. A local pause cannot withdraw a request already sent to an offline server. Cancelling an in-flight lookup cannot retract a query already received by Wikipedia.
+
+The worker claims one check per tick, expires checks over an hour late and retries unavailable sources once. Up to five checks can wait per device with twelve accepted per rolling day. Results are unverified leads, visible only to the owner device. The active worker prunes finished research after seven days. Removing the owner connection or erasing synced work clears its research queue. No account tokens from the desktop, chats or project files are included in the search. Paid search providers are never selected by this worker.
+
+Run node --test gateway/test/*.test.mjs from the project root. The integration test in test/phase5_research_test.dart starts a real loopback gateway, interrupts and restarts it with the same disk store, and replaces only the internet lookup with a fixture. It requires Node on PATH. No cloud deployment is required for this check.
+
 ## Cost sketch (planning figures)
 
 - Exa auto: about $7 / 1,000 searches. Cap 1,500/month ≈ $10.

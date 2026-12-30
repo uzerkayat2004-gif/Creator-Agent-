@@ -139,6 +139,55 @@ class PhoneLink {
 
   Future<Data> status() => _call('pair_status');
 
+  // This permission belongs to a single topic, not to phone sync, a chat
+  // transcript or a connected research account.
+  Future<Data> scheduleSourceCheck({
+    required String topic,
+    required DateTime when,
+    required String requestId,
+    required bool confirmed,
+  }) async {
+    final query = topic.trim();
+    final address = gateway.url;
+    bool allowed() => confirmed && !isReader && gateway.configured &&
+        address == gateway.url && _state['eraseDue'] != true &&
+        workspace.data['allPaused'] != true &&
+        !workspace.containsProtectedContent(query) &&
+        !workspace.carriesForgotten(query);
+    if (!allowed() || query.isEmpty || query.length > 160 ||
+        RegExp(r'[\x00-\x1f@]|https?:|www\.|(?:token|key|password)\s*[:=]|\w+_live_', caseSensitive: false).hasMatch(query) ||
+        SecretVault.redact(query) != query) {
+      return {'ok': false, 'error': 'Check sharing, pause settings and the public topic. Leave out private details, links and credentials.'};
+    }
+    final health = await gateway.health();
+    if (!allowed() || health['ok'] != true || health['publicResearch'] != true) {
+      return {'ok': false, 'error': 'Background research is unavailable. No topic sent.'};
+    }
+    return _call('job_enqueue', {
+      'kind': 'research',
+      'consent': 'public-wikipedia',
+      'requestId': requestId,
+      'payload': {'query': query, 'runAt': when.millisecondsSinceEpoch},
+    });
+  }
+
+  Future<Data> sourceChecks() async {
+    if (isReader || !gateway.configured) return {'ok': false};
+    final reply = await _call('job_list');
+    if (reply['ok'] != true || reply['jobs'] is! List) return {'ok': false};
+    return {
+      'ok': true,
+      'jobs': (reply['jobs'] as List).whereType<Data>()
+          .where((j) => j['kind'] == 'research' && j['payload'] is Map && j['runAt'] is int)
+          .toList().reversed.toList(),
+    };
+  }
+
+  Future<Data> cancelSourceCheck(String jobId) async {
+    if (isReader || !gateway.configured) return {'ok': false};
+    return _call('research_cancel', {'id': jobId});
+  }
+
   Future<String?> setBrief(bool on) async {
     final before = briefEnabled;
     _state['brief'] = on;

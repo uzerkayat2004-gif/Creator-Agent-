@@ -24,6 +24,7 @@ import {
 } from './sync.mjs';
 import { loadStore, saveStore } from './store.mjs';
 import { syncErase, syncExchange } from './shared.mjs';
+import { cancelResearch, researchEnabled } from './research.mjs';
 
 const installs = new Map();
 
@@ -203,6 +204,7 @@ export async function handle(req) {
     return json(200, {
       ok: true,
       service: 'creator-agent-gateway',
+      publicResearch: researchEnabled(),
       keys: {
         exa: Boolean(process.env.EXA_API_KEY),
         youtube: Boolean(process.env.YOUTUBE_DATA_API_KEY),
@@ -318,6 +320,8 @@ async function runTool(installId, body) {
       return enqueueJob(args, installId);
     case 'job_list':
       return listJobs(installId);
+    case 'research_cancel':
+      return cancelResearch(installId, args.id);
     case 'worker_tick':
       return { ok: true, ran: workerTick().ran };
     case 'adapter_render':

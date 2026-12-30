@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { handle } from './handler.mjs';
-import { workerTick } from './sync.mjs';
+import { runWorker } from './sync.mjs';
 
 const port = Number(process.env.PORT || 8787);
 const host = process.env.HOST || '127.0.0.1';
@@ -19,10 +19,10 @@ const server = http.createServer(async (req, res) => {
   }
 });
 server.listen(port, host, () => {
-  console.log(`Creator Agent gateway listening on http://${host}:${port}`);
+  console.log(`Creator Agent gateway listening on http://${host}:${server.address().port}`);
 });
 if (process.env.GATEWAY_WORKER !== '0') {
-  setInterval(() => {
-    try { workerTick(); } catch { /* keep the local gateway alive */ }
+  setInterval(async () => {
+    try { await runWorker(); } catch { console.error('Background work paused. Check gateway storage.'); }
   }, Number(process.env.WORKER_INTERVAL_MS || 60000));
 }

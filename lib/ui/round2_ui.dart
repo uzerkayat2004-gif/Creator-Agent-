@@ -424,6 +424,88 @@ extension _Round2Ui on _DeskState {
     if (project != null) enter(project);
   }
 
+  Future<void> _backgroundSources() async {
+    final link = ctrl.phoneLink;
+    var query = '';
+    var delay = 0;
+    var busy = false;
+    String? note;
+    List<Data> jobs = [];
+    final initial = await link.sourceChecks();
+    if (!mounted) return;
+    if (initial['ok'] == true) {
+      jobs = (initial['jobs'] as List).cast<Data>();
+    } else {
+      note = 'Could not load previous checks. Refresh before retrying.';
+    }
+    await panel<void>('Background source checks', (c, u) {
+      Future<void> run([Future<Data> Function()? action]) async {
+        if (busy) return;
+        u(() { busy = true; note = null; });
+        try {
+          final response = await action?.call();
+          final current = await link.sourceChecks();
+          if (!c.mounted) return;
+          if (current['ok'] == true) jobs = (current['jobs'] as List).cast<Data>();
+          if (response != null && response['ok'] != true) {
+            note = response['error']?.toString() ?? 'Request unconfirmed. Check the list before retrying.';
+          } else if (current['ok'] != true) {
+            note = 'Could not reload the queue. Refresh before retrying.';
+          }
+        } finally {
+          if (c.mounted) u(() => busy = false);
+        }
+      }
+      return [
+        Text('One public Wikipedia search per request. It runs on your connected server, even with this PC off if the server stays online. Results are leads to check, not verified facts or social trends.', style: small),
+        gap,
+        field('Public topic', (s) => query = s.trim()),
+        Wrap(spacing: 6, children: [
+          for (final h in [0, 1, 8])
+            ChoiceChip(label: Text(h == 0 ? 'Next check' : h == 1 ? 'In 1 hour' : 'In $h hours'),
+              selected: delay == h, onSelected: busy ? null : (_) => u(() => delay = h)),
+        ]),
+        gap,
+        FilledButton(
+          onPressed: busy ? null : () async {
+            final topic = query;
+            if (topic.isEmpty) {
+              u(() => note = 'Enter a public topic first.');
+              return;
+            }
+            final gateway = ctrl.gateway.url;
+            final agreed = await confirm('Share this public topic?',
+              '“$topic”\n\nThe topic goes to ${Uri.tryParse(gateway ?? '')?.host} and Wikipedia. No chats or files are included. The worker removes finished checks after seven days. Cancel here before going offline. Local pause cannot stop a disconnected server.',
+              'Schedule check');
+            if (!c.mounted || !agreed || gateway != ctrl.gateway.url) return;
+            await run(() => link.scheduleSourceCheck(topic: topic,
+              when: DateTime.now().add(Duration(hours: delay)), requestId: id(), confirmed: true));
+          },
+          child: const Text('Review source check'),
+        ),
+        TextButton(onPressed: busy ? null : () => run(), child: Text(busy ? 'Checking…' : 'Refresh status')),
+        if (note != null) Text(note!, style: small.copyWith(color: coral)),
+        for (final job in jobs) ...[
+          const Divider(),
+          Text('${job['payload']['query']}', style: label),
+          Text('${job['status']} · ${DateTime.fromMillisecondsSinceEpoch(job['runAt'] as int).toString().substring(0,16)} local', style: small),
+          if (const {'queued', 'running'}.contains(job['status']))
+            TextButton(onPressed: busy ? null : () => run(() => link.cancelSourceCheck('${job['id']}')),
+              child: const Text('Cancel check')),
+          if (job['result'] case final Map result) ...[
+            if (result['error'] != null) Text('${result['error']}', style: small),
+            if (result['results'] case final List rows) ...[
+              if (rows.isEmpty) const Text('No matching articles.'),
+              for (final row in rows.whereType<Map>())
+                Padding(padding: const EdgeInsets.only(top: 10),
+                  child: SelectableText("${row['title']}\n${row['excerpt']}\n${row['url']}")),
+            ],
+          ],
+        ],
+      ];
+    });
+  }
+
   Future<void> pairPhone() async {
     final link = ctrl.phoneLink;
     var address = ctrl.gateway.url ?? '';
@@ -507,6 +589,12 @@ extension _Round2Ui on _DeskState {
               child: const Text('Check now'),
             ),
           ] else ...[
+            OutlinedButton.icon(
+              onPressed: busy ? null : _backgroundSources,
+              icon: const Icon(Icons.travel_explore),
+              label: const Text('Background source checks'),
+            ),
+            gapLg,
             Text('Pair your phone', style: label),
             const SizedBox(height: 4),
             Text('Open Creator Agent on your phone, go to Settings, then Connect a phone, and enter this code.', style: small),
