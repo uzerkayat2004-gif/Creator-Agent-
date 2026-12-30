@@ -324,6 +324,8 @@ abstract final class CapabilityPolicy {
       ..._scenes,
       ..._drafts,
       _footage,
+      // Captions come from the recording being edited, on this device.
+      'ca_transcribe_audio',
     },
     WorkflowStage.production => {
       ..._lookup,

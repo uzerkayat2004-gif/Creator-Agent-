@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../platform/runtime_paths.dart';
 import '../tools/creator_toolkit.dart';
 import 'workspace.dart';
 
@@ -23,7 +24,7 @@ $d.Filter = "Notes and media|*.txt;*.md;*.pdf;*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.
 if ($d.ShowDialog() -eq "OK") { $d.FileName }
 ''';
       final res = await Process.run(
-        'powershell.exe',
+        RuntimePaths.windowsPowerShell,
         ['-NoProfile', '-STA', '-Command', script],
       );
       final path = res.stdout.toString().trim();
@@ -51,7 +52,7 @@ $d.ShowNewFolderButton = $false
 if ($d.ShowDialog() -eq "OK") { $d.SelectedPath }
 ''';
     final res = await Process.run(
-      'powershell.exe',
+      RuntimePaths.windowsPowerShell,
       ['-NoProfile', '-STA', '-Command', script],
       stdoutEncoding: utf8,
     );

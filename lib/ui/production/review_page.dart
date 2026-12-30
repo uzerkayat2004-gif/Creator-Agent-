@@ -179,7 +179,17 @@ class _ReviewPageState extends State<ReviewPage> {
                                   child: ChoiceChip(
                                     showCheckmark: false,
                                     selected: v == variant,
-                                    label: Text(v.destination),
+                                    label: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(v.destination),
+                                        Text(
+                                          ' · ${v.current.label} · '
+                                          '${v.approved ? 'Approved' : 'Not approved'}',
+                                          style: small,
+                                        ),
+                                      ],
+                                    ),
                                     avatar: v.approved
                                         ? Icon(
                                             Icons.check_circle_outline,

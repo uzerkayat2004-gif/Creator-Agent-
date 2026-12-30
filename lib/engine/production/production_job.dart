@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:crypto/crypto.dart';
 
 import '../../data/workspace.dart';
 import '../../data/workspace_contracts.dart';
@@ -9,6 +10,9 @@ import '../../tools/creator_toolkit.dart';
 import '../agent_controller.dart' show PrivateWork, CreatorSchedule;
 import '../capability_policy.dart';
 import '../turn_policy.dart';
+import 'automatic_covers.dart';
+import '../turn_evidence.dart';
+import 'direction.dart';
 import 'format_profiles.dart';
 import 'plan_import.dart';
 import 'revision_request.dart';
@@ -16,6 +20,16 @@ import 'timeline.dart';
 import 'timeline_ops.dart';
 import 'timeline_outputs.dart';
 import 'timeline_store.dart';
+
+/// The subject, not the order for it, goes on a cover.
+String coverTitle(String objective, String fallback) {
+  final asked = withoutOwnFootage(objective.isEmpty ? fallback : objective);
+  final topic = publicTopic(
+    RegExp(r'\babout\s+(.+)$', caseSensitive: false, dotAll: true).firstMatch(asked)?[1] ?? asked,
+  );
+  final title = topic.isEmpty ? fallback : topic;
+  return '${title[0].toUpperCase()}${title.substring(1)}';
+}
 
 /// The render step belongs to PrivateWork. It owns scheduling, retry budget,
 /// interruption recovery and the creator's ordinary pause and stop controls.
@@ -1097,7 +1111,9 @@ class ProductionJob {
           'A timeline output changed during checks.',
           'quality',
         );
-        _review(job, t, file);
+        final artwork = await _artwork(job, file, canvas, invoke);
+        check();
+        _review(job, t, file, artwork);
       }
       steps[2]['status'] = 'done';
       job['phase'] = preview ? 'preview_ready' : 'ready_for_review';
@@ -1159,7 +1175,58 @@ class ProductionJob {
     return matches.singleOrNull;
   }
 
-  void _review(Data job, Timeline t, File video) {
+  /// Two covers from this cut's own frames, when the creator asked for a cover.
+  Future<List<Data>> _artwork(
+    Data job,
+    File video,
+    Map canvas,
+    Future<Data> Function(String, Data) invoke,
+  ) async {
+    final item = ws.contentItem(job['itemId'])!;
+    final wanted = RegExp(
+      r'\b(?:a|an|the|two|with|new|its|and) (?:\w+ )?(?:covers?|thumbnails?)\b',
+      caseSensitive: false,
+    );
+    if (!owner.jobs.any(
+      (g) =>
+          g['itemId'] == item.id &&
+          g['workspaceId'] == item.workspaceId &&
+          wanted.hasMatch(creatorRequest('${g['request']}')),
+    )) {
+      return const [];
+    }
+    final frames = (await invoke('extract_frames', {'path': video.path, 'count': 2}))['frames'];
+    final result = <Data>[];
+    final title = coverTitle(item.objective, item.title);
+    for (final (index, palette) in const ['twilight', 'crimson'].indexed) {
+      final made = await invoke('generate_cover', {
+        'title': title,
+        'badge': 'Short',
+        'palette': palette,
+        'format': coverFormat(canvas),
+        if (frames is List && frames.length > index)
+          'backgroundImage': frames[index]['path'],
+      });
+      requireEdit(
+        made['ok'] == true && made['path'] is String,
+        'The cover could not be made. Retry the cut.',
+        'encode_failed',
+      );
+      final saved = await File(made['path']).copy(
+        '${video.parent.path}${Platform.pathSeparator}cover-${job['id']}-${index + 1}.png',
+      );
+      result.add({
+        'kind': index == 0 ? 'cover' : 'alternate_cover',
+        'path': saved.path,
+        'sha256': (await sha256.bind(saved.openRead()).first).toString(),
+        'alt': 'Cover ${index + 1}: $title',
+        'rightsStatus': 'creatorOwned',
+      });
+    }
+    return result;
+  }
+
+  void _review(Data job, Timeline t, File video, List<Data> artwork) {
     final post = _post(job);
     final label = job['variant'] as String? ?? 'Private review';
     final channel = post == null
@@ -1174,7 +1241,7 @@ class ProductionJob {
         .firstOrNull;
     final previous = revisions
         .where((r) => r.content['jobId'] == job['id'])
-        .firstOrNull;
+        .lastOrNull;
     requireEdit(
       previous == null || previous.id == current?.id,
       'Review the latest destination revision.',
@@ -1192,11 +1259,14 @@ class ProductionJob {
             'timelineVersion': t.version,
             'preview': video.path,
             'durationSec': t.frames / t.timebase.rate,
+            if (artwork.isNotEmpty)
+              'selectedCover': current?.content['selectedCover'] ?? 0,
           },
           outputManifest: [
             for (final row in current?.outputManifest ?? const <Data>[])
               if (row['kind'] != 'video' && row['timelineVersion'] == null) row,
             {'kind': 'video', 'path': video.path, 'timelineVersion': t.version},
+            for (final cover in artwork) {...cover, 'timelineVersion': t.version},
             for (final asset in (job['timelineAssets'] as List).skip(1))
               {
                 ...asset as Data,

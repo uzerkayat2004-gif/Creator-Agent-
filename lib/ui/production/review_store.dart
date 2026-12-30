@@ -545,6 +545,7 @@ class WorkspaceReviewStore implements ReviewStore {
       covers: covers,
       cover: content['selectedCover'] as int?,
       missingMedia: missingMedia,
+      cut: number is int && number > 0 ? number : null,
     );
   }
 }

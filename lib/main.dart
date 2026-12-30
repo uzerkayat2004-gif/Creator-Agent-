@@ -470,13 +470,14 @@ class _DeskState extends State<Desk> {
     }
   }
 
-  void tell(String t) {
+  void tell(String t, {SnackBarAction? action}) {
     if (mounted) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
             content: Text(t),
+            action: action,
             width: compact ? null : 440,
             duration: const Duration(seconds: 4),
           ),
@@ -1733,7 +1734,14 @@ class _DeskState extends State<Desk> {
       if (given == null && thread == k && input.text.trim().isEmpty) {
         input.text = s;
       }
-      if (res.message != null) tell(res.message!);
+      if (res.message != null) {
+        tell(
+          res.message!,
+          action: res.outcome == SendOutcome.engineUnavailable
+              ? SnackBarAction(label: 'Open Models', onPressed: modelSettings)
+              : null,
+        );
+      }
     } else if (res.message != null) {
       tell(res.message!);
     }
@@ -3941,7 +3949,7 @@ class _DeskState extends State<Desk> {
                 ),
               ),
             if (isHome)
-              productionStrip(ctrl, HomeWork.id) ?? homeWorkStrip(ctrl)
+              productionStrip(ctrl, HomeWork.id) ?? homeWorkStrip(ctrl, openModels: modelSettings)
             else if (agent == 0 && project != null)
               ?productionStrip(ctrl, project!['id'] as String),
             // Autocomplete strip for `/` commands & `@` specialist mentions.

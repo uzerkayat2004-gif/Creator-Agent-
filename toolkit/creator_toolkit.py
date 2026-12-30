@@ -517,6 +517,7 @@ def probe_capabilities(_args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
     chromium_exe = _find_chromium_exe()
     edge_tts_ok = has_py_mod("edge_tts") and has_py_mod("typing_extensions")
     pw_ok = has_py_mod("playwright") and chromium_exe is not None
+    speech_problem = _speech_problem(find_bin("whisper-cli"))
 
     tools = [
         {"id": "web_search", "name": "Web Search (Bing RSS + DDG + Wiki + HN)", "roles": ["Manager", "Researcher", "Analyst", "Social", "Producer"], "ready": True, "detail": "Stdlib key-free multi-source search"},
@@ -532,7 +533,7 @@ def probe_capabilities(_args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
         {"id": "read_pdf", "name": "PDF Text Extractor (pypdf)", "roles": ["Manager", "Researcher", "Producer"], "ready": has_py_mod("pypdf"), "detail": "pypdf text extraction" + (f" · nano-pdf slide editor={nano_pdf}" if nano_pdf else "") if has_py_mod("pypdf") else "Install pypdf"},
         {"id": "project_files", "name": "Sandboxed Project Files (list / read / write)", "roles": ["All roles"], "ready": True, "detail": "Locked strictly inside Outputs/<projectId>/"},
         {"id": "tts_generate", "name": "Voiceover", "roles": ["Producer", "Editor"], "ready": bool(find_bin("piper")) or edge_tts_ok or (os.name == "nt" and ffmpeg is not None), "detail": "Offline neural voice (Piper)" if find_bin("piper") else "Online neural voice" if edge_tts_ok else "Built-in Windows voice"},
-        {"id": "transcribe_audio", "name": "Whisper Captions (whisper.cpp / faster-whisper)", "roles": ["Producer", "Editor"], "ready": find_bin("whisper-cli") is not None or has_py_mod("faster_whisper"), "detail": "Bundled whisper.cpp small, then faster-whisper"},
+        {"id": "transcribe_audio", "name": "Whisper Captions (whisper.cpp / faster-whisper)", "roles": ["Producer", "Editor"], "ready": speech_problem is None or has_py_mod("faster_whisper"), "detail": speech_problem or "Bundled whisper.cpp small, then faster-whisper"},
         {"id": "video_edit", "name": "FFmpeg Editing (trim, reframe 9:16, captions, silence)", "roles": ["Editor"], "ready": ffmpeg is not None, "detail": f"ffmpeg={ffmpeg or 'missing'}"},
         {"id": "media_probe", "name": "Media Probe & Frame Extractor (FFmpeg)", "roles": ["Editor", "Designer"], "ready": ffmpeg is not None, "detail": f"ffmpeg={ffmpeg or 'missing'}, ffprobe={ffprobe or 'ffmpeg fallback'}"},
         {"id": "render_hyperframes", "name": "HyperFrames HTML->MP4 Renderer", "roles": ["Editor", "Producer"], "ready": pw_ok and ffmpeg is not None, "detail": f"Chromium ({Path(chromium_exe).name}) + FFmpeg" if chromium_exe else "Missing Chromium/Chrome"},
@@ -1741,7 +1742,7 @@ def fit_narration(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     if srt.is_file():
         captions = out_path.with_suffix(".srt")
         _scale_srt(srt, captions, 1 / speed)
-        result["captionsPath"] = str(captions)
+        result["captionsPath"] = str(_fit_srt(captions, out_path))
     return result
 
 
@@ -1782,6 +1783,60 @@ def clip_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     return {"ok": True, "path": str(out_path), "durationSec": round(total, 2), "peakDb": peak}
 
 
+def _fit_srt(raw: Path, media: Path) -> Path:
+    """A copy of recognised captions that stays inside the media and never overlaps.
+
+    The recogniser's own file is left as it was for diagnosis."""
+    duration = float((_ffmpeg_probe(media).get("format") or {}).get("duration") or 0)
+    if duration <= 0:
+        return raw
+    def sec(h: str, m: str, s: str, ms: str) -> float:
+        return int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000
+    text = raw.read_text(encoding="utf-8", errors="replace")
+    cues = sorted(
+        ((sec(*m.groups()[:4]), sec(*m.groups()[4:8]), m.group(9).strip()) for m in re.finditer(_SRT_CUE, text, re.S)),
+        key=lambda c: c[0],
+    )
+    cues = [c for c in cues if c[0] < duration and c[2]]
+    fitted, carried = [], []
+    for i, (start, end, words) in enumerate(cues):
+        end = min(end, duration, cues[i + 1][0] if i + 1 < len(cues) else duration)
+        carried.append(words)
+        if end <= start:
+            continue
+        fitted.append((start, end, " ".join(carried)))
+        carried = []
+
+    def stamp(t: float) -> str:
+        ms = int(t * 1000 + 1e-6)
+        return f"{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02},{ms%1000:03}"
+
+    out = raw.with_name(raw.stem + "-fitted.srt")
+    out.write_text("".join(f"{i}\n{stamp(a)} --> {stamp(b)}\n{words}\n\n" for i, (a, b, words) in enumerate(fitted, 1)), encoding="utf-8")
+    return out
+
+
+_VC_DLLS = ("vcruntime140.dll", "msvcp140.dll", "vcomp140.dll")
+
+
+def _speech_problem(whisper: str | None) -> str | None:
+    """The one thing missing for local captions, in words the creator can act on."""
+    if not whisper:
+        return "The speech engine (whisper-cli) is missing. Reinstall Creator Agent to restore it."
+    model = os.environ.get("CREATOR_AGENT_WHISPER_MODEL") or str(
+        Path(os.environ.get("CREATOR_AGENT_ENGINES") or ".") / "ggml-small.bin"
+    )
+    if not Path(model).is_file():
+        return f"The speech model ({Path(model).name}) is missing. Reinstall Creator Agent to restore it."
+    if os.name == "nt":
+        folders = [Path(whisper).parent, Path(os.environ.get("SystemRoot") or r"C:\Windows") / "System32"]
+        missing = [n for n in _VC_DLLS if not any((f / n).is_file() for f in folders)]
+        if missing:
+            return (f"Windows is missing {', '.join(missing)}. Install the Microsoft Visual C++ Redistributable (x64) "
+                    "from https://aka.ms/vs/17/release/vc_redist.x64.exe, then try again.")
+    return None
+
+
 def transcribe_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     media_path = Path(str(args.get("path") or ""))
     if not media_path.is_file():
@@ -1792,14 +1847,29 @@ def transcribe_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             Path(os.environ.get("CREATOR_AGENT_ENGINES") or ".") / "ggml-small.bin"
         )
         srt_base = out_dir / f"{safe_slug(media_path.stem)}-{int(time.time())}"
-        cmd = [whisper, "-m", model, "-f", str(media_path), "-osrt", "-of", str(srt_base), "-l", str(args.get("lang") or "en")]
+        audio = media_path
+        if media_path.suffix.lower() not in (".wav", ".mp3", ".flac", ".ogg"):
+            # whisper-cli reads audio only, so a video's sound is unpacked first.
+            audio = Path(str(srt_base) + ".wav")
+            subprocess.run(
+                [find_bin("ffmpeg") or "ffmpeg", "-y", "-v", "error", "-i", str(media_path),
+                 "-vn", "-ac", "1", "-ar", "16000", str(audio)],
+                capture_output=True, timeout=120,
+            )
+        cmd = [whisper, "-m", model, "-f", str(audio), "-osrt", "-of", str(srt_base), "-l", str(args.get("lang") or "en")]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        if audio != media_path:
+            audio.unlink(missing_ok=True)
         srt_path = Path(str(srt_base) + ".srt")
         if proc.returncode == 0 and srt_path.is_file():
             text = srt_path.read_text(encoding="utf-8", errors="replace")
-            return {"ok": True, "engine": "whisper.cpp", "srtPath": str(srt_path), "text": text[:8000], "model": "small"}
+            return {"ok": True, "engine": "whisper.cpp", "srtPath": str(_fit_srt(srt_path, media_path)), "rawSrtPath": str(srt_path), "text": text[:8000], "model": "small"}
     if not has_py_mod("faster_whisper"):
-        return {"ok": False, "error": "whisper.cpp and faster-whisper are both unavailable."}
+        problem = _speech_problem(whisper)
+        # STATUS_DLL_NOT_FOUND
+        if not problem and proc.returncode in (0xC0000135, -1073741515):
+            problem = "A speech library beside whisper-cli is missing. Reinstall Creator Agent to restore it."
+        return {"ok": False, "error": problem or "The speech engine could not read this recording."}
     model_size = str(args.get("model") or "small")
     if model_size not in ("tiny", "base", "small"):
         model_size = "small"
@@ -1820,7 +1890,8 @@ def transcribe_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         srt_path.write_text("\n".join(srt_lines), encoding="utf-8")
         return {
             "ok": True,
-            "srtPath": str(srt_path),
+            "srtPath": str(_fit_srt(srt_path, media_path)),
+            "rawSrtPath": str(srt_path),
             "language": info.language,
             "segments": seg_list[:120],
             "text": " ".join(x["text"] for x in seg_list)[:8000],
@@ -1964,13 +2035,16 @@ def generate_cover(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
 # 8. Editor: HyperFrames-style deterministic HTML/CSS -> MP4
 # ---------------------------------------------------------------------------
 
+_SRT_CUE = r"(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})[^\n]*\n(.*?)(?=\n\s*\n|\Z)"
+
+
 def _srt_cues(path: str, words_per_card: int = 6) -> list[dict[str, Any]]:
     """Spoken lines with their times, cut into cards short enough to read."""
     def sec(h: str, m: str, s: str, ms: str) -> float:
         return int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000
     text = Path(path).read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
     cues: list[dict[str, Any]] = []
-    for m in re.finditer(r"(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})[^\n]*\n(.*?)(?=\n\s*\n|\Z)", text, re.S):
+    for m in re.finditer(_SRT_CUE, text, re.S):
         start, end = sec(*m.groups()[:4]), sec(*m.groups()[4:8])
         words = m.group(9).split()
         if not words or end <= start:
@@ -2102,6 +2176,10 @@ def _build_hyperframes_html(title: str, shots: list[dict[str, Any]], theme: str 
             for j in range(0, len(words), 6):
                 span = s["end"] - s["start"]
                 cues.append({"start": s["start"] + span * j / len(words), "end": s["start"] + span * min(len(words), j + 6) / len(words), "text": " ".join(words[j:j + 6])})
+    # Captions stop with the picture and one card leaves before the next arrives.
+    cues = sorted((c for c in cues if c["start"] < total), key=lambda c: c["start"])
+    for cue, after in zip(cues, cues[1:] + [{"start": total}]):
+        cue["end"] = min(cue["end"], after["start"], total)
     # Never print the same words twice at once.
     for cue in cues:
         at = next((s for s in scenes if s["start"] <= (cue["start"] + cue["end"]) / 2 < s["end"]), None)

@@ -31,8 +31,15 @@ enum DesiredOutcome {
   export,
 }
 
-/// Read only the creator's own instruction, before the attachment envelope.
+/// A picked recording is named on its own envelope, which may precede the words.
+final _leadingMedia = RegExp(
+  r'^(?:\s*attached files?:[^\n]*?\((?:[a-z]:[\\/]|/)[^\n]*?\)\.)+',
+  caseSensitive: false,
+);
+
+/// Read only the creator's own instruction, outside the attachment envelope.
 String creatorRequest(String input) => unquoted(input)
+    .replaceFirst(_leadingMedia, '')
     .split(
       RegExp(
         r'(?:^|\n)\s*(?:attached files?|attachments?|(?:pasted )?(?:transcript|metadata|web ?page|file contents?|chat log))\s*:',
@@ -41,6 +48,23 @@ String creatorRequest(String input) => unquoted(input)
     )
     .first
     .trim();
+
+/// "From my footage" says where the pictures come from, not that the subject
+/// is personal or that the recording is evidence.
+String withoutOwnFootage(String text) => text.replaceAll(
+  RegExp(
+    r',?\s*\b(?:from|using|with|over) (?:my|our) (?:own )?(?:footage|recordings?|clips?|takes?|video)\b',
+    caseSensitive: false,
+  ),
+  '',
+);
+
+bool factualRequest(Direction d, String request) =>
+    d.kind == StoryKind.history ||
+    RegExp(
+      r'\b(?:factual|facts?|true story|history|historical)\b',
+      caseSensitive: false,
+    ).hasMatch(creatorRequest(request));
 
 bool conversationOnly(String input, {bool research = false}) {
   final text = creatorRequest(input);
@@ -1051,6 +1075,12 @@ bool personalMaterial(String text) =>
       caseSensitive: false,
     ).hasMatch(text);
 
+/// A source typed into Sources has an empty note and only the checked claim.
+String _sourceClaim(EvidenceRecord record) {
+  final excerpt = (record.excerpt ?? '').trim();
+  return excerpt.isNotEmpty ? excerpt : (record.supportedClaim ?? '').trim();
+}
+
 bool usableDirectionSource(
   Workspace ws,
   ContentItem item,
@@ -1065,7 +1095,7 @@ bool usableDirectionSource(
       )) {
     return false;
   }
-  final claim = (record.excerpt ?? record.supportedClaim ?? '').trim();
+  final claim = _sourceClaim(record);
   return !const {
         'disputed',
         'expired',
@@ -1120,7 +1150,7 @@ List<Data> reusableSources(
         ids.contains(r.id)) {
       continue;
     }
-    final claim = (r.excerpt ?? r.supportedClaim ?? '').trim();
+    final claim = _sourceClaim(r);
     if (claim.isEmpty ||
         ws.carriesForgotten(claim) ||
         ws.containsProtectedContent(claim) ||
@@ -1280,11 +1310,16 @@ Future<List<Data>> directionInputs(
         .substring(source.path.lastIndexOf('.'))
         .toLowerCase();
     final assetId = 'take-${hash.toString().substring(0, 24)}';
-    final dest = ws.resolveItemOutputFile(
-      root,
-      d.itemId,
-      'recordings/$assetId$ext',
-    );
+    if (assets.any((asset) => asset['assetId'] == assetId)) continue;
+    // A take label the creator put on the file stays on the copy, so a later
+    // "use take B" can find it. A copy already in use keeps its name.
+    final take = RegExp(r'take[ _-]?([a-z]|\d{1,2})$', caseSensitive: false)
+        .firstMatch(source.uri.pathSegments.last.replaceFirst(RegExp(r'\.[^.]*$'), ''))?[1]
+        ?.toLowerCase();
+    var dest = ws.resolveItemOutputFile(root, d.itemId, 'recordings/$assetId$ext');
+    if (take != null && !dest.existsSync()) {
+      dest = ws.resolveItemOutputFile(root, d.itemId, 'recordings/$assetId-take-$take$ext');
+    }
     dest.parent.createSync(recursive: true);
     if (!dest.existsSync()) await source.copy(dest.path);
     if (await sha256.bind(dest.openRead()).first != hash) {
@@ -1550,6 +1585,22 @@ Future<DirectionStep?> directProduction({
     );
     if (roles.length > 12) {
       return blocked('Choose up to twelve shot roles to check together.');
+    }
+    if (tools.contains('ca_transcribe_audio')) {
+      job['phase'] = 'transcribing';
+      for (final asset in assets) {
+        final heard = await tool('ca_transcribe_audio', {
+          'path': '$root${Platform.pathSeparator}${asset['path']}',
+        });
+        checkCurrent();
+        final srt = '${heard['srtPath'] ?? ''}'.replaceAll(r'\', '/');
+        final prefix = '${root.replaceAll(r'\', '/')}/';
+        // A silent or unreadable recording is still usable without captions.
+        if (heard['ok'] == true && srt.startsWith(prefix) && File(srt).lengthSync() > 0) {
+          asset['srtPath'] = srt.substring(prefix.length);
+        }
+      }
+      job['phase'] = 'analyzing';
     }
     final result = await tool('ca_analyze_footage', {
       'projectId': d.projectId,

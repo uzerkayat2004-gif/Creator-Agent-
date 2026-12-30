@@ -50,7 +50,7 @@ extension PhoneRequests on AgentController {
     if (!phoneLink.isReader) {
       return const SendResult(
         SendOutcome.engineUnavailable,
-        message: 'This needs the tools on your PC, and no AI is connected there. Nothing was sent. Your draft is kept.',
+        message: 'This needs the tools on your PC, and no AI is connected there. Open Models to connect Google or ChatGPT, then send it again. Nothing was sent. Your draft is kept.',
       );
     }
     _askPc(text, thread, messageId: messageId, retryUserMessageId: retryUserMessageId);

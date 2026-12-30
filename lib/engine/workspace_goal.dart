@@ -632,6 +632,14 @@ Future<Data> _runWorkspaceGoal(
             direction.kind == StoryKind.reaction && direction.outcome == DesiredOutcome.scriptOnly ||
             direction.kind == StoryKind.rehearsal || savedTimeline) {
           stage('planning');
+          if (!savedTimeline &&
+              !personalMaterial(withoutOwnFootage(creatorRequest(job['request']))) &&
+              const {DesiredOutcome.roughCut, DesiredOutcome.preview, DesiredOutcome.finish}.contains(direction.outcome) &&
+              factualRequest(direction, job['request'])) {
+            current = await work.checkSources(current, tool);
+            persist();
+            checkCurrent();
+          }
           try {
             final result = await directProduction(
               ws: ws, job: job, root: root, tool: tool, checkCurrent: checkCurrent,
@@ -949,13 +957,15 @@ Future<Data> _runWorkspaceGoal(
         }
         return needNarration('Narration unavailable. $detail');
       }
-      final srt = fileFrom(tts, {'.srt'}, field: 'captionsPath') ?? fileFrom(
-          await tool('ca_transcribe_audio', {'projectId': pid, 'path': path}),
-          {'.srt'},
-          field: 'srtPath',
-        );
+      var srt = fileFrom(tts, {'.srt'}, field: 'captionsPath');
+      var speechError = 'Check transcription capability.';
       if (srt == null) {
-        return needNarration('Timed captions could not be produced. Check transcription capability.');
+        final heard = await tool('ca_transcribe_audio', {'projectId': pid, 'path': path});
+        srt = fileFrom(heard, {'.srt'}, field: 'srtPath');
+        if (heard['error'] is String) speechError = SecretVault.redact('${heard['error']}');
+      }
+      if (srt == null) {
+        return needNarration('Timed captions could not be produced. $speechError');
       }
       parts.add({'path': path, 'srtPath': srt});
     }

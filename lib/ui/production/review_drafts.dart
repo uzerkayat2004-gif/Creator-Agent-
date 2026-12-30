@@ -198,7 +198,16 @@ extension _DraftReview on WorkspaceReviewStore {
     if (ws.contentVariant(variant.id)?.currentRevisionId != previous.id) {
       throw StateError('Cut changed');
     }
-    ws.commitRevision(
+    // A finished cut stays reviewable under its new revision, unapproved.
+    final cut = ctrl.work.jobs
+        .where(
+          (j) =>
+              j['timelineJob'] == true &&
+              j['id'] == previous.content['jobId'] &&
+              j['revisionId'] == previous.id,
+        )
+        .firstOrNull;
+    final next = ws.commitRevision(
       itemId: scope.itemId,
       variantId: variant.id,
       content: {...previous.content, 'selectedCover': command.cover},
@@ -206,7 +215,18 @@ extension _DraftReview on WorkspaceReviewStore {
       assetChecksums: previous.assetChecksums,
       outputManifest: previous.outputManifest,
       changeNotes: 'Selected cover ${command.cover! + 1}.',
+      approvalState: cut == null
+          ? PublicationState.draft
+          : PublicationState.privateReview,
     );
+    if (cut != null) {
+      cut.addAll({
+        'revisionId': next.id,
+        'version': next.version,
+        'status': 'awaiting_review',
+      });
+      ws.save();
+    }
     return const ReviewResult(message: 'Cover saved.');
   }
 }

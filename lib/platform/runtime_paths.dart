@@ -12,6 +12,11 @@ class RuntimePaths {
 
   static String get exeDir => File(Platform.resolvedExecutable).parent.path;
 
+  /// Windows PowerShell by full path, so it starts whatever PATH holds.
+  static String get windowsPowerShell =>
+      '${Platform.environment['SystemRoot'] ?? r'C:\Windows'}'
+      r'\System32\WindowsPowerShell\v1.0\powershell.exe';
+
   static List<String> get searchRoots {
     final roots = <String>[];
     final envRoot = Platform.environment['CREATOR_AGENT_RUNTIME'];

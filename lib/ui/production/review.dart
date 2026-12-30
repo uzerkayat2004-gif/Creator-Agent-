@@ -145,6 +145,7 @@ class ReviewVersion {
     this.notes = const [],
     this.warnings = const [],
     this.missingMedia = false,
+    this.cut,
   });
   final String id, title, copy, description, changed;
   final int number;
@@ -156,6 +157,12 @@ class ReviewVersion {
   final int? cover;
   final List<String> notes, warnings;
   final bool missingMedia;
+
+  /// The timeline this destination version was rendered from.
+  final int? cut;
+
+  String get label =>
+      cut == null ? 'Version $number' : 'Version $number · Timeline $cut';
 }
 
 typedef ReviewImage = ({String path, String alt});
