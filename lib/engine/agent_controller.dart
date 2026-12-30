@@ -431,7 +431,9 @@ class AgentController extends ChangeNotifier {
 
   EnginePhase get phase => engine.phase;
   bool get isConnected => engine.isReady;
-  bool get canConverse => engine.isReady || gateway.configured;
+  bool get canConverse => (phoneLink.isReader && phoneLink.sharing) ||
+      (engine.isReady && (Platform.isWindows || !gateway.companionOnly)) ||
+      (gateway.configured && !gateway.companionOnly);
   String get activeModel =>
       (workspace.data['activeOpenClawModel'] as String?) ?? '';
 
@@ -470,7 +472,9 @@ class AgentController extends ChangeNotifier {
         if (gateway.configured && (await gateway.health())['ok'] == true) {
           engine.setPhase(
             EnginePhase.ready,
-            'Your gateway is ready for this phone.',
+            gateway.companionOnly
+                ? 'Companion connected. AI requests wait for your paired PC.'
+                : 'Your gateway is ready for this phone.',
           );
           return;
         }
@@ -701,13 +705,16 @@ class AgentController extends ChangeNotifier {
   }
 
   Future<void> _syncGatewayEnv() async {
-    toolkit.gatewayUrl = gateway.url;
+    toolkit.gatewayUrl = null;
+    toolkit.gatewayToken = null;
     if (!gateway.configured) return;
+    final root = gateway.url;
     try {
-      toolkit.gatewayToken = await gateway.ensureToken();
-    } catch (_) {
-      toolkit.gatewayToken = vault.read('gateway-install-token');
-    }
+      final token = await gateway.ensureToken();
+      if (root != gateway.url || gateway.companionOnly) return;
+      toolkit.gatewayToken = token;
+      toolkit.gatewayUrl = root;
+    } catch (_) {}
   }
 
   /// Exchanges with the linked device, then runs what the phone asked for.
@@ -2210,6 +2217,12 @@ class AgentController extends ChangeNotifier {
     if (!engine.isReady ||
         !deviceOnly && !Platform.isWindows && gateway.configured) {
       if (gateway.configured && !deviceOnly) {
+        if (gateway.companionOnly) {
+          return SendResult(SendOutcome.engineUnavailable,
+            message: Platform.isWindows
+                ? 'Connect a local model in Models. The companion handles sync and public source checks.'
+                : 'Pair with the desktop and switch on Work from your phone. Your message stayed on this device.');
+        }
         if (review != null && !await approved(scopedPrompt)) {
           return const SendResult(
             SendOutcome.failed,

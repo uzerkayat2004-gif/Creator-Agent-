@@ -17,6 +17,9 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "studio.creator.creator_agent"
+        val review = System.getenv("CREATOR_AGENT_PHASE5_BUILD") == "1"
+        if (review) applicationIdSuffix = ".review5"
+        manifestPlaceholders["creatorLabel"] = if (review) "Creator Agent 5 Review" else "Creator Agent"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

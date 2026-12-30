@@ -311,7 +311,7 @@ extension _Round2Ui on _DeskState {
             : null;
         return [
           Text(
-            'Creator Agent $creatorAgentVersionLabel · Phases 3 + 4 · Local review',
+            'Creator Agent $creatorAgentVersionLabel · Phase 5 · Local review',
             style: label,
           ),
           Text(
@@ -426,6 +426,9 @@ extension _Round2Ui on _DeskState {
 
   Future<void> _backgroundSources() async {
     final link = ctrl.phoneLink;
+    var access = await link.status();
+    if (!mounted) return;
+    ({String topic, int hours, DateTime when, String key})? pending;
     var query = '';
     var delay = 0;
     var busy = false;
@@ -444,9 +447,10 @@ extension _Round2Ui on _DeskState {
         u(() { busy = true; note = null; });
         try {
           final response = await action?.call();
+          access = await link.status();
           final current = await link.sourceChecks();
           if (!c.mounted) return;
-          if (current['ok'] == true) jobs = (current['jobs'] as List).cast<Data>();
+          jobs = current['ok'] == true ? (current['jobs'] as List).cast<Data>() : [];
           if (response != null && response['ok'] != true) {
             note = response['error']?.toString() ?? 'Request unconfirmed. Check the list before retrying.';
           } else if (current['ok'] != true) {
@@ -457,7 +461,35 @@ extension _Round2Ui on _DeskState {
         }
       }
       return [
+        if (!link.isReader && !Platform.isAndroid && access['ok'] == true) ...[
+          Text('Phone access · ${access['researchPeers'] ?? 0} of ${access['peers']} paired', style: label),
+          Wrap(children: [
+            if (access['peers'] != access['researchPeers'] && access['peers'] != 0)
+              TextButton(onPressed: busy ? null : () async {
+                final server = ctrl.gateway.url;
+                if (await confirm('Allow paired phones?',
+                    'Currently paired phones can request public searches even when this PC is off. They share your daily limit. You can see and cancel their checks. They cannot see desktop checks.',
+                    'Allow searches') && c.mounted && server == ctrl.gateway.url) {
+                  await run(() => link.allowPhoneResearch(true));
+                }
+              }, child: const Text('Allow current phones')),
+            if (access['phoneResearch'] == true)
+              TextButton(onPressed: busy ? null : () async {
+                final server = ctrl.gateway.url;
+                if (await confirm('Stop phone searches?',
+                    'This cancels pending phone checks and erases their results on the server. Desktop searches are kept.',
+                    'Stop and erase') && c.mounted && server == ctrl.gateway.url) {
+                  await run(() => link.allowPhoneResearch(false));
+                }
+              }, child: const Text('Revoke and erase phone checks')),
+          ]),
+        ],
+        if (link.isReader && access['phoneResearch'] != true) ...[
+          Text('On the PC, open Background source checks and allow current phones. Refresh here after pairing.', style: small),
+          TextButton(onPressed: busy ? null : () => run(), child: const Text('Refresh access')),
+        ] else ...[
         Text('One public Wikipedia search per request. It runs on your connected server, even with this PC off if the server stays online. Results are leads to check, not verified facts or social trends.', style: small),
+        Text('Remote · 5 pending and 12 requests per day across devices. Phone topics and results are visible on the paired PC.', style: small),
         gap,
         field('Public topic', (s) => query = s.trim()),
         Wrap(spacing: 6, children: [
@@ -478,8 +510,17 @@ extension _Round2Ui on _DeskState {
               '“$topic”\n\nThe topic goes to ${Uri.tryParse(gateway ?? '')?.host} and Wikipedia. No chats or files are included. The worker removes finished checks after seven days. Cancel here before going offline. Local pause cannot stop a disconnected server.',
               'Schedule check');
             if (!c.mounted || !agreed || gateway != ctrl.gateway.url) return;
-            await run(() => link.scheduleSourceCheck(topic: topic,
-              when: DateTime.now().add(Duration(hours: delay)), requestId: id(), confirmed: true));
+            if (pending?.topic != topic || pending?.hours != delay) {
+              pending = (topic: topic, hours: delay,
+                  when: DateTime.now().add(Duration(hours: delay)), key: id());
+            }
+            final request = pending!;
+            await run(() async {
+              final reply = await link.scheduleSourceCheck(topic: request.topic,
+                  when: request.when, requestId: request.key, confirmed: true);
+              if (reply['ok'] == true) pending = null;
+              return reply;
+            });
           },
           child: const Text('Review source check'),
         ),
@@ -488,7 +529,7 @@ extension _Round2Ui on _DeskState {
         for (final job in jobs) ...[
           const Divider(),
           Text('${job['payload']['query']}', style: label),
-          Text('${job['status']} · ${DateTime.fromMillisecondsSinceEpoch(job['runAt'] as int).toString().substring(0,16)} local', style: small),
+          Text('Server · ${job['fromPhone'] == true ? 'Phone' : 'PC'} · ${job['status']} · ${DateTime.fromMillisecondsSinceEpoch(job['runAt'] as int).toString().substring(0,16)} local', style: small),
           if (const {'queued', 'running'}.contains(job['status']))
             TextButton(onPressed: busy ? null : () => run(() => link.cancelSourceCheck('${job['id']}')),
               child: const Text('Cancel check')),
@@ -501,6 +542,7 @@ extension _Round2Ui on _DeskState {
                   child: SelectableText("${row['title']}\n${row['excerpt']}\n${row['url']}")),
             ],
           ],
+        ],
         ],
       ];
     });
@@ -531,7 +573,9 @@ extension _Round2Ui on _DeskState {
       final connected = ctrl.gateway.configured;
       return [
         Text(
-          'Your phone and PC meet at your gateway, a small server you run. It also signs in your channels and writes your brief when the PC is off.',
+          ctrl.gateway.companionOnly
+              ? 'Private companion · Sync and public source checks only. AI work waits for the paired PC. This server cannot publish.'
+              : 'Connect both devices to the same private server. Background work requires that server to stay online.',
           style: small,
         ),
         gapLg,
@@ -587,6 +631,11 @@ extension _Round2Ui on _DeskState {
             OutlinedButton(
               onPressed: busy ? null : () => run(() => link.sync(force: true)),
               child: const Text('Check now'),
+            ),
+            OutlinedButton.icon(
+              onPressed: busy ? null : _backgroundSources,
+              icon: const Icon(Icons.travel_explore),
+              label: const Text('Background source checks'),
             ),
           ] else ...[
             OutlinedButton.icon(

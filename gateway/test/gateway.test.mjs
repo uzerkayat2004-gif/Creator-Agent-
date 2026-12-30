@@ -29,6 +29,38 @@ test('install token round-trips and rejects tampering', () => {
   assert.equal(verifyInstallToken(token + 'x'), null);
 });
 
+test('Device registration never accepts a workspace identifier as a login', async () => {
+  async function register(installId) {
+    const result = await handle(req('POST','/v1/install',{body:{installId}}));
+    return JSON.parse(result.body);
+  }
+  const secret = 'a'.repeat(43);
+  const first = await register(secret);
+  assert.notEqual(first.installId,secret);
+  assert.equal(verifyInstallToken(first.token),first.installId);
+  assert.equal((await register(secret)).installId,first.installId);
+  assert.notEqual((await register(first.installId)).installId,first.installId);
+});
+
+test('Companion mode denies paid, publishing and account operations', async () => {
+  const before = process.env.GATEWAY_COMPANION_ONLY;
+  process.env.GATEWAY_COMPANION_ONLY = '1';
+  try {
+    const token = mintInstallToken('private-device');
+    for (const tool of ['publish','account_read','search','worker_tick','job_enqueue','adapter_render']) {
+      const result = await handle(req('POST','/v1/tool',{token,body:{tool,args:{kind:'brief'}}}));
+      assert.equal(result.status,403);
+    }
+    assert.equal((await handle(req('POST','/v1/chat',{token}))).status,403);
+    assert.equal((await handle(req('GET','/oauth/callback'))).status,403);
+    assert.equal((await handle(req('POST','/v1/tool',{token,body:{tool:'pair_status'}}))).status,200);
+    assert.deepEqual(JSON.parse((await handle(req('GET','/health'))).body).keys,{});
+  } finally {
+    if (before == null) delete process.env.GATEWAY_COMPANION_ONLY;
+    else process.env.GATEWAY_COMPANION_ONLY=before;
+  }
+});
+
 test('tool calls require an install token', async () => {
   const out = await handle(req('POST', '/v1/tool', { body: { tool: 'search', args: { query: 'roman bridges' } } }));
   assert.equal(out.status, 401);

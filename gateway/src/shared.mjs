@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { loadStore, saveStore } from './store.mjs';
 import { ownerOf } from './sync.mjs';
+import { removeChecks } from './research.mjs';
 
 const tombstoneMs = 90 * 86400000;
 const maxPush = 500;
@@ -99,6 +100,7 @@ export function syncErase(deviceId) {
     return { ok: false, error: 'Only the PC that shares this work can erase it.' };
   }
   store.sync[deviceId] = { version: 0, records: {}, shared: fresh() };
+  removeChecks(store, j => j.installId === deviceId);
   store.jobs = store.jobs.filter((j) => j.installId !== deviceId);
   saveStore(store);
   return { ok: true };

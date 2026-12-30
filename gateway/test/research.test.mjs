@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { handle, mintInstallToken } from '../src/handler.mjs';
 import { loadStore, saveStore } from '../src/store.mjs';
-import { enqueueJob, pairStart, pairComplete, pairRemove, listJobs, runWorker, workerTick } from '../src/sync.mjs';
+import { enqueueJob, pairStart, pairComplete, pairRemove, pairStatus, allowPhoneResearch, listJobs, runWorker, workerTick } from '../src/sync.mjs';
 import { syncErase } from '../src/shared.mjs';
 import { researchTick, cancelResearch } from '../src/research.mjs';
 
@@ -140,4 +140,52 @@ test('no backlog burst, late work expires and briefs never evict pending researc
   await researchTick({now:now+3600001});
   assert.equal(calls.length,1);
   assert.equal(listJobs('owner').jobs.filter(j=>j.status==='failed').length,4);
+});
+test('Grant applies to paired devices only and cannot expand through another phone', async () => {
+  function link(id) {
+    assert.equal(pairComplete({code:pairStart({},'owner').code},id).ok,true);
+  }
+  const req = request({fromPhone:true});
+  const local = enqueueJob(request(),'owner');
+  link('phone-1');
+  assert.equal(enqueueJob(req,'phone-1').ok,false);
+  assert.equal(pairStart({},'phone-1').ok,false);
+  assert.equal(allowPhoneResearch('phone-1',true).ok,false);
+  assert.equal((await tool('research_phone',{enabled:true})).researchPeers,1);
+  const first = enqueueJob(req,'phone-1');
+  assert.equal(first.ok,true);
+  assert.notEqual(first.id,local.id);
+  assert.equal(cancelResearch('phone-1',local.id).ok,false);
+  link('phone-2');
+  assert.equal(pairStatus('phone-2').phoneResearch,false);
+  assert.equal(enqueueJob(req,'phone-2').ok,false);
+  allowPhoneResearch('owner',true);
+  assert.equal(listJobs('phone-2').jobs.length,0);
+  assert.equal(cancelResearch('phone-2',first.id).ok,false);
+  const second = enqueueJob(req,'phone-2');
+  assert.equal(listJobs('phone-1').jobs.length,1);
+  assert.equal(JSON.stringify(listJobs('owner')).includes('phone-1'),false);
+  assert.equal(cancelResearch('owner',second.id).ok,true);
+  pairRemove('phone-1');
+  assert.equal(enqueueJob(req,'phone-1').ok,false);
+  assert.equal(listJobs('owner').jobs.length,2);
+  link('phone-1');
+  assert.equal(pairStatus('phone-1').phoneResearch,false);
+  syncErase('owner');
+  assert.equal(pairStatus('phone-2').phoneResearch,false);
+});
+
+test('Revocation during a remote search aborts it and discards the late result', async () => {
+  pairComplete({code:pairStart({},'owner').code},'phone');
+  allowPhoneResearch('owner',true);
+  let done, signal;
+  globalThis.fetch = (_,opts) => { signal=opts.signal; return new Promise(resolve=>{done=resolve;}); };
+  assert.equal(enqueueJob(request({fromPhone:true}),'phone').ok,true);
+  const tick = researchTick({now});
+  allowPhoneResearch('owner',false);
+  assert.equal(signal.aborted,true);
+  done(ok());
+  await tick;
+  assert.equal(listJobs('owner').jobs.length,0);
+  assert.equal(listJobs('phone').jobs.length,0);
 });

@@ -12,6 +12,7 @@ import {
 } from './oauth.mjs';
 import {
   enqueueJob,
+  allowPhoneResearch,
   listJobs,
   pairComplete,
   pairRemove,
@@ -26,7 +27,12 @@ import { loadStore, saveStore } from './store.mjs';
 import { syncErase, syncExchange } from './shared.mjs';
 import { cancelResearch, researchEnabled } from './research.mjs';
 
-const installs = new Map();
+// A companion gateway runs no model, publishing or paid adapter routes.
+const companionTools = new Set([
+  'pair_start','pair_complete','pair_status','pair_remove','sync_push',
+  'sync_pull','sync_exchange','sync_erase','job_list','job_enqueue',
+  'research_cancel','research_phone',
+]);
 
 // Results by install and request id, so a request delivered twice does its
 // work once. Kept in memory only: replies are never written to disk here, and
@@ -191,6 +197,10 @@ function bearer(req) {
 
 export async function handle(req) {
   const url = new URL(req.url, 'http://gateway.local');
+  const companion = process.env.GATEWAY_COMPANION_ONLY === '1';
+  if (companion && !['/health','/v1/install','/v1/quota','/v1/tool'].includes(url.pathname)) {
+    return json(403, {ok:false, error:'Unavailable in companion mode.'});
+  }
   if (req.method === 'GET' && (url.pathname === '/oauth/callback' || url.pathname === '/v1/oauth/callback')) {
     const out = await oauthCallback(url);
     return {
@@ -205,7 +215,8 @@ export async function handle(req) {
       ok: true,
       service: 'creator-agent-gateway',
       publicResearch: researchEnabled(),
-      keys: {
+      companionOnly: companion,
+      keys: companion ? {} : {
         exa: Boolean(process.env.EXA_API_KEY),
         youtube: Boolean(process.env.YOUTUBE_DATA_API_KEY),
         ideogram: Boolean(process.env.IDEOGRAM_API_KEY),
@@ -217,10 +228,14 @@ export async function handle(req) {
 
   if (req.method === 'POST' && url.pathname === '/v1/install') {
     const body = await readBody(req);
-    const installId = String(body.installId || randomBytes(12).toString('hex'));
+    // Existing signed tokens remain valid. A registration secret is distinct
+    // from the identifier in a receipt or token. Never mint for a supplied ID.
+    const input = body?.installId;
+    const seed = typeof input === 'string' && /^[A-Za-z0-9_-]{43}$/.test(input)
+      ? input : randomBytes(32).toString('base64url');
+    const installId = createHmac('sha256', secret()).update('device:' + seed).digest('hex');
     const token = mintInstallToken(installId);
-    installs.set(installId, { createdAt: Date.now() });
-    return json(200, { ok: true, installId, token, quota: remaining(installId) });
+    return json(200, { ok: true, installId, token, companionOnly: companion, quota: remaining(installId) });
   }
 
   const installId = verifyInstallToken(bearer(req));
@@ -232,7 +247,16 @@ export async function handle(req) {
 
   if (req.method === 'POST' && url.pathname === '/v1/tool') {
     const body = await readBody(req);
+    if (companion && (!companionTools.has(body?.tool) ||
+        (body.tool === 'job_enqueue' && body.args?.kind !== 'research'))) {
+      return json(403, {ok:false, error:'Unavailable in companion mode.'});
+    }
+    // These endpoints have live permissions and their own conflict or job
+    // keys. A previously cached reply must never outlive a phone grant.
     try {
+      if (['pair_status','job_list','sync_pull','sync_exchange'].includes(body?.tool)) {
+        return json(200, await runTool(installId, body));
+      }
       const result = await once(installId, 'tool', body, () => runTool(installId, body));
       return json(200, result);
     } catch (err) {
@@ -322,6 +346,8 @@ async function runTool(installId, body) {
       return listJobs(installId);
     case 'research_cancel':
       return cancelResearch(installId, args.id);
+    case 'research_phone':
+      return allowPhoneResearch(installId, args.enabled);
     case 'worker_tick':
       return { ok: true, ran: workerTick().ran };
     case 'adapter_render':

@@ -126,7 +126,8 @@ void main() {
       expect(response['jobStatus'], 'queued');
       active.kill();
       await active.exitCode;
-      final fresh = client(await start(every: 100));
+      final host = await start(every: 100);
+      final fresh = client(host);
       Data? result;
       for (int i = 0; i < 50; i++) {
         final current = await fresh.sourceChecks();
@@ -152,6 +153,47 @@ void main() {
         ((await fresh.sourceChecks())['jobs'] as List).first['status'],
         'cancelled',
       );
+      final mobileWs = Workspace(sqlite3.openInMemory());
+      addTearDown(mobileWs.dispose);
+      final mobileVault = SecretVault(
+        (Directory('${dir.path}/phone')..createSync()).path,
+      );
+      final mobile = PhoneLink(
+        workspace: mobileWs,
+        vault: mobileVault,
+        gateway: GatewayClient(vault: mobileVault, baseUrl: host),
+      );
+      final code = await fresh.createCode();
+      expect(await mobile.enterCode(code['code']), isNull);
+      expect(mobile.isReader, isTrue);
+      expect((await mobile.sourceChecks())['ok'], isFalse);
+      expect((await fresh.allowPhoneResearch(true))['phoneResearch'], isTrue);
+      expect((await mobile.sourceChecks())['jobs'], isEmpty);
+      final phoneTime = DateTime.now();
+      Future<Data> phoneCheck() => mobile.scheduleSourceCheck(
+        topic: 'stone',
+        when: phoneTime,
+        requestId: 'integration-check-1',
+        confirmed: true,
+      );
+      final phoneJob = await phoneCheck();
+      expect(phoneJob['ok'], true);
+      expect(phoneJob['id'], isNot(response['id']));
+      expect((await phoneCheck())['id'], phoneJob['id']);
+      Data? found;
+      for (var i = 0; i < 50; i++) {
+        found = ((await mobile.sourceChecks())['jobs'] as List).single as Data;
+        if (found['status'] == 'completed') break;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      expect(found?['status'], 'completed');
+      expect(found?['fromPhone'], true);
+      expect(found?['attempts'], 1);
+      expect((await fresh.sourceChecks())['jobs'], hasLength(3));
+      expect((await fresh.allowPhoneResearch(false))['phoneResearch'], isFalse);
+      expect((await fresh.sourceChecks())['jobs'], hasLength(2));
+      expect((await mobile.sourceChecks())['ok'], false);
+      expect((await phoneCheck())['ok'], false);
     },
   );
 
@@ -180,6 +222,43 @@ void main() {
     expect(gateway.calls.last, {'tool': 'research_cancel', 'id': 'a'});
   });
 
+  test('Restricted mode blocks AI and adapter bodies before transmission, including after restart', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final calls = <String>[];
+    server.listen((req) async {
+      calls.add(req.uri.path);
+      await req.drain<void>();
+      req.response.headers.contentType = ContentType.json;
+      req.response.write(
+        jsonEncode({
+          'ok': true,
+          'companionOnly': true,
+          if (req.uri.path == '/v1/install') 'token': 'test-install',
+        }),
+      );
+      await req.response.close();
+    });
+    final vault = SecretVault(dir.path);
+    final client = GatewayClient(vault: vault);
+    final paired = PhoneLink(workspace: ws, vault: vault, gateway: client);
+    expect(await paired.connect('http://127.0.0.1:${server.port}'), isNull);
+    for (final gateway in [
+      client,
+      GatewayClient(vault: SecretVault(dir.path)),
+    ]) {
+      expect(gateway.companionOnly, isTrue);
+      expect((await gateway.chat('private draft'))['sent'], isFalse);
+      expect(
+        (await gateway.tool('publish', {'draft': 'private'}))['sent'],
+        isFalse,
+      );
+    }
+    expect(calls, ['/health', '/v1/install']);
+    expect((await paired.status())['ok'], isTrue);
+    expect(calls.last, '/v1/tool');
+  });
+
   test(
     'A paired reader cannot see, cancel or schedule owner lookups',
     () async {
@@ -187,7 +266,7 @@ void main() {
       await submit('stone');
       await link.sourceChecks();
       await link.cancelSourceCheck('a');
-      expect(gateway.calls, isEmpty);
+      expect(gateway.calls, everyElement(equals({'tool': 'pair_status'})));
     },
   );
 }

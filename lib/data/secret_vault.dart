@@ -140,7 +140,9 @@ class SecretVault {
   /// the retired gateway keys, are left behind.
   static final kept = [
     'gateway-url',
+    'gateway-companion',
     'gateway-install-id',
+    'gateway-install-address',
     'gateway-install-token',
     'elevenlabs-api-key',
     for (final p in ['x', 'linkedin', 'youtube']) ...[

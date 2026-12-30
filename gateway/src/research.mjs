@@ -11,7 +11,7 @@ const failure = error => ({ ok: false, error });
 export const researchEnabled = () => process.env.GATEWAY_RESEARCH === '1' &&
   !!process.env.GATEWAY_DATA_DIR && process.env.GATEWAY_WORKER !== '0';
 
-export function queueResearch(store, installId, args, now = Date.now()) {
+export function queueResearch(store, installId, args, now = Date.now(), phone = null) {
   if (!researchEnabled()) return failure('Enable research on a persistent gateway with its worker running.');
   const q = args.payload?.query;
   const due = args.payload?.runAt;
@@ -22,7 +22,7 @@ export function queueResearch(store, installId, args, now = Date.now()) {
       !Number.isSafeInteger(due)) return failure('Confirm a short public topic and a time.');
   const query = q.trim();
   const mine = store.jobs.filter(j => j.installId === installId && j.kind === 'research');
-  const prior = mine.find(j => j.request === request);
+  const prior = mine.find(j => j.request === request && (j.phone ?? null) === phone);
   if (prior) {
     if (prior.payload.query !== query || prior.runAt !== due) return failure('Request already used.');
     return { ok: true, id: prior.id, jobStatus: prior.status };
@@ -34,6 +34,7 @@ export function queueResearch(store, installId, args, now = Date.now()) {
   }
   const job = {
     id: randomUUID(), installId, kind: 'research', request,
+    ...(phone ? {phone} : {}),
     payload: { query }, runAt: due, createdAt: now,
     status: 'queued', attempts: 0, consent: 'public-wikipedia',
   };
@@ -42,9 +43,19 @@ export function queueResearch(store, installId, args, now = Date.now()) {
   return { ok: true, id: job.id, jobStatus: job.status };
 }
 
+export function removeChecks(store, match) {
+  store.jobs = store.jobs.filter(j => {
+    if (j.kind !== 'research' || !match(j)) return true;
+    running.get(j.id)?.abort();
+    return false;
+  });
+}
+
 export function cancelResearch(installId, id) {
   const store = loadStore();
-  const job = store.jobs.find(j => j.id === id && j.installId === installId && j.kind === 'research');
+  const owner = store.links[installId] || installId;
+  const job = store.jobs.find(j => j.id === id && j.installId === owner && j.kind === 'research' &&
+      (owner === installId || (j.phone === installId && store.sync[owner]?.researchPhones?.includes(installId))));
   if (!job || !active.has(job.status)) return failure('Check the current status before cancelling.');
   job.status = 'cancelled';
   job.finishedAt = Date.now();
