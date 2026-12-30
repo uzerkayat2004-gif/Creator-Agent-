@@ -629,17 +629,40 @@ final class CreatorOps {
         2;
   }
 
-  Future<void> tick() async {
+  static const unresolved = {'processing', 'incident', 'uncertain'};
+
+  void closeRehearsal(Data j) {
+    guard();
+    _check(
+      !busy &&
+          jobs.contains(j) &&
+          j['mode'] == 'rehearsal' &&
+          unresolved.contains(j['state']),
+      'Check the active rehearsal again.',
+    );
+    _event(
+      j,
+      'closed',
+      'Owner ended this simulation without confirming a result. Any pauses remain in effect.',
+    );
+  }
+
+  Future<void> tick({Data? receiptOnly}) async {
     if (busy || stopped) return;
     busy = true;
     try {
       for (final j in jobs.toList()) {
+        if (receiptOnly != null &&
+            (!identical(j, receiptOnly) ||
+                !{'sending', 'uncertain', 'processing'}.contains(j['state'])))
+          continue;
         if (held(j)) continue;
         if ({'sending', 'uncertain', 'processing'}.contains(j['state'])) {
           if (j['mode'] == 'rehearsal' &&
               _identity(j) &&
               j['approval'] == _signature(j)) {
-            final receipt = lab.lookup(j['attempt']);
+            final receipt =
+                lab.lookup(j['attempt']) ?? j['labReceipt'] as Data?;
             if (receipt != null) {
               _receipt(j, receipt);
             } else if (j['state'] == 'sending') {
@@ -652,6 +675,8 @@ final class CreatorOps {
           }
           continue;
         }
+        if (jobs.any((x) => same(x, j) && unresolved.contains(x['state'])))
+          continue;
         if (j['state'] != 'scheduled' || clock.isBefore(_time(j['at'])))
           continue;
         if (_time(j['expires']) !=
@@ -700,7 +725,15 @@ final class CreatorOps {
         _event(j, 'sending', 'Rehearsal only. Checking simulated result.');
         Data? receipt;
         try {
-          receipt = lab.submit(j);
+          receipt = lab.submit(
+            j,
+            onAccepted: (accepted) {
+              // Keep only the synthetic receipt. A new process can reconcile
+              // after this write even if delivery of the response is interrupted.
+              j['labReceipt'] = _clone(accepted);
+              w.save();
+            },
+          );
         } on Object {
           _event(j, 'uncertain', 'Missing confirmation. Lookup only.');
           return;
@@ -714,7 +747,12 @@ final class CreatorOps {
   }
 
   void _receipt(Data j, Data r) {
-    if (r['attempt'] != j['attempt'] ||
+    if (j['mode'] != 'rehearsal' ||
+        r['attempt'] != j['attempt'] ||
+        r['remote'] is! String ||
+        !(r['remote'] as String).startsWith('lab-') ||
+        (j['remote'] != null && j['remote'] != r['remote']) ||
+        r['published'] != j['attemptAt'] ||
         r['account'] != j['account'] ||
         r['visibility'] != j['visibility'] ||
         r['hash'] != j['approval'] ||
@@ -728,6 +766,7 @@ final class CreatorOps {
       return;
     }
     j['remote'] = r['remote'];
+    j['labReceipt'] = _clone(r);
     if (r['status'] == 'complete' && r['remote'] != null) {
       j['published'] = r['published'];
       _event(j, 'rehearsed', 'Simulation complete. No public post.');

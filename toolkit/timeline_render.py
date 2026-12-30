@@ -44,7 +44,17 @@ def atomic_text(path, contents):
     tmp = path.with_name(uuid4().hex + ".part")
     try:
         tmp.write_text(contents, encoding="utf-8")
-        tmp.replace(path)
+        # A Windows reader can briefly deny delete sharing while it polls
+        # progress. Retry only the atomic replace, never the render or write.
+        for delay in (0, .01, .02, .04, .08, .16, .32):
+            if delay:
+                time.sleep(delay)
+            try:
+                tmp.replace(path)
+                break
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) not in (5, 32, 33) or delay == .32:
+                    raise
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -1432,7 +1442,7 @@ def execute(command, args, root):
     except OSError as exc:
         if exc.errno == 28:
             return kit.MediaStageError("render", "Free more space and resume.", "disk_space").result()
-        return kit.MediaStageError("timeline", "Could not read or save project files.", "missing_input").result()
+        return kit.MediaStageError("timeline", "Check access to project files and retry.", "project_io").result()
     except (KeyError, ValueError, ArithmeticError, TypeError, AttributeError, IndexError):
         return kit.MediaStageError("timeline", "Check the timeline and its settings.", "bad_timeline").result()
 
@@ -1506,7 +1516,9 @@ def assemble_legacy(args, root):
                 if stop > first:
                     cues.append(dict(cue, id=str(i), trackId="captions", start=first, end=stop))
             require(cues, "Supply timed captions for this cut.")
-        with tempfile.TemporaryDirectory(dir=worker.root, prefix="assembly-") as tmp:
+        # The timeline nests several levels below this directory. On Windows
+        # a long project path could exhaust MAX_PATH before FFmpeg even ran.
+        with tempfile.TemporaryDirectory(prefix="ca-cut-") as tmp:
             base = Path(tmp)
             path = base/"production"/"cut"/"timeline_v1.json"
             path.parent.mkdir(parents=True)
@@ -1523,7 +1535,12 @@ def assemble_legacy(args, root):
             job = Timeline(base, {"timelinePath": str(path)}, legacy_paths=paths)
             result = render(job)
             dest = worker.root/f"short-{time.time_ns()}.mp4"
-            (base/result["path"]).replace(dest)
+            # The OS temp directory and project may be on different drives.
+            # Stage on the destination volume so a partial copy is never visible.
+            with tempfile.TemporaryDirectory(dir=worker.root, prefix="out-") as output:
+                pending = Path(output) / "cut.mp4"
+                shutil.copyfile(base/result["path"], pending)
+                pending.replace(dest)
             return dict(result, path=str(dest), hasCaptions=bool(cues), bytes=dest.stat().st_size,
                         ready=result["hasAudio"] and bool(cues))
     except kit.MediaStageError as exc:

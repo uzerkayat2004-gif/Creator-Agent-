@@ -86,9 +86,41 @@ void main() {
     await o.tick();
     expect(o.jobs.single['state'], 'rehearsed');
     expect(lab.sent, 1);
-    expect(o.jobs.single['remote'], 'lab-1');
+    expect(o.jobs.single['remote'], 'lab-${j['attempt']}');
     expect(w.rows('releases'), isEmpty);
   });
+  test('fresh provider and workspace recover a lost rehearsal without retransmission', () async {
+    lab.next = 'lost';
+    final j = make();
+    o.decide(j, 'approve');
+    await o.tick();
+    expect(j['state'], 'uncertain');
+    w.dispose();
+    lab = Lab();
+    open();
+    await o.tick();
+    expect(o.jobs.single['state'], 'rehearsed');
+    expect(o.jobs.single['remote'], 'lab-${j['attempt']}');
+    expect(lab.sent, 0);
+    expect(w.releases, isEmpty);
+  });
+  test(
+    'separate counts preserve views and corrections at one timestamp',
+    () async {
+      final j = make();
+      o.decide(j, 'approve');
+      await o.tick();
+      o.measure(j, {'views': 42});
+      o.measure(j, {'comments': 2});
+      o.measure(j, {'comments': 3});
+      expect(o.samples(j).single['values'], {'views': 42, 'comments': 3});
+      clock = clock.add(const Duration(hours: 1));
+      o.measure(j, {'comments': 4});
+      o.goal(j, 'views', 0, 200, clock.add(const Duration(days: 1)));
+      expect(o.progress(j), contains('latest 42'));
+      expect(o.samples(j).last['values'], {'comments': 4});
+    },
+  );
   test('recovery for processing, incident and partial acceptance', () async {
     for (final a in [
       'processing',
@@ -116,6 +148,11 @@ void main() {
       }
       if (a == 'missing') {
         expect(() => o.decide(make(account: a), 'approve'), throwsStateError);
+        o.closeRehearsal(j);
+        expect(j['state'], 'closed');
+        expect(() => o.closeRehearsal(j), throwsStateError);
+        await o.tick();
+        expect(j['state'], 'closed');
       }
     }
     expect(lab.sent, 6);

@@ -643,12 +643,13 @@ class PrivateWork {
   bool _answered(Data job) => switch (job['gate']) {
     'sources' => unchecked(job).isEmpty,
     'claims' => job['claimsConfirmed'] == true,
+    'cover' => job['checkedCoverTitle'] != null,
     'source_needed' => _ownerAddedSource(job),
     'footage' => !(ws.contentItem('${job['itemId']}')?.shots.any(
           (s) => s['assetStatus'] == 'needed',
         ) ??
         true),
-    'model' => ctrl.engine.isReady,
+    'model' => _modelReady,
     'changed' => true,
     _ => false,
   };
@@ -887,6 +888,12 @@ class PrivateWork {
 
   static String _session(Data job) => 'work:${job['id']}';
 
+  bool get _modelReady {
+    final status = ctrl.authStatus;
+    return ctrl.engine.isReady && (status == null ||
+        (ctrl.activeModel.startsWith(googlePrefix) ? status.hasGoogle : status.hasOpenAi));
+  }
+
   /// One hidden, tool-free question to the creator's chosen AI.
   Future<String> ask(Data job, String prompt) async {
     final engine = ctrl.engine;
@@ -895,9 +902,9 @@ class PrivateWork {
         'The material contains private or removed details, so it was not sent to your AI.',
       );
     }
-    if (!engine.isReady) {
+    if (!_modelReady) {
       throw const _WorkStop(
-        'Your AI is not connected. Connect it in Models and this carries on by itself.',
+        'Your AI is not connected. Connect it in Models or choose a connected model to continue.',
         gate: 'model',
       );
     }
@@ -1232,6 +1239,31 @@ class PrivateWork {
   }
 
   /// "I checked them" is the creator's own word, about the listed sources only.
+  String confirmCheckedSources(Data job, String snapshot) {
+    if (ctrl.allPaused || ctrl.phoneLink.isReader || !jobs.contains(job) ||
+        job['status'] != 'needs_input' || job['gate'] != 'sources' ||
+        unchecked(job).isEmpty || (job['unsupported'] as List? ?? const []).isNotEmpty ||
+        jsonEncode(unchecked(job)) != snapshot) {
+      return 'The review changed. Check the sources again.';
+    }
+    return _sourceAnswer(job, 'I checked the sources') ?? describe(job);
+  }
+
+  String supplyCover(Data job, String title) {
+    if (ctrl.allPaused || ctrl.phoneLink.isReader || !jobs.contains(job) ||
+        job['status'] != 'needs_input' || job['gate'] != 'cover') {
+      return 'Check the current job before changing its cover.';
+    }
+    final value = title.trim();
+    if (value.isEmpty || value.length > 100 || ctrl.isBlockedContent(value) ||
+        ws.carriesForgotten(value)) {
+      return 'Choose a short, shareable title from a checked source.';
+    }
+    // automaticCovers rechecks the wording against current evidence on resume.
+    job['checkedCoverTitle'] = value;
+    return resume(job);
+  }
+
   String? _sourceAnswer(Data job, String text) {
     final numbers = [
       for (final m in RegExp(r'\b\d{1,2}\b').allMatches(text)) int.parse(m[0]!),

@@ -72,10 +72,12 @@ void main() {
     DesiredOutcome.preview: [
       'Let me see a low-res version of the demo',
       'Can you prepare a proof cut?',
+      'Make a preview of this Short about canals',
     ],
     DesiredOutcome.finish: [
       'Finish this cut for review',
       'Make a 45-second Short about how canals work',
+      'Make me a private narrated 20 second preview Short with a cover about why Roman bridges still stand, from my footage.',
     ],
     DesiredOutcome.revise: [
       'Trim only the second answer',

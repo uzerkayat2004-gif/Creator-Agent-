@@ -680,10 +680,12 @@ TimelineDiff diff(Timeline a, Timeline b) {
   final restyled =
       timelineDigest(a.data['captionStyle']) !=
       timelineDigest(b.data['captionStyle']);
+  // Splitting a take can reassign a sync group without changing its captions.
+  String? shown(CaptionCueEdit? cue) => cue == null
+      ? null
+      : timelineDigest({...cue.data}..remove('syncGroup'));
   for (final id in {...previous.keys, ...current.keys}) {
-    if (!restyled &&
-        timelineDigest(previous[id]?.data) ==
-            timelineDigest(current[id]?.data)) {
+    if (!restyled && shown(previous[id]) == shown(current[id])) {
       continue;
     }
     cues.add(id);

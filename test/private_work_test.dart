@@ -412,6 +412,42 @@ void main() {
     expect(p.job['heldFiles'], contains(clip));
   });
 
+  testWidgets('Main Chat only accepts the reviewed evidence for the active job', (tester) async {
+    final script = scriptedPlan();
+    final scenes = script['scenes'] as List;
+    scenes[0]['narration'] = 'Roman bridges were usually built from stone and concrete with round arches. The Alcantara Bridge in Spain was completed in 106.';
+    scenes[0]['caption'] = 'Roman bridges';
+    scenes[1]['narration'] = 'In Roman bridges each wedge-shaped stone in an arch presses against the next one. That pressure pushes the load of a Roman bridge down into the piers on both banks.';
+    scenes[1]['caption'] = 'The load of a Roman bridge';
+    scenes[2]['narration'] = 'Roman bridge builders lowered timber boxes into rivers to keep the foundations dry.';
+    scenes[2]['caption'] = 'Timber boxes';
+    p.model.answers = [jsonEncode(script)];
+    await tester.runAsync(() async {
+      await p.say(bridgeRequest);
+      await p.settle();
+    });
+    final job = p.job;
+    final id = job['id'];
+    expect(job['gate'], 'sources');
+    expect(job['unsupported'] ?? [], isEmpty);
+    expect(p.app.work.confirmCheckedSources(job,'[]'),contains('changed'));
+    expect(p.app.work.unchecked(job),isNotEmpty);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: homeWorkStrip(p.app))));
+    await tester.tap(find.text('Review sources'));
+    await tester.pumpAndSettle();
+    expect(find.text('I checked the sources'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(p.app.work.unchecked(job),isNotEmpty);
+    await tester.runAsync(() async {
+      p.app.work.confirmCheckedSources(job,jsonEncode(p.app.work.unchecked(job)));
+      await p.settle();
+    });
+    expect(p.job['id'],id);
+    expect(p.job['status'],'awaiting_review',reason:p.job['reason']);
+    expect(p.app.work.jobs,hasLength(1));
+  });
+
   testWidgets('the waiting strip names what is missing and offers the fix', (tester) async {
     await tester.runAsync(() async {
       p.toolkit.results = [];

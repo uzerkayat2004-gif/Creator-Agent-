@@ -294,6 +294,20 @@ extension _ReleaseUI on _DeskState {
             ),
             _op('Reject', u, () => o.decide(j, 'reject')),
           ]),
+        if (mode == 'rehearsal' && CreatorOps.unresolved.contains(state))
+          _buttons([
+            if (state != 'incident' && !o.held(j))
+              _op('Check receipt', u, () => o.tick(receiptOnly: j)),
+            _op('End rehearsal', u, () async {
+              if (await confirm(
+                'End this rehearsal?',
+                'Keep the history and any pauses. This will not retry or mark the simulation successful.',
+                'End rehearsal',
+              )) {
+                o.closeRehearsal(j);
+              }
+            }),
+          ]),
         if (CreatorOps.pending.contains(state)) ...[
           gap,
           _buttons([
@@ -413,7 +427,9 @@ extension _ReleaseUI on _DeskState {
           () => o.measure(j, {key: num.tryParse(amount)}),
         ),
         for (final s in o.samples(j))
-          Text('${s['age']}h · ${s['values']} · ${s['source']}'),
+          Text(
+            '${s['age']}h · ${(s['values'] as Map).entries.map((e) => "${e.key} ${e.value}").join(" · ")} · ${s['source']}',
+          ),
         gap,
         field('Target for the next 30 days', (s) => target = s),
         _op(
@@ -422,7 +438,8 @@ extension _ReleaseUI on _DeskState {
           () => o.goal(
             j,
             key,
-            o.samples(j).lastOrNull?['values'][key] ?? 0,
+            o.lastValue(j, key) ??
+                (throw StateError('Record a baseline for $key first.')),
             num.parse(target),
             o.clock.add(const Duration(days: 30)),
           ),
@@ -438,6 +455,7 @@ extension _ReleaseUI on _DeskState {
           Text('${f['category']} · ${f['excerpt']}\n${f['draft'] ?? ''}'),
         gap,
         const Text('Opening experiment · hypothesis only'),
+        gap,
         field(
           'Next direction',
           (s) => direction = s,

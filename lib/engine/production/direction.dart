@@ -176,7 +176,13 @@ DesiredOutcome desiredOutcome(String input, CreatorIntent read) {
       !has(r'\b(?:finish|finali[sz]e|export|preview|revise)\b')) {
     return DesiredOutcome.roughCut;
   }
+  // A request to make a new preview Short has its own subject. Previewing
+  // the existing version must continue to address the current item.
+  final newPiece =
+      has(r'\b(?:a|an|another|new)\b[^.?!]*?\b(?:short|video|reel|tiktok)\b[^.?!]*?\babout\b') &&
+      !has(r'\bpreview (?:of|for) (?:it|this|that|the|my|our)\b');
   if (ask &&
+      !newPiece &&
       has(
         r'\b(?:preview|proof cut|low[- ]res(?:olution)? (?:copy|version)|test render|draft cut)\b',
       ) &&

@@ -101,7 +101,12 @@ class _ReviewVariantViewState extends State<ReviewVariantView> {
 
   Widget _preview() {
     final v = version;
-    if (v.video != null) return ReviewPlayer(v, key: _player);
+    if (v.video != null)
+      return ReviewPlayer(
+        v,
+        key: _player,
+        piece: (widget.scope.projectId, widget.scope.itemId),
+      );
     if (v.covers.isNotEmpty && v.slides.isEmpty) {
       final index = v.cover ?? 0;
       return _image(

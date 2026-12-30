@@ -40,7 +40,7 @@ final class Lab {
       );
   }
 
-  Data submit(Data j) {
+  Data submit(Data j, {void Function(Data)? onAccepted}) {
     validate(j);
     final p = j['payload'];
     final text = p['text'];
@@ -114,13 +114,14 @@ final class Lab {
       'channel': j['target']?['channel'],
       'visibility': action == 'visibility' ? 'other' : j['visibility'],
       'hash': j['approval'],
-      'remote': 'lab-$sent',
+      'remote': 'lab-${j['attempt']}',
       'status': {'processing', 'failed', 'partial'}.contains(action)
           ? action
           : 'complete',
       'published': j['attemptAt'],
     };
     receipts[j['attempt']] = row;
+    onAccepted?.call(row);
     if (action == 'lost') throw const FormatException();
     return row;
   }

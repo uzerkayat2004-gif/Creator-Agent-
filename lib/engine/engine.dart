@@ -134,6 +134,7 @@ class CreatorEngine extends ChangeNotifier {
   }
 
   Future<AccountStatus> accounts() async {
+    if (phase == EnginePhase.missing) await start();
     final results = await Future.wait([
       backend.identify(Account.codex),
       backend.identify(Account.google),

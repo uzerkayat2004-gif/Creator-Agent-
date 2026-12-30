@@ -112,7 +112,17 @@ Widget? productionStrip(AgentController ctrl, String projectId) {
               (ctrl.work.canStop(j) || ctrl.work.canContinue(j)),
         )
         .firstOrNull;
-    if (active != null && reviewScope(active) == null) return null;
+    if (active != null &&
+        (reviewScope(active) == null ||
+            (active['status'] == 'needs_input' &&
+                const {
+                  'model',
+                  'sources',
+                  'source_needed',
+                  'cover',
+                }.contains(active['gate'])) ||
+            active['status'] == 'failed'))
+      return null;
   }
   final working = ctrl.workspace.find(projectId)?['workingItemId'];
   final scope =

@@ -92,6 +92,39 @@ class WorkspaceRecovery(unittest.TestCase):
         self.cache.mkdir()
         self.job = SimpleNamespace(cache=self.cache, length=1, rate=30, w=320, h=180, sr=48000)
 
+    def test_progress_update_survives_brief_windows_lock(self):
+        target = self.cache/"progress.json"
+        target.write_text("original")
+        denied = PermissionError("in use")
+        denied.winerror = 5
+        replace = Path.replace
+        attempts = []
+        def locked(src, dest):
+            attempts.append(src)
+            if len(attempts) <= 2:
+                self.assertEqual(dest.read_text(), "original")
+                raise denied
+            return replace(src, dest)
+        with patch.object(Path, "replace", locked):
+            tr.atomic_text(target, "new")
+        self.assertEqual(target.read_text(), "new")
+        self.assertEqual(len(attempts), 3)
+        self.assertEqual(len(set(attempts)), 1)
+
+    def test_persistent_lock_keeps_last_good_progress(self):
+        target = self.cache/"progress.json"
+        target.write_text("original")
+        denied = PermissionError("in use")
+        denied.winerror = 32
+        with patch.object(Path, "replace", side_effect=denied) as op:
+            with self.assertRaises(PermissionError):
+                tr.atomic_text(target, "new")
+        self.assertEqual(op.call_count, 7)
+        self.assertEqual(list(self.cache.iterdir()), [target])
+        self.assertEqual(target.read_text(), "original")
+        with patch.object(tr, "Timeline", side_effect=denied):
+            self.assertEqual(tr.execute("timeline_render", {}, self.cache)["code"], "project_io")
+
     def test_retry_skips_live_worker_then_reclaims_before_disk_check(self):
         worker = """
 import sys

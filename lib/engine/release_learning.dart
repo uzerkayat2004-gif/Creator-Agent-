@@ -205,12 +205,25 @@ extension Learning on CreatorOps {
     }
     safe(definition);
     final h = age(j, t);
-    final previous = samples(j).where((s) => s['at'] == _stamp(t)).firstOrNull;
+    final source = j['mode'] == 'rehearsal'
+        ? 'fixture'
+        : imported
+        ? 'import'
+        : 'manual';
+    final previous = samples(j)
+        .where(
+          (s) =>
+              s['at'] == _stamp(t) &&
+              s['definition'] == definition &&
+              s['unit'] == unit &&
+              s['source'] == source,
+        )
+        .firstOrNull;
     if (previous != null) {
-      if (_hash(previous['values']) == _hash(values) &&
-          previous['definition'] == definition &&
-          previous['unit'] == unit)
+      final earlier = previous['values'] as Map;
+      if (values.entries.every((e) => earlier[e.key] == e.value))
         return previous;
+      values = {...earlier.cast<String, num>(), ...values};
       previous['removed'] = true;
     }
     final row = <String, dynamic>{
@@ -221,11 +234,7 @@ extension Learning on CreatorOps {
       'values': _clone(values),
       'definition': definition,
       'unit': unit,
-      'source': j['mode'] == 'rehearsal'
-          ? 'fixture'
-          : imported
-          ? 'import'
-          : 'manual',
+      'source': source,
       'supersedes': ?previous?['id'],
     };
     ((j['samples'] ??= <Data>[]) as List).add(row);
@@ -384,10 +393,17 @@ extension Learning on CreatorOps {
     w.save();
   }
 
+  num? lastValue(Data j, String key) {
+    for (final sample in samples(j).reversed) {
+      if (sample['values'][key] case final num n) return n;
+    }
+    return null;
+  }
+
   String progress(Data j) {
     final g = j['goal'];
     if (g == null) return '';
-    final latest = samples(j).lastOrNull?['values'][g['metric']];
+    final latest = lastValue(j, g['metric']);
     return '${g['metric']} · ${g['from']} → ${g['to']} by ${local(_time(g['until']))} · latest ${latest ?? 'unavailable'}';
   }
 
@@ -401,9 +417,16 @@ extension Learning on CreatorOps {
       final day = w.creatorLocal(_time(j['published']));
       if (day.isBefore(DateTime(start.year, start.month, start.day - days)))
         continue;
-      final last = samples(j).lastOrNull;
+      final rowsByMetric = <String, String>{};
+      for (final s in samples(j)) {
+        for (final e in (s['values'] as Map).entries) {
+          final unit = s['unit'] ?? '';
+          rowsByMetric['${e.key}:${s['definition']}:$unit'] =
+              '${e.key}: ${e.value} $unit (${s['age']}h · ${s['source']} · ${s['definition']})';
+        }
+      }
       rows.add(
-        '${day.isBefore(start) ? 'Prior' : 'Current'} · ${j['variant']} · ${j['account']} · ${j['link']} · ${last == null ? 'no observations' : '${last['age']}h ${last['values']} (${last['source']})'} ${progress(j)}',
+        '${day.isBefore(start) ? 'Prior' : 'Current'} · ${j['variant']} · ${j['account']} · ${j['link']} · ${rowsByMetric.isEmpty ? 'no observations' : rowsByMetric.values.join(', ')} ${progress(j)}',
       );
     }
     return rows.isEmpty

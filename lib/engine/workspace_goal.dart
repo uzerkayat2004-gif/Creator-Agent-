@@ -339,6 +339,7 @@ Future<Data> _runWorkspaceGoal(
     job['stage'] = name;
     job['capabilityGrant'] = record;
     steps[index]['status'] = 'running';
+    if (work != null && name == 'production') job['phase'] = 'rendering';
     persist();
   }
 
@@ -371,7 +372,9 @@ Future<Data> _runWorkspaceGoal(
       job['phase'] = error ? 'failed' : const {'footage', 'direction_footage'}.contains(job['gate']) ? 'needs_footage' : 'blocked';
     }
     job['reason'] = reason;
-    if (!ctrl._disposed) post(reason);
+    final repeat = (job['attempts'] as int? ?? 0) > 1 && job['told'] == reason;
+    if (!ctrl._disposed && !repeat) post(reason);
+    job['told'] = reason;
     persist();
     return job;
   }
@@ -1045,13 +1048,15 @@ Future<Data> _runWorkspaceGoal(
       );
     }
     final options = automaticCovers(
-      title: current.title,
+      title: job['checkedCoverTitle'] as String? ?? current.title,
       shots: shots,
       evidence: currentEvidence(),
       blocked: (line) => ctrl.isBlockedContent(line) || ws.carriesForgotten(line),
       seconds: (cut['durationSec'] as num? ?? total).round(),
     );
     if (options == null) {
+      if (work != null) job['gate'] = 'cover';
+      job.remove('checkedCoverTitle');
       return stop('Add a short, checked title or caption for the covers.');
     }
     Future<Data> cover(Data copy) async {

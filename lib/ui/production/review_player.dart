@@ -13,7 +13,8 @@ import 'review_frame.dart';
 /// The picture never scrolls. WPF owns the whole rectangle between the
 /// header and the caption band. All Flutter controls are outside it.
 class ReviewPlayer extends StatefulWidget {
-  const ReviewPlayer(this.version, {super.key});
+  const ReviewPlayer(this.version, {super.key, this.piece});
+  final (String, String)? piece;
   final ReviewVersion version;
 
   @override
@@ -33,6 +34,7 @@ class ReviewPlayerState extends State<ReviewPlayer>
   Rect? _last;
   Future<File?>? _poster;
   ReviewFrame? _still;
+  ImageProvider? _lastDecoded;
   int get positionMs => _drag ?? _pendingSeek ?? _at;
 
   @override
@@ -56,12 +58,15 @@ class ReviewPlayerState extends State<ReviewPlayer>
   @override
   void didUpdateWidget(ReviewPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.version.video == widget.version.video &&
+    final samePiece = widget.piece == oldWidget.piece;
+    if (samePiece &&
+        oldWidget.version.video == widget.version.video &&
         oldWidget.version.id == widget.version.id) {
       return;
     }
     final compareAt = positionMs;
-    final comparing = _open || _still != null;
+    final comparing = samePiece && (_open || _still != null);
+    if (!samePiece || widget.piece == null) _lastDecoded = null;
     close();
     _failed = false;
     _at = 0;
@@ -215,6 +220,49 @@ class ReviewPlayerState extends State<ReviewPlayer>
     }
   }
 
+  Widget _waiting() => Stack(
+    fit: StackFit.expand,
+    children: [
+      if (_lastDecoded case final picture?)
+        Image(
+          image: picture,
+          fit: BoxFit.contain,
+          errorBuilder: (_, _, _) => const Center(
+            child: Icon(Icons.movie_outlined, color: Colors.white70),
+          ),
+        ),
+      if (_lastDecoded == null)
+        const Center(
+          child: Icon(Icons.movie_outlined, color: Colors.white70, size: 42),
+        ),
+      const Align(
+        alignment: Alignment.bottomCenter,
+        child: ColoredBox(
+          color: Colors.black54,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            child: Text(
+              'Loading frame…',
+              style: TextStyle(color: Colors.white),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Widget _decode(ImageProvider image) => Image(
+    image: image,
+    fit: BoxFit.contain,
+    frameBuilder: (_, child, frame, _) {
+      if (frame == null) return _waiting();
+      _lastDecoded = image;
+      return child;
+    },
+    errorBuilder: (_, _, _) =>
+        const Center(child: Icon(Icons.movie_outlined, color: Colors.white70)),
+  );
+
   Widget _frame() {
     if (_still case final still?) {
       return GestureDetector(
@@ -224,10 +272,10 @@ class ReviewPlayerState extends State<ReviewPlayer>
           future: still.bytes,
           builder: (context, snap) {
             if (snap.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
+              return _waiting();
             }
             if (snap.data case final bytes?) {
-              return Image.memory(bytes, fit: BoxFit.contain);
+              return _decode(MemoryImage(bytes));
             }
             return const Center(
               child: Text(
@@ -262,7 +310,10 @@ class ReviewPlayerState extends State<ReviewPlayer>
       onTap: _toggle,
       child: FutureBuilder(
         future: _poster,
-        builder: (context, snap) => snap.data == null
+        builder: (context, snap) =>
+            snap.connectionState == ConnectionState.waiting
+            ? _waiting()
+            : snap.data == null
             ? const Center(
                 child: Icon(
                   Icons.movie_outlined,
@@ -270,11 +321,7 @@ class ReviewPlayerState extends State<ReviewPlayer>
                   size: 42,
                 ),
               )
-            : Image.file(
-                snap.data!,
-                fit: BoxFit.contain,
-                errorBuilder: (_, _, _) => const SizedBox.shrink(),
-              ),
+            : _decode(FileImage(snap.data!)),
       ),
     );
   }

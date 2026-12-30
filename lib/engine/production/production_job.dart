@@ -1308,6 +1308,7 @@ class ProductionJob {
     'disk_space' => 'Free up space for the cut and retry.',
     'rights' => 'Check permission to use this recording.',
     'missing_input' => 'Add the missing recording and retry.',
+    'project_io' => 'Close programs using project files, check folder access and retry.',
     'no_encoder' =>
       'The video encoder is unavailable. Repair the local media tools.',
     'stale_source' => 'A recording changed. Analyze it again.',
