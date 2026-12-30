@@ -9,7 +9,7 @@ $target = if ($Phase5) { 'phase5-review' } else { 'phase34-review' }
 $hostFile = Join-Path $build $hostName
 $hostSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'WindowsHost.cs'))
 $hostSource = $hostSource.Replace('Environment.GetEnvironmentVariable("CREATOR_AGENT_INSTANCE") ?? ""','"_Phase34_IsolatedReview"')
-$hostSource = $hostSource.Replace('Creator Agent - Phase 3 Windows Closeout (ef3f0d6)','Creator Agent - Phases 3 + 4 | Local review')
+$hostSource = $hostSource.Replace('Text = "Creator Agent";','Text = "Creator Agent - Phases 3 + 4 | Local review";')
 $hostSource = $hostSource.Replace('"UzerKayat.CreatorAgent"','"UzerKayat.CreatorAgent.Phase34"')
 $start = @'
     static void Main(string[] args) {

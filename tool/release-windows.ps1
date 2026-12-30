@@ -97,8 +97,12 @@ foreach ($doc in 'QUICKSTART.md', 'README.md', 'THIRD_PARTY_NOTICES.md') {
     if (Test-Path -LiteralPath $doc) { Copy-Item $doc "$stage\docs" -Force }
 }
 if (Test-Path -LiteralPath 'docs') {
-    Copy-Item 'docs\*' "$stage\docs" -Force
+    Copy-Item 'docs\*' "$stage\docs" -Recurse -Force
 }
+# Only ship the companion program, never a gateway store or a configuration.
+New-Item -ItemType Directory -Path "$stage\companion\gateway\src","$stage\companion\tool" -Force | Out-Null
+Copy-Item 'gateway\src\*.mjs' "$stage\companion\gateway\src"
+Copy-Item 'tool\Start-Phase5-Companion.cmd' "$stage\companion\tool"
 
 # Conservative install prefix: 20-character user name, Local AppData, stable folder.
 # App files live in app-<ver>; runtime files live in runtime-<12 hex chars>.

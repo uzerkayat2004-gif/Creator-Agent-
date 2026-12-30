@@ -13,9 +13,9 @@ using System.Linq;
 [assembly: AssemblyProduct("Creator Agent")]
 [assembly: AssemblyCompany("Uzer Kayat")]
 [assembly: AssemblyDescription("Creator Agent")]
-[assembly: AssemblyVersion("0.17.202.2039")]
-[assembly: AssemblyFileVersion("0.17.202.2039")]
-[assembly: AssemblyInformationalVersion("0.17.202+2039")]
+[assembly: AssemblyVersion("0.18.0.2040")]
+[assembly: AssemblyFileVersion("0.18.0.2040")]
+[assembly: AssemblyInformationalVersion("0.18.0+2040")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 Uzer Kayat")]
 
 sealed class CreatorWindow : Form {
@@ -79,7 +79,7 @@ sealed class CreatorWindow : Form {
     public CreatorWindow(bool minimized) {
         Environment.SetEnvironmentVariable("CREATOR_BROWSER_EXIT_EVENT", browserExit);
         startMinimized = minimized;
-        Text = "Creator Agent - Phase 3 Windows Closeout (ef3f0d6)";
+        Text = "Creator Agent";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(18, 22, 34);

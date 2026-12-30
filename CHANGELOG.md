@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.0+2040 · Phase 5 personal build
+
+- Bring the research, editing, release review and recovery work into the installed Windows app.
+- Pair a phone with the private companion. Desktop owners can grant and revoke access to public source checks separately from project sharing.
+- Resume work across restarts, inspect server results and cancel checks. The local companion requires a running computer. Hosting is optional and stays disabled.
+- Keep model calls and publication out of the restricted companion. Test draft persistence using opt-in live model checks and repeatable offline fixtures.
+
 ## 0.17.1+38 · Windows local build
 
 - Questions about what is winning, most watched or trending now are always looked up, on every platform you name. What could not be checked is said, and figures or winners no source backs are left out.
