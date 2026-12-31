@@ -60,8 +60,12 @@ class ProjectBrief {
     // A brief written before labels, or in the creator's own words.
     if (fields.isEmpty) {
       final said = '${project['name'] ?? ''}. ${loose.join(' ')}';
+      final topic = publicTopic(said).split(' ').where((w) =>
+          !const {'production', 'project', 'projects', 'series', 'making', 'creating'}.contains(w.toLowerCase())).join(' ');
+      final shorts = RegExp(r'\byoutube\s+s(?:h)?orts?\b', caseSensitive: false).hasMatch(said);
       return ProjectBrief({
-        'niche': publicTopic(said),
+        'niche': topic.isEmpty && shorts ? 'short form storytelling' : topic,
+        if (shorts) 'format': 'Short video',
         if (loose.isNotEmpty) 'goal': loose.join(' '),
         'platform': [for (final d in namedDestinations(said)) platformNames[d] ?? d].join(', '),
       });

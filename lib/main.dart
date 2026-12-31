@@ -18,6 +18,7 @@ import 'engine/monid_client.dart';
 import 'data/workspace_contracts.dart'
     show ContentItem, ContentRevision, WorkspaceContractCompat, WorkspacePolicy;
 import 'ui/agent_timeline.dart';
+import 'ui/chat_presentation.dart';
 import 'ui/artwork_preview.dart';
 import 'data/attachments.dart';
 import 'data/evidence.dart';
@@ -3743,12 +3744,8 @@ class _DeskState extends State<Desk> {
       message['approvalId'] != null ||
       message['post'] != null ||
       message['specialistThread'] != null ||
-      message['actionSummary']?.toString().isNotEmpty == true ||
       message['changeNote']?.toString().isNotEmpty == true ||
       message['artifactPath']?.toString().isNotEmpty == true ||
-      (message['steps'] is List && (message['steps'] as List).isNotEmpty) ||
-      (message['sourceCards'] is List &&
-          (message['sourceCards'] as List).isNotEmpty) ||
       (message['signIns'] is List && (message['signIns'] as List).isNotEmpty) ||
       _liveBrowsers.containsKey(message['id']?.toString());
 
@@ -3837,7 +3834,7 @@ class _DeskState extends State<Desk> {
                             ),
                             const SizedBox(height: 4),
                             RichMessageBody(
-                              message['body'].toString(),
+                              chatAnswer(message),
                               color: ink,
                               fontSize: compact ? 14 : 15,
                               parseCache: _messageMarkdownCache,
@@ -3859,7 +3856,7 @@ class _DeskState extends State<Desk> {
 
   Widget conversation() {
     final k = thread;
-    final m = ws.messages(k);
+    final m = ws.messages(k).where(visibleChatMessage).toList();
     final busy = ctrl.isBusy(k);
     final sc = _scrollFor(k);
     final surroundingScroll = ScrollConfiguration.of(context);
@@ -3935,19 +3932,6 @@ class _DeskState extends State<Desk> {
                       child: history,
                     ),
             ),
-            if (busy && (m.isEmpty || m.last['state'] != 'sending'))
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: WorkingPulseRow(
-                    phase: ctrl.activeRunFor(k)?.currentPhase ?? 'Working',
-                    effortLabel: ctrl.activeRunFor(k)?.effortLabel,
-                    startedAt: ctrl.activeRunFor(k)?.startedAt,
-                    onStop: () => unawaited(ctrl.cancelRun(k)),
-                  ),
-                ),
-              ),
             if (isHome)
               productionStrip(ctrl, HomeWork.id) ?? homeWorkStrip(ctrl, openModels: modelSettings)
             else if (agent == 0 && project != null)
@@ -4301,14 +4285,11 @@ class _DeskState extends State<Desk> {
     final specRole = specThread != null && specThread.contains('/')
         ? int.tryParse(specThread.split('/').last)
         : null;
-    final actionSummary = m['actionSummary']?.toString();
+    final damaged = needsFreshAnswer(m);
     final state = m['state']?.toString();
     final errDetail = m['errorDetail']?.toString();
-    final bodyText = showMessageText ? (m['body']?.toString() ?? '') : '';
+    final bodyText = showMessageText ? chatAnswer(m) : '';
     final isPlainBubble = state != 'error' && appr == null;
-    final steps = m['steps'] is List
-        ? (m['steps'] as List).cast<Data>()
-        : const <Data>[];
     final live = _liveBrowsers[m['id']?.toString()];
     final longMine = me && isLongMessage(bodyText);
     final textColor = ink;
@@ -4324,18 +4305,11 @@ class _DeskState extends State<Desk> {
         (before['source'] ?? recipient).toString() ==
             (m['source'] ?? recipient).toString();
     final sentAt = DateTime.tryParse(m['at'].toString());
-    final activeRun = ctrl.activeRunFor(thread);
-    final isLiveMsg =
-        activeRun != null &&
-        activeRun.assistantMessageId == m['id']?.toString();
-
     String? metaTag;
-    if (state == 'sending') metaTag = 'Working';
     if (state == 'waiting') metaTag = 'Waiting for your PC';
     if (m['ask'] == true && state == 'sent') {
       metaTag = 'Your PC is working on it';
     }
-    if (state == 'streaming') metaTag = 'Streaming';
     if (state == 'aborted') metaTag = 'Stopped';
     if (state == 'recovered') metaTag = 'Recovered';
     if (state == 'error') metaTag = 'Error';
@@ -4409,14 +4383,6 @@ class _DeskState extends State<Desk> {
                 ],
               ),
             ),
-          ),
-        if (steps.isNotEmpty)
-          AgentStepTimeline(
-            steps: steps,
-            lightSurface: true,
-            phaseLabel: isLiveMsg ? activeRun.currentPhase : null,
-            toolRound: isLiveMsg ? activeRun.toolRound : null,
-            startedAt: isLiveMsg ? activeRun.startedAt : null,
           ),
         if (live != null)
           BrowserLiveCard(
@@ -4507,15 +4473,17 @@ class _DeskState extends State<Desk> {
                         ? _messageMarkdownCache
                         : null,
                     onOpenUrl: openUrl,
-                  )
-                else if (state == 'sending' || state == 'streaming')
-                  WorkingPulseRow(
-                    phase: isLiveMsg ? activeRun.currentPhase : 'Thinking',
-                    effortLabel: isLiveMsg ? activeRun.effortLabel : null,
-                    startedAt: isLiveMsg ? activeRun.startedAt : null,
-                    onStop: isLiveMsg
-                        ? () => unawaited(ctrl.cancelRun(thread))
-                        : null,
+                  ),
+                if (damaged && showMessageText && m['researchRequest'] != null)
+                  TextButton.icon(
+                    onPressed: ctrl.isBusy(thread) ? null : () {
+                      final request = ws.findMessageById(thread, '${m['researchRequest']}');
+                      if (request?['me'] == true && request?['body'] is String) {
+                        unawaited(send(request!['body'] as String, true));
+                      }
+                    },
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text('Search again'),
                   ),
                 if (showMessageText &&
                     errDetail != null &&
@@ -4776,20 +4744,6 @@ class _DeskState extends State<Desk> {
               style: caption.copyWith(color: state == 'error' ? coral : muted),
             ),
           ),
-        if (actionSummary != null && actionSummary.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 5),
-            child: statusBadge(
-              actionSummary,
-              color: mint,
-              icon: Icons.check_rounded,
-            ),
-          ),
-        if (m['skills'] case final List used when used.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 5, 8, 0),
-            child: Text('Playbook: ${used.join(', ')}', style: caption),
-          ),
         if (specProject != null && specRole != null)
           inlineActionCard(
             icon: Icons.person_outline_rounded,
@@ -4826,12 +4780,6 @@ class _DeskState extends State<Desk> {
           ),
         if (post != null && (isHome || project != null))
           ?artworkReviewLink(ctrl, post, isHome ? HomeWork.id : project!['id'] as String),
-        if (m['sourceCards'] is List && (m['sourceCards'] as List).isNotEmpty)
-          richSourceStrip(
-            cards: (m['sourceCards'] as List).cast<Data>(),
-            onOpenUrl: openUrl,
-            lightSurface: true,
-          ),
         if (isVideoFile(m['artifactPath']?.toString() ?? '') &&
             File(m['artifactPath'].toString()).existsSync())
           Padding(

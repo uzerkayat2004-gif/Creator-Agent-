@@ -607,6 +607,44 @@ def _search_hn(query: str, max_results: int) -> list[dict[str, Any]]:
         return []
 
 
+def _rss_date(value: str) -> str:
+    # Keep the complete timezone when possible. A lookup time is never a
+    # substitute for the publication time of a search result.
+    from email.utils import parsedate_to_datetime
+    try:
+        return parsedate_to_datetime(value).isoformat()
+    except (ValueError, OverflowError, TypeError, IndexError):
+        return ""
+
+
+def _recent_news(query: str, limit: int) -> list[dict[str, Any]]:
+    """Dated leads for ideation. Headlines are not platform performance."""
+    qs = urllib.parse.urlencode({"q": query, "hl": "en-US", "gl": "US", "ceid": "US:en"})
+    try:
+        status, _, _, raw = _http_request(
+            f"https://news.google.com/rss/search?{qs}", timeout=8.0,
+            headers={"User-Agent": "CreatorAgent RSS reader"})
+        if status != 200:
+            return []
+        rows = []
+        seen = set()
+        for article in ET.fromstring(raw).findall(".//item"):
+            title = strip_html_text(article.findtext("title") or "").strip()
+            url = (article.findtext("link") or "").strip()
+            date = _rss_date(article.findtext("pubDate") or "")
+            if not title or title in seen or not date or not url.startswith("https://news.google.com/"):
+                continue
+            seen.add(title)
+            rows.append({"title": title[:260], "url": url,
+                         "snippet": strip_html_text(article.findtext("source") or "")[:100],
+                         "date": date, "engine": "news_rss"})
+            if len(rows) >= limit:
+                break
+        return rows
+    except Exception:
+        return []
+
+
 def _search_bing_rss(query: str, max_results: int) -> tuple[list[dict[str, Any]], str | None]:
     try:
         url = "https://www.bing.com/search?format=rss&q=" + urllib.parse.quote(query)
@@ -623,7 +661,7 @@ def _search_bing_rss(query: str, max_results: int) -> tuple[list[dict[str, Any]]
                 "title": (el.findtext("title") or "").strip(),
                 "url": link,
                 "snippet": strip_html_text(el.findtext("description") or "")[:320],
-                "date": (el.findtext("pubDate") or "").strip()[:16],
+                "date": _rss_date(el.findtext("pubDate") or ""),
                 "engine": "bing_rss",
             })
         return out, None
@@ -669,7 +707,10 @@ def web_search(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
     include_hn = bool(args.get("includeHn", False))
 
     warnings: list[str] = []
-    results, bing_err = _search_bing_rss(query, max_results)
+    results = _recent_news(query, max_results) if query.endswith(" when:7d") else []
+    bing_err = None
+    if not results:
+        results, bing_err = _search_bing_rss(query.removesuffix(" when:7d"), max_results)
     if bing_err:
         warnings.append(bing_err)
     if len(results) < 2:

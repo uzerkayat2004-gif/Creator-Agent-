@@ -189,7 +189,7 @@ void main() {
     expect(b.log, isEmpty);
   });
 
-  test('overnight evidence under twelve hours old is reused with its time', () async {
+  test('a fresh day reviews public evidence again even after a late evening brief', () async {
     final b = await bench(brief: true);
     project(b);
     b.now = DateTime(2026, 3, 10, 22);
@@ -199,8 +199,8 @@ void main() {
     b.now = DateTime(2026, 3, 11, 6);
     await b.say('hey');
     await ready(b);
-    expect(b.log.where((c) => c.$1 == 'youtube_search'), isEmpty);
-    expect(briefs(b).last['body'], contains('checked 2026-03-10 22:00'));
+    expect(b.log.where((c) => c.$1 == 'youtube_search'), hasLength(1));
+    expect(briefs(b).last['body'], contains('checked 2026-03-11 06:00'));
   });
 
   test('old numbers are dated and called old; none are invented', () async {
