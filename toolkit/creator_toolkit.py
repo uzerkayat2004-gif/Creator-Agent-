@@ -1148,7 +1148,7 @@ def _ffmpeg_probe(file_path: Path) -> dict[str, Any]:
     if ffprobe:
         r = subprocess.run(
             [ffprobe, "-v", "error", "-show_entries", "format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate,duration", "-of", "json", str(file_path)],
-            capture_output=True, text=True, timeout=20,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
         )
         if r.returncode == 0 and r.stdout.strip():
             return json.loads(r.stdout)
@@ -1206,6 +1206,8 @@ def media_probe(args: dict[str, Any], _out_dir: Path) -> dict[str, Any]:
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=max(30.0, 2 * duration),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -1393,27 +1395,34 @@ def tts_generate(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             if candidate.is_file():
                 piper_voice = str(candidate)
     if piper and piper_voice and Path(piper_voice).is_file():
-        wav_path = out_path.with_suffix(".wav")
-        proc = subprocess.run(
-            [piper, "--model", piper_voice, "--output_file", str(wav_path)],
-            input=text, capture_output=True, text=True, timeout=60,
-        )
         ffmpeg = find_bin("ffmpeg")
-        if proc.returncode == 0 and wav_path.is_file() and ffmpeg:
-            subprocess.run(
-                [ffmpeg, "-y", "-v", "error", "-i", str(wav_path), "-codec:a", "libmp3lame", "-qscale:a", "3", str(out_path)],
-                capture_output=True, text=True, timeout=30,
+        with tempfile.TemporaryDirectory(prefix="ca-tts-") as tmp:
+            wav_path = Path(tmp) / "speech.wav"
+            proc = subprocess.run(
+                [piper, "--model", piper_voice, "--output_file", str(wav_path)],
+                input=text, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
             )
-            if out_path.is_file():
-                probe = _ffmpeg_probe(out_path)
-                dur = probe.get("format", {}).get("duration")
+            if proc.returncode == 0 and wav_path.is_file() and ffmpeg:
+                r2 = subprocess.run(
+                    [ffmpeg, "-y", "-v", "error", "-i", str(wav_path), "-codec:a", "libmp3lame", "-qscale:a", "3", str(out_path)],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+                )
+                if r2.returncode == 0 and out_path.is_file():
+                    probe = _ffmpeg_probe(out_path)
+                    dur = probe.get("format", {}).get("duration")
+                    return {
+                        "ok": True,
+                        "path": str(out_path),
+                        "voice": "piper-lessac",
+                        "engine": "piper",
+                        "durationSec": round(float(dur), 2) if dur else None,
+                        "bytes": out_path.stat().st_size,
+                    }
+                out_path.unlink(missing_ok=True)
+                detail = _safe_stderr(r2.stderr)
                 return {
-                    "ok": True,
-                    "path": str(out_path),
-                    "voice": "piper-lessac",
-                    "engine": "piper",
-                    "durationSec": round(float(dur), 2) if dur else None,
-                    "bytes": out_path.stat().st_size,
+                    "ok": False,
+                    "error": f"Piper audio conversion failed (exit {r2.returncode}): {detail}" if detail else f"Piper audio conversion failed (exit {r2.returncode}).",
                 }
 
     # Last local fallback: edge-tts only when already present. Not the publish voice.
@@ -1447,14 +1456,14 @@ def tts_generate(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             wav_path = Path(tmp) / "speech.wav"
             proc = subprocess.run(
                 [espeak, "-w", str(wav_path), text],
-                capture_output=True, text=True, timeout=45,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45,
             )
             if proc.returncode == 0 and wav_path.is_file():
-                subprocess.run(
+                r2 = subprocess.run(
                     [ffmpeg, "-y", "-v", "error", "-i", str(wav_path), "-codec:a", "libmp3lame", "-qscale:a", "3", str(out_path)],
-                    capture_output=True, text=True, timeout=30,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
                 )
-                if out_path.is_file():
+                if r2.returncode == 0 and out_path.is_file():
                     probe = _ffmpeg_probe(out_path)
                     dur = probe.get("format", {}).get("duration")
                     return {
@@ -1479,11 +1488,11 @@ def tts_generate(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
                 f"$s.Speak([System.IO.File]::ReadAllText('{str(txt_path).replace(chr(39), chr(39)*2)}')); "
                 "$s.Dispose()"
             )
-            r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True, timeout=45)
+            r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45)
             if r.returncode == 0 and wav_path.is_file():
                 r2 = subprocess.run(
                     [ffmpeg, "-y", "-v", "error", "-i", str(wav_path), "-codec:a", "libmp3lame", "-qscale:a", "3", str(out_path)],
-                    capture_output=True, text=True, timeout=30,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
                 )
                 if r2.returncode == 0 and out_path.is_file():
                     probe = _ffmpeg_probe(out_path)
@@ -1883,6 +1892,7 @@ def transcribe_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     if not media_path.is_file():
         return {"ok": False, "error": "Audio/video file not found."}
     whisper = find_bin("whisper-cli")
+    proc = None
     if whisper:
         model = os.environ.get("CREATOR_AGENT_WHISPER_MODEL") or str(
             Path(os.environ.get("CREATOR_AGENT_ENGINES") or ".") / "ggml-small.bin"
@@ -1898,7 +1908,7 @@ def transcribe_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
                 capture_output=True, timeout=120,
             )
         cmd = [whisper, "-m", model, "-f", str(audio), "-osrt", "-of", str(srt_base), "-l", str(args.get("lang") or "en")]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
         if audio != media_path:
             audio.unlink(missing_ok=True)
         srt_path = Path(str(srt_base) + ".srt")
@@ -1908,7 +1918,7 @@ def transcribe_audio(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     if not has_py_mod("faster_whisper"):
         problem = _speech_problem(whisper)
         # STATUS_DLL_NOT_FOUND
-        if not problem and proc.returncode in (0xC0000135, -1073741515):
+        if not problem and proc is not None and proc.returncode in (0xC0000135, -1073741515):
             problem = "A speech library beside whisper-cli is missing. Reinstall Creator Agent to restore it."
         return {"ok": False, "error": problem or "The speech engine could not read this recording."}
     model_size = str(args.get("model") or "small")
@@ -1957,7 +1967,7 @@ def extract_frames(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         fp = out_dir / f"frame-{safe_slug(media_path.stem)}-{i+1}-{int(time.time())}.jpg"
         r = subprocess.run(
             [ffmpeg, "-y", "-v", "error", "-ss", f"{ts:.2f}", "-i", str(media_path), "-frames:v", "1", "-q:v", "3", str(fp)],
-            capture_output=True, text=True, timeout=20,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
         )
         if r.returncode == 0 and fp.is_file():
             frames.append({"index": i + 1, "timestampSec": round(ts, 2), "path": str(fp)})
@@ -2438,12 +2448,12 @@ def render_hyperframes(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
                     browser.close()
 
             if audio_path:
-                before += ["-i", audio_path, "-map", "0:v:0", "-map", "1:a:0", "-af", "apad", "-c:a", "aac"]
+                before += ["-i", audio_path, "-map", "0:v:0", "-map", "1:a:0", "-af", "apad", "-ar", "48000", "-ac", "2", "-c:a", "aac"]
             # Hold the last picture for a voice tail without moving earlier cuts.
             timing = clock + f"fps=30,tpad=stop_mode=clone:stop_duration={target_sec-total_sec+1}"
             before += ["-t", str(target_sec)]
-            before += ["-vf", f"scale={vw}:{vh}:flags=lanczos,format=yuv420p," + timing]
-            encoder = _encode(ffmpeg, "final export", before, ["-movflags", "+faststart"], mp4_path,
+            before += ["-vf", f"scale={vw}:{vh}:flags=lanczos:in_range=full:out_range=tv,format=yuv420p," + timing]
+            encoder = _encode(ffmpeg, "final export", before, ["-color_range", "tv", "-movflags", "+faststart"], mp4_path,
                               timeout=180 + math.ceil(3 * target_sec))
             duration, has_audio = audio_info(mp4_path)
             if (audio_path and not has_audio) or duration + 0.1 < target_sec:
@@ -2796,7 +2806,7 @@ def video_edit(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             vf = f"subtitles={_filter_path(srt)}:force_style='FontName=Segoe UI,FontSize=20,Bold=1,Outline=2,Alignment=2,MarginV=64',format=yuv420p"
             encoder = _encode(ffmpeg, "captions", ["-i", str(src), "-vf", vf], after, out_path)
         elif op == "normalize_audio":
-            cmd = [ffmpeg, "-nostdin", "-y", "-v", "error", "-i", str(src), "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-c:v", "copy", *after, str(out_path)]
+            cmd = [ffmpeg, "-nostdin", "-y", "-v", "error", "-i", str(src), "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "48000", "-c:v", "copy", *after, str(out_path)]
             r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=180)
             if r.returncode != 0 or not out_path.is_file():
                 out_path.unlink(missing_ok=True)
@@ -2846,7 +2856,8 @@ def render_diagram(args: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             rows_html.append(f'<div class="card"><div class="row"><span class="idx">{i+1:02d}</span><span class="lbl">{html.escape(str(it))}</span></div></div>')
     doc = f"""<!doctype html><html><head><meta charset="utf-8"><style>
       *{{box-sizing:border-box;margin:0;padding:0}}
-      html,body{{width:{w}px;height:{h}px;overflow:hidden;font-family:"Segoe UI",system-ui,sans-serif;background:linear-gradient(150deg,#0f1526,#202c4d);color:#f6f7fb;padding:{64 if fmt=='landscape' else 88}px}}
+      html,body{{width:{w}px;height:{h}px;overflow:hidden;font-family:"Segoe UI",system-ui,sans-serif;background:linear-gradient(150deg,#0f1526,#202c4d);color:#f6f7fb}}
+      body{{padding:{64 if fmt=='landscape' else 88}px}}
       .tag{{font-size:20px;letter-spacing:3px;color:#62e0b6;font-weight:700;text-transform:uppercase;margin-bottom:14px}}
       h1{{font-size:{52 if fmt=='landscape' else 68}px;font-weight:800;line-height:1.1;margin-bottom:12px}}
       .sub{{font-size:24px;color:rgba(246,247,251,.75);margin-bottom:32px}}

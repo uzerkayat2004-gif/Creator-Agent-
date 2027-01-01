@@ -516,12 +516,30 @@ const _claims = <(String what, String said, Set<String> tools)>[
 List<String> unprovenClaims(String reply, Set<String> worked) {
   final out = <String>[];
   final sentences = unquoted(reply).split(RegExp(r'(?<=[.!?])\s+|\n+'));
+  final clauseSplit = RegExp(r'[,;:—–]|\b(?:so|then|but|however|while)\b|\band\s+(?:i|i\x27ve|we|we\x27ve)\b');
+  final negatedPrefix = RegExp(
+    r'\b(?:nothing|none|neither|nor)\b(?!\s+(?:else|more)\b)'
+    r'|\bno\s+(?:[\w-]+\s+){0,5}(?:has|have|was|were|is|are)\b'
+    r'|\byet\s+to\s+be\b',
+  );
+  final negatedSuffix = RegExp(r'^\s+(?:nothing|none)\b');
   for (final (what, said, tools) in _claims) {
     if (worked.any(tools.contains)) continue;
+    final pattern = RegExp(said);
     final hit = sentences.any((raw) {
       final s = raw.toLowerCase();
-      if (!RegExp(said).hasMatch(s) || s.trim().endsWith('?')) return false;
+      if (s.trim().endsWith('?')) return false;
+      final matches = pattern.allMatches(s).toList();
+      if (matches.isEmpty) return false;
       if (RegExp(r"\b(?:not|never|n't|cannot|can't|couldn't|unable|failed|will|would|could|can|should|shall|want|once|after you|if you|to be|need|let me|ready to)\b").hasMatch(s)) return false;
+      final hasLiveMatch = matches.any((m) {
+        final before = s.substring(0, m.start);
+        final lastBreak = clauseSplit.allMatches(before).lastOrNull?.end ?? 0;
+        final clausePrefix = before.substring(lastBreak);
+        final after = s.substring(m.end);
+        return !negatedPrefix.hasMatch(clausePrefix) && !negatedSuffix.hasMatch(after);
+      });
+      if (!hasLiveMatch) return false;
       if(RegExp(r'\b(?:video|cut|post|short|draft|image|cover|file|voiceover|it) (?:was|is|has been) (?:successfully |just )?(?:rendered|exported|made|saved|posted|published|uploaded|generated|sent)\b').hasMatch(s))return true;
       return RegExp(r"\b(?:i|i've|i have|we|we've)\b|\b(?:has|have|is|are|was|were) (?:now |been |already )|^\s*(?:done|all set|finished|complete)\b").hasMatch(s);
     });

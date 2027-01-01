@@ -34,6 +34,7 @@ import re
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -155,8 +156,432 @@ SIGN_IN_SITES: dict[str, tuple[str, str, frozenset[str]]] = {
     "instagram": ("https://www.instagram.com/accounts/login/", "https://www.instagram.com", frozenset({"sessionid"})),
     "facebook": ("https://www.facebook.com/login", "https://www.facebook.com", frozenset({"c_user"})),
     "tiktok": ("https://www.tiktok.com/login", "https://www.tiktok.com", frozenset({"sessionid"})),
-    "threads": ("https://www.threads.net/login/", "https://www.threads.net", frozenset({"sessionid"})),
+    "threads": ("https://www.threads.com/login/", "https://www.threads.com", frozenset({"sessionid"})),
 }
+
+# Only an owner confirmation can stage a draft. No action in this flow
+# clicks a final share, post, send, schedule or publish button.
+COMPOSERS = {
+    "x": "https://x.com/compose/post",
+    "linkedin": "https://www.linkedin.com/feed/?shareActive=true",
+    "youtube": "https://studio.youtube.com/",
+    "instagram": "https://www.instagram.com/",
+    "facebook": "https://www.facebook.com/",
+    "threads": "https://www.threads.com/",
+    "tiktok": "https://www.tiktok.com/tiktokstudio/upload",
+}
+
+COMPOSER_FALLBACKS = {
+    "tiktok": "https://www.tiktok.com/upload",
+}
+
+_VIDEO_EXTS = frozenset({".mp4", ".mov", ".webm", ".m4v"})
+_IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png"})
+_MEDIA_EXTS = _VIDEO_EXTS | _IMAGE_EXTS
+_NEVER_CLICK_IN_COMPOSER = re.compile(
+    r"^\s*(?:post|post now|publish|publish now|share|share now|submit|send|"
+    r"schedule|next|done|tweet|repost|confirm|delete|discard|continue)\s*$",
+    re.I,
+)
+
+_MEDIA_SELECTORS: dict[str, tuple[str, ...]] = {
+    "x": ('input[data-testid="fileInput"]',),
+    "linkedin": ('[role="dialog"] input[type="file"]',),
+    "youtube": (
+        'ytcp-uploads-file-picker input[type="file"]',
+        'input[type="file"][name="Filedata"]',
+        'input[type="file"][accept*="video"]',
+        'input[type="file"]',
+    ),
+    "instagram": (
+        '[role="dialog"] input[type="file"]',
+        'input[type="file"][accept*="video"]',
+        'input[type="file"]',
+    ),
+    "tiktok": (
+        'input[type="file"][accept*="video"]',
+        'input[type="file"]',
+    ),
+    "threads": (
+        '[role="dialog"] input[type="file"]',
+        'input[type="file"]',
+    ),
+    "facebook": (
+        '[role="dialog"] input[type="file"][accept*="video"]',
+        '[role="dialog"] input[type="file"]',
+    ),
+}
+
+_DRAFT_SELECTORS: dict[str, tuple[str, ...]] = {
+    "x": ('[data-testid="tweetTextarea_0"][contenteditable="true"]',),
+    "linkedin": (
+        '[role="dialog"] .ql-editor[contenteditable="true"]',
+        '[role="dialog"] [contenteditable="true"][role="textbox"]',
+    ),
+    "youtube": (
+        '#description-textarea #textbox[contenteditable="true"]',
+        'ytcp-video-description #textbox[contenteditable="true"]',
+        '#textbox[contenteditable="true"][aria-label*="tell viewers" i]',
+        '#textbox[contenteditable="true"][aria-label*="description" i]',
+    ),
+    "instagram": (
+        '[role="dialog"] [aria-label*="Write a caption" i][contenteditable="true"]',
+        '[role="dialog"] textarea[aria-label*="Write a caption" i]',
+        '[role="dialog"] [contenteditable="true"][role="textbox"]',
+    ),
+    "tiktok": (
+        '[data-e2e="caption-input"] [contenteditable="true"]',
+        '.public-DraftEditor-content[contenteditable="true"]',
+        '[contenteditable="true"][role="textbox"]',
+        '[contenteditable="true"]',
+    ),
+    "threads": (
+        '[role="dialog"] [contenteditable="true"][role="textbox"]',
+        '[role="dialog"] [contenteditable="true"]',
+    ),
+    "facebook": (
+        '[role="dialog"] [contenteditable="true"][role="textbox"]',
+        '[role="dialog"] [contenteditable="true"]',
+    ),
+}
+
+_YOUTUBE_TITLE_SELECTORS: tuple[str, ...] = (
+    '#title-textarea #textbox[contenteditable="true"]',
+    'ytcp-video-title #textbox[contenteditable="true"]',
+    '#textbox[contenteditable="true"][aria-label*="title" i]',
+)
+
+_YOUTUBE_UPLOAD_DIALOG_SELECTORS: tuple[str, ...] = (
+    'ytcp-uploads-file-picker input[type="file"]',
+    'input[type="file"][name="Filedata"]',
+)
+
+
+def _is_composer_url(url: str, site: str) -> bool:
+    if site not in COMPOSERS:
+        return False
+    at = urllib.parse.urlsplit(url or "")
+    target = urllib.parse.urlsplit(COMPOSERS[site])
+    return at.scheme == "https" and at.hostname == target.hostname and not _auth_url(url)
+
+
+def _valid_attachment(site: str, attachment: Any) -> Path | None:
+    if site not in _MEDIA_SELECTORS or not isinstance(attachment, dict) or attachment.get("confirmed") is not True:
+        return None
+    raw_path = attachment.get("path")
+    expected_sha = attachment.get("sha256")
+    if not isinstance(raw_path, str) or not raw_path.strip() or not isinstance(expected_sha, str) or not expected_sha.strip():
+        return None
+    try:
+        path = Path(raw_path)
+        if (not path.is_absolute() or str(path).startswith(("\\\\", "//")) or not path.is_file()
+                or path.is_symlink() or path.stat().st_size <= 0):
+            return None
+        ext = path.suffix.lower()
+        if ext not in _MEDIA_EXTS:
+            return None
+        if site in ("youtube", "tiktok") and ext not in _VIDEO_EXTS:
+            return None
+        digest = hashlib.sha256()
+        with path.open("rb") as file:
+            for block in iter(lambda: file.read(1024 * 1024), b""):
+                digest.update(block)
+        if not hmac.compare_digest(digest.hexdigest(), expected_sha.strip().lower()):
+            return None
+        return path
+    except OSError:
+        return None
+
+
+def _locator_label(loc: Any) -> str:
+    try:
+        return str(loc.evaluate(
+            "el => ((el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title'))) || el.innerText || el.value || '')"
+        ) or "").strip()
+    except Exception:
+        return ""
+
+
+def _safe_click_trigger(page: Any, site: str, loc: Any, *, timeout: int = 4000) -> bool:
+    if not _is_composer_url(page.url, site):
+        return False
+    try:
+        target = loc.first
+        if target.count() == 0:
+            return False
+        label = re.sub(r"\s+", " ", _locator_label(target))[:120]
+        if _NEVER_CLICK_IN_COMPOSER.match(label) or is_public_action(label):
+            return False
+        target.click(timeout=timeout)
+        return True
+    except Exception:
+        return False
+
+
+def _wait_unique_locator(
+    page: Any,
+    site: str,
+    selectors: tuple[str, ...],
+    *,
+    state: str = "attached",
+    timeout: int = 4500,
+) -> Any | None:
+    deadline = time.monotonic() + max(0.2, timeout / 1000.0)
+    while True:
+        if not _is_composer_url(page.url, site):
+            return None
+        for sel in selectors:
+            try:
+                loc = page.locator(sel)
+                if loc.count() == 1:
+                    if state != "visible" or loc.first.is_visible():
+                        return loc
+            except Exception:
+                pass
+        remaining_ms = int((deadline - time.monotonic()) * 1000)
+        if remaining_ms <= 0:
+            return None
+        try:
+            page.wait_for_timeout(min(150, remaining_ms))
+        except Exception:
+            return None
+
+
+def _open_composer(page: Any, site: str) -> bool:
+    if not _is_composer_url(page.url, site):
+        return False
+    if site == "x":
+        return _wait_unique_locator(page, site, _DRAFT_SELECTORS["x"], state="visible", timeout=2500) is not None
+    if site == "tiktok":
+        return _wait_unique_locator(page, site, _MEDIA_SELECTORS["tiktok"], state="attached", timeout=2500) is not None
+    if site == "linkedin":
+        if _wait_unique_locator(page, site, _DRAFT_SELECTORS["linkedin"], state="visible", timeout=1500) is not None:
+            return True
+        return _safe_click_trigger(
+            page, site, page.get_by_role("button", name=re.compile(r"^Start a post", re.I)), timeout=5000
+        )
+    if site == "instagram":
+        if _wait_unique_locator(page, site, _MEDIA_SELECTORS["instagram"], state="attached", timeout=800) is not None:
+            return True
+        if _safe_click_trigger(page, site, page.get_by_role("link", name=re.compile(r"^(?:Create|New post)$", re.I))):
+            return True
+        return _safe_click_trigger(page, site, page.get_by_role("button", name=re.compile(r"^(?:Create|New post)$", re.I)))
+    if site == "youtube":
+        if (
+            _wait_unique_locator(page, site, _YOUTUBE_UPLOAD_DIALOG_SELECTORS, state="attached", timeout=1000) is not None
+            or _wait_unique_locator(page, site, _YOUTUBE_TITLE_SELECTORS, state="visible", timeout=500) is not None
+        ):
+            return True
+        if _safe_click_trigger(page, site, page.locator("#create-icon"), timeout=5000) or _safe_click_trigger(
+            page, site, page.get_by_role("button", name=re.compile(r"^Create$", re.I)), timeout=4000
+        ):
+            try:
+                menu_item = page.get_by_text(re.compile(r"^Upload videos?$", re.I))
+                menu_item.first.wait_for(state="visible", timeout=3500)
+                if _safe_click_trigger(page, site, menu_item, timeout=4000):
+                    return True
+            except Exception:
+                pass
+        return _safe_click_trigger(
+            page, site, page.locator("#upload-icon"), timeout=4000
+        ) or _safe_click_trigger(
+            page, site, page.get_by_role("button", name=re.compile(r"^Upload videos?$", re.I)), timeout=4000
+        )
+    if site == "threads":
+        if _wait_unique_locator(page, site, _DRAFT_SELECTORS["threads"], state="visible", timeout=1000) is not None:
+            return True
+        pattern = re.compile(r"^(?:Create|New thread|Start a thread|What's new\?)$", re.I)
+        if _safe_click_trigger(page, site, page.get_by_role("button", name=pattern)):
+            return True
+        return _safe_click_trigger(page, site, page.get_by_role("link", name=pattern))
+    if site == "facebook":
+        if _wait_unique_locator(page, site, _DRAFT_SELECTORS["facebook"], state="visible", timeout=1000) is not None:
+            return True
+        pattern = re.compile(r"^(?:Create post|What's on your mind)", re.I)
+        return _safe_click_trigger(page, site, page.get_by_role("button", name=pattern), timeout=5000)
+    return False
+
+
+def _file_picker_trigger(page: Any, site: str) -> Any | None:
+    if site == "linkedin":
+        return page.locator('[role="dialog"]').get_by_role(
+            "button", name=re.compile(r"^(?:Add media|Add a photo|Add a video|Media)$", re.I)
+        )
+    if site == "facebook":
+        return page.locator('[role="dialog"]').get_by_role(
+            "button", name=re.compile(r"^(?:Photo/video|Add photos/videos)$", re.I)
+        )
+    if site == "instagram":
+        return page.locator('[role="dialog"]').get_by_role(
+            "button", name=re.compile(r"^Select (?:from computer|files?)$", re.I)
+        )
+    if site == "youtube":
+        return page.get_by_role("button", name=re.compile(r"^Select files?$", re.I))
+    if site == "tiktok":
+        return page.get_by_role("button", name=re.compile(r"^Select (?:videos?|files?)$", re.I))
+    return None
+
+
+def _stage_media(page, site, attachment) -> bool:
+    path = _valid_attachment(site, attachment)
+    if path is None or not _is_composer_url(page.url, site):
+        return False
+    selectors = _MEDIA_SELECTORS[site]
+    box = _wait_unique_locator(page, site, selectors, state="attached", timeout=3500)
+    if box is None:
+        trigger = _file_picker_trigger(page, site)
+        if trigger is not None:
+            try:
+                if trigger.first.count() > 0:
+                    label = re.sub(r"\s+", " ", _locator_label(trigger.first))[:120]
+                    if not _NEVER_CLICK_IN_COMPOSER.match(label) and not is_public_action(label):
+                        with page.expect_file_chooser(timeout=2500) as fc_info:
+                            trigger.first.click(timeout=3500)
+                        if not _is_composer_url(page.url, site):
+                            return False
+                        fc_info.value.set_files(str(path), timeout=5500)
+                        return True
+            except Exception:
+                pass
+        box = _wait_unique_locator(page, site, selectors, state="attached", timeout=4000)
+    if box is None or not _is_composer_url(page.url, site):
+        return False
+    try:
+        box.set_input_files(str(path), timeout=5500)
+        return True
+    except Exception:
+        return False
+
+
+def _fill_unique_box(
+    page: Any,
+    site: str,
+    selectors: tuple[str, ...],
+    value: str,
+    *,
+    timeout: int = 8000,
+    allow_replace: bool = False,
+) -> bool:
+    clean_value = (value or "").replace("\r\n", "\n")
+    if not clean_value.strip() or not _is_composer_url(page.url, site):
+        return False
+    box = _wait_unique_locator(page, site, selectors, state="visible", timeout=timeout)
+    if box is None or not _is_composer_url(page.url, site):
+        return False
+    try:
+        tag = str(box.evaluate("el => (el.tagName || '').toLowerCase()") or "")
+        existing = box.input_value(timeout=1500) if tag in ("input", "textarea") else box.inner_text(timeout=1500)
+        if not allow_replace and existing.strip():
+            return False
+        # fill() does not simulate Enter, even in multi-line posts.
+        box.fill(clean_value, timeout=4500)
+        after = box.input_value(timeout=1500) if tag in ("input", "textarea") else box.inner_text(timeout=1500)
+        return after.strip() == clean_value.strip()
+    except Exception:
+        return False
+
+
+def _stage_youtube_title(page, title) -> bool:
+    clean_title = (title or "").replace("\r\n", "\n").strip()
+    if not clean_title:
+        return False
+    return _fill_unique_box(page, "youtube", _YOUTUBE_TITLE_SELECTORS, clean_title, timeout=8000, allow_replace=True)
+
+
+def _stage_draft(page, site, text) -> bool:
+    if not _is_composer_url(page.url, site) or site not in _DRAFT_SELECTORS or not (text or "").strip():
+        return False
+    selectors = _DRAFT_SELECTORS[site]
+    if _wait_unique_locator(page, site, selectors, state="visible", timeout=1000) is None:
+        _open_composer(page, site)
+    return _fill_unique_box(page, site, selectors, text, timeout=8000, allow_replace=False)
+
+
+# Fixed read-only dashboard pages for owner-triggered analytics snapshots.
+# Agent requests are always refused; cookies/tokens/raw HTML are never returned.
+ANALYTICS_PAGES: dict[str, str] = {
+    "youtube": "https://studio.youtube.com/",
+    "linkedin": "https://www.linkedin.com/analytics/creator/content/",
+    "x": "https://x.com/i/account_analytics",
+    "instagram": "https://www.instagram.com/accounts/insights/",
+    "tiktok": "https://www.tiktok.com/tiktokstudio/analytics",
+    "facebook": "https://www.facebook.com/professional_dashboard/insights/",
+    "threads": "https://www.threads.com/insights",
+}
+
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_SECRET_RE = re.compile(
+    r"(?:Bearer\s+[A-Za-z0-9._~+/=-]{8,}|sk[_-][A-Za-z0-9_-]{12,}|AIza[\w-]{16,}|gh[pousr]_[\w-]{20,})",
+    re.IGNORECASE,
+)
+
+
+# Dashboard text often separates metric name and value across DOM nodes.
+# Never use a menu, an upsell or a feed as evidence about an account.
+_METRIC_LABEL = re.compile(
+    r"^(?:(?:total|current|new|net|average|avg\.?|unique|returning|post|video|channel|content|profile|estimated|top|your|monthly|weekly|daily|organic|engaged) )*"
+    r"(?:views?|subscribers?|impressions?|followers?|following|engagements?|interactions?|accounts? reached|reach|"
+    r"accounts? engaged|members? reached|watch time|view duration|viewer retention|viewers?|profile visits?|profile appearances?|"
+    r"reactions?|likes?|comments?|reposts?|shares?|clicks?|saves?|bookmarks?|click.through rate|engagement rate|revenue|"
+    r"search appearances?|profile viewers?|link clicks?|watch hours|audience|posts?|videos? published)"
+    r"(?:\s*\((?:hours|minutes|seconds|days|%)\))?$", re.I)
+_MEASURE = re.compile(r"^[+\-−]?[$€£₹]?\s*\d[\d,.: ]*(?:[kmb]|%|hours?|minutes?|seconds?|hrs?|mins?|s)?$", re.I)
+_PERIOD = re.compile(r"^(?:in (?:the )?)?(?:last|past|previous) \d+ (?:days?|hours?|weeks?|months?)$", re.I)
+
+
+def dashboard_figures(raw: str) -> list[str]:
+    parts = [re.sub(r"\s+", " ", s).strip(" :") for s in raw.splitlines() if s.strip()]
+    found = []
+    for i, part in enumerate(parts):
+        if len(part) > 90:
+            continue
+        pairs = [(part, parts[i+1] if i+1 < len(parts) else "")]
+        if i and (i == 1 or not _METRIC_LABEL.fullmatch(parts[i-2])):
+            pairs.append((part, parts[i-1]))
+        for m in re.finditer(" ", part):
+            a,b = part[:m.start()].rstrip(":"),part[m.end():]
+            pairs.extend(((a,b),(b,a)))
+        for label, value in pairs:
+            if _METRIC_LABEL.fullmatch(label) and _MEASURE.fullmatch(value):
+                item = f"{label}: {value}"
+                if item not in found:
+                    found.append(item)
+                break
+    return found[:18]
+
+
+def _dashboard_url(site, url):
+    target = urllib.parse.urlsplit(ANALYTICS_PAGES[site])
+    at = urllib.parse.urlsplit(url)
+    if at.scheme != "https" or at.hostname != target.hostname or _auth_url(url):
+        return False
+    if site == "youtube":
+        return bool(re.fullmatch(r"/(?:channel/[\w-]+(?:/analytics(?:/[\w-]+)*)?/?)?", at.path))
+    return at.path.rstrip("/") == target.path.rstrip("/") or (
+        site == "linkedin" and at.path.startswith("/analytics/creator/"))
+
+
+def _clean_analytics_lines(raw_text: str, *, max_lines: int = 24, max_chars: int = 1600) -> list[str]:
+    lines: list[str] = []
+    seen: set[str] = set()
+    used = 0
+    for raw in (raw_text or "").splitlines():
+        line = re.sub(r"\s+", " ", raw).strip()
+        if len(line) < 2 or len(line) > 180:
+            continue
+        line = _SECRET_RE.sub("[redacted]", _EMAIL_RE.sub("[email]", line))
+        low = line.lower()
+        if low in seen:
+            continue
+        if any(skip in low for skip in ("cookie", "password", "passkey", "two-factor", "sign in", "log in")):
+            continue
+        seen.add(low)
+        lines.append(line)
+        used += len(line)
+        if len(lines) >= max_lines or used >= max_chars:
+            break
+    return lines
+
 
 # Sign-in windows the creator has open, by the folder that keeps the sign-ins.
 # They are ordinary browser windows: nothing in this app can see or drive them.
@@ -276,16 +701,32 @@ JS_SNAPSHOT_SCRIPT = r"""(maxEls) => {
     .trim()
     .slice(0, 6000);
 
-  const lower = (document.title + ' ' + bodyText.slice(0, 2200)).toLowerCase();
-  const hasPassword = !!document.querySelector('input[type="password"]');
+  const isVisible = el => {
+    if (!el) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 1 && r.height > 1;
+  };
+  const titleText = String(document.title || '');
+  const hasPassword = Array.from(document.querySelectorAll('input[type="password"]')).some(isVisible);
+  const challengeRe = /verify you are human|are you a robot|checking your browser|just a moment\.\.\.|attention required|complete the security check|prove you are human|two-factor authentication|2-step verification|enter (?:your |the )?(?:verification|security) code|security check|captcha/i;
+  const hasAppShell = !!document.querySelector('[role="feed"], article, [contenteditable="true"]');
+  const visibleHeadingMatch = !hasAppShell && Array.from(document.querySelectorAll('h1, h2'))
+    .filter(isVisible)
+    .some(h => challengeRe.test((h.innerText || '').trim().slice(0, 120)));
   const hasCaptcha =
-    !!document.querySelector('iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], .g-recaptcha, .h-captcha, .cf-turnstile') ||
-    /verify you are human|are you a robot|security check|captcha|checking your browser|two-factor|2-step verification/.test(lower);
+    Array.from(document.querySelectorAll(
+      'iframe[src*="recaptcha"]:not([src*="size=invisible"]), iframe[src*="hcaptcha"], iframe[src*="turnstile"], .g-recaptcha, .h-captcha, .cf-turnstile'
+    )).some(el => !el.closest('.grecaptcha-badge') && isVisible(el)) ||
+    challengeRe.test(titleText) ||
+    visibleHeadingMatch ||
+    (!hasAppShell && bodyText.length < 900 && challengeRe.test(bodyText));
 
   let blockerReason = '';
   if (hasCaptcha) {
     blockerReason = 'Human verification or CAPTCHA detected — click Pop out window to complete it yourself.';
-  } else if (hasPassword && /sign in|log in|login|password|authenticate/.test(lower)) {
+  } else if (hasPassword && /sign in|log in|login|password|authenticate/i.test(titleText + ' ' + bodyText.slice(0, 1200))) {
     blockerReason = 'Sign-in page detected — press Sign in to log in yourself.';
   }
 
@@ -397,7 +838,7 @@ JS_SIGNATURES = r"""() => Object.fromEntries([...document.querySelectorAll('[dat
   e.getAttribute('data-ca-ref'),
   [e.tagName, e.getAttribute('type') || '', e.getAttribute('aria-label') || '', (e.innerText || '').trim().slice(0, 80),
    e.getAttribute('href') || '', e.getAttribute('formaction') || '', (e.form && e.form.getAttribute('action')) || ''].join('|')]))"""
-OWNER_CONTROL = ("set_paused", "takeover", "release_control", "pop_out", "sign_in", "dock", "reset_profile", "stop")
+OWNER_CONTROL = ("prepare_post", "set_paused", "takeover", "release_control", "pop_out", "sign_in", "dock", "reset_profile", "stop")
 OWNER_INPUT = ("click", "type", "press", "select", "scroll", "open", "new_tab", "switch_tab", "close_tab", "back", "forward", "reload")
 _STORAGE_FIELDS = ("storageKind", "storageKey", "storagePath", "connectionId", "provider",
                    "expectedChannelId", "revocationGeneration", "lockId", "tabGroupWorkspaceId",
@@ -432,11 +873,34 @@ def _wire_storage(data_dir, req):
 _AUTH_PATH = re.compile(r"/(?:oauth2?|callback|signin|sign-in|login|log-in|challenge|verify|mfa|2fa|magic-link|reset-password)(?:/|$)", re.I)
 _PRIVATE_QUERY = re.compile(r"token|secret|password|credential|signature|^(code|state|auth|key|session|sig|otp|ticket|samlresponse)$", re.I)
 _TRACKING_QUERY = re.compile(r"^(utm_.*|fbclid|gclid)$", re.I)
-_AUTH_DOM = """() => !!document.querySelector(
-    'input[type="password"], input[autocomplete="one-time-code"], iframe[src*="recaptcha"], ' +
-    'iframe[src*="hcaptcha"], iframe[src*="turnstile"], .g-recaptcha, .h-captcha, .cf-turnstile'
-  ) || /verify you are human|are you a robot|security check|captcha|checking your browser|two-factor|2-step verification|enter (?:your |the )?(?:verification|security) code/i
-    .test(document.title + ' ' + (document.body?.innerText || '').slice(0, 2200))"""
+_AUTH_DOM = r"""() => {
+  const isVisible = el => {
+    if (!el) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 1 && r.height > 1;
+  };
+  if (Array.from(document.querySelectorAll('input[type="password"], input[autocomplete="one-time-code"]')).some(isVisible)) {
+    return true;
+  }
+  if (Array.from(document.querySelectorAll(
+    'iframe[src*="recaptcha"]:not([src*="size=invisible"]), iframe[src*="hcaptcha"], ' +
+    'iframe[src*="turnstile"], .g-recaptcha, .h-captcha, .cf-turnstile'
+  )).some(el => !el.closest('.grecaptcha-badge') && isVisible(el))) {
+    return true;
+  }
+  const challengeRe = /verify you are human|are you a robot|checking your browser|just a moment\.\.\.|attention required|complete the security check|prove you are human|two-factor authentication|2-step verification|enter (?:your |the )?(?:verification|security) code|security check|captcha/i;
+  if (challengeRe.test(String(document.title || ''))) return true;
+  const hasAppShell = !!document.querySelector('[role="feed"], article, [contenteditable="true"]');
+  if (hasAppShell) return false;
+  if (Array.from(document.querySelectorAll('h1, h2')).filter(isVisible)
+      .some(h => challengeRe.test((h.innerText || '').trim().slice(0, 120)))) {
+    return true;
+  }
+  const bodyText = (document.body?.innerText || '').replace(/\s+/g, ' ').trim();
+  return bodyText.length < 900 && challengeRe.test(bodyText);
+}"""
 
 
 # What a control is, read from its structure so the language of its label does not matter.
@@ -573,6 +1037,8 @@ class _ProfileSession:
         self.epoch = 0
         self._tab_ids = {}
         self._revisions = {}
+        # Owner requests use real tabs. Never repurpose an unrelated user tab.
+        self.dashboard_tabs = {}
         self.refs: tuple | None = None
         self.sigs: dict[str, str] = {}
         # Set while an agent drives these tabs: what the pages may not send.
@@ -894,6 +1360,8 @@ class BrowserManager:
                 reason = None
                 if action == "sign_in":
                     reason = "sign_in"
+                elif action == "prepare_post":
+                    reason = "composer"
                 elif action in ("takeover", "pop_out") or (action == "set_paused" and req.get("paused")) or (
                         action in OWNER_INPUT and (worker.automation or took_public_control)):
                     reason = "takeover"
@@ -925,10 +1393,29 @@ class BrowserManager:
                                    timeout=max(0, deadline - time.monotonic()))
             if not public.get("ok"):
                 return public
+            if identity == ("@shared", "@shared"):
+                self._clear_matching_public_pauses(req["projectId"], req["role"])
         with self._changed:
             if result.get("error") == TAKEOVER:
                 result.update(worker._pause_state(project, role))
             return {**result, **self._counts()}
+
+    def _clear_matching_public_pauses(self, current_project: str, current_role: str) -> None:
+        controls_root = (self.data_dir / "browser-controls").resolve()
+        if not controls_root.is_dir():
+            return
+        for marker in controls_root.glob("*/*/ca_paused"):
+            try:
+                resolved = marker.resolve()
+                if not resolved.is_relative_to(controls_root):
+                    continue
+                if resolved.parent.name == current_role and resolved.parent.parent.name == current_project:
+                    continue
+                reason = resolved.read_text(encoding="utf-8").strip()
+                if reason in ("sign_in", "composer"):
+                    resolved.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def _drain(self, deadline: float) -> dict[str, Any]:
         with self._changed:
@@ -968,6 +1455,7 @@ class _ProfileWorker:
         self._playwright = None
         self._sessions: dict[str, _ProfileSession] = {}
         self._last_actions: dict[str, tuple[str, float]] = {}
+        self._last_signed_in: dict[str, bool] = {}
         # Raised from the request thread the moment the creator takes or returns control.
         self.control = 0
         self.applied_control = 0
@@ -1038,6 +1526,8 @@ class _ProfileWorker:
                 if session.closed or not session.pages():
                     self._sessions.pop(key, None)
                     session.close()
+                    if session.visible:
+                        self._clear_composer_pause(session.profile_dir)
 
     def execute(self, req, deadline):
         if self.closing or time.monotonic() >= deadline:
@@ -1070,6 +1560,8 @@ class _ProfileWorker:
                 if session.closed or (browser is not None and not browser.is_connected()):
                     self._sessions.pop(key)
                     session.close()
+                    if session.visible:
+                        self._clear_composer_pause(session.profile_dir)
             try:
                 self._check_cancelled(req)
             except _Stop as stop:
@@ -1100,10 +1592,85 @@ class _ProfileWorker:
             reason = ""
         return {"pausedByUser": bool(reason), "paused": bool(reason), "pause_reason": reason}
 
-    def _auth_redacted(self, sess):
+    def _clear_composer_pause(self, directory: Path) -> None:
+        if any(s.visible for s in self._sessions.values()):
+            return
+        pause = self._pause_file(directory)
+        try:
+            if pause.read_text(encoding="utf-8").strip() == "composer":
+                pause.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def _clear_stale_owner_pause(self, project_id: str, role: str) -> None:
+        pause = self._pause_file(self._profile_dir(project_id, role))
+        try:
+            reason = pause.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            return
+        except OSError:
+            return
+        if reason == "sign_in" and not self._sign_in_open(project_id, role):
+            pause.unlink(missing_ok=True)
+        elif reason == "composer" and not any(s.visible for s in self._sessions.values()):
+            pause.unlink(missing_ok=True)
+
+    def _cached_signed_in(self, project_id: str, role: str) -> dict[str, bool]:
+        if self._last_signed_in:
+            return {name: bool(self._last_signed_in.get(name, False)) for name in SIGN_IN_SITES}
+        storage = self._storage(project_id, role)
+        cookie_db = next(
+            (p for p in (storage / "Default" / "Network" / "Cookies", storage / "Default" / "Cookies") if p.is_file()),
+            None,
+        )
+        results = {name: False for name in SIGN_IN_SITES}
+        if cookie_db is None:
+            return results
+        now_us = int((time.time() + 11644473600) * 1_000_000)
+        conn = None
+        try:
+            # Read cookie names and expiry only — never values or encrypted_value.
+            uri = f"{cookie_db.resolve().as_uri()}?mode=ro&immutable=1"
+            conn = sqlite3.connect(uri, uri=True, timeout=0.5)
+            rows = conn.execute("SELECT host_key, name, expires_utc FROM cookies").fetchall()
+            present: set[tuple[str, str]] = set()
+            for host_key, name, expires_utc in rows:
+                if not name or not host_key:
+                    continue
+                if expires_utc and int(expires_utc) <= now_us:
+                    continue
+                present.add((str(host_key).lower().lstrip("."), str(name)))
+            for site_name, (_login_url, origin, cookie_names) in SIGN_IN_SITES.items():
+                target_host = (urllib.parse.urlsplit(origin).hostname or "").lower().removeprefix("www.")
+                results[site_name] = any(
+                    c_name in cookie_names and (c_host == target_host or c_host.endswith("." + target_host))
+                    for c_host, c_name in present
+                )
+        except (sqlite3.Error, OSError, ValueError):
+            pass
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        return results
+
+    def _review_frame(self, sess, req):
+        # A closed external sign-in window leaves automation paused. Only
+        # render a verified dashboard to the owner, never an agent snapshot.
+        if (not req or not req.get("pane") or req.get("fromAgent") or self.anonymous
+                or sess.visible or req.get("action") not in ("status", "screenshot")
+                or self._sign_in_open(req["projectId"], req["role"])):
+            return False
+        pg = sess.active_page()
+        return any(pg is entry[0] and _dashboard_url(name, pg.url)
+                   for name, entry in sess.dashboard_tabs.items()) and not self._auth_page(pg)
+
+    def _auth_redacted(self, sess, req=None):
         try:
             if self._pause_file(sess.profile_dir).read_text(encoding="utf-8") == "sign_in":
-                return True
+                return not self._review_frame(sess, req)
         except FileNotFoundError:
             pass
         return self._auth_page(sess.active_page())
@@ -1121,9 +1688,10 @@ class _ProfileWorker:
         pause = self._pause_state(req["projectId"], req["role"])
         result.update(pause)
         sess = self._sessions.get(key)
-        redacted = pause["pause_reason"] == "sign_in" or result.get("auth_redacted") is True
+        redacted = result.get("auth_redacted") is True or (
+            pause["pause_reason"] == "sign_in" and sess is None)
         if sess and not redacted:
-            redacted = self._auth_redacted(sess)
+            redacted = self._auth_redacted(sess, req)
         result["auth_redacted"] = bool(redacted)
         result["clean_url"] = "" if redacted else clean_url(result.get("url") or "")
         result["anonymous"] = self.anonymous
@@ -1144,6 +1712,8 @@ class _ProfileWorker:
         sess = self._sessions.pop(key, None)
         if sess is not None:
             sess.close(tabs_only=bool(self._sessions))
+            if sess.visible:
+                self._clear_composer_pause(sess.profile_dir)
         return sess
 
     def _close_context(self):
@@ -1525,18 +2095,21 @@ class _ProfileWorker:
 
     def _pane_frame(self, sess, req):
         # Render only the owner's preview. Never resize a manual sign-in window.
-        if sess.visible or self._auth_redacted(sess):
+        if sess.visible or self._auth_redacted(sess, req):
             return {}
         pg = sess.active_page()
         width, height = req.get("paneWidth"), req.get("paneHeight")
         if isinstance(width, int) and isinstance(height, int):
             size = {"width": max(360, min(1920, width)), "height": max(240, min(1440, height))}
+            # Studio collapses analytics cards at narrow mobile widths.
+            if any(tab[0] is pg for tab in sess.dashboard_tabs.values()):
+                size = {"width": max(1220, size["width"]), "height": max(850, size["height"])}
             if pg.viewport_size != size:
                 pg.set_viewport_size(size)
         size = pg.viewport_size or {"width": VIEWPORT_W, "height": VIEWPORT_H}
         raw = pg.screenshot(type="jpeg", quality=80, timeout=3500,
                             mask=[pg.locator('input[type="password"],input[autocomplete="one-time-code"]')])
-        if self._auth_redacted(sess):
+        if self._auth_redacted(sess, req):
             return {"auth_redacted": True}
         frame = hashlib.blake2s(raw, digest_size=12).hexdigest()
         result = {"frameId": frame, "frameWidth": size["width"], "frameHeight": size["height"]}
@@ -1718,6 +2291,10 @@ class _ProfileWorker:
         if self.anonymous:
             if action == "signed_in":
                 return {"ok": True, "signedIn": False}
+            if action == "signed_in_all":
+                return {"ok": True, "sites": {k: False for k in SIGN_IN_SITES}}
+            if action == "sync_analytics":
+                return {"ok": False, "error": "Analytics sync must be started by the creator in Accounts."}
             if action not in ("status", "tabs", "open", "snapshot", "screenshot", "click", "type",
                               "press", "select", "hover", "scroll", "back", "forward",
                               "reload", "wait", "new_tab", "switch_tab", "close_tab",
@@ -1763,16 +2340,39 @@ class _ProfileWorker:
             self._set_action(key, self._sessions.get(key), "Automated work stopped")
             return self._status_payload(key, project_id, role)
         if self._sign_in_open(project_id, role):
-            if action in ("status", "tabs", "screenshot", "signed_in"):
-                return {**self._status_payload(key, project_id, role), "signInOpen": True, "visible": True,
-                        "pausedByUser": True, "lastAction": "Sign-in window open"}
+            if action in ("status", "tabs", "screenshot", "signed_in", "signed_in_all"):
+                payload = {**self._status_payload(key, project_id, role), "signInOpen": True, "visible": True,
+                           "pausedByUser": True, "lastAction": "Sign-in window open"}
+                if action == "signed_in_all":
+                    payload["sites"] = self._cached_signed_in(project_id, role)
+                elif action == "signed_in":
+                    site_name = str(req.get("site") or "").strip().lower()
+                    if site_name in SIGN_IN_SITES:
+                        payload["signedIn"] = self._cached_signed_in(project_id, role).get(site_name, False)
+                return payload
             return {"ok": False, "pausedByUser": True, "signInOpen": True,
                     "error": "The creator is signing in. Close the sign-in window to continue."}
         if action == "sign_in":
-            site = SIGN_IN_SITES.get(str(req.get("site") or "").strip().lower())
-            ok, url = is_safe_public_url(site[0] if site else str(req.get("url") or ""))
-            if not ok:
-                return {"ok": False, "error": url}
+            raw_sites = req.get("sites")
+            urls: list[str] = []
+            if isinstance(raw_sites, list) and raw_sites:
+                seen_urls: set[str] = set()
+                for entry in raw_sites:
+                    site = SIGN_IN_SITES.get(str(entry or "").strip().lower())
+                    if site is None:
+                        continue
+                    ok, url = is_safe_public_url(site[0])
+                    if ok and url not in seen_urls:
+                        seen_urls.add(url)
+                        urls.append(url)
+                if not urls:
+                    return {"ok": False, "error": "No valid sign-in sites were requested."}
+            else:
+                site = SIGN_IN_SITES.get(str(req.get("site") or "").strip().lower())
+                ok, url = is_safe_public_url(site[0] if site else str(req.get("url") or ""))
+                if not ok:
+                    return {"ok": False, "error": url}
+                urls = [url]
             exe = find_chromium_exe(require_gui=True)
             if not exe:
                 return {"ok": False, "error": "The browser that comes with Creator Agent is missing. Reinstall the app."}
@@ -1783,7 +2383,7 @@ class _ProfileWorker:
             pause_file.write_text("sign_in", encoding="utf-8")
             try:
                 proc = subprocess.Popen([exe, f"--user-data-dir={storage}", "--no-first-run",
-                                         "--no-default-browser-check", "--password-store=basic", "--new-window", url])
+                                         "--no-default-browser-check", "--password-store=basic", "--new-window", *urls])
             except OSError:
                 return {"ok": False, "error": "The sign-in window could not open."}
             with _SIGN_IN_LOCK:
@@ -1791,15 +2391,217 @@ class _ProfileWorker:
             self._set_action(key, None, "Sign-in window open")
             return {**self._status_payload(key, project_id, role), "signInOpen": True, "visible": True,
                     "pausedByUser": True}
+        if action == "prepare_post":
+            site = str(req.get("site") or "").strip().lower()
+            if from_agent or self.anonymous or site not in COMPOSERS or req.get("confirmed") is not True:
+                return {"ok": False, "error": "Review this draft on the owner PC first."}
+            raw_title = req.get("title")
+            title = "" if raw_title is None else str(raw_title)
+            if len(title) > 200:
+                return {"ok": False, "error": "Check the title length."}
+            text = str(req.get("text") or "")
+            if len(text) > 12000:
+                return {"ok": False, "error": "Check the draft length."}
+            attachment = req.get("attachment")
+            if attachment is not None and (not isinstance(attachment, dict) or attachment.get("confirmed") is not True):
+                return {"ok": False, "error": "Confirm the attachment before staging."}
+            has_attachment = _valid_attachment(site, attachment) is not None if attachment is not None else False
+            if not text.strip() and not has_attachment:
+                return {"ok": False, "error": "Check the draft length."}
+            sess = self._ensure_session(project_id, role, visible=True)
+            self._clear_stale_owner_pause(project_id, role)
+            self.write_pause(pause_file, "composer")
+            pg = sess.new_page()
+            sess.activate(pg)
+            try:
+                pg.goto(COMPOSERS[site], wait_until="domcontentloaded", timeout=22000)
+                pg.bring_to_front()
+                target = SIGN_IN_SITES[site]
+                if self._auth_page(pg) or not any(
+                    c.get("value") and c.get("name") in target[2] for c in sess.context.cookies([target[1]])
+                ):
+                    return {
+                        "ok": False,
+                        "needsSignIn": True,
+                        "site": site,
+                        "error": "Sign in to this site in Accounts first.",
+                    }
+                title_filled = False
+                filled = False
+                attached = False
+                if site in ("youtube", "tiktok", "instagram"):
+                    _open_composer(pg, site)
+                    if has_attachment:
+                        attached = _stage_media(pg, site, attachment)
+                        if not attached and site in COMPOSER_FALLBACKS and not self._auth_page(pg):
+                            pg.goto(COMPOSER_FALLBACKS[site], wait_until="domcontentloaded", timeout=22000)
+                            if self._auth_page(pg) or not any(
+                                c.get("value") and c.get("name") in target[2]
+                                for c in sess.context.cookies([target[1]])
+                            ):
+                                return {
+                                    "ok": False,
+                                    "needsSignIn": True,
+                                    "site": site,
+                                    "error": "Sign in to this site in Accounts first.",
+                                }
+                            _open_composer(pg, site)
+                            attached = _stage_media(pg, site, attachment)
+                    if site == "youtube" and title.strip():
+                        title_filled = _stage_youtube_title(pg, title)
+                    if text.strip():
+                        filled = _stage_draft(pg, site, text)
+                else:
+                    _open_composer(pg, site)
+                    if text.strip():
+                        filled = _stage_draft(pg, site, text)
+                    if has_attachment:
+                        attached = _stage_media(pg, site, attachment)
+                try:
+                    pg.bring_to_front()
+                except Exception:
+                    pass
+            except Exception:
+                return {"ok": False, "site": site, "error": "Check the open composer. Nothing was submitted by Creator Agent."}
+            return {
+                "ok": True,
+                "site": site,
+                "filled": filled,
+                "titleFilled": title_filled,
+                "attached": attached,
+                "published": False,
+            }
+        if action == "sync_analytics":
+            if from_agent or self.anonymous:
+                return {"ok": False, "error": "Analytics sync must be started by the creator in Accounts."}
+            raw_sites = req.get("sites")
+            targets = [
+                str(s or "").strip().lower()
+                for s in (raw_sites if isinstance(raw_sites, list) and raw_sites else list(ANALYTICS_PAGES.keys()))
+            ]
+            targets = [s for s in dict.fromkeys(targets) if s in ANALYTICS_PAGES]
+            if not targets:
+                return {"ok": False, "error": "No supported signed-in analytics pages were requested."}
+            if not any(self._storage(project_id, role).glob("*")):
+                return {"ok": False, "error": "No saved browser sign-ins were found on this PC yet."}
+            self._clear_stale_owner_pause(project_id, role)
+            sess = self._ensure_session(project_id, role)
+            captured_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            show = req.get("showInPane") is True and len(targets) == 1
+            read_tab = req.get("readTab")
+            pause_reason = self._pause_state(project_id, role)["pause_reason"]
+            if show and pause_reason not in ("", "sign_in"):
+                err = ("Close or dock the open composer window before checking analytics in the pane."
+                       if pause_reason == "composer" and sess.visible else "Browser under manual control.")
+                return {"ok": False, "pausedByUser": True, "error": err}
+            if show and sess.visible:
+                return {"ok": False, "pausedByUser": True,
+                        "error": "Close or dock the open browser window before checking analytics in the pane."}
+            results: dict[str, Any] = {}
+            for name in targets:
+                site = SIGN_IN_SITES.get(name)
+                if site is not None:
+                    cookie_names = {c.get("name") for c in sess.context.cookies([site[1]]) if c.get("value")}
+                    if not (cookie_names & site[2]):
+                        results[name] = {"ok": False, "needsSignIn": True, "reason": f"Not signed in to {name}."}
+                        continue
+                url = ANALYTICS_PAGES[name]
+                page = None
+                try:
+                    if show:
+                        entry = sess.dashboard_tabs.get(name)
+                        if read_tab is None:
+                            previous = sess.active_page()
+                            if entry and entry[0] in sess.pages() and _dashboard_url(name, entry[0].url):
+                                page = entry[0]
+                            else:
+                                page = sess.new_page()
+                            sess.activate(page)
+                            self._set_action(key, sess, f"Checking {name} analytics")
+                            page.goto(url, wait_until="domcontentloaded", timeout=25000)
+                            sess.dashboard_tabs[name] = (page, time.monotonic() + 24, previous)
+                            return {"ok": True, "pendingTab": sess.revision(page)["tab_id"]}
+                        if (not entry or entry[0] is not sess.active_page()
+                                or sess.revision(entry[0])["tab_id"] != read_tab):
+                            return {"ok": False, "interrupted": True, "error": "The active dashboard changed."}
+                        page, until, previous = entry
+                    else:
+                        page = sess.context.new_page()
+                        page.goto(url, wait_until="domcontentloaded", timeout=25000)
+                        until = time.monotonic() + 12
+                    # Wait for the dynamic cards, without exporting raw page text.
+                    figures, period, restricted = [], "", False
+                    while True:
+                        if not show:
+                            page.wait_for_timeout(750)
+                        if not _dashboard_url(name, page.url) or self._auth_page(page):
+                            break
+                        raw = page.inner_text("body", timeout=3500) or ""
+                        if not _dashboard_url(name, page.url) or self._auth_page(page):
+                            figures = []
+                            break
+                        figures = dashboard_figures(raw)
+                        period = next((s.strip() for s in raw.splitlines() if _PERIOD.fullmatch(s.strip())), "")
+                        restricted = bool(re.search(r"subscribe to (?:premium|unlock)|upgrade to premium|premium feature", raw, re.I))
+                        if (len(figures) >= 3 or restricted or time.monotonic() >= until):
+                            break
+                        if show:
+                            return {"ok": True, "pendingTab": read_tab}
+                    if self._auth_page(page):
+                        results[name] = {"ok": False, "needsSignIn": True, "reason": "Sign in or verify the account in Accounts."}
+                    elif name == "x" and urllib.parse.urlsplit(page.url).path == "/i/premium_sign_up":
+                        results[name] = {"ok": False, "restricted": True, "reason": "X redirected to Premium sign-up."}
+                    elif not _dashboard_url(name, page.url) or not figures:
+                        results[name] = {"ok": False, "restricted": restricted,
+                            "reason": "Dashboard access is restricted." if restricted else "No readable analytics on the signed-in dashboard."}
+                    else:
+                        results[name] = {
+                            "ok": True, "untrusted": True,
+                            "title": name + " analytics",
+                            "capturedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                            "lines": ([period] if period else []) + figures,
+                        }
+                except Exception:
+                    results[name] = {"ok": False, "reason": "Could not read this page right now."}
+                finally:
+                    if page is not None and (not show or (name in results and not results[name].get("ok"))):
+                        try:
+                            if show:
+                                sess.dashboard_tabs.pop(name, None)
+                                if page is sess.active_page() and previous in sess.pages() and previous is not page:
+                                    sess.activate(previous)
+                            page.close()
+                        except Exception:
+                            pass
+            return {"ok": True, "untrusted": True, "capturedAt": captured_at, "sites": results}
+        if action == "signed_in_all":
+            if not from_agent and not self.anonymous:
+                self._clear_stale_owner_pause(project_id, role)
+            if not any(self._storage(project_id, role).glob("*")):
+                self._last_signed_in = {k: False for k in SIGN_IN_SITES}
+                return {"ok": True, "sites": dict(self._last_signed_in)}
+            sess = self._ensure_session(project_id, role)
+            results: dict[str, bool] = {}
+            for name, site in SIGN_IN_SITES.items():
+                names = {c.get("name") for c in sess.context.cookies([site[1]]) if c.get("value")}
+                results[name] = bool(names & site[2])
+            self._last_signed_in = dict(results)
+            return {"ok": True, "sites": results}
         if action == "signed_in":
-            site = SIGN_IN_SITES.get(str(req.get("site") or "").strip().lower())
+            if not from_agent and not self.anonymous:
+                self._clear_stale_owner_pause(project_id, role)
+            site_name = str(req.get("site") or "").strip().lower()
+            site = SIGN_IN_SITES.get(site_name)
             if site is None:
                 return {"ok": False, "error": "Unknown site."}
             if not any(self._storage(project_id, role).glob("*")):
+                self._last_signed_in[site_name] = False
                 return {"ok": True, "signedIn": False}
             sess = self._ensure_session(project_id, role)
             names = {c.get("name") for c in sess.context.cookies([site[1]]) if c.get("value")}
-            return {"ok": True, "signedIn": bool(names & site[2])}
+            signed = bool(names & site[2])
+            self._last_signed_in[site_name] = signed
+            return {"ok": True, "signedIn": signed}
         visible_owner = next((s for s in self._sessions.values() if s.visible), None)
         if (self.grouped and visible_owner and visible_owner.key != key and not from_agent
                 and action not in ("status", "tabs", "screenshot", "reset_profile")):

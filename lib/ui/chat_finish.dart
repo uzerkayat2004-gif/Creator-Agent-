@@ -153,10 +153,8 @@ class _MainChatHistoryState extends State<MainChatHistory> {
             ),
             Positioned(
               bottom: 12,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: AnimatedSwitcher(
+              right: 12,
+              child: AnimatedSwitcher(
                   duration: still ? Duration.zero : const Duration(milliseconds: 180),
                   transitionBuilder: (child, a) =>
                       FadeTransition(opacity: a, child: ScaleTransition(scale: a, child: child)),
@@ -185,7 +183,6 @@ class _MainChatHistoryState extends State<MainChatHistory> {
                         )
                       : const SizedBox.shrink(key: ValueKey('chat-jump-hidden')),
                 ),
-              ),
             ),
           ],
         ),

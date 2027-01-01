@@ -93,7 +93,10 @@ extension FirstBrief on AgentController {
     try {
       await _reviewProduction(msg, instant, since, limits);
     } finally {
-      if (_briefing == today) _briefing = null;
+      if (_briefing == today) {
+        _briefing = null;
+        if (!_disposed) _goalChanged();
+      }
     }
   }
 

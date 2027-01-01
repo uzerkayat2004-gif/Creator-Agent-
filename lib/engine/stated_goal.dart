@@ -30,7 +30,7 @@ final _secret = RegExp(
 extension StatedGoal on AgentController {
   /// Tells the model when stating the goal is useful.
   String? _goalNote(String text, String agent, String threadKey) {
-    if (!canRoleUseTool(agent, 'ca_state_goal') || !(threadKey == 'home' || threadKey.endsWith('/0'))) return null;
+    if (!autoPrivateWork || !canRoleUseTool(agent, 'ca_state_goal') || !(threadKey == 'home' || threadKey.endsWith('/0'))) return null;
     final read = readIntent(workspace, text, threadKey: threadKey);
     if (read.private || read.stopAt == 'discussion' || !_open.contains(read.goal)) return null;
     return 'If this message asks, in any language, for work, a pause or progress, call ca_state_goal first. If refused, ask one question.';
@@ -43,6 +43,9 @@ extension StatedGoal on AgentController {
 
   Future<Map<String, dynamic>> _onStatedGoal(String threadKey, Map<String, dynamic> args) async {
     Map<String, dynamic> no(String why) => {'ok': false, 'refused': true, 'error': why};
+    if (!autoPrivateWork) {
+      return no('Automatic private-work prompts are turned off. Handle the creator’s request directly in chat using your tools.');
+    }
     final run = _activeRuns[threadKey];
     final user = run == null ? null : workspace.findMessageById(threadKey, run.userMessageId);
     final goal = _statedGoals[args['goal']];
@@ -80,7 +83,9 @@ extension StatedGoal on AgentController {
 
     // A yes to the app's own question starts what that question was about.
     if (held != null && starts) {
-      if (_caution.hasMatch(own) || own.trim().split(RegExp(r'\s+')).length > 8) {
+      final heldAbout = held['about']?.toString() ?? '';
+      final ownWithoutTitle = _stripQuotedTitle(own, heldAbout);
+      if (_caution.hasMatch(ownWithoutTitle) || own.trim().split(RegExp(r'\s+')).length > 8) {
         workspace.dropAskedGoal(threadKey);
         return no('The creator did not agree. Nothing was started.');
       }
@@ -121,7 +126,10 @@ extension StatedGoal on AgentController {
       'projectId': ?projectId,
     };
     // Unsure readings are put to the creator instead of being acted on.
-    final sure = !_caution.hasMatch(own) && read.contentClass != 'founder_setback' && read.contentClass != 'founder_win' && (goal != CreatorGoal.make || namesPiece(quote) || itemId != null);
+    // Ignore caution words inside a quoted or matched piece title (e.g.
+    // "Automate the Edit, Never the Opinion").
+    final checkText = _stripQuotedTitle(own, about ?? '');
+    final sure = !_caution.hasMatch(checkText) && read.contentClass != 'founder_setback' && read.contentClass != 'founder_win' && (goal != CreatorGoal.make || namesPiece(quote) || itemId != null);
     if (starts && !sure) {
       final asked = switch (goal) {
         CreatorGoal.setup => 'Should I set up a project about “$about”?',
@@ -136,6 +144,15 @@ extension StatedGoal on AgentController {
       return {'ok': true, 'asked': true, 'stop': true, 'said': asked, 'note': 'The app asked the creator. Do not ask again and do not say it started.'};
     }
     return _runStated(run, user, claim);
+  }
+
+  static String _stripQuotedTitle(String raw, String about) {
+    var out = raw.replaceAll(RegExp(r'["“][^"”]{1,160}["”]'), ' ');
+    final cleanAbout = about.trim();
+    if (cleanAbout.length >= 3) {
+      out = out.replaceAll(RegExp(RegExp.escape(cleanAbout), caseSensitive: false), ' ');
+    }
+    return out;
   }
 
   Data? _idProject(String? id) => id == null ? null : workspace.find(id);

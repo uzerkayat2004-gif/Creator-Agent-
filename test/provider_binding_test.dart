@@ -256,11 +256,11 @@ void main() {
     expect((old['tools'] as Map).keys, contains('ca_record_draft'));
     stage = WorkflowStage.researchOnly;
     expect(await callTool(Uri.parse('${old['serverUrl']}'), '${old['headers']['Authorization']}'), 401);
-    expect(engine.remembers(home, high), isFalse);
+    expect(engine.remembers(home, high), isTrue, reason: 'conversationStamp preserves continuity across stage changes');
 
     await ask('two');
     expect(starts(), hasLength(2));
-    expect(resumed(starts().last), isFalse);
+    expect(resumed(starts().last), isTrue, reason: 'respawned process resumes the same conversation with narrowed tools');
     final expected = CapabilityPolicy.allowedTools(
       roleId: 'creator-manager', profile: WorkspaceProfile.general, stage: stage,
     );
@@ -270,6 +270,57 @@ void main() {
     const prefix = 'mcp_servers.creator.enabled_tools=';
     final entry = (starts().last['args'] as List).cast<String>().singleWhere((a) => a.startsWith(prefix));
     expect((jsonDecode(entry.substring(prefix.length)) as List).toSet(), expected);
+  });
+
+  test('Hard capability boundaries (workspaceId, roleId, archived, retiredRoles) drop saved conversations', () async {
+    var workspaceId = 'ws-a';
+    var roleIdOverride = '';
+    var stage = WorkflowStage.planning;
+    var archived = false;
+    var retiredRoles = <String>{};
+    final server = ToolServer(
+      (session, tool, args) async => {'ok': true},
+      resolveGrant: (session, role) => CapabilityGrant(
+        workspaceId: workspaceId,
+        roleId: roleIdOverride.isEmpty ? role : roleIdOverride,
+        profile: WorkspaceProfile.general,
+        stage: stage,
+        archived: archived,
+        retiredRoles: retiredRoles,
+      ),
+    );
+    await server.start();
+    addTearDown(server.stop);
+    engine.tools = server;
+
+    await ask('seed');
+    expect(engine.remembers(home, high), isTrue);
+
+    // Changing workspaceId drops the conversation.
+    workspaceId = 'ws-b';
+    expect(engine.remembers(home, high), isFalse);
+    await ask('after-ws');
+    expect(resumed(starts().last), isFalse);
+
+    // Changing archived flag drops the conversation.
+    archived = true;
+    expect(engine.remembers(home, high), isFalse);
+    archived = false;
+    await ask('after-unarchive');
+    expect(resumed(starts().last), isFalse);
+
+    // Retiring the active role drops the conversation.
+    retiredRoles = {'creator-manager'};
+    expect(engine.remembers(home, high), isFalse);
+    retiredRoles = {};
+    await ask('after-retire-reset');
+    expect(resumed(starts().last), isFalse);
+
+    // Changing roleId drops the conversation.
+    roleIdOverride = 'researcher';
+    expect(engine.remembers(home, high), isFalse);
+    await ask('after-role');
+    expect(resumed(starts().last), isFalse);
   });
 
   test('After a restart a chat resumes only under the same account, owner and role', () async {

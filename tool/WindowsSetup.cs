@@ -18,11 +18,11 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("Uzer Kayat")]
 [assembly: AssemblyDescription("Creator Agent Setup")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 Uzer Kayat")]
-[assembly: AssemblyVersion("0.18.1.2041")]
-[assembly: AssemblyFileVersion("0.18.1.2041")]
-[assembly: AssemblyInformationalVersion("0.18.1+2041")]
+[assembly: AssemblyVersion("0.19.5.2055")]
+[assembly: AssemblyFileVersion("0.19.5.2055")]
+[assembly: AssemblyInformationalVersion("0.19.5+2055")]
 internal static class Setup {
-    const string Version = "0.18.1+2041";
+    const string Version = "0.19.5+2055";
     const string App = "Creator Agent";
     const string Publisher = "Uzer Kayat";
     const string AppId = "UzerKayat.CreatorAgent";
@@ -288,6 +288,10 @@ internal static class Setup {
             using (var cmd = key.CreateSubKey(@"shell\open\command")) {
                 cmd.SetValue("", "\"" + Launcher + "\" \"%1\"");
             }
+        }
+        using (var aumid = Registry.CurrentUser.CreateSubKey(@"Software\Classes\AppUserModelId\" + AppId)) {
+            aumid.SetValue("DisplayName", App);
+            aumid.SetValue("IconUri", Launcher);
         }
     }
 

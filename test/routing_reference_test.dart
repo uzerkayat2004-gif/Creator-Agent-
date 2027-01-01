@@ -90,6 +90,24 @@ void main() {
     expect(prompt(), contains(shown.path));
   });
 
+  test('"this video" resolves to the most recently shown video when multiple were shown earlier', () async {
+    video('Older video one', shown: true);
+    video('Older video two', shown: true);
+    final latest = video('Tiny valve short', shown: true);
+    expect((await say('Perfect this video is perfect.')).outcome, SendOutcome.sentToAi);
+    expect(prompt(), contains(latest.path));
+    expect(b.ws.messages(thread(0)).where((m) => '${m['body']}'.startsWith('Which one')), isEmpty);
+  });
+
+  test('"that video" with multiple shown videos asks once as Project manager', () async {
+    video('Older video one', shown: true);
+    video('Latest video two', shown: true);
+    expect((await say('Shorten that video')).outcome, SendOutcome.handledLocally);
+    final asked = b.ws.messages(thread(0)).last;
+    expect(asked['body'], startsWith('Which one do you mean:'));
+    expect(asked['source'], 'Project manager');
+  });
+
   test('a file that is no longer on the device is not offered', () async {
     video('Street food cut').deleteSync();
     final kept = video('Night market cut');

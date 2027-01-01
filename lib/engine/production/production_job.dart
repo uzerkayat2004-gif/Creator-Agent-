@@ -72,19 +72,79 @@ class ProductionJob {
     r'^(?:please |can you |could you )?(?:sync|align) (?:clip |track )?([a-z0-9_-]+) (?:to|with) (?:clip |track )?([a-z0-9_-]+)(?: (?:using|by) audio)?[.!?]*$',
     caseSensitive: false,
   );
-  static String? actionFor(String request) {
+  static final _blockedMarkers = RegExp(
+    r'^\s*(?:transcript|captions?|subtitles?|quote|quoted|excerpt|email|comment|log|example|sample)\s*:|\b(?:analysis|analyze|analyse|advice|ignore|only discuss|just talking|just explain|brainstorm|suggest ideas?|ideas? only|outline only|script only|shot list only|what do you think)\b',
+  );
+  static final _fullVideoBuild = RegExp(
+    r'\b(?:make|create|build|produce|prepare|put together|generate|assemble|render)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+|my\s+|new\s+)?(?:\d+[-\s]?(?:s|sec|seconds?|min|minutes?)\s+)?(?:private\s+|vertical\s+|landscape\s+|square\s+|narrated\s+|faceless\s+|animated\s+)*(?:youtube\s+)?(?:shorts?|reels?|tiktoks?|videos?)\b',
+  );
+  static final _negatedPublish = RegExp(
+    r"\b(?:do not|don't|dont|never|without|not|no)\s+(?:publish|publishing|upload|uploading|post|posting|send|sending|share|sharing|release|releasing|schedule|scheduling)(?:\s+(?:it|this|that|anything|to\s+\w+|on\s+\w+|online|yet|now))*\b",
+  );
+  static final _publishOrDestructive = RegExp(
+    r'\b(?:publish|upload|destroy|wipe|erase|spend|buy|purchase|pay|post to|schedule on)\b|\bdelete\s+(?:the\s+|my\s+|this\s+|all\s+)?(?:project|workspace|account|channel|files?|videos?|folder|everything)\b|\bremove\s+(?:the\s+|my\s+|this\s+|all\s+)?(?:project|workspace|account|channel|files?|folder|everything)\b',
+  );
+  static final _negatedProduction = RegExp(
+    r"\b(?:do not|don't|dont|never|no|without|avoid|skip|stop (?:before|after))\s+(?:a\s+|the\s+|any\s+)?(?:make|making|create|creating|build|building|produce|producing|edit|editing|cut|cutting|trim|trimming|assemble|assembling|import|importing|render|rendering|preview|previewing|finish|finishing|export|exporting|touch|touching|change|changing|modify|modifying|video|outline|research)\b",
+  );
+  static final _questionStart = RegExp(
+    r'^(?:how|what|why|when|where|which|who|should|is|are|was|were|do|does|did)\b',
+  );
+  static final _politeRequest = RegExp(
+    r'^(?:please\s+|now\s+)?(?:can|could|would)\s+you\b',
+  );
+  static final _productionVerb = RegExp(
+    r'\b(?:make|create|build|produce|prepare|put together|generate|assemble|render|finish|cut|edit|set up|setup|add|update|re-?cut|trim|sync|style|place|burn|export)\b',
+  );
+  static final _videoTarget = RegExp(
+    r'\b(?:youtube\s+shorts?|shorts?|reels?|tiktoks?|videos?|timelines?|cuts?|rough\s+cuts?|edits?|previews?|captions?|subtitles?|scenes?|shots?|clips?|voiceovers?|narrations?)\b',
+  );
+  static final _previewTarget = RegExp(
+    r'\b(?:preview|proof\s+cut|draft\s+cut|rough\s+cut)\b',
+  );
+  static final _finishTarget = RegExp(
+    r'\b(?:render|finish|final|full\s+cut|mp4|youtube\s+shorts?|shorts?|reels?|tiktoks?|videos?)\b',
+  );
+  static final _textOnly = RegExp(
+    r'\b(?:only\s+(?:a\s+|the\s+)?(?:script|outline|captions?|ideas?|hooks?|titles?|tweet|post)|just\s+(?:a\s+|the\s+)?(?:script|outline|ideas?|hooks?|titles?|write))\b',
+  );
+  static final _nonTimelineTask = RegExp(
+    r'\b(?:add|create|make|list|complete|move|reschedule)\s+(?:a\s+|the\s+|my\s+)?(?:task|todo|to-do|milestone|reminder|note|memory|project|tweet|thread|email|newsletter|blog(?:\s+post)?)\b',
+  );
+  static final _assembleTarget = RegExp(
+    r'\b(?:assemble|import|build)\b.*\b(?:timeline|edit\s+plan|plan|cut)\b',
+  );
+  static final _editTarget = RegExp(
+    r'\b(?:captions?|subtitles?|scenes?|shots?|clips?|tracks?|cuts?|timeline)\b',
+  );
+  static final _explicitEditVerb = RegExp(
+    r'\b(?:set up|setup|add|update|edit|trim|sync|style|place|burn|arrange|adjust|replace|swap|change|move|split|reorder|hold)\b',
+  );
+
+  static String? _blockedText(String request) {
     final text = unquoted(request).trim().toLowerCase();
+    if (text.isEmpty) return null;
     final limits = TurnLimits.parse(request);
     if (limits.privateTalk ||
         limits.noTools ||
         limits.saveOnly ||
         limits.readOnly ||
         limits.researchOnly ||
-        RegExp(
-          r'\b(?:analysis|analyze|analyse|advice|ignore|publish|upload|only discuss|just talking)\b',
-        ).hasMatch(text)) {
+        _blockedMarkers.hasMatch(text) ||
+        _negatedProduction.hasMatch(text) ||
+        RegExp(r'\b(?:tell me|explain|show me) how\b').hasMatch(text) ||
+        _questionStart.hasMatch(text) ||
+        (text.endsWith('?') && !_politeRequest.hasMatch(text))) {
       return null;
     }
+    final withoutNoPublish = text.replaceAll(_negatedPublish, ' ');
+    if (_publishOrDestructive.hasMatch(withoutNoPublish)) return null;
+    return text;
+  }
+
+  static String? _directActionFor(String request) {
+    final text = _blockedText(request);
+    if (text == null) return null;
     final action = _command.firstMatch(text)?[1] ?? _clean.firstMatch(text)?[1];
     if (action == 'stop') return 'cancel';
     if (action == 'render') {
@@ -92,12 +152,68 @@ class ProductionJob {
     }
     if (action != null) return action;
     if (_sync.hasMatch(text) ||
-        _edit.hasMatch(text) ||
-        _structured.hasMatch(text)) {
+        _structured.hasMatch(text) ||
+        (!_fullVideoBuild.hasMatch(text) && _edit.hasMatch(text))) {
       return 'edit';
     }
     return null;
   }
+
+  static bool _isNaturalProduction(String text) =>
+      _productionVerb.hasMatch(text) &&
+      _videoTarget.hasMatch(text) &&
+      !_textOnly.hasMatch(text) &&
+      !(_nonTimelineTask.hasMatch(text) &&
+          !RegExp(r'\b(?:timeline|render|assemble|preview|finish)\b')
+              .hasMatch(text));
+
+  static String? _naturalActionFor(String text) {
+    if (!_isNaturalProduction(text)) return null;
+    if (_assembleTarget.hasMatch(text)) return 'import';
+    if (_previewTarget.hasMatch(text) &&
+        !RegExp(r'\b(?:finish|final|full\s+cut)\b').hasMatch(text)) {
+      return 'preview';
+    }
+    if (_editTarget.hasMatch(text) &&
+        !RegExp(r'\b(?:render|finish|full\s+cut|mp4)\b').hasMatch(text) &&
+        _explicitEditVerb.hasMatch(text)) {
+      return 'edit';
+    }
+    if (_finishTarget.hasMatch(text)) return 'finish';
+    return 'edit';
+  }
+
+  static String? actionFor(String request) {
+    final direct = _directActionFor(request);
+    if (direct != null) return direct;
+    final text = _blockedText(request);
+    return text == null ? null : _naturalActionFor(text);
+  }
+
+  /// Timeline actions authorized by [request]. Single-command requests stay
+  /// bound to that one action; natural local video production requests allow
+  /// importing, editing, previewing, finishing and checking status without
+  /// unlocking pause/cancel/undo/redo/pin or publishing.
+  static Set<String> allowedActionsFor(String request) {
+    final direct = _directActionFor(request);
+    if (direct != null) return {direct};
+    final text = _blockedText(request);
+    if (text == null || !_isNaturalProduction(text)) return const {};
+    if (_previewTarget.hasMatch(text) &&
+        !RegExp(r'\b(?:finish|final|full\s+cut)\b').hasMatch(text)) {
+      return const {'import', 'edit', 'preview', 'status'};
+    }
+    if (RegExp(
+          r'\b(?:render|finish|final|full\s+cut|mp4|make|create|build|produce|prepare|put together|generate|assemble)\b',
+        ).hasMatch(text) &&
+        _finishTarget.hasMatch(text)) {
+      return const {'import', 'edit', 'preview', 'finish', 'status'};
+    }
+    return const {'import', 'edit', 'preview', 'status'};
+  }
+
+  static bool allowsAction(String request, String? action) =>
+      action != null && allowedActionsFor(request).contains(action);
 
   Data? latest(String pid, String item) => owner.jobs
       .where(
@@ -121,7 +237,7 @@ class ProductionJob {
         _structured.hasMatch(unquoted(text).trim().toLowerCase())) {
       return null;
     }
-    final action = actionFor(text);
+    final action = _directActionFor(text);
     if (action == null || owner.ctrl.bridge == null) return null;
     final item = ws.itemForThread(thread) ?? owner.recentItem(thread);
     if (item == null ||
@@ -426,15 +542,16 @@ class ProductionJob {
               ? ops.first as Data
               : null;
           final audio = op?['op'] == 'align' && op!.containsKey('referenceId');
-          final structured =
+          final explicitStructured =
               text == null ||
               _structured.hasMatch(unquoted(text).trim().toLowerCase());
+          final structured = explicitStructured || allowsAction(text, 'edit');
           Timeline? aligned;
           if (match != null || audio) {
             requireEdit(
               match != null ||
                   (op!.keys.every(const {'op', 'id', 'referenceId'}.contains) &&
-                      structured),
+                      explicitStructured),
               'Choose the two recordings to align.',
               'sync',
             );
@@ -769,7 +886,7 @@ class ProductionJob {
         final editKey = timelineDigest([job['id'], 'revision']);
         if (!store.applied(item, editKey)) {
           requireEdit(
-            actionFor(text) == 'edit',
+            _directActionFor(text) == 'edit',
             'Which shot should I change?',
             'question',
           );

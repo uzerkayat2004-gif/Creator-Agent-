@@ -5,6 +5,7 @@ import '../engine/turn_evidence.dart';
 /// model draft before privacy checks, research and claim checks finish.
 bool visibleChatMessage(Data m) {
   if (m['briefPending'] == true || m['briefEmpty'] == true) return false;
+  if (m['origin'] == 'system' && m['source'] == 'Project log') return false;
   if (m['me'] == true ||
       m['approvalId'] != null ||
       (m['signIns'] is List && (m['signIns'] as List).isNotEmpty)) {

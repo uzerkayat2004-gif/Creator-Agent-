@@ -15,9 +15,10 @@ class ReplyPart {
 final _heading = RegExp(r'^\s{0,3}#{1,4}\s+(.+?)\s*#*$');
 final _item = RegExp(r'^\s*(?:[-*•+]|\d+[.)])\s+');
 
-/// Splits a finished reply the way people send messages: short paragraphs
-/// become separate messages, and headings, long lists, tables and code move
-/// into one card. Text is never dropped or reworded.
+/// Splits a finished reply calmly: ordinary replies, short headings, and short
+/// lists stay inline in a single bubble; only genuinely long replies, fenced
+/// code blocks, or tables with 3+ rows collapse into a titled card.
+/// Text is never dropped or reworded.
 List<ReplyPart> splitReply(String raw) {
   final text = raw.replaceAll('\r\n', '\n').trim();
   final blocks = <String>[];
@@ -38,63 +39,83 @@ List<ReplyPart> splitReply(String raw) {
     open.add(line);
   }
   close();
+  if (blocks.isEmpty) return const [];
 
-  bool structured(String b) {
+  bool isHeading(String b) => _heading.hasMatch(b.split('\n').first);
+  bool isLong(String s) => s.length > 700 || '\n'.allMatches(s).length >= 12;
+  bool hasCodeOrTable(String b) {
     final lines = b.split('\n');
-    return _heading.hasMatch(lines.first) ||
-        lines.first.trimLeft().startsWith('```') ||
-        lines.where((l) => l.trimLeft().startsWith('|')).length > 1 ||
-        lines.where(_item.hasMatch).length > 5;
+    return lines.any((l) => l.trimLeft().startsWith('```')) ||
+        lines.where((l) => l.trimLeft().startsWith('|')).length >= 3;
   }
 
-  final first = blocks.indexWhere(structured);
-  final lead = first < 0 ? blocks : blocks.sublist(0, first);
+  final codeOrTable = blocks.indexWhere(hasCodeOrTable);
+  if (codeOrTable < 0 && !isLong(text)) {
+    return [ReplyPart(text)];
+  }
+
+  final firstHeading = blocks.indexWhere(isHeading);
+  final int first;
+  if (codeOrTable >= 0) {
+    final canPullToHeading =
+        firstHeading >= 0 &&
+        firstHeading < codeOrTable &&
+        (firstHeading == 0 ||
+            !isLong(blocks.sublist(0, firstHeading).join('\n\n')));
+    first = canPullToHeading ? firstHeading : codeOrTable;
+  } else if (firstHeading >= 0 &&
+      (firstHeading == 0 ||
+          !isLong(blocks.sublist(0, firstHeading).join('\n\n')))) {
+    first = firstHeading;
+  } else {
+    first = blocks.length > 1 && !isLong(blocks.first) ? 1 : 0;
+  }
+
   final parts = <ReplyPart>[];
-  var run = '';
-  void send() {
-    if (run.isNotEmpty) parts.add(ReplyPart(run));
-    run = '';
+  if (first > 0) {
+    final lead = blocks.sublist(0, first);
+    var run = '';
+    void send() {
+      if (run.isNotEmpty) parts.add(ReplyPart(run));
+      run = '';
+    }
+
+    for (final b in lead) {
+      // A list stays with the sentence that introduces it.
+      final list = _item.hasMatch(b);
+      if (run.isNotEmpty && !list && run.length + b.length > 260) send();
+      run = run.isEmpty ? b : '$run\n\n$b';
+    }
+    send();
   }
 
-  for (final b in lead) {
-    // A list stays with the sentence that introduces it.
-    final list = _item.hasMatch(b);
-    if (run.isNotEmpty && !list && run.length + b.length > 260) send();
-    run = run.isEmpty ? b : '$run\n\n$b';
+  // A closing remark after the last section reads as its own message.
+  var end = blocks.length;
+  if (end - first > 2 &&
+      !hasCodeOrTable(blocks.last) &&
+      !isHeading(blocks.last) &&
+      !_item.hasMatch(blocks.last) &&
+      blocks.last.length < 200 &&
+      blocks.last.trim().endsWith('?')) {
+    end--;
   }
-  send();
-  if (first >= 0) {
-    // A closing remark after the last section reads as its own message.
-    var end = blocks.length;
-    if (end - first > 2 && !structured(blocks.last) && !_item.hasMatch(blocks.last) &&
-        blocks.last.length < 200 && blocks.last.trim().endsWith('?')) {
-      end--;
-    }
-    final body = blocks.sublist(first, end);
-    var title = '';
-    final m = _heading.firstMatch(body.first.split('\n').first);
-    final headings = body.where((b) => _heading.hasMatch(b.split('\n').first)).length;
-    final topLevel = body.first.startsWith(RegExp(r'#{1,2}\s'));
-    if (m != null && (topLevel || headings == 1)) {
-      title = m.group(1)!;
-      final rest = body.first.split('\n').skip(1).join('\n').trim();
-      rest.isEmpty ? body.removeAt(0) : body[0] = rest;
-    }
-    if (body.isEmpty) {
-      parts.add(ReplyPart(title));
-    } else {
-      parts.add(ReplyPart(body.join('\n\n'), card: true, title: title));
-    }
-    if (end < blocks.length) parts.add(ReplyPart(blocks.last));
-  } else if (parts.length > 4 || parts.any((p) => isLongMessage(p.text))) {
-    // Long plain answers: the first message stays, the rest opens on demand.
-    final keep = parts.length > 1 && !isLongMessage(parts.first.text);
-    final rest = keep ? parts.sublist(1) : parts;
-    return [
-      if (keep) parts.first,
-      ReplyPart(rest.map((p) => p.text).join('\n\n'), card: true),
-    ];
+  final body = blocks.sublist(first, end);
+  var title = '';
+  final firstLine = body.first.split('\n').first;
+  final m = _heading.firstMatch(firstLine);
+  final headings = body.where(isHeading).length;
+  final topLevel = firstLine.trimLeft().startsWith(RegExp(r'#{1,2}\s'));
+  if (m != null && (topLevel || headings == 1)) {
+    title = m.group(1)!;
+    final rest = body.first.split('\n').skip(1).join('\n').trim();
+    rest.isEmpty ? body.removeAt(0) : body[0] = rest;
   }
+  if (body.isEmpty) {
+    parts.add(ReplyPart(title));
+  } else {
+    parts.add(ReplyPart(body.join('\n\n'), card: true, title: title));
+  }
+  if (end < blocks.length) parts.add(ReplyPart(blocks.last));
   return parts;
 }
 

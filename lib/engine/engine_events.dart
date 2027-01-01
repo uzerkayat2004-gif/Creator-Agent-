@@ -12,16 +12,26 @@ class EngineChatEvent {
     this.replace = false,
     this.messageText,
     this.errorMessage,
+    this.toolName,
+    this.toolStatus,
+    this.activityLabel,
+    this.isNativeTool = false,
+    this.durationMs,
   });
 
   final String runId;
   final String sessionKey;
   final int seq;
-  final String state; // delta | final | aborted | error
+  final String state; // delta | tool | final | aborted | error
   final String? deltaText;
   final bool replace;
   final String? messageText;
   final String? errorMessage;
+  final String? toolName;
+  final String? toolStatus; // active | done | error
+  final String? activityLabel;
+  final bool isNativeTool;
+  final int? durationMs;
 }
 
 class EngineModel {

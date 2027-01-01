@@ -80,7 +80,7 @@
     {
       "id": "ca_read_project_thread",
       "label": "Read specialist conversation thread",
-      "description": "Read recent messages from a project specialist thread so Main Chat or Project Manager can inspect real specialist work.",
+      "description": "Read recent messages from a project specialist thread so Main Chat or Project Manager can inspect real specialist work. Active roles are Project manager and optional Researcher; Analyst, Social manager, Producer, Editor, and Designer are retired legacy roles kept only for inspecting historical transcripts — never ask the creator to add or delegate to them.",
       "effect": "read",
       "roles": [
         "creator-manager",
@@ -106,6 +106,7 @@
           },
           "role": {
             "type": "string",
+            "description": "Active roles: Project manager, Researcher (when enabled). Analyst, Social manager, Producer, Editor, and Designer are retired legacy roles kept only to read historical threads.",
             "enum": [
               "Project manager",
               "Researcher",
@@ -1055,7 +1056,7 @@
     {
       "id": "ca_delegate_to_role",
       "label": "Delegate to specialist role",
-      "description": "Hand a scoped task to a specialist chat inside a project. Returns the specialist's reply plus an evidence block listing only the steps and files the app itself recorded.",
+      "description": "Hand a scoped task to an active role inside a project (Project manager, or optional Researcher when enabled). Returns the reply plus an evidence block listing only the steps and files the app itself recorded. Analyst, Social manager, Producer, Editor, and Designer are retired legacy roles on migrated projects — never ask the creator to add them; Project manager executes planning, scripting, media, video rendering, captions, and covers directly using its own tools.",
       "effect": "delegate",
       "roles": [
         "creator-manager",
@@ -1077,6 +1078,7 @@
           },
           "role": {
             "type": "string",
+            "description": "Active roles: Project manager, Researcher (when enabled). Analyst, Social manager, Producer, Editor, and Designer are retired legacy roles — do not ask the creator to add them.",
             "enum": [
               "Project manager",
               "Researcher",
@@ -1429,6 +1431,7 @@
       "description": "Record a verified, disputed, or unverified source URL and claim inside a project.",
       "effect": "write",
       "roles": [
+        "creator-manager",
         "project-manager"
       ],
       "input": {
@@ -1565,6 +1568,7 @@
       "description": "Read the ordered scene/shot plan for the active project.",
       "effect": "read",
       "roles": [
+        "creator-manager",
         "project-manager",
         "producer",
         "editor"
@@ -1586,6 +1590,7 @@
       "description": "Save an ordered scene/shot plan with durations, visuals, narration, captions, and asset status.",
       "effect": "write",
       "roles": [
+        "creator-manager",
         "project-manager",
         "producer",
         "editor"
@@ -1688,6 +1693,7 @@
       "description": "Generate a free neural MP3 narration track via edge-tts and attach it as a project artifact.",
       "effect": "media",
       "roles": [
+        "creator-manager",
         "project-manager",
         "producer",
         "editor"
@@ -1729,6 +1735,7 @@
       "description": "Run local faster-whisper speech-to-text on an audio/video file inside Creator Agent outputs to produce SRT captions.",
       "effect": "media",
       "roles": [
+        "creator-manager",
         "project-manager",
         "producer",
         "editor"
@@ -1766,6 +1773,7 @@
       "description": "Inspect duration, dimensions, and audio stream presence of a local video or audio file via FFmpeg.",
       "effect": "read",
       "roles": [
+        "creator-manager",
         "project-manager",
         "editor"
       ],
@@ -1790,13 +1798,13 @@
       "description": "Read the active item before editing. On explicit request only, import a current edit plan, edit at integer frames, preview or finish privately. Supply the version read. Optional ops use {op,id,start,end,assetId,sourceIn} for replace, {op,id,frame} for split or reorder, {op,id,text} for caption, {op,scale} for captionSize. For align use one op {op,id,referenceId} to measure audio or {op,id,sourceMarker,targetMarker} with supplied timeline frames. Never guess markers. Check status before reporting a render.",
       "effect": "media",
       "roles": [
+        "creator-manager",
         "project-manager"
       ],
       "input": {
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "projectId",
           "itemId",
           "action"
         ],
@@ -1862,6 +1870,7 @@
       "description": "Measure project-relative footage locally, compare takes, flag missing coverage and rights, and save an inspectable edit plan and shot sheet. Does not render or upload media.",
       "effect": "media",
       "roles": [
+        "creator-manager",
         "project-manager",
         "producer",
         "editor"
@@ -1870,7 +1879,6 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "projectId",
           "itemId",
           "assets"
         ],
@@ -2105,6 +2113,7 @@
       "description": "Extract evenly spaced JPG review frames from a local video file via FFmpeg.",
       "effect": "media",
       "roles": [
+        "creator-manager",
         "project-manager",
         "editor",
         "designer"
@@ -2763,6 +2772,7 @@
       "description": "Design a local PNG cover or thumbnail. Use editorial or spotlight for phone-checked typography without badges or background images. Square and feed use these layouts.",
       "effect": "media",
       "roles": [
+        "creator-manager",
         "project-manager",
         "designer"
       ],
@@ -2828,6 +2838,7 @@
       "description": "Render a deterministic animated MP4 from project or supplied shots with optional voiceover. Choose width and height together: 1080x1920 (default), 1920x1080, 1080x1080 or 1080x1350.",
       "effect": "media",
       "roles": [
+        "creator-manager",
         "project-manager",
         "editor"
       ],
@@ -2912,6 +2923,8 @@
       "description": "Generate an editable Remotion React video project populated from the project's shot list.",
       "effect": "media",
       "roles": [
+        "creator-manager",
+        "project-manager",
         "editor"
       ],
       "input": {
@@ -2935,6 +2948,7 @@
       "description": "Build a private cut with scene audio, optional replacement narration and timed SRT. Defaults to 1080x1920 with padding. Set even width and height for other formats.",
       "effect": "media",
       "roles": [
+        "creator-manager",
         "project-manager",
         "producer",
         "editor"
@@ -3294,6 +3308,7 @@
       "description": "Search royalty-free Wikimedia Commons & Openverse images (zero API key) for Shorts B-roll and history visuals.",
       "effect": "network",
       "roles": [
+        "creator-manager",
         "project-manager",
         "researcher",
         "producer",
@@ -3326,6 +3341,7 @@
       "description": "Download a public image/audio/subtitle asset strictly inside the active project's output folder (SSRF-safe, 12MB max).",
       "effect": "network",
       "roles": [
+        "creator-manager",
         "project-manager",
         "researcher",
         "producer",
@@ -3559,6 +3575,7 @@
       "description": "Run real local FFmpeg edits: trim, reframe_vertical (1080x1920), burn_captions (.srt), or normalize_audio.",
       "effect": "media",
       "roles": [
+        "creator-manager",
         "project-manager",
         "editor"
       ],
@@ -3607,6 +3624,7 @@
       "description": "Render a crisp 1280x720 or 1080x1920 explainer diagram or data chart PNG via Chromium.",
       "effect": "media",
       "roles": [
+        "creator-manager",
         "project-manager",
         "analyst",
         "producer",

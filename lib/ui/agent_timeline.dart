@@ -8,6 +8,53 @@ import 'artwork_preview.dart';
 import 'design.dart';
 import '../data/workspace.dart';
 
+export '../engine/workspace_artifacts.dart' show partitionArtifactsForDisplay;
+
+/// Only friendly, known actions reach the composer. No arguments, reasoning,
+/// backend error details or unknown internal identifiers are displayed.
+String chatToolActivity(String tool) => switch (tool) {
+  'ca_web_search' || 'web_search' => 'Searching the internet',
+  'ca_web_fetch' || 'web_fetch' => 'Reading a web page',
+  'ca_browser_open' => 'Opening the browser',
+  'ca_browser_snapshot' => 'Reading the browser page',
+  'ca_browser_tabs' => 'Checking browser tabs',
+  'ca_browser_act' => 'Using the browser',
+  'ca_computer_observe' || 'ca_computer_act' => 'Using the computer',
+  'ca_social_search' => 'Searching social platforms',
+  'ca_social_post' || 'ca_social_channel_posts' => 'Reading posts',
+  'ca_social_comments' => 'Reading comments',
+  'ca_social_transcript' || 'ca_youtube_transcript' => 'Reading the transcript',
+  'ca_social_channel' || 'ca_youtube_channel' => 'Checking the channel',
+  'ca_list_projects' || 'ca_find_project' => 'Checking your projects',
+  'ca_create_project' => 'Creating your project',
+  'ca_toggle_milestone' || 'ca_add_milestone' => 'Updating milestones',
+  'ca_list_tasks' => 'Checking your tasks',
+  'ca_complete_task' || 'ca_reschedule_task' || 'ca_add_task' => 'Updating tasks',
+  'ca_list_approvals' => 'Checking approvals',
+  'ca_memory_search' || 'memory_search' => 'Checking saved context',
+  'ca_delegate_to_role' => 'Working with a specialist',
+  'ca_propose_sources' => 'Checking references',
+  'ca_analyze_footage' => 'Reviewing footage',
+  'ca_timeline' || 'ca_assemble_timeline' => 'Preparing the edit',
+  'ca_visuals' => 'Preparing visuals',
+  'ca_scaffold_remotion' => 'Preparing the video',
+  'ca_render_hyperframes' => 'Rendering the video',
+  'ca_generate_cover' => 'Designing a cover',
+  'ca_render_diagram' => 'Drawing a diagram',
+  'ca_feed_fetch' => 'Checking recent updates',
+  'ca_state_goal' || 'ca_sign_in_request' || 'ca_media_search' ||
+  'ca_download_asset' || 'ca_x_search' || 'ca_reddit_search' ||
+  'ca_youtube_search' || 'ca_github_activity' || 'ca_add_source' ||
+  'ca_get_shots' || 'ca_set_shots' || 'ca_tts_generate' || 'ca_transcribe_audio' ||
+  'ca_video_edit' || 'ca_media_probe' || 'ca_extract_frames' || 'ca_read_pdf' ||
+  'ca_list_shared_folder' || 'ca_copy_shared_file' || 'ca_list_project_files' ||
+  'ca_read_project_file' || 'ca_write_project_file' || 'ca_read_project_thread' ||
+  'ca_memory_save' || 'ca_request_approval' || 'ca_record_draft' || 'ca_revise_draft' ||
+  'ca_list_recent_drafts' || 'ca_get_metrics' || 'ca_get_brief' ||
+  'ca_add_experiment' || 'ca_list_tools' => humanizeToolName(tool, status: 'running'),
+  _ => 'Working',
+};
+
 /// Convert raw internal tool names (`ca_youtube_search`, `ca_add_source`, etc.)
 /// into crisp Antigravity / Codex-style human verbs.
 String humanizeToolName(String raw, {String status = 'done'}) {
@@ -43,11 +90,16 @@ String humanizeToolName(String raw, {String status = 'done'}) {
     'ca_feed_fetch' => pick('Reading RSS feed', 'Read RSS feed', 'RSS feed'),
     'ca_github_activity' => pick('Checking GitHub activity', 'Checked GitHub activity', 'GitHub'),
     'ca_add_source' => pick('Saving project source', 'Saved project source', 'Save source'),
+    'ca_propose_sources' => pick('Proposing sources', 'Proposed sources', 'Source proposals'),
     'ca_get_shots' => pick('Loading shot list', 'Loaded shot list', 'Shot list'),
     'ca_set_shots' => pick('Updating shot list', 'Updated shot list', 'Shot list'),
     'ca_tts_generate' => pick('Generating voiceover', 'Generated voiceover', 'Voiceover'),
     'ca_transcribe_audio' => pick('Transcribing audio', 'Transcribed audio', 'Transcription'),
     'ca_video_edit' => pick('Editing video', 'Edited video', 'Video edit'),
+    'ca_analyze_footage' => pick('Reviewing footage', 'Reviewed footage', 'Footage review'),
+    'ca_timeline' => pick('Updating timeline', 'Updated timeline', 'Timeline'),
+    'ca_assemble_timeline' => pick('Assembling timeline', 'Assembled timeline', 'Timeline assembly'),
+    'ca_visuals' => pick('Preparing visuals', 'Prepared visuals', 'Visuals'),
     'ca_media_probe' => pick('Inspecting media', 'Inspected media', 'Media probe'),
     'ca_extract_frames' => pick('Extracting keyframes', 'Extracted keyframes', 'Frame extract'),
     'ca_generate_cover' => pick('Generating cover PNG', 'Generated cover PNG', 'Cover design'),
@@ -754,11 +806,12 @@ Widget inlineMediaCard({
   bool lightSurface = false,
 }) {
   final lower = filePath.toLowerCase();
-  final exists = File(filePath).existsSync();
+  final isDir = Directory(filePath).existsSync();
+  final exists = isDir || File(filePath).existsSync();
   final name = filePath.split(RegExp(r'[\\/]')).last;
-  final isImage = RegExp(r'\.(png|jpg|jpeg|webp)$').hasMatch(lower);
-  final isVideo = RegExp(r'\.(mp4|mov|m4v|webm|mkv)$').hasMatch(lower);
-  final isAudio = RegExp(r'\.(mp3|wav|m4a)$').hasMatch(lower);
+  final isImage = !isDir && RegExp(r'\.(png|jpg|jpeg|webp)$').hasMatch(lower);
+  final isVideo = !isDir && RegExp(r'\.(mp4|mov|m4v|webm|mkv)$').hasMatch(lower);
+  final isAudio = !isDir && RegExp(r'\.(mp3|wav|m4a)$').hasMatch(lower);
   final fg = ink;
   final sub = muted;
 
@@ -798,7 +851,9 @@ Widget inlineMediaCard({
             child: Row(
               children: [
                 Icon(
-                  isVideo
+                  isDir
+                      ? Icons.folder_rounded
+                      : isVideo
                       ? Icons.movie_rounded
                       : isAudio
                       ? Icons.graphic_eq_rounded
@@ -806,7 +861,7 @@ Widget inlineMediaCard({
                       ? Icons.image_rounded
                       : Icons.description_rounded,
                   size: 18,
-                  color: isVideo ? iris : isAudio ? mint : amber,
+                  color: isDir || isVideo ? iris : isAudio ? mint : amber,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -821,7 +876,15 @@ Widget inlineMediaCard({
                       ),
                       Text(
                         exists
-                            ? (isVideo ? 'Video · Ready to play' : isAudio ? 'Audio · Ready to play' : isImage ? 'Preview image' : 'Generated file')
+                            ? (isDir
+                                ? 'Project folder'
+                                : isVideo
+                                ? 'Video · Ready to play'
+                                : isAudio
+                                ? 'Audio · Ready to play'
+                                : isImage
+                                ? 'Preview image'
+                                : 'Generated file')
                             : 'File missing',
                         style: TextStyle(fontSize: 11.2, color: sub),
                       ),
@@ -829,14 +892,15 @@ Widget inlineMediaCard({
                   ),
                 ),
                 if (exists) ...[
+                  if (!isDir)
+                    IconButton(
+                      tooltip: isVideo || isAudio ? 'Play' : 'Open',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onPlay,
+                      icon: Icon(isVideo || isAudio ? Icons.play_arrow_rounded : Icons.open_in_new_rounded, size: 19, color: fg),
+                    ),
                   IconButton(
-                    tooltip: isVideo || isAudio ? 'Play' : 'Open',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: onPlay,
-                    icon: Icon(isVideo || isAudio ? Icons.play_arrow_rounded : Icons.open_in_new_rounded, size: 19, color: fg),
-                  ),
-                  IconButton(
-                    tooltip: 'Show in folder',
+                    tooltip: isDir ? 'Open folder' : 'Show in folder',
                     visualDensity: VisualDensity.compact,
                     onPressed: onReveal,
                     icon: Icon(Icons.folder_open_rounded, size: 17, color: sub),
@@ -849,6 +913,281 @@ Widget inlineMediaCard({
       ),
     ),
   );
+}
+
+/// Compact collapsed summary card for supporting artifacts (frames, storyboard
+/// stills, verify JPGs, intermediate audio, captions) so chat stays focused on
+/// deliverables without eagerly decoding dozens of thumbnails.
+Widget supportingArtifactsCard({
+  required BuildContext context,
+  required List<String> paths,
+  required ValueChanged<String> onOpen,
+  required ValueChanged<String> onReveal,
+  bool lightSurface = false,
+}) {
+  if (paths.isEmpty) return const SizedBox.shrink();
+  return _SupportingArtifactsCard(
+    paths: paths,
+    onOpen: onOpen,
+    onReveal: onReveal,
+    lightSurface: lightSurface,
+  );
+}
+
+class _SupportingArtifactsCard extends StatefulWidget {
+  const _SupportingArtifactsCard({
+    required this.paths,
+    required this.onOpen,
+    required this.onReveal,
+    required this.lightSurface,
+  });
+
+  final List<String> paths;
+  final ValueChanged<String> onOpen;
+  final ValueChanged<String> onReveal;
+  final bool lightSurface;
+
+  @override
+  State<_SupportingArtifactsCard> createState() =>
+      _SupportingArtifactsCardState();
+}
+
+class _SupportingArtifactsCardState extends State<_SupportingArtifactsCard> {
+  bool _expanded = false;
+
+  static String _basename(String path) {
+    final trimmed = path.replaceAll(RegExp(r'[/\\]+$'), '');
+    final sep = trimmed.lastIndexOf(RegExp(r'[/\\]'));
+    return sep >= 0 ? trimmed.substring(sep + 1) : trimmed;
+  }
+
+  static String _parentOrDir(String path) {
+    final trimmed = path.replaceAll(RegExp(r'[/\\]+$'), '');
+    try {
+      if (Directory(trimmed).existsSync()) return trimmed;
+    } on FileSystemException {
+      // Fall through to parent string check.
+    }
+    final sep = trimmed.lastIndexOf(RegExp(r'[/\\]'));
+    if (sep <= 0) return trimmed;
+    // Keep drive root trailing backslash (e.g. "E:\").
+    if (sep == 2 && trimmed[1] == ':') return trimmed.substring(0, 3);
+    return trimmed.substring(0, sep);
+  }
+
+  static String _folderTarget(List<String> paths) {
+    final first = _parentOrDir(paths.first);
+    if (paths.length == 1) return first;
+    final split = paths
+        .map((p) => _parentOrDir(p).split(RegExp(r'[/\\]+')).where((s) => s.isNotEmpty).toList())
+        .toList();
+    final ref = split.first;
+    var commonLen = 0;
+    while (commonLen < ref.length) {
+      final seg = ref[commonLen];
+      final match = split.every(
+        (parts) =>
+            commonLen < parts.length &&
+            (Platform.isWindows
+                ? parts[commonLen].toLowerCase() == seg.toLowerCase()
+                : parts[commonLen] == seg),
+      );
+      if (!match) break;
+      commonLen++;
+    }
+    if (commonLen <= 1) return first;
+    final sep = Platform.pathSeparator;
+    final joined = ref.take(commonLen).join(sep);
+    final candidate =
+        (!Platform.isWindows && paths.first.startsWith('/')) ? '/$joined' : joined;
+    try {
+      if (Directory(candidate).existsSync()) return candidate;
+    } on FileSystemException {
+      // Fall back to first parent/dir.
+    }
+    return first;
+  }
+
+  static ({IconData icon, Color color}) _rowIcon(String path, bool isDir) {
+    if (isDir) return (icon: Icons.folder_outlined, color: iris);
+    final lower = path.toLowerCase();
+    if (RegExp(r'\.(mp4|mov|m4v|webm|mkv)$').hasMatch(lower)) {
+      return (icon: Icons.movie_outlined, color: iris);
+    }
+    if (RegExp(r'\.(mp3|wav|m4a|aac|ogg|flac)$').hasMatch(lower)) {
+      return (icon: Icons.graphic_eq_rounded, color: mint);
+    }
+    if (RegExp(r'\.(png|jpg|jpeg|webp|gif)$').hasMatch(lower)) {
+      return (icon: Icons.image_outlined, color: amber);
+    }
+    return (icon: Icons.description_outlined, color: muted);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final count = widget.paths.length;
+    final summary = '$count supporting file${count == 1 ? '' : 's'} in folder';
+    final folderTarget = _folderTarget(widget.paths);
+    final bg = widget.lightSurface ? glassStrong : studioCard;
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 460),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: line),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              child: Row(
+                children: [
+                  Icon(Icons.folder_outlined, size: 15, color: muted),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      summary,
+                      style: TextStyle(
+                        fontSize: 12.2,
+                        fontWeight: FontWeight.w600,
+                        color: ink,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => widget.onReveal(folderTarget),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.folder_open_rounded, size: 13.5, color: muted),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Open folder',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: ink,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => setState(() => _expanded = !_expanded),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _expanded ? 'Hide' : 'Show all',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: muted,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            _expanded
+                                ? Icons.expand_less_rounded
+                                : Icons.expand_more_rounded,
+                            size: 15,
+                            color: muted,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (_expanded) ...[
+              Divider(height: 1, color: line),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 260),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final path in widget.paths)
+                        _supportingFileRow(path),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _supportingFileRow(String path) {
+    bool isDir = false;
+    try {
+      isDir = Directory(path).existsSync();
+    } on FileSystemException {
+      isDir = false;
+    }
+    final glyph = _rowIcon(path, isDir);
+    final name = _basename(path);
+    return Tooltip(
+      message: path,
+      waitDuration: const Duration(milliseconds: 500),
+      child: InkWell(
+        onTap: () => isDir ? widget.onReveal(path) : widget.onOpen(path),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
+          child: Row(
+            children: [
+              Icon(glyph.icon, size: 14.5, color: glyph.color),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  name,
+                  style: TextStyle(fontSize: 12, color: ink),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              IconButton(
+                tooltip: isDir ? 'Open folder' : 'Show in folder',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                padding: EdgeInsets.zero,
+                onPressed: () => widget.onReveal(path),
+                icon: Icon(Icons.folder_open_rounded, size: 14, color: muted),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Extract compact clickable source cards from any tool result map.

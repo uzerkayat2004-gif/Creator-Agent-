@@ -186,6 +186,7 @@ extension TurnProof on AgentController {
     if (proof == null ||
         proof.corrected ||
         run.toolsDisabled ||
+        run.usedNativeTools ||
         run.cancelled ||
         run.story != null ||
         run.record == null ||
@@ -206,6 +207,7 @@ extension TurnProof on AgentController {
       ..runId = null
       ..lastSeq = -1
       ..buffer = ''
+      ..chatActivity = rewrite ? 'Revising the answer' : 'Checking the answer'
       ..currentPhase = 'Checking current sources';
     msg['state'] = 'streaming';
     msg['body'] = '';
@@ -269,6 +271,7 @@ extension TurnProof on AgentController {
         message: again,
         model: '${msg['route']}',
         effort: run.effort,
+        studioConfig: run.studioConfig,
       );
       if (live()) run.runId = ack.runId;
     } on Object catch (e) {
@@ -298,6 +301,22 @@ extension TurnProof on AgentController {
       msg['state'] = 'complete';
       return;
     }
+    if (run._dashboard case final report?) {
+      // The displayed numbers always come from the browser, not the model.
+      final advice = reply.split('\n')
+          .map((s) => s.replaceFirst(RegExp(r'^\s*\d+[.)]\s+'), ''))
+          .where((line) =>
+              !RegExp(r'\d|\b(posted|published|uploaded|signed in|logged in|no access|no live|can.t access|cannot access|anonymous|cookies?|handles?|paste|cannot browse|can.t browse|increased|decreased|up by|down by)\b', caseSensitive: false).hasMatch(line))
+          .join('\n').trim();
+      msg['body'] = [
+        report.report,
+        if (report.facts.isNotEmpty)
+          advice.isNotEmpty ? advice :
+          'For your next test, show a problem you solved and demonstrate the fix. Compare the result with a similar post on the same account at the same age before deciding which format to repeat.',
+      ].join('\n\n');
+      msg['state'] = 'complete';
+      return;
+    }
     final unproven = unprovenClaims(reply, {...run.toolsUsed, ...run.mediaEvidence});
     if (unproven.isNotEmpty) {
       msg['unproven'] = unproven;
@@ -319,6 +338,7 @@ extension TurnProof on AgentController {
   /// Leaves out what this reply says about public results or the creator's own
   /// figures that no lookup, message or saved record backs.
   String _backed(ActiveThreadRun run, Data msg, String reply) {
+    if (run.usedNativeTools) return reply;
     final proof = run.evidence, intent = run.intent;
     final need = proof?.plan.need ?? EvidenceNeed.none;
     final checked = const {EvidenceNeed.trend, EvidenceNeed.comments, EvidenceNeed.ownResults}.contains(need);
@@ -446,6 +466,7 @@ extension TurnProof on AgentController {
   /// Adds what could not be checked, and the length of a new cut when it is
   /// not the one asked for.
   String _withLimits(ActiveThreadRun run, Data msg, String body, {bool unchecked = false}) {
+    if (run.usedNativeTools && run.privateReads.isEmpty) return body;
     final proof = run.evidence;
     if (proof == null) return body;
     if (proof.activity.isNotEmpty) msg['actionSummary'] = proof.activity;

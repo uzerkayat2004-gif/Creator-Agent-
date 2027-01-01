@@ -1679,6 +1679,12 @@ extension _AppDialogs on _DeskState {
             () => unawaited(pairPhone()),
           ),
         ]),
+        groupLabel('Project engine'),
+        AgyStudioCard(
+          controller: ctrl,
+          onOpenGoogleSignIn: () => unawaited(modelSettings()),
+          onChanged: refresh,
+        ),
         groupLabel('Safety'),
         groupCard([
           choose(
@@ -1704,6 +1710,21 @@ extension _AppDialogs on _DeskState {
               } else {
                 ctrl.resumeAll();
               }
+              u(() {});
+            },
+          ),
+          SwitchListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            title: const Text('Auto-start private draft jobs'),
+            subtitle: Text(
+              ctrl.autoPrivateWork
+                  ? 'Drafting requests in chat can start background private jobs.'
+                  : 'Off: messages go straight to your AI model.',
+              style: caption,
+            ),
+            value: ctrl.autoPrivateWork,
+            onChanged: (enabled) {
+              ctrl.autoPrivateWork = enabled;
               u(() {});
             },
           ),
@@ -2072,25 +2093,346 @@ extension _AppDialogs on _DeskState {
       'facebook': Icons.people_alt_outlined,
     };
     const browserUrls = {
+      'youtube': 'https://www.youtube.com',
+      'x': 'https://x.com',
+      'linkedin': 'https://www.linkedin.com',
       'instagram': 'https://www.instagram.com/accounts/login/',
       'tiktok': 'https://www.tiktok.com/login',
-      'threads': 'https://www.threads.net/login/',
+      'threads': 'https://www.threads.com/login/',
       'facebook': 'https://www.facebook.com/login',
     };
     final waiting = <String>{};
     final browserStatus = <String, bool>{};
     final browserChecks = <String>{};
+    var browserSleeping = false;
     panel<void>('Accounts', (c, u) {
       final client = ctrl.bridge?.browser;
       final projectId = project?['id']?.toString() ?? 'home';
       final role = roleAgentIds[agent.clamp(0, roleAgentIds.length - 1)];
       final gateways = PublishingService.providers.toSet();
+      final hasApiGateway =
+          ctrl.publishing.simulate ||
+          (ctrl.gateway.configured && !ctrl.gateway.companionOnly);
+
+      void checkSaved(String provider) {
+        if (client == null || !browserChecks.add(provider)) return;
+        final ask = {'projectId': projectId, 'role': role, 'site': provider};
+        final key = _signInKey(client, ask);
+        unawaited(
+          client
+              .call({
+                'projectId': projectId,
+                'role': role,
+                'fromAgent': false,
+                'action': 'signed_in',
+                'site': provider,
+              }, allowLazyStart: false)
+              .then((status) {
+                if (status['ok'] != true || !status.containsKey('signedIn')) {
+                  if (!client.isRunning && c.mounted) {
+                    u(() => browserSleeping = true);
+                  }
+                  return;
+                }
+                browserSleeping = false;
+                final ok = status['signedIn'] == true;
+                final all = Map<String, dynamic>.from(
+                  ws.data['signIns'] as Map? ?? const {},
+                );
+                if (ok && all[key] != true) {
+                  all[key] = true;
+                  ws.data['signIns'] = all;
+                  ws.save();
+                } else if (!ok && all.containsKey(key)) {
+                  all.remove(key);
+                  ws.data['signIns'] = all;
+                  ws.save();
+                }
+                if (c.mounted) u(() => browserStatus[provider] = ok);
+              }),
+        );
+      }
+
+      bool isBrowserSignedIn(String provider) {
+        final ask = {'projectId': projectId, 'role': role, 'site': provider};
+        final key = client == null ? null : _signInKey(client, ask);
+        final saved = key != null && (ws.data['signIns'] as Map?)?[key] == true;
+        checkSaved(provider);
+        return browserStatus[provider] ?? saved;
+      }
+
+      Future<void> startBrowserSignIn(String provider) async {
+        final name = names[provider]!;
+        if (client == null || !Platform.isWindows) {
+          if (c.mounted) Navigator.pop(c);
+          _showBrowser(url: browserUrls[provider]);
+          return;
+        }
+        final ask = {'projectId': projectId, 'role': role, 'site': provider};
+        if (c.mounted) u(() => waiting.add(provider));
+        final saved = await _signInInBrowser(
+          client,
+          provider,
+          name,
+          ask,
+          projectId: projectId,
+          role: role,
+          labels: names,
+        );
+        waiting.remove(provider);
+        if (saved != null) browserStatus.addAll(saved);
+        if (c.mounted) u(() {});
+      }
+
+      String savedHandle(String provider) {
+        final handles = ws.profile['handles'];
+        if (handles is Map) {
+          final v = handles[provider]?.toString().trim() ?? '';
+          if (v.isNotEmpty) return v;
+        }
+        if (provider == 'youtube') {
+          return ws.profile['youtube']?.toString().trim() ?? '';
+        }
+        return '';
+      }
+
+      String? openUrlFor(String provider) {
+        final raw = savedHandle(provider);
+        if (raw.isEmpty) return browserUrls[provider];
+        final parsed = Uri.tryParse(raw);
+        if (parsed != null &&
+            const {'http', 'https'}.contains(parsed.scheme) &&
+            parsed.host.isNotEmpty &&
+            parsed.userInfo.isEmpty) {
+          return parsed.toString();
+        }
+        final clean = raw.replaceFirst(RegExp(r'^@'), '').trim();
+        if (clean.isEmpty || RegExp(r'\s').hasMatch(clean)) {
+          return browserUrls[provider];
+        }
+        return switch (provider) {
+          'youtube' => 'https://www.youtube.com/@$clean',
+          'x' => 'https://x.com/$clean',
+          'linkedin' => 'https://www.linkedin.com/in/$clean',
+          'instagram' => 'https://www.instagram.com/$clean/',
+          'tiktok' => 'https://www.tiktok.com/@$clean',
+          'threads' => 'https://www.threads.com/@$clean',
+          'facebook' => 'https://www.facebook.com/$clean',
+          _ => browserUrls[provider],
+        };
+      }
+
+      Future<void> editHandlesDialog(StateSetter updateAccounts) async {
+        const order = [
+          'youtube',
+          'x',
+          'linkedin',
+          'instagram',
+          'tiktok',
+          'threads',
+          'facebook',
+        ];
+        const hints = {
+          'youtube': 'https://www.youtube.com/@yourchannel or @yourchannel',
+          'x': '@yourhandle',
+          'linkedin': 'https://www.linkedin.com/in/yourname',
+          'instagram': '@yourhandle',
+          'tiktok': '@yourhandle',
+          'threads': '@yourhandle',
+          'facebook': 'https://www.facebook.com/yourpage',
+        };
+        final fields = {
+          for (final p in order) p: TextEditingController(text: savedHandle(p)),
+        };
+        String? error;
+        try {
+          final saved = await showDialog<bool>(
+            context: c,
+            builder: (ctx) => StatefulBuilder(
+              builder: (ctx, setDlg) => AlertDialog(
+                backgroundColor: shade,
+                title: Text('My channels & handles', style: label),
+                content: SizedBox(
+                  width: 440,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Public profile links or @handles only — never passwords or tokens. Saved once and shared with Main Chat and every Project Manager.',
+                          style: small,
+                        ),
+                        if (error != null) ...[
+                          const SizedBox(height: 8),
+                          Text(error!, style: caption.copyWith(color: coral)),
+                        ],
+                        const SizedBox(height: 10),
+                        for (final p in order) ...[
+                          TextField(
+                            controller: fields[p],
+                            decoration: InputDecoration(
+                              labelText: names[p],
+                              hintText: hints[p],
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    onPressed: () {
+                      final next = <String, dynamic>{};
+                      for (final p in order) {
+                        final v = fields[p]!.text.trim();
+                        if (v.isEmpty) continue;
+                        if (ctrl.isBlockedContent(v)) {
+                          setDlg(
+                            () => error =
+                                '${names[p]} contains a private word or possible secret.',
+                          );
+                          return;
+                        }
+                        final parsed = Uri.tryParse(v);
+                        if (v.contains('://') &&
+                            (parsed == null ||
+                                !const {'http', 'https'}.contains(
+                                  parsed.scheme,
+                                ) ||
+                                parsed.host.isEmpty ||
+                                parsed.userInfo.isNotEmpty)) {
+                          setDlg(
+                            () => error =
+                                'Enter a valid https:// link or @handle for ${names[p]}.',
+                          );
+                          return;
+                        }
+                        next[p] = v;
+                      }
+                      ws.profile['handles'] = next;
+                      if (next.containsKey('youtube')) {
+                        ws.profile['youtube'] = next['youtube'];
+                      } else {
+                        ws.profile.remove('youtube');
+                      }
+                      ws.save();
+                      refresh();
+                      Navigator.pop(ctx, true);
+                    },
+                    child: const Text('Save handles'),
+                  ),
+                ],
+              ),
+            ),
+          );
+          if (saved == true && c.mounted) {
+            updateAccounts(() {});
+            tell('Public channels saved across Main Chat and all projects.');
+          }
+        } finally {
+          for (final ctrlField in fields.values) {
+            ctrlField.dispose();
+          }
+        }
+      }
+
+      Widget handlesCard() {
+        final entries = [
+          for (final p in const [
+            'youtube',
+            'x',
+            'linkedin',
+            'instagram',
+            'tiktok',
+            'threads',
+            'facebook',
+          ])
+            if (savedHandle(p).isNotEmpty) '${names[p]}: ${savedHandle(p)}',
+        ];
+        return pane(
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('My channels & handles', style: label),
+                    const SizedBox(height: 3),
+                    Text(
+                      entries.isEmpty
+                          ? 'Add your public links or @handles once so Main Chat and every Project Manager know your accounts.'
+                          : entries.join(' · '),
+                      style: small,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                onPressed: () => unawaited(editHandlesDialog(u)),
+                child: Text(entries.isEmpty ? 'Add handles' : 'Edit handles'),
+              ),
+            ],
+          ),
+          color: studioCard,
+        );
+      }
 
       Widget gatewayRow(String provider) {
         final account = ctrl.publishing.accountFor(provider);
         final connected = account['status'] == 'connected';
         final name = names[provider]!;
         final identity = account['identity']?.toString() ?? '';
+        final handle = savedHandle(provider);
+        if (!connected && !hasApiGateway) {
+          final signedIn = isBrowserSignedIn(provider);
+          final liveKnown = browserStatus.containsKey(provider);
+          final stateText = signedIn
+              ? (liveKnown || !browserSleeping
+                    ? 'Signed in · Saved on this PC'
+                    : 'Saved on last check · browser sleeping')
+              : (liveKnown || !browserSleeping
+                    ? 'Not signed in'
+                    : 'Not verified · browser sleeping');
+          return tile(
+            name,
+            waiting.contains(provider)
+                ? 'Sign in in the browser window, then close it…'
+                : handle.isEmpty
+                ? stateText
+                : '$handle · $stateText',
+            icons[provider]!,
+            null,
+            trailing: OutlinedButton(
+              onPressed: waiting.contains(provider)
+                  ? null
+                  : () {
+                      if (signedIn) {
+                        Navigator.pop(c);
+                        _showBrowser(url: openUrlFor(provider));
+                      } else {
+                        unawaited(startBrowserSignIn(provider));
+                      }
+                    },
+              child: Text(
+                waiting.contains(provider)
+                    ? 'Waiting…'
+                    : signedIn
+                    ? 'Open browser'
+                    : 'Sign in',
+              ),
+            ),
+          );
+        }
         return tile(
           name,
           waiting.contains(provider)
@@ -2128,54 +2470,93 @@ extension _AppDialogs on _DeskState {
       Widget browserRow(String provider) {
         final name = names[provider]!;
         final icon = icons[provider]!;
-        final ask = {'projectId': projectId, 'role': role, 'site': provider};
-        final key = client == null ? null : _signInKey(client, ask);
-        final saved = key != null && (ws.data['signIns'] as Map?)?[key] == true;
-        if (client != null && browserChecks.add(provider)) {
-          unawaited(
-            client
-                .call({
-                  'projectId': projectId,
-                  'role': role,
-                  'action': 'signed_in',
-                  'site': provider,
-                }, allowLazyStart: false)
-                .then((status) {
-                  if (c.mounted) {
-                    u(
-                      () =>
-                          browserStatus[provider] = status['signedIn'] == true,
-                    );
-                  }
-                }),
-          );
-        }
-        final signedIn = browserStatus[provider] ?? saved;
+        final signedIn = isBrowserSignedIn(provider);
+        final liveKnown = browserStatus.containsKey(provider);
+        final handle = savedHandle(provider);
+        final stateText = signedIn
+            ? (liveKnown || !browserSleeping
+                  ? 'Signed in · Saved on this PC'
+                  : 'Saved on last check · browser sleeping')
+            : (liveKnown || !browserSleeping
+                  ? 'Not signed in'
+                  : 'Not verified · browser sleeping');
         return tile(
           name,
-          signedIn ? 'Signed in through this browser' : 'Not signed in',
+          waiting.contains(provider)
+              ? 'Sign in in the browser window, then close it…'
+              : handle.isEmpty
+              ? stateText
+              : '$handle · $stateText',
           icon,
           null,
           trailing: OutlinedButton(
-            onPressed: () {
-              Navigator.pop(c);
-              _showBrowser(url: browserUrls[provider]);
-            },
+            onPressed: waiting.contains(provider)
+                ? null
+                : () {
+                    if (signedIn) {
+                      Navigator.pop(c);
+                      _showBrowser(url: openUrlFor(provider));
+                    } else {
+                      unawaited(startBrowserSignIn(provider));
+                    }
+                  },
             child: Text(
-              signedIn ? 'Open browser' : 'Sign in through the browser',
+              waiting.contains(provider)
+                  ? 'Waiting…'
+                  : signedIn
+                  ? 'Open browser'
+                  : 'Sign in through the browser',
             ),
           ),
         );
       }
 
+      Widget sharedSignInsCard() => pane(
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Share across all projects', style: label),
+                  const SizedBox(height: 3),
+                  Text(
+                    client!.shared
+                        ? 'Your browser sign-ins on this PC are shared across Main Chat and all projects.'
+                        : 'Sign-ins are kept separate per project. Turn this on to reuse them across all projects and enable project uploads.',
+                    style: small,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Switch(
+              value: client.shared,
+              onChanged: (enabled) async {
+                await client.useShared(enabled);
+                browserStatus.clear();
+                browserChecks.clear();
+                if (c.mounted) u(() {});
+                tell(
+                  enabled
+                      ? 'Shared browser sign-ins turned on for all projects.'
+                      : 'Browser sign-ins are now kept separate per project.',
+                );
+              },
+            ),
+          ],
+        ),
+        color: studioCard,
+      );
+
       Widget gatewayNotice() => pane(
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Set up your gateway first', style: label),
+            Text('Optional: Direct auto-posting', style: label),
             const SizedBox(height: 4),
             Text(
-              'Connect your gateway before signing in to providers that use it.',
+              'Your browser sign-ins above are saved on this PC (passwords stay in the browser). You do not need a server to use them. Direct one-click posting without opening the browser is optional and needs your own online server with official YouTube, X, or LinkedIn developer keys.',
               style: small,
             ),
             gap,
@@ -2184,7 +2565,7 @@ extension _AppDialogs on _DeskState {
                 Navigator.pop(c);
                 unawaited(pairPhone());
               },
-              child: const Text('Add gateway address'),
+              child: const Text('Set up optional server'),
             ),
           ],
         ),
@@ -2209,6 +2590,12 @@ extension _AppDialogs on _DeskState {
           'Posting and replies require your approval. Saved stats use local records and imports, not live dashboard access. Public research never uses your personal accounts.',
         ),
         gapLg,
+        handlesCard(),
+        gapLg,
+        if (client != null && Platform.isWindows) ...[
+          sharedSignInsCard(),
+          gapLg,
+        ],
         if (project != null) ...[
           ProjectDestinationSelector(
             store: ctrl.socialAccounts,
@@ -2220,22 +2607,20 @@ extension _AppDialogs on _DeskState {
           ),
           gapLg,
         ],
-        SocialAccountsArea(
-          store: ctrl.socialAccounts,
-          projectNames: projectNames,
-          currentWorkspaceId: project?['id']?.toString(),
-          onOpenDedicatedSignIn: (connection) {
-            Navigator.pop(c);
-            _showBrowser(url: browserUrls[connection.provider]);
-          },
-          onChanged: () {
-            if (c.mounted) u(() {});
-          },
-        ),
-        gapLg,
-        if (!ctrl.gateway.configured && !ctrl.publishing.simulate) ...[
-          gatewayNotice(),
-          gap,
+        if (ctrl.socialAccounts.connections.isNotEmpty) ...[
+          SocialAccountsArea(
+            store: ctrl.socialAccounts,
+            projectNames: projectNames,
+            currentWorkspaceId: project?['id']?.toString(),
+            onOpenDedicatedSignIn: (connection) {
+              Navigator.pop(c);
+              _showBrowser(url: browserUrls[connection.provider]);
+            },
+            onChanged: () {
+              if (c.mounted) u(() {});
+            },
+          ),
+          gapLg,
         ],
         ...accountRows(const ['youtube', 'x', 'linkedin', 'instagram']),
         gap,
@@ -2244,6 +2629,281 @@ extension _AppDialogs on _DeskState {
           child: Text('More apps', style: label),
         ),
         ...accountRows(const ['tiktok', 'threads', 'facebook']),
+        if (client != null && Platform.isWindows) ...[
+          gap,
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              Builder(
+                builder: (_) {
+                  final missing = const [
+                    'youtube',
+                    'x',
+                    'linkedin',
+                    'instagram',
+                    'tiktok',
+                    'threads',
+                    'facebook',
+                  ].where((p) => !isBrowserSignedIn(p)).toList();
+                  if (missing.isEmpty) return const SizedBox.shrink();
+                  return FilledButton.icon(
+                    onPressed: waiting.isNotEmpty
+                        ? null
+                        : () {
+                            u(() => waiting.addAll(missing));
+                            unawaited(
+                              _signInInBrowser(
+                                client,
+                                missing.first,
+                                names[missing.first]!,
+                                {
+                                  'projectId': projectId,
+                                  'role': role,
+                                  'site': missing.first,
+                                },
+                                projectId: projectId,
+                                role: role,
+                                sites: missing,
+                                labels: names,
+                              ).then((results) {
+                                waiting.removeAll(missing);
+                                if (results != null) {
+                                  browserStatus.addAll(results);
+                                }
+                                if (c.mounted) u(() {});
+                              }),
+                            );
+                          },
+                    icon: const Icon(Icons.login_rounded, size: 16),
+                    label: Text(
+                      waiting.isNotEmpty
+                          ? 'Waiting for browser…'
+                          : 'Sign in to ${missing.length} remaining in 1 window',
+                    ),
+                  );
+                },
+              ),
+              OutlinedButton.icon(
+                onPressed: waiting.isNotEmpty
+                    ? null
+                    : () async {
+                        u(() => waiting.add('__check__'));
+                        final results = await _syncAllBrowserSignIns(
+                          client,
+                          projectId: projectId,
+                          role: role,
+                        );
+                        waiting.remove('__check__');
+                        if (results != null) {
+                          browserSleeping = false;
+                          browserStatus.addAll(results);
+                        }
+                        if (c.mounted) u(() {});
+                        if (results != null) {
+                          final active = results.entries
+                              .where((e) => e.value && names.containsKey(e.key))
+                              .map((e) => names[e.key]!)
+                              .toList();
+                          tell(
+                            active.isEmpty
+                                ? 'No saved logins found yet.'
+                                : 'Saved logins found: ${active.join(', ')}.',
+                          );
+                        }
+                      },
+                icon: const Icon(Icons.refresh_rounded, size: 16),
+                label: const Text('Check saved logins'),
+              ),
+              OutlinedButton.icon(
+                onPressed: waiting.isNotEmpty
+                    ? null
+                    : () async {
+                        final signedIn = const [
+                          'youtube',
+                          'x',
+                          'linkedin',
+                          'instagram',
+                          'tiktok',
+                          'threads',
+                          'facebook',
+                        ].where((p) => isBrowserSignedIn(p)).toList();
+                        if (signedIn.isEmpty) {
+                          tell('Sign in to at least one account first.');
+                          return;
+                        }
+                        u(() => waiting.add('__sync__'));
+                        final results = <String,dynamic>{};
+                        for (final site in signedIn) {
+                          if (!mounted || !c.mounted) return;
+                          final response = await client.call({
+                            'projectId': client.shared ? 'home' : projectId,
+                            'role': client.shared ? 'creator-manager' : role,
+                            'fromAgent': false,
+                            'action': 'sync_analytics',
+                            'sites': [site],
+                          }, timeout: const Duration(seconds: 52));
+                          results[site] = (response['sites'] as Map?)?[site] ??
+                            {'ok':false, 'reason':'Dashboard could not be read. Check the browser.'};
+                        }
+                        final res = <String,dynamic>{'ok':true,'sites':results};
+                        waiting.remove('__sync__');
+                        if (c.mounted) u(() {});
+                        if (!mounted) return;
+                        if (res['ok'] != true || res['sites'] is! Map) {
+                          tell(res['error']?.toString() ?? 'Could not read dashboard pages.');
+                          return;
+                        }
+                        final rawSites = res['sites'] as Map;
+                        final ready = <String, Map<String, dynamic>>{};
+                        final failedNotes = <String>[];
+                        for (final p in signedIn) {
+                          final entry = rawSites[p];
+                          if (entry is! Map) continue;
+                          if (entry['ok'] == true && entry['lines'] is List) {
+                            final lines = (entry['lines'] as List)
+                                .map((l) => l.toString().trim())
+                                .where((l) => l.isNotEmpty && !ctrl.isBlockedContent(l))
+                                .toList();
+                            if (lines.isNotEmpty) {
+                              ready[p] = {
+                                'capturedAt': entry['capturedAt']?.toString() ?? res['capturedAt']?.toString() ?? '',
+                                'title': entry['title']?.toString() ?? names[p] ?? p,
+                                'lines': lines,
+                              };
+                            }
+                          } else {
+                            failedNotes.add(
+                              '${names[p] ?? p}: ${entry['reason']?.toString() ?? 'unavailable'}',
+                            );
+                          }
+                        }
+                        if (ready.isEmpty) {
+                          tell(
+                            failedNotes.isEmpty
+                                ? 'No readable dashboard text found.'
+                                : failedNotes.join(' · '),
+                          );
+                          return;
+                        }
+                        if (!c.mounted) return;
+                        final approve = await showDialog<bool>(
+                          context: c,
+                          builder: (ctx) => AlertDialog(
+                            backgroundColor: shade,
+                            title: Text('Save analytics snapshot?', style: label),
+                            content: SizedBox(
+                              width: 480,
+                              child: SingleChildScrollView(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Read-only text captured from your signed-in browser (no cookies or passwords). Confirm to share this snapshot with Main Chat and every Project Manager.',
+                                      style: small,
+                                    ),
+                                    if (failedNotes.isNotEmpty) ...[
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        failedNotes.join('\n'),
+                                        style: caption.copyWith(color: amber),
+                                      ),
+                                    ],
+                                    for (final entry in ready.entries) ...[
+                                      const SizedBox(height: 12),
+                                      Text(
+                                        '${names[entry.key] ?? entry.key} · ${entry.value['title']}',
+                                        style: label,
+                                      ),
+                                      const SizedBox(height: 4),
+                                      SelectableText(
+                                        (entry.value['lines'] as List).take(12).join('\n'),
+                                        style: caption,
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: const Text('Discard'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(ctx, true),
+                                child: const Text('Save snapshot for agents'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (approve == true) {
+                          final existing = Map<String, dynamic>.from(
+                            ws.data['analyticsSnapshots'] as Map? ?? const {},
+                          );
+                          existing.addAll(ready);
+                          ws.data['analyticsSnapshots'] = existing;
+                          ws.save();
+                          refresh();
+                          if (c.mounted) u(() {});
+                          tell(
+                            'Saved analytics snapshot for ${ready.keys.map((k) => names[k] ?? k).join(', ')}.',
+                          );
+                        }
+                      },
+                icon: const Icon(Icons.insights_outlined, size: 16),
+                label: Text(
+                  waiting.contains('__sync__')
+                      ? 'Reading dashboards…'
+                      : 'Sync analytics (read-only)',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (browserSleeping && browserStatus.isEmpty) ...[
+            Text(
+              'Browser is sleeping — showing last saved login state. Click Check saved logins to refresh live.',
+              style: caption,
+            ),
+            const SizedBox(height: 4),
+          ],
+          Text(
+            'Ask Main Chat, a Project Manager or an enabled Researcher to check your analytics. Shared sign-ins let them read the active dashboard on this PC. Only the figures and dates go to your chat model. For a kept draft, choose Post in browser and confirm on the site.',
+            style: small,
+          ),
+          if (ws.data['analyticsSnapshots'] is Map &&
+              (ws.data['analyticsSnapshots'] as Map).isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              children: [
+                Text(
+                  'Saved dashboard snapshots: '
+                  '${(ws.data['analyticsSnapshots'] as Map).keys.map((k) => names[k.toString()] ?? k.toString()).join(', ')}',
+                  style: caption,
+                ),
+                TextButton(
+                  onPressed: () {
+                    ws.data.remove('analyticsSnapshots');
+                    ws.save();
+                    refresh();
+                    if (c.mounted) u(() {});
+                    tell('Saved dashboard snapshots cleared.');
+                  },
+                  child: const Text('Clear snapshots'),
+                ),
+              ],
+            ),
+          ],
+        ],
+        if ((!ctrl.gateway.configured || ctrl.gateway.companionOnly) &&
+            !ctrl.publishing.simulate) ...[
+          gapLg,
+          gatewayNotice(),
+        ],
         gapLg,
         Wrap(
           spacing: 8,
@@ -2297,6 +2957,118 @@ extension _AppDialogs on _DeskState {
           ? '$name is connected.'
           : (done['error']?.toString() ?? '$name sign-in is not finished yet.'),
     );
+  }
+
+  Future<Map<String, bool>?> _syncAllBrowserSignIns(
+    BrowserServiceClient client, {
+    required String projectId,
+    required String role,
+  }) async {
+    final target = {
+      'projectId': projectId,
+      'role': role,
+      'fromAgent': false,
+    };
+    final check = await client.call({...target, 'action': 'signed_in_all'});
+    if (!mounted) return null;
+    if (check['ok'] != true || check['sites'] is! Map) {
+      tell(check['error']?.toString() ?? 'Could not check saved logins.');
+      return null;
+    }
+    final raw = check['sites'] as Map;
+    final results = <String, bool>{
+      for (final entry in raw.entries)
+        entry.key.toString(): entry.value == true,
+    };
+    final all = Map<String, dynamic>.from(
+      ws.data['signIns'] as Map? ?? const {},
+    );
+    for (final entry in results.entries) {
+      final key = _signInKey(client, {
+        'projectId': projectId,
+        'role': role,
+        'site': entry.key,
+      });
+      if (entry.value) {
+        all[key] = true;
+      } else {
+        all.remove(key);
+      }
+    }
+    ws.data['signIns'] = all;
+    ws.save();
+    refresh();
+    return results;
+  }
+
+  Future<Map<String, bool>?> _signInInBrowser(
+    BrowserServiceClient client,
+    String provider,
+    String name,
+    Map<String, dynamic> ask, {
+    required String projectId,
+    required String role,
+    List<String>? sites,
+    Map<String, String> labels = const {},
+  }) async {
+    final target = {
+      'projectId': projectId,
+      'role': role,
+      'fromAgent': false,
+    };
+    final multi = sites != null && sites.length > 1;
+    final res = await client.call({
+      ...target,
+      'action': 'sign_in',
+      if (multi) 'sites': sites else 'site': provider,
+    });
+    if (!mounted) return null;
+    if (res['ok'] != true || res['signInOpen'] != true) {
+      tell(
+        res['error']?.toString() ?? 'Could not open the $name sign-in window.',
+      );
+      return null;
+    }
+    tell(
+      multi
+          ? 'Sign in to any tabs you want in the browser window, then close it once to save all of them.'
+          : 'Sign in to $name in the browser window that opened, then close it to save.',
+    );
+    for (var i = 0; i < 150 && mounted; i++) {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (!mounted) return null;
+      final status = await client.call({...target, 'action': 'status'});
+      if (!mounted) return null;
+      if (status['ok'] != true || status['signInOpen'] == true) continue;
+      final results = await _syncAllBrowserSignIns(
+        client,
+        projectId: projectId,
+        role: role,
+      );
+      if (!mounted || results == null) return null;
+      final savedNames = results.entries
+          .where((e) => e.value && labels.containsKey(e.key))
+          .map((e) => labels[e.key]!)
+          .toList();
+      if (multi) {
+        tell(
+          savedNames.isEmpty
+              ? 'No sign-ins were found. Try again and close the window after signing in.'
+              : 'Saved on this PC: ${savedNames.join(', ')}.',
+        );
+      } else {
+        final ok = results[provider] == true;
+        tell(
+          ok
+              ? (savedNames.length > 1
+                  ? 'Saved on this PC: ${savedNames.join(', ')}.'
+                  : '$name sign-in saved on this PC.')
+              : 'No $name sign-in was found. Try again and close the window after signing in.',
+        );
+      }
+      return results;
+    }
+    return null;
   }
 
   Future<void> dataDialog() async {
