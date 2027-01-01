@@ -32,6 +32,12 @@ jobs:
       - name: Fetch bundled Windows runtime
         shell: pwsh
         run: .\tool\fetch-bundled-runtime.ps1
+      - name: Install dependencies and Windows engine
+        shell: pwsh
+        run: |
+          flutter config --enable-windows-desktop
+          flutter pub get
+          flutter precache --windows
       - name: Build desktop payload
         shell: pwsh
         run: .\tool\build-desktop.ps1
