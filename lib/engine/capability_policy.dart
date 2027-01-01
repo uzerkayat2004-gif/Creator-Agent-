@@ -34,18 +34,26 @@ class CapabilityGrant {
     this.generation = 0,
     this.itemId,
     this.revisionId,
+    this.archived = false,
     Set<String>? tools,
     Set<String> retiredRoles = const {},
-  }) : tools = Set.unmodifiable(
-         tools ??
-             (profile == null || stage == null
-                 ? CapabilityPolicy.contractTools(roleId)
-                 : CapabilityPolicy.allowedTools(
-                     roleId: roleId,
-                     profile: profile,
-                     stage: stage,
-                     retiredRoles: retiredRoles,
-                   )),
+    bool allowStateGoal = true,
+  }) : retiredRoles = Set.unmodifiable(retiredRoles),
+       tools = Set.unmodifiable(
+         (tools ??
+                 (profile == null || stage == null
+                     ? CapabilityPolicy.contractTools(
+                         roleId,
+                         allowStateGoal: allowStateGoal,
+                       )
+                     : CapabilityPolicy.allowedTools(
+                         roleId: roleId,
+                         profile: profile,
+                         stage: stage,
+                         retiredRoles: retiredRoles,
+                         allowStateGoal: allowStateGoal,
+                       )))
+             .where((t) => allowStateGoal || t != 'ca_state_goal'),
        );
 
   final String roleId;
@@ -55,8 +63,12 @@ class CapabilityGrant {
   final int generation;
   final String? itemId;
   final String? revisionId;
+  final bool archived;
+  final Set<String> retiredRoles;
   final Set<String> tools;
   bool get scoped => profile != null;
+
+  bool get _isArchived => archived || stage == WorkflowStage.archived;
 
   String get stamp => jsonEncode([
     workspaceId,
@@ -69,24 +81,70 @@ class CapabilityGrant {
     tools.toList(),
   ]);
 
+  /// Durable security boundary for resuming a provider conversation without
+  /// dropping it on item, stage, revision, or additive tool changes.
+  /// Per-tool authorization still enforces [stamp] on every call.
+  String get conversationStamp => jsonEncode([
+    workspaceId,
+    roleId,
+    _isArchived,
+    (retiredRoles.toList()..sort()),
+  ]);
+
+  /// Matches [conversationStamp], or a pre-upgrade 8-element [stamp] whose
+  /// durable boundary (workspace, role, archived) matches and whose role is
+  /// not retired.
+  bool matchesConversationStamp(String? saved) {
+    if (!scoped) return saved == null;
+    if (saved == null) return false;
+    if (saved == conversationStamp) return true;
+    try {
+      final decoded = jsonDecode(saved);
+      if (decoded is List && decoded.length == 8) {
+        return decoded[0] == workspaceId &&
+            decoded[1] == roleId &&
+            (decoded[3] == 'archived') == _isArchived &&
+            !retiredRoles.contains(roleId);
+      }
+    } catch (_) {}
+    return false;
+  }
+
   factory CapabilityGrant.forWorkspace({
     required String roleId,
     required WorkspacePolicy policy,
     ContentItem? item,
     bool archived = false,
     Set<String> retiredRoles = const {},
-  }) => CapabilityGrant(
-    roleId: roleId,
-    workspaceId: policy.workspaceId,
-    profile: CapabilityPolicy.profileFor(policy, item),
-    stage: archived || item != null && item.workspaceId != policy.workspaceId
+    bool allowStateGoal = true,
+  }) {
+    final profile = CapabilityPolicy.profileFor(policy, item);
+    final isArchived =
+        archived || (item != null && item.workspaceId != policy.workspaceId);
+    final stage = isArchived
         ? WorkflowStage.archived
-        : CapabilityPolicy.stageFor(item),
-    generation: policy.policyVersion,
-    itemId: item?.id,
-    revisionId: item?.currentRevisionId,
-    retiredRoles: retiredRoles,
-  );
+        : CapabilityPolicy.stageFor(item);
+    return CapabilityGrant(
+      roleId: roleId,
+      workspaceId: policy.workspaceId,
+      profile: profile,
+      stage: stage,
+      generation: policy.policyVersion,
+      itemId: item?.id,
+      revisionId: item?.currentRevisionId,
+      archived: isArchived || stage == WorkflowStage.archived,
+      retiredRoles: retiredRoles,
+      allowStateGoal: allowStateGoal,
+      tools: CapabilityPolicy.allowedTools(
+        roleId: roleId,
+        profile: profile,
+        stage: stage,
+        retiredRoles: retiredRoles,
+        allowStateGoal: allowStateGoal,
+        outlineOnly: item?.stopPoint == 'outline_only',
+      ),
+    );
+  }
 }
 
 abstract final class CapabilityPolicy {
@@ -128,9 +186,14 @@ abstract final class CapabilityPolicy {
     return stage ?? WorkflowStage.archived;
   }
 
-  static Set<String> contractTools(String roleId) => {
+  static Set<String> contractTools(
+    String roleId, {
+    bool allowStateGoal = true,
+  }) => {
     for (final tool in toolCatalog.values)
-      if (tool.roles.contains(roleId)) tool.id,
+      if (tool.roles.contains(roleId) &&
+          (allowStateGoal || tool.id != 'ca_state_goal'))
+        tool.id,
   };
 
   static Set<String> closedProjectReadTools({
@@ -160,11 +223,16 @@ abstract final class CapabilityPolicy {
     required WorkspaceProfile profile,
     required WorkflowStage stage,
     Set<String> retiredRoles = const {},
+    bool allowStateGoal = true,
+    bool outlineOnly = false,
   }) {
     if (retiredRoles.contains(roleId)) return {};
-    final allowed = contractTools(roleId)
+    final allowed = contractTools(roleId, allowStateGoal: allowStateGoal)
         .intersection(_profileTools(profile))
         .intersection(_stageTools(stage));
+    if (outlineOnly) {
+      allowed.removeAll(_outlineBlockedMedia);
+    }
     if (roleId == 'project-manager' && stage != WorkflowStage.archived) {
       allowed.add('ca_delegate_to_role');
     }
@@ -245,11 +313,33 @@ abstract final class CapabilityPolicy {
     'ca_assemble_timeline',
     'ca_video_edit',
     'ca_render_hyperframes',
+    'ca_scaffold_remotion',
     'ca_generate_cover',
     'ca_render_diagram',
     'ca_list_shared_folder',
     'ca_copy_shared_file',
     'ca_write_project_file',
+  };
+  static final _outlineBlockedMedia = _media.difference(const {
+    'ca_visuals',
+    'ca_timeline',
+    _footage,
+    'ca_transcribe_audio',
+  });
+  /// Local, non-publishing production and drafting tools available across
+  /// intake, planning, and production so a project chat can build private
+  /// cuts directly before an item advances to `production` (including when
+  /// `autoPrivateWork` is off). Publishing, spend, deletes, and desktop/browser
+  /// rules remain gated separately.
+  static const _localProduction = {
+    ..._drafts,
+    ..._scenes,
+    ..._media,
+    'ca_media_search',
+    'ca_add_source',
+    ..._reviews,
+    ..._account,
+    'ca_add_experiment',
   };
   static const _insights = {'ca_get_metrics', 'ca_add_experiment'};
   static const _account = {'ca_sign_in_request'};
@@ -274,7 +364,13 @@ abstract final class CapabilityPolicy {
   ) => switch (profile) {
     WorkspaceProfile.historyShorts ||
     WorkspaceProfile.longVideo ||
-    WorkspaceProfile.reels => {..._common, ..._scenes, ..._media, ..._insights},
+    WorkspaceProfile.reels => {
+      ..._common,
+      ..._drafts,
+      ..._scenes,
+      ..._media,
+      ..._insights,
+    },
     WorkspaceProfile.founderPresence => {..._common, ..._drafts, ..._insights, _footage, 'ca_visuals'},
     WorkspaceProfile.launchCampaign ||
     WorkspaceProfile.sponsor ||
@@ -310,6 +406,7 @@ abstract final class CapabilityPolicy {
       ..._tasks,
       ..._account,
       ..._browser,
+      ..._localProduction,
       'ca_create_project',
     },
     WorkflowStage.researchOnly => {..._lookup, ..._research, ..._browser},
@@ -326,6 +423,7 @@ abstract final class CapabilityPolicy {
       _footage,
       // Captions come from the recording being edited, on this device.
       'ca_transcribe_audio',
+      ..._localProduction,
     },
     WorkflowStage.production => {
       ..._lookup,
@@ -334,6 +432,7 @@ abstract final class CapabilityPolicy {
       ..._scenes,
       ..._drafts,
       ..._media,
+      ..._localProduction,
     },
     WorkflowStage.review => {
       'ca_visuals',

@@ -423,6 +423,8 @@ const _byRecord = {
   'ca_revise_draft',
   'ca_list_recent_drafts', //
   'ca_toggle_milestone',
+  'ca_timeline',
+  'ca_analyze_footage',
 };
 const _byPath = {
   'ca_transcribe_audio',
@@ -441,6 +443,9 @@ const _needsProject = {
   'ca_set_shots',
   'ca_list_shared_folder',
   'ca_copy_shared_file',
+  'ca_timeline',
+  'ca_analyze_footage',
+  'ca_render_hyperframes',
 };
 const _closedProjectReads = {
   'ca_list_tools',

@@ -21,6 +21,10 @@ class FakeEngine extends CreatorEngine {
   final _waiting = <String, Completer<ChatSendAck>>{};
   final _known = <String>{};
   final warmed = <String>[];
+  final warmedStudioConfigs = <String, StudioLaunchConfig?>{};
+  final chatStudioConfigs = <StudioLaunchConfig?>[];
+  final chatPersistFlags = <bool>[];
+  final remembersStudioConfigs = <StudioLaunchConfig?>[];
   int _next = 0;
 
   @override
@@ -35,11 +39,25 @@ class FakeEngine extends CreatorEngine {
   Future<void> stop() async => setPhase(EnginePhase.stopped);
 
   @override
-  bool remembers(String sessionKey, String model) => _known.contains(sessionKey);
+  bool remembers(
+    String sessionKey,
+    String model, {
+    StudioLaunchConfig? studioConfig,
+  }) {
+    remembersStudioConfigs.add(studioConfig);
+    return _known.contains(sessionKey);
+  }
 
   @override
-  Future<void> warm({required String sessionKey, required String agentId, required String model}) async =>
-      warmed.add(sessionKey);
+  Future<void> warm({
+    required String sessionKey,
+    required String agentId,
+    required String model,
+    StudioLaunchConfig? studioConfig,
+  }) async {
+    warmed.add(sessionKey);
+    warmedStudioConfigs[sessionKey] = studioConfig;
+  }
 
   @override
   Future<ChatSendAck> chatSend({
@@ -48,15 +66,21 @@ class FakeEngine extends CreatorEngine {
     required String message,
     required String model,
     String? effort,
+    StudioLaunchConfig? studioConfig,
+    bool persistConversation = true,
   }) async {
     final id = 'req-${++_next}';
     final done = _waiting[id] = Completer<ChatSendAck>();
+    chatStudioConfigs.add(studioConfig);
+    chatPersistFlags.add(persistConversation);
     _send(id, 'chat.send', {
       'sessionKey': sessionKey,
       'agentId': agentId,
       'message': message,
       'model': model,
       'effort': effort,
+      'persistConversation': persistConversation,
+      'studioConfig': ?studioConfig,
     });
     final ack = await done.future;
     _known.add(sessionKey);
@@ -96,6 +120,11 @@ class FakeEngine extends CreatorEngine {
       replace: p['replace'] == true,
       messageText: content is List ? content.map((e) => e['text']).join() : content?.toString(),
       errorMessage: p['errorMessage'] as String?,
+      toolName: p['toolName'] as String?,
+      toolStatus: p['toolStatus'] as String?,
+      activityLabel: p['activityLabel'] as String?,
+      isNativeTool: p['isNativeTool'] == true,
+      durationMs: p['durationMs'] as int?,
     ));
   }
 

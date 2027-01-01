@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
@@ -18,6 +19,8 @@ import 'engine/monid_client.dart';
 import 'data/workspace_contracts.dart'
     show ContentItem, ContentRevision, WorkspaceContractCompat, WorkspacePolicy;
 import 'ui/agent_timeline.dart';
+import 'ui/chat_presentation.dart';
+import 'ui/chat_activity.dart';
 import 'ui/artwork_preview.dart';
 import 'data/attachments.dart';
 import 'data/evidence.dart';
@@ -69,13 +72,16 @@ import 'engine/elevenlabs.dart';
 import 'engine/project_brief.dart';
 import 'platform/voice_input.dart';
 import 'data/workspace.dart';
+import 'data/memory_meaning.dart' show destinationId, destinationLabel;
 import 'ui/smooth_scroll.dart';
+import 'ui/agy_studio_card.dart';
 import 'ui/treg_settings_card.dart';
 
 part 'ui/video.dart';
 part 'ui/dialogs.dart';
 part 'ui/posting_ui.dart';
 part 'ui/studio.dart';
+part 'ui/browser_post.dart';
 part 'ui/release_ui.dart';
 part 'ui/manager_panel.dart';
 part 'ui/round2_ui.dart';
@@ -112,7 +118,12 @@ Future<void> main() async {
     markStart('data open');
     final isolated = Platform.isWindows &&
         Platform.environment['CREATOR_AGENT_PHASE4_REVIEW'] == '1';
-    final ctrl = AgentController(workspace: ws, dataDir: dir, autoStart: !isolated);
+    final ctrl = AgentController(
+      workspace: ws,
+      dataDir: dir,
+      autoStart: !isolated,
+      defaultAutoPrivateWork: false,
+    );
     if (isolated) ctrl.startChecks();
     markStart('controller ready');
     WidgetsBinding.instance.addPostFrameCallback(
@@ -261,6 +272,7 @@ class _DeskState extends State<Desk> {
   Workspace get ws => widget.store;
   late final AgentController ctrl;
   late final bool _ownsController;
+  final _submitting = <String>{};
 
   Scene scene = Scene.chat;
   Data? project;
@@ -275,12 +287,15 @@ class _DeskState extends State<Desk> {
   BrowserLink? _browserLink;
   StreamSubscription<BrowserActivity>? _browserEvents;
   AppLifecycleListener? _resume;
-  String get _browserRole =>
+  Object? _shownCheck;
+  String? _dashboardPaneThread;
+  bool get _dashboardPane => _dashboardPaneThread == thread && _browserLiveTarget == null;
+  String get _browserRole => _dashboardPane ? 'creator-manager' :
       _browserLiveTarget?.role ??
       (project == null
           ? 'creator-manager'
           : roleAgentIds[agent.clamp(0, roleAgentIds.length - 1)]);
-  String get _browserProject =>
+  String get _browserProject => _dashboardPane ? 'home' :
       _browserLiveTarget?.project ??
       project?['id']?.toString() ??
       _homeBrowserProject ??
@@ -460,6 +475,17 @@ class _DeskState extends State<Desk> {
     }
     _lastRunningCount = runCount;
     _lastArtifactId = lastArtifact;
+    final check = ctrl.dashboardCheckFor(thread);
+    if (check != null && !identical(check, _shownCheck)) {
+      _shownCheck = check;
+      _dashboardPaneThread = thread;
+      _browserLiveTarget = null;
+      _browserLink = null;
+      _homeBrowserProject = null;
+      _browserExpanded = false;
+      _browserOpen = true;
+      _pauseLive(true);
+    }
     setState(() {});
   }
 
@@ -495,6 +521,7 @@ class _DeskState extends State<Desk> {
         project?['id'] == item?['id'];
     _pauseLive(false);
     setState(() {
+      _dashboardPaneThread = null;
       _browserOpen = _browserExpanded = false;
       _homeBrowserProject = null;
       _browserLiveTarget = null;
@@ -1062,6 +1089,7 @@ class _DeskState extends State<Desk> {
       if (isHome && (!_browserOpen || live != null)) {
         _homeBrowserProject = live?.project;
       }
+      _dashboardPaneThread = null;
       _browserLiveTarget = live;
       _browserOpen = true;
       _browserLink = url == null ? null : BrowserLink(url);
@@ -1071,6 +1099,7 @@ class _DeskState extends State<Desk> {
   void _hideBrowser() {
     _pauseLive(false);
     setState(() {
+      _dashboardPaneThread = null;
       _browserOpen = _browserExpanded = false;
       _browserLink = null;
       _browserLiveTarget = null;
@@ -1103,13 +1132,13 @@ class _DeskState extends State<Desk> {
           ),
           child: AgentBrowserPanel(
             key: ValueKey(
-              'browser/$_browserProject/$_browserRole/${_browserLiveTarget?.anonymous == true}',
+              'browser/$_browserProject/$_browserRole/${_browserLiveTarget?.anonymous == true}/$_dashboardPane',
             ),
             browser: ctrl.bridge?.browser,
             projectId: _browserProject,
             roleAgentId: _browserRole,
             anonymous: _browserLiveTarget?.anonymous == true,
-            roleName: display,
+            roleName: _dashboardPane ? 'Account review' : display,
             accentColor: isHome
                 ? mint
                 : Color(accents[agent.clamp(0, accents.length - 1)]),
@@ -1496,6 +1525,27 @@ class _DeskState extends State<Desk> {
       tell('This thread is read-only. Continue with manager to work here.');
       return;
     }
+    final postTargets = browserPostTargets(s);
+    if (Platform.isWindows && !forceAi && retryId == null && given == null &&
+        !ctrl.phoneLink.isReader && (currentProject == null || currentRole <= 1) &&
+        postTargets != null) {
+      final video = _wantsDraftRe.hasMatch(s)
+          ? null
+          : _latestUploadVideo(k, currentProject);
+      if (video != null) {
+        await _openVideoUploadSheet(video, preselected: postTargets);
+      } else if (postTargets.length == 1) {
+        await _chooseBrowserPost(postTargets.single, k, currentProject);
+      } else {
+        tell(
+          postTargets.isEmpty
+              ? 'No local video found here yet. Generate a video first, then click Upload.'
+              : 'No local video found here yet. Generate a video to upload to ${postTargets.map(destinationLabel).join(', ')}.',
+        );
+      }
+      if (mounted && thread == k && input.text.trim() == s) input.clear();
+      return;
+    }
     final legacySkill = resolveLegacyCommandOrMention(s);
     if (legacySkill != null && retryId == null) {
       if (legacySkill.clarification case final String clarification) {
@@ -1664,7 +1714,7 @@ class _DeskState extends State<Desk> {
         );
         return;
       }
-      if (ctrl.isBusy(k)) {
+      if (ctrl.isBusy(k) || _submitting.contains(k)) {
         tell('Finish or stop the current reply in this thread first.');
         return;
       }
@@ -1693,20 +1743,26 @@ class _DeskState extends State<Desk> {
         }
       }
     }
-    final res = await ctrl.sendMessage(
-      rawText: s,
-      threadKey: k,
-      project: currentProject,
-      roleIdx: currentRole,
-      forceAi: forceAi,
-      retryUserMessageId: retryId,
-      // Review the final payload, including any conversation replay, once.
-      review: ws.chatMode == chatModeReview
-          ? (payload) =>
-                mounted && thread == k ? _confirmSend(payload, model) : false
-          : null,
-      model: model,
-    );
+    if (goesToAi) setState(() => _submitting.add(k));
+    final SendResult res;
+    try {
+      res = await ctrl.sendMessage(
+        rawText: s,
+        threadKey: k,
+        project: currentProject,
+        roleIdx: currentRole,
+        forceAi: forceAi,
+        retryUserMessageId: retryId,
+        // Review the final payload, including any conversation replay, once.
+        review: ws.chatMode == chatModeReview
+            ? (payload) =>
+                  mounted && thread == k ? _confirmSend(payload, model) : false
+            : null,
+        model: model,
+      );
+    } finally {
+      if (goesToAi && _submitting.remove(k) && mounted) setState(() {});
+    }
 
     if (!mounted) return;
     final matches = forceAi ? const <Data>[] : ws.openProjectMatches(s);
@@ -2654,7 +2710,10 @@ class _DeskState extends State<Desk> {
 
   Widget _buildAgentRow(String pid, int i, {VoidCallback? afterTap}) {
     final threadKey = '$pid/$i';
-    final last = ws.messages(threadKey).lastOrNull;
+    final last = ws
+        .messages(threadKey)
+        .where((m) => m['source'] != 'Project log')
+        .lastOrNull;
     final busy = ctrl.isBusy(threadKey);
     final hasPendingApproval = ws.pendingApprovals.any(
       (approval) => approval['projectId'] == pid && approval['role'] == i,
@@ -3743,12 +3802,10 @@ class _DeskState extends State<Desk> {
       message['approvalId'] != null ||
       message['post'] != null ||
       message['specialistThread'] != null ||
-      message['actionSummary']?.toString().isNotEmpty == true ||
       message['changeNote']?.toString().isNotEmpty == true ||
       message['artifactPath']?.toString().isNotEmpty == true ||
-      (message['steps'] is List && (message['steps'] as List).isNotEmpty) ||
-      (message['sourceCards'] is List &&
-          (message['sourceCards'] as List).isNotEmpty) ||
+      (message['artifactPaths'] is List &&
+          (message['artifactPaths'] as List).isNotEmpty) ||
       (message['signIns'] is List && (message['signIns'] as List).isNotEmpty) ||
       _liveBrowsers.containsKey(message['id']?.toString());
 
@@ -3837,7 +3894,7 @@ class _DeskState extends State<Desk> {
                             ),
                             const SizedBox(height: 4),
                             RichMessageBody(
-                              message['body'].toString(),
+                              chatAnswer(message),
                               color: ink,
                               fontSize: compact ? 14 : 15,
                               parseCache: _messageMarkdownCache,
@@ -3859,7 +3916,9 @@ class _DeskState extends State<Desk> {
 
   Widget conversation() {
     final k = thread;
-    final m = ws.messages(k);
+    final m = ws.messages(k).where(visibleChatMessage).toList();
+    final activity = ctrl.chatActivityFor(k) ??
+        (_submitting.contains(k) ? 'Reading your message' : null);
     final busy = ctrl.isBusy(k);
     final sc = _scrollFor(k);
     final surroundingScroll = ScrollConfiguration.of(context);
@@ -3935,19 +3994,6 @@ class _DeskState extends State<Desk> {
                       child: history,
                     ),
             ),
-            if (busy && (m.isEmpty || m.last['state'] != 'sending'))
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: WorkingPulseRow(
-                    phase: ctrl.activeRunFor(k)?.currentPhase ?? 'Working',
-                    effortLabel: ctrl.activeRunFor(k)?.effortLabel,
-                    startedAt: ctrl.activeRunFor(k)?.startedAt,
-                    onStop: () => unawaited(ctrl.cancelRun(k)),
-                  ),
-                ),
-              ),
             if (isHome)
               productionStrip(ctrl, HomeWork.id) ?? homeWorkStrip(ctrl, openModels: modelSettings)
             else if (agent == 0 && project != null)
@@ -4020,6 +4066,8 @@ class _DeskState extends State<Desk> {
                 );
               },
             ),
+            if (activity != null)
+              ChatActivity(activity, key: ValueKey('chat-activity/$k')),
             _chatComposer(
               LayoutBuilder(
                 builder: (context, bounds) {
@@ -4301,14 +4349,11 @@ class _DeskState extends State<Desk> {
     final specRole = specThread != null && specThread.contains('/')
         ? int.tryParse(specThread.split('/').last)
         : null;
-    final actionSummary = m['actionSummary']?.toString();
+    final damaged = needsFreshAnswer(m);
     final state = m['state']?.toString();
     final errDetail = m['errorDetail']?.toString();
-    final bodyText = showMessageText ? (m['body']?.toString() ?? '') : '';
+    final bodyText = showMessageText ? chatAnswer(m) : '';
     final isPlainBubble = state != 'error' && appr == null;
-    final steps = m['steps'] is List
-        ? (m['steps'] as List).cast<Data>()
-        : const <Data>[];
     final live = _liveBrowsers[m['id']?.toString()];
     final longMine = me && isLongMessage(bodyText);
     final textColor = ink;
@@ -4324,18 +4369,11 @@ class _DeskState extends State<Desk> {
         (before['source'] ?? recipient).toString() ==
             (m['source'] ?? recipient).toString();
     final sentAt = DateTime.tryParse(m['at'].toString());
-    final activeRun = ctrl.activeRunFor(thread);
-    final isLiveMsg =
-        activeRun != null &&
-        activeRun.assistantMessageId == m['id']?.toString();
-
     String? metaTag;
-    if (state == 'sending') metaTag = 'Working';
     if (state == 'waiting') metaTag = 'Waiting for your PC';
     if (m['ask'] == true && state == 'sent') {
       metaTag = 'Your PC is working on it';
     }
-    if (state == 'streaming') metaTag = 'Streaming';
     if (state == 'aborted') metaTag = 'Stopped';
     if (state == 'recovered') metaTag = 'Recovered';
     if (state == 'error') metaTag = 'Error';
@@ -4409,14 +4447,6 @@ class _DeskState extends State<Desk> {
                 ],
               ),
             ),
-          ),
-        if (steps.isNotEmpty)
-          AgentStepTimeline(
-            steps: steps,
-            lightSurface: true,
-            phaseLabel: isLiveMsg ? activeRun.currentPhase : null,
-            toolRound: isLiveMsg ? activeRun.toolRound : null,
-            startedAt: isLiveMsg ? activeRun.startedAt : null,
           ),
         if (live != null)
           BrowserLiveCard(
@@ -4507,15 +4537,17 @@ class _DeskState extends State<Desk> {
                         ? _messageMarkdownCache
                         : null,
                     onOpenUrl: openUrl,
-                  )
-                else if (state == 'sending' || state == 'streaming')
-                  WorkingPulseRow(
-                    phase: isLiveMsg ? activeRun.currentPhase : 'Thinking',
-                    effortLabel: isLiveMsg ? activeRun.effortLabel : null,
-                    startedAt: isLiveMsg ? activeRun.startedAt : null,
-                    onStop: isLiveMsg
-                        ? () => unawaited(ctrl.cancelRun(thread))
-                        : null,
+                  ),
+                if (damaged && showMessageText && m['researchRequest'] != null)
+                  TextButton.icon(
+                    onPressed: ctrl.isBusy(thread) ? null : () {
+                      final request = ws.findMessageById(thread, '${m['researchRequest']}');
+                      if (request?['me'] == true && request?['body'] is String) {
+                        unawaited(send(request!['body'] as String, true));
+                      }
+                    },
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text('Search again'),
                   ),
                 if (showMessageText &&
                     errDetail != null &&
@@ -4776,20 +4808,6 @@ class _DeskState extends State<Desk> {
               style: caption.copyWith(color: state == 'error' ? coral : muted),
             ),
           ),
-        if (actionSummary != null && actionSummary.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 5),
-            child: statusBadge(
-              actionSummary,
-              color: mint,
-              icon: Icons.check_rounded,
-            ),
-          ),
-        if (m['skills'] case final List used when used.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 5, 8, 0),
-            child: Text('Playbook: ${used.join(', ')}', style: caption),
-          ),
         if (specProject != null && specRole != null)
           inlineActionCard(
             icon: Icons.person_outline_rounded,
@@ -4826,30 +4844,81 @@ class _DeskState extends State<Desk> {
           ),
         if (post != null && (isHome || project != null))
           ?artworkReviewLink(ctrl, post, isHome ? HomeWork.id : project!['id'] as String),
-        if (m['sourceCards'] is List && (m['sourceCards'] as List).isNotEmpty)
-          richSourceStrip(
-            cards: (m['sourceCards'] as List).cast<Data>(),
-            onOpenUrl: openUrl,
-            lightSurface: true,
-          ),
-        if (isVideoFile(m['artifactPath']?.toString() ?? '') &&
-            File(m['artifactPath'].toString()).existsSync())
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: VideoTile(
-              m['artifactPath'].toString(),
-              onPlay: () => openMedia(m['artifactPath'].toString()),
+        ...(() {
+          final parts = partitionArtifactsForDisplay(
+            mergeMessageArtifactPaths(
+              existing: m['artifactPaths'],
+              legacyPath: m['artifactPath'],
+              added: const [],
             ),
-          )
-        else if (m['artifactPath'] != null &&
-            m['artifactPath'].toString().isNotEmpty)
-          inlineMediaCard(
-            context: context,
-            filePath: m['artifactPath'].toString(),
-            onPlay: () => openMedia(m['artifactPath'].toString()),
-            onReveal: () => openOutputPath(m['artifactPath'].toString()),
-            lightSurface: true,
-          ),
+          );
+          final hasVideo = parts.inline.any(
+            (artifact) => isVideoFile(artifact) && File(artifact).existsSync(),
+          );
+          return <Widget>[
+            for (final artifact in parts.inline)
+              if (isVideoFile(artifact) && File(artifact).existsSync())
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      VideoTile(
+                        artifact,
+                        onPlay: () => openMedia(artifact),
+                      ),
+                      if (Platform.isWindows &&
+                          !ctrl.phoneLink.isReader &&
+                          canUploadVideoFile(artifact))
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: TextButton.icon(
+                            onPressed: () => _openVideoUploadSheet(artifact),
+                            icon: const Icon(Icons.upload_rounded, size: 15),
+                            label: const Text('Upload'),
+                            style: TextButton.styleFrom(
+                              foregroundColor: muted,
+                              backgroundColor: studioCard,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 11,
+                                vertical: 5,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              textStyle: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                                letterSpacing: -0.15,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(99),
+                                side: BorderSide(color: line),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                )
+              else if (!hasVideo)
+                inlineMediaCard(
+                  context: context,
+                  filePath: artifact,
+                  onPlay: () => openMedia(artifact),
+                  onReveal: () => openOutputPath(artifact),
+                  lightSurface: true,
+                ),
+            if (!hasVideo && parts.supporting.isNotEmpty)
+              supportingArtifactsCard(
+                context: context,
+                paths: parts.supporting,
+                onOpen: openMedia,
+                onReveal: openOutputPath,
+                lightSurface: true,
+              ),
+          ];
+        })(),
       ],
     );
     return Padding(

@@ -318,13 +318,29 @@ class PrivateWork {
       if (at != null && at.isBefore(since)) break;
       final body = '${m['body']}';
       if (body == text || marksPrivate(body) || ctrl.isBlockedContent(body)) continue;
+      if (_looksLikeAdviceOrQuestion(body)) continue;
+      final hasStory = personalMaterial(body) ||
+          segmentsOf(body).any((s) => s.kind == SegmentKind.narrative);
+      if (!hasStory) continue;
       final found = told(body);
       if (found.isNotEmpty) return found;
     }
     return '';
   }
 
-  static final _pointsBack = RegExp(r'\b(?:it|this|that|the story|what happened)\b', caseSensitive: false);
+  static bool _looksLikeAdviceOrQuestion(String body) {
+    final trimmed = body.trim();
+    if (trimmed.endsWith('?')) return true;
+    return RegExp(
+      r'\b(?:what do you think|should (?:i|we)|you should(?: not)?|ask me (?:some |a few )?questions|get to know (?:about )?me)\b',
+      caseSensitive: false,
+    ).hasMatch(trimmed);
+  }
+
+  static final _pointsBack = RegExp(
+    r'(?<!\b(?:so|in|know|think|say|said|answer|tell|told|feel|hope|mean|sure|glad|notice|noticed|remember|understand|agree|disagree|wish|find|found|show|shows|check|guess|believe)\s)\b(?:it|this|that|the story|what happened)\b',
+    caseSensitive: false,
+  );
 
   Data? _jobForStory(String storyId, String workspaceId) => jobs
       .where((g) =>

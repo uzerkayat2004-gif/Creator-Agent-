@@ -187,10 +187,10 @@ extension _Studio on _DeskState {
     );
   }
 
-  Future<void> editPost(Data post) async {
+  Future<void> editPost(Data post, {String? initialChannel}) async {
     final open = FounderDrafts.draftChannels(post);
     if (open.isEmpty) return;
-    String platform = open.first;
+    String platform = open.contains(initialChannel) ? initialChannel! : open.first;
     String value = (post[platform] as List).last.toString();
     String editReason = '';
     bool rememberLesson = false;
@@ -241,7 +241,7 @@ extension _Studio on _DeskState {
                                 ),
                               ),
                               Text(
-                                '${post["origin"]} · Private · Publishing off'
+                                '${post["origin"]} · Private draft'
                                 '${post["angle"] != null ? " · Angle: ${post["angle"]}" : ""}',
                                 style: small,
                               ),
@@ -438,6 +438,15 @@ extension _Studio on _DeskState {
                                   icon: const Icon(Icons.check, size: 16),
                                   label: const Text('Keep'),
                                 ),
+                                if (!ctrl.phoneLink.isReader && Platform.isWindows &&
+                                    _postSites.contains(destinationId(platform.split(' · ').first)))
+                                  OutlinedButton.icon(
+                                    onPressed: secret || changed || ws.draftReview(post, platform) != 'approved'
+                                        ? null
+                                        : () => _stageBrowserPost(post, platform),
+                                    icon: const Icon(Icons.open_in_browser, size: 16),
+                                    label: const Text('Post in browser'),
+                                  ),
                                 if (!ctrl.phoneLink.isReader)
                                   OutlinedButton.icon(
                                     onPressed: secret || changed || ws.draftReview(post, platform) != 'approved'

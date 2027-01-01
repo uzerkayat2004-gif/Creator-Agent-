@@ -479,7 +479,7 @@ extension Continuity on Workspace {
     return nextAction(DateTime.now());
   }
 
-  bool checkIn(DateTime time, {bool onFirstMessage = false}) {
+  bool checkIn(DateTime time, {bool onFirstMessage = false, bool prepareOnly = false}) {
     final local = creatorLocal(time);
     if (!dailyEnabled ||
         !onFirstMessage && local.hour * 60 + local.minute < dailyMinute) {
@@ -507,7 +507,7 @@ extension Continuity on Workspace {
     if (needMonthly) data['monthlyBriefShownDate'] = day(time);
     data['dailyBriefShownDate'] = today;
     data['lastBriefAt'] = time.toIso8601String();
-    data['dailyReport'] = {'day': today, 'body': summary.join('\n\n')};
+    if (!prepareOnly) data['dailyReport'] = {'day': today, 'body': summary.join('\n\n')};
     add(
       'home',
       onFirstMessage
@@ -523,7 +523,7 @@ extension Continuity on Workspace {
       outcome: 'ok',
       detail: today,
     );
-    save();
+    if (!prepareOnly) save();
     return true;
   }
 }

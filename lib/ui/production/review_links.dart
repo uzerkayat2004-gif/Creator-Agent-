@@ -100,7 +100,15 @@ Widget? productionLink(
 }
 
 Widget? productionStrip(AgentController ctrl, String projectId) {
-  final items = _items(ctrl, projectId).toList();
+  final allItems = _items(ctrl, projectId).toList();
+  // Stopped items stay in history/activity without cluttering the composer
+  // in either Main Chat or project chats.
+  final items = allItems.where((scope) {
+    final job = ctrl.work.jobs
+        .where((j) => j['id'] == scope.jobId)
+        .firstOrNull;
+    return job != null && job['status'] != 'cancelled';
+  }).toList();
   if (items.isEmpty) return null;
   // A completed review must not replace controls for active legacy work.
   if (HomeWork.isHome(projectId)) {
@@ -192,7 +200,7 @@ Widget? productionStrip(AgentController ctrl, String projectId) {
               ],
               if (items.length > 1)
                 PopupMenuButton<ReviewScope>(
-                  tooltip: 'Other private work',
+                  tooltip: 'Other items',
                   icon: const Icon(Icons.list_alt_rounded),
                   onSelected: (selected) =>
                       openProductionReview(context, ctrl, selected),
@@ -203,7 +211,7 @@ Widget? productionStrip(AgentController ctrl, String projectId) {
                         child: Text(
                           plain(
                             ctrl.workspace.contentItem(s.itemId)?.title,
-                            'Private work',
+                            'Project item',
                           ),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,

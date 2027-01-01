@@ -28,6 +28,33 @@ enum Account {
 
 enum Connection { missing, checking, signedOut, signedIn, failed }
 
+/// Snapshot of the local Antigravity CLI installation, sign-in state, plugin
+/// counts, and configured MCP server names. Never contains emails, tokens,
+/// headers, or server URLs.
+class AntigravityStatus {
+  const AntigravityStatus({
+    required this.installed,
+    this.executablePath,
+    this.version,
+    required this.signedIn,
+    required this.supportsSettings,
+    required this.pluginCount,
+    required this.enabledPluginCount,
+    this.mcpServers = const [],
+    this.error,
+  });
+
+  final bool installed;
+  final String? executablePath;
+  final String? version;
+  final bool signedIn;
+  final bool supportsSettings;
+  final int pluginCount;
+  final int enabledPluginCount;
+  final List<String> mcpServers;
+  final String? error;
+}
+
 /// Tells the engine a sign-in was started for a provider. Starting one can
 /// replace the signed-in account, so chats stop resuming under the old one.
 final accountSignIns = StreamController<Account>.broadcast();
@@ -93,6 +120,52 @@ class AccountBackend {
           'GEMINI_BASE_URL',
         }.contains(k.toUpperCase()),
       );
+  /// Builds a PATH override entry appending [extraPathDirs] after existing
+  /// entries so bundled tools (ffprobe, whisper-cli, piper) are discoverable
+  /// without overriding system node, python, or ffmpeg. Preserves existing key
+  /// casing on Windows (`Path` vs `PATH`).
+  static Map<String, String> pathOverride(
+    Map<String, String> env,
+    List<String> extraPathDirs,
+  ) {
+    final cleaned = [
+      for (final raw in extraPathDirs)
+        if (raw.trim().isNotEmpty) raw.trim(),
+    ];
+    if (cleaned.isEmpty) return const {};
+    final sep = Platform.isWindows ? ';' : ':';
+    String pathKey = 'PATH';
+    String current = '';
+    for (final entry in env.entries) {
+      if (entry.key.toUpperCase() == 'PATH') {
+        pathKey = entry.key;
+        current = entry.value;
+        break;
+      }
+    }
+    String norm(String p) {
+      var s = p.trim();
+      while (s.length > 1 && (s.endsWith('\\') || s.endsWith('/'))) {
+        s = s.substring(0, s.length - 1);
+      }
+      return Platform.isWindows ? s.toLowerCase() : s;
+    }
+
+    final parts = [
+      for (final p in current.split(sep))
+        if (p.trim().isNotEmpty) p.trim(),
+    ];
+    final seen = {for (final p in parts) norm(p)};
+    var added = false;
+    for (final dir in cleaned) {
+      if (seen.add(norm(dir))) {
+        parts.add(dir);
+        added = true;
+      }
+    }
+    return added ? {pathKey: parts.join(sep)} : const {};
+  }
+
   Future<Process> start(
     Account account,
     List<String> args, {
@@ -200,6 +273,238 @@ class AccountBackend {
 
   Future<List<String>> googleModels() async => [for (final m in await googleCatalog()) m.$1];
 
+  static const _inspectCacheTtl = Duration(seconds: 30);
+
+  /// Inspects the preferred Antigravity CLI binary (`runtime\agy.exe` before
+  /// `agy\bin\agy.exe`) for version, sign-in state, `--settings` support,
+  /// plugin counts, and MCP server names only. Never exposes emails, tokens,
+  /// headers, or URLs.
+  Future<AntigravityStatus> inspectAntigravity({bool force = false}) async {
+    final exe = locate(Account.google);
+    if (exe == null) {
+      _jobState.clearInspectCache();
+      return const AntigravityStatus(
+        installed: false,
+        signedIn: false,
+        supportsSettings: false,
+        pluginCount: 0,
+        enabledPluginCount: 0,
+      );
+    }
+    final jobs = _jobState;
+    final now = DateTime.now();
+    final cached = jobs.cachedStatus;
+    final cachedAt = jobs.cachedStatusAt;
+    if (!force &&
+        cached != null &&
+        cachedAt != null &&
+        cached.executablePath == exe.path &&
+        now.difference(cachedAt) < _inspectCacheTtl) {
+      return cached;
+    }
+
+    final results = await Future.wait([
+      _runShort(Account.google, ['--version'], const Duration(seconds: 10)),
+      _runShort(Account.google, ['login', '--status'], const Duration(seconds: 16)),
+      _runShort(Account.google, ['plugin', 'list', '--json'], const Duration(seconds: 16)),
+      _runShort(Account.google, ['mcp', 'list'], const Duration(seconds: 16)),
+    ]);
+    final verRes = results[0];
+    final loginRes = results[1];
+    final pluginRes = results[2];
+    final mcpRes = results[3];
+
+    final version = parseAntigravityVersion('${verRes.$2}\n${verRes.$3}');
+    final loginText = '${loginRes.$2}\n${loginRes.$3}';
+    final loginUnsupported = RegExp(
+      r'unexpected argument|unknown command|flags provided but not defined',
+      caseSensitive: false,
+    ).hasMatch(loginText);
+
+    final supportsSettings = !loginUnsupported && !_versionTooOld(version);
+
+    bool signedIn = false;
+    String? error;
+    if (!supportsSettings) {
+      error =
+          'This Antigravity CLI version is too old for project Studio mode. Update to v1.6.7 or newer.';
+    } else if (loginRes.$1 == 0) {
+      if (!RegExp(r'not signed in|logged out', caseSensitive: false).hasMatch(loginText) &&
+          RegExp(r'\bSigned in\b', caseSensitive: false).hasMatch(loginText)) {
+        signedIn = true;
+      }
+    } else if (loginRes.$1 == -1) {
+      error = 'Timed out checking Antigravity CLI sign-in status.';
+    } else if (loginRes.$1 != 1 &&
+        !RegExp(r'not signed in|logged out', caseSensitive: false).hasMatch(loginText)) {
+      error = 'Could not check Antigravity CLI sign-in status.';
+    }
+
+    final (pluginCount, enabledPluginCount) = pluginRes.$1 == 0
+        ? parseAntigravityPlugins(pluginRes.$2)
+        : (0, 0);
+    final mcpServers = mcpRes.$1 == 0
+        ? parseAntigravityMcpNames(mcpRes.$2)
+        : const <String>[];
+
+    final result = AntigravityStatus(
+      installed: true,
+      executablePath: exe.path,
+      version: version,
+      signedIn: signedIn,
+      supportsSettings: supportsSettings,
+      pluginCount: pluginCount,
+      enabledPluginCount: enabledPluginCount,
+      mcpServers: mcpServers,
+      error: error,
+    );
+    jobs.cachedStatus = result;
+    jobs.cachedStatusAt = now;
+    return result;
+  }
+
+  Future<(int, String, String)> _runShort(
+    Account account,
+    List<String> args,
+    Duration limit,
+  ) async {
+    try {
+      final p = await start(account, args);
+      final outF = p.stdout.transform(const Utf8Decoder(allowMalformed: true)).join();
+      final errF = p.stderr.transform(const Utf8Decoder(allowMalformed: true)).join();
+      await p.stdin.close();
+      final exit = await _exitWithin(p, limit);
+      return (exit, await outF, await errF);
+    } catch (_) {
+      return (-2, '', '');
+    }
+  }
+
+  static bool _versionTooOld(String? version) {
+    if (version == null) return false;
+    final m = RegExp(r'^(\d+)\.(\d+)').firstMatch(version);
+    if (m == null) return false;
+    final major = int.tryParse(m.group(1)!) ?? 0;
+    final minor = int.tryParse(m.group(2)!) ?? 0;
+    return major < 1 || (major == 1 && minor <= 4);
+  }
+
+  @visibleForTesting
+  static String? parseAntigravityVersion(String raw) {
+    final clean = raw.replaceAll(RegExp(r'\x1B\[[0-?]*[ -/]*[@-~]'), '');
+    final semver = RegExp(r'\b(\d+\.\d+\.\d+(?:[-+][\w.]+)?)\b').firstMatch(clean);
+    if (semver != null) return semver.group(1);
+    return null;
+  }
+
+  @visibleForTesting
+  static (int total, int enabled) parseAntigravityPlugins(String raw) {
+    final start = raw.indexOf('[');
+    final end = raw.lastIndexOf(']');
+    if (start < 0 || end <= start) return (0, 0);
+    try {
+      final decoded = jsonDecode(raw.substring(start, end + 1));
+      if (decoded is! List) return (0, 0);
+      var total = 0;
+      var enabled = 0;
+      for (final item in decoded) {
+        if (item is Map) {
+          total++;
+          if (item['enabled'] == true) enabled++;
+        }
+      }
+      return (total, enabled);
+    } catch (_) {
+      return (0, 0);
+    }
+  }
+
+  @visibleForTesting
+  static List<String> parseAntigravityMcpNames(String raw) {
+    final clean = raw.replaceAll(RegExp(r'\x1B\[[0-?]*[ -/]*[@-~]'), '').trim();
+    if (clean.isEmpty) return const [];
+    final names = <String>[];
+    final seen = <String>{};
+    final nameRe = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
+    const noise = {
+      'name',
+      'server',
+      'servers',
+      'mcp',
+      'status',
+      'type',
+      'transport',
+      'enabled',
+      'disabled',
+      'no',
+      'none',
+      'error',
+      'warning',
+      'total',
+      'global',
+      'command',
+      'url',
+      'configured',
+      'http',
+      'https',
+      'stdio',
+      'sse',
+      'authorization',
+      'bearer',
+      'token',
+      'secret',
+    };
+    void addName(String candidate) {
+      final name = candidate.trim();
+      if (name.isEmpty) return;
+      if (name.contains('://') || name.contains('/') || name.contains('\\')) return;
+      if (noise.contains(name.toLowerCase())) return;
+      if (RegExp(r'^\d+$').hasMatch(name)) return;
+      if (nameRe.hasMatch(name) && seen.add(name)) names.add(name);
+    }
+
+    if (clean.startsWith('{') || clean.startsWith('[')) {
+      try {
+        final decoded = jsonDecode(clean);
+        if (decoded is Map) {
+          final servers = decoded['mcpServers'];
+          if (servers is Map) {
+            for (final k in servers.keys) {
+              addName('$k');
+            }
+          } else if (decoded['name'] is String) {
+            addName(decoded['name'] as String);
+          }
+        } else if (decoded is List) {
+          for (final item in decoded) {
+            if (item is Map && item['name'] is String) {
+              addName(item['name'] as String);
+            } else if (item is String) {
+              addName(item);
+            }
+          }
+        }
+        return names;
+      } catch (_) {}
+    }
+
+    for (final line in const LineSplitter().convert(clean)) {
+      var trimmed = line.trim();
+      if (trimmed.isEmpty) continue;
+      if (RegExp(r'^[-=+*─═]+$').hasMatch(trimmed)) continue;
+      if (RegExp(r'^(no mcp|none|configured|mcp servers?|error:|warning:)', caseSensitive: false)
+          .hasMatch(trimmed)) {
+        continue;
+      }
+      trimmed = trimmed.replaceFirst(RegExp(r'^[-*•]\s+'), '');
+      final match = RegExp(
+        r'^([A-Za-z0-9][A-Za-z0-9_.-]{0,63})(?=\s*\(|\s*:|\s*,\s|\s{2,}|\t|$)',
+      ).firstMatch(trimmed);
+      if (match != null) addName(match.group(1)!);
+    }
+    return names;
+  }
+
   /// Google's models as (name, title) pairs from its own program.
   Future<List<(String, String)>> googleCatalog() async {
     try {
@@ -228,8 +533,16 @@ class AccountBackend {
 class _AccountJobs {
   final processes = <Process>{};
   final timers = <Timer>{};
+  AntigravityStatus? cachedStatus;
+  DateTime? cachedStatusAt;
+
+  void clearInspectCache() {
+    cachedStatus = null;
+    cachedStatusAt = null;
+  }
 
   void cancel() {
+    clearInspectCache();
     for (final timer in timers.toList()) {
       timer.cancel();
     }

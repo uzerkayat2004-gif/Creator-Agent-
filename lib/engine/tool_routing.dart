@@ -57,7 +57,7 @@ ToolRoute _route(String input, String agent, bool followUp, bool monidReady, boo
     if (usable.isEmpty) {
       return ToolRoute(
         ['ca_list_tools'].where(allowed).toList(),
-        'Explain which capability is missing and what can still be done.',
+        'Reply in 1–2 calm, plain sentences naming only which capability is missing and what can still be done — never recite ready tool counts, headings, or specs.',
       );
     }
     return ToolRoute(
@@ -123,6 +123,7 @@ ToolRoute _route(String input, String agent, bool followUp, bool monidReady, boo
   if (allowed('ca_visuals') &&
       has(r'\b(make|create|render|design|choose|select|revise|edit|change|redo|export|open|reopen)\b') &&
       has(r'\b(covers?|thumbnails?|carousels?|slides?|story sequence|feed image|square still|private package)\b') &&
+      !has(r'\b(voiceover|voice over|narrate|tts|transcribe|subtitles?|captions?|srt|diagram|chart|trim|video|shorts?|mp4|scenes?|script|shots?|remotion)\b') &&
       !matchesFootageSkill(agent, input)) {
     return plan(
       agent == 'creator-manager' ? 'ca_visuals ca_delegate_to_role' :
@@ -211,6 +212,18 @@ ToolRoute _route(String input, String agent, bool followUp, bool monidReady, boo
     return plan(
       'ca_list_approvals ca_request_approval',
       'Confirm destination and exact content version. An approval request is not an executed action. Never use desktop or browser as a shortcut.',
+    );
+  }
+  if (agent == 'creator-manager' &&
+      has(
+        r"\b(status (?:of|on|for)|project status|how(?:'s| is) .+ going|progress|what(?:'s| is) (?:going on with|.+ doing)|update on|where are we on|check on|what (?:videos?|shorts?|renders?|edits?) (?:is|are) ready|any (?:videos?|shorts?|renders?|edits?) ready|is (?:my|the) (?:videos?|shorts?|renders?|edits?|project) (?:ready|done|finished)|ask (?:the )?(?:.+ )?manager (?:what|if|whether|how|about|for (?:a |an )?(?:status|update)))\b",
+      ) &&
+      !has(
+        r'\b(metrics?|analytics|views|retention|followers|create (?:a )?project|publish|upload|delete|pay)\b',
+      )) {
+    return plan(
+      'ca_list_projects ca_find_project ca_read_project_thread ca_delegate_to_role',
+      'Check live project status with ca_find_project and ca_read_project_thread first; never guess from stale milestones. For deeper answers directly from the Project manager, call ca_delegate_to_role with role "Project manager" and waitForReply true.',
     );
   }
   if (has(r'\b(tasks?|deadlines?|to.do|milestone|project status|create (a )?project)\b')) {
@@ -316,27 +329,50 @@ ToolRoute _route(String input, String agent, bool followUp, bool monidReady, boo
     );
   }
   if (has(
-    r'\b(voiceover|voice over|narrate|tts|transcribe|subtitles|captions?|srt|thumbnail|cover|diagram|chart|edit|trim|render|video|shorts?|mp4|scenes?|script|shots?)\b',
+    r'\b(voiceover|voice over|narrate|tts|transcribe|subtitles?|captions?|srt|thumbnails?|covers?|diagrams?|charts?|edit|trim|render|video|shorts?|mp4|scenes?|script|shots?|remotion)\b',
   )) {
-    final tools = has(r'diagram|chart')
-        ? 'ca_render_diagram'
-        : has(r'thumbnail|cover')
-        ? 'ca_generate_cover'
-        : has(r'transcribe|subtitles|caption|srt')
-        ? 'ca_media_probe ca_transcribe_audio'
-        : has(r'voiceover|voice over|tts|narrate')
-        ? 'ca_tts_generate'
-        : has(r'\b(trim|edit)\b')
-        ? 'ca_media_probe ca_video_edit ca_extract_frames'
-        : 'ca_get_shots ca_set_shots ca_media_search ca_render_hyperframes ca_assemble_timeline ca_media_probe';
+    final matched = <String>[];
+    if (has(r'\b(voiceover|voice over|narrate|tts)\b')) {
+      matched.add('ca_tts_generate');
+    }
+    if (has(r'\b(transcribe|subtitles?|captions?|srt)\b')) {
+      matched.addAll(['ca_media_probe', 'ca_transcribe_audio']);
+      if (has(r'\b(burn|vertical|mp4|video|shorts?|render)\b')) {
+        matched.add('ca_video_edit');
+      }
+    }
+    if (has(r'\b(diagrams?|charts?)\b')) {
+      matched.add('ca_render_diagram');
+    }
+    if (has(r'\b(thumbnails?|covers?)\b')) {
+      matched.addAll(['ca_visuals', 'ca_generate_cover']);
+    }
+    if (has(r'\b(trim|edit)\b')) {
+      matched.addAll(['ca_media_probe', 'ca_video_edit', 'ca_extract_frames']);
+    }
+    if (has(r'\b(render|video|shorts?|mp4|scenes?|script|shots?)\b')) {
+      matched.addAll([
+        'ca_get_shots',
+        'ca_set_shots',
+        'ca_media_search',
+        'ca_render_hyperframes',
+        'ca_assemble_timeline',
+        'ca_media_probe',
+        'ca_extract_frames',
+      ]);
+    }
+    if (has(r'\bremotion\b')) {
+      matched.add('ca_scaffold_remotion');
+    }
+    final tools = matched.toSet().join(' ');
     return agent == 'creator-manager'
         ? plan(
             '$tools ca_delegate_to_role',
-            'Hand workspace production to its Project manager with the project ID if needed. Verify real output files before claiming completion.',
+            'Use your local production tools directly for standalone work, or hand workspace-scoped production to its Project manager with the project ID when working in a project. Verify real output files before claiming completion.',
           )
         : plan(
             tools,
-            'Use the matching production step only. Name any missing input or capability. Verify real output files before claiming completion.',
+            'Use all matching production steps directly. Name any missing input or capability. Verify real output files before claiming completion.',
           );
   }
   if (has(r'\b(draft|linkedin|tweet|post|angles?|ideas?)\b')) {
@@ -351,7 +387,7 @@ ToolRoute _route(String input, String agent, bool followUp, bool monidReady, boo
       )) {
     return plan(
       'ca_list_tools',
-      'Continue the previous task using its last verified result. Refresh stale state. Never infer approval or retry an uncertain write.',
+      'Continue the previous task using its last verified result. Refresh stale state. Reply in 1–2 calm, plain sentences naming only what is missing if blocked — never recite ready tool counts, headings, or specs. Never infer approval or retry an uncertain write.',
     );
   }
   return const ToolRoute([], '');
