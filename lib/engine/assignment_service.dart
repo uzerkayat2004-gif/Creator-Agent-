@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import '../data/workspace.dart';
 import '../data/workspace_contracts.dart';
 import '../tools/tool_caller.dart';
+import 'capability_policy.dart';
 import 'public_links.dart';
 
 const assignmentSchemaVersion = 1;
@@ -109,6 +110,7 @@ final class AssignmentService {
     String? parentJobId,
     int depth = 0,
     String ownerConstraints = '',
+    bool readOnlyStatus = false,
   }) {
     if (requestId.trim().isEmpty ||
         requestId.length > 256 ||
@@ -181,13 +183,22 @@ final class AssignmentService {
     final purposeText = purpose?.trim().isNotEmpty == true
         ? purpose!.trim()
         : instruction.trim();
+    final isReadOnlyStatus =
+        readOnlyStatus &&
+        caller.thread == 'home' &&
+        caller.role == 0 &&
+        targetRole == 0;
     final existing = byRequestId(requestId);
     if (existing != null) {
-      final existingItem = workspace.contentItem(existing.itemId);
+      final existingReadOnly = existing.record['readOnlyStatus'] == true;
+      final existingItem = existing.itemId.isEmpty
+          ? null
+          : workspace.contentItem(existing.itemId);
       final sameRequest =
           existing.projectId == projectId &&
           existing.targetThread == '$projectId/$targetRole' &&
           existing.originThread == caller.thread &&
+          existingReadOnly == isReadOnlyStatus &&
           existing.record['instruction'] == instruction.trim() &&
           existing.record['purpose'] == purposeText &&
           jsonEncode(existing.record['constraints'] ?? const []) ==
@@ -200,9 +211,16 @@ final class AssignmentService {
           error: 'That request ID is already used by another assignment.',
         );
       }
-      if (existingItem == null ||
-          existingItem.archived ||
-          existingItem.workspaceId != projectId) {
+      final allowsEmptyItem =
+          existingReadOnly &&
+          existing.originThread == 'home' &&
+          existing.targetRole == 0 &&
+          existing.itemId.isEmpty &&
+          existing.revisionId == null;
+      if (!allowsEmptyItem &&
+          (existingItem == null ||
+              existingItem.archived ||
+              existingItem.workspaceId != projectId)) {
         return (
           request: null,
           error: 'Choose the exact active item in this project.',
@@ -216,7 +234,7 @@ final class AssignmentService {
       item = workspace.contentItem(itemId);
     } else {
       item = workspace.itemForThread(caller.thread);
-      if (item == null) {
+      if (item == null && !isReadOnlyStatus) {
         final activeItems = workspace.itemsForWorkspace(projectId);
         if (activeItems.length == 1) {
           item = activeItems.single;
@@ -236,13 +254,15 @@ final class AssignmentService {
         }
       }
     }
-    if (item == null || item.archived || item.workspaceId != projectId) {
+    if ((!isReadOnlyStatus || itemId != null) &&
+        (item == null || item.archived || item.workspaceId != projectId)) {
       return (
         request: null,
         error: 'Choose the exact active item in this project.',
       );
     }
-    if (revision != null && revision != item.currentRevisionId) {
+    if (revision != null &&
+        (item == null || revision != item.currentRevisionId)) {
       return (
         request: null,
         error: 'The assigned revision is no longer current.',
@@ -265,17 +285,20 @@ final class AssignmentService {
         error: 'An assignment constraint is private or removed.',
       );
     }
+    final assignedItemId = item?.id ?? '';
+    final assignedRevisionId = revision ?? item?.currentRevisionId;
     final policy = WorkspacePolicy.fromLegacyProject(project);
     final contentHash = sha256
         .convert(
           utf8.encode(
             jsonEncode([
               projectId,
-              item.id,
-              revision ?? item.currentRevisionId,
+              assignedItemId,
+              assignedRevisionId,
               instruction.trim().replaceAll(RegExp(r'\s+'), ' '),
               purpose?.trim() ?? '',
               constraints,
+              if (isReadOnlyStatus) 'readOnlyStatus',
             ]),
           ),
         )
@@ -293,11 +316,12 @@ final class AssignmentService {
       'toThread': '$projectId/$targetRole',
       'projectId': projectId,
       'role': targetRole,
-      'itemId': item.id,
-      'revisionId': revision ?? item.currentRevisionId,
-      'readOnlyScope': item.currentRevisionId == null
-          ? 'item:${item.id}:current'
-          : null,
+      'itemId': assignedItemId,
+      'revisionId': assignedRevisionId,
+      if (isReadOnlyStatus) 'readOnlyStatus': true,
+      'readOnlyScope': isReadOnlyStatus
+          ? 'project:$projectId:status'
+          : (assignedRevisionId == null ? 'item:$assignedItemId:current' : null),
       'instruction': instruction.trim(),
       'purpose': purpose?.trim().isNotEmpty == true
           ? purpose!.trim()
@@ -324,9 +348,25 @@ final class AssignmentService {
               'ca_github_activity',
               'ca_propose_sources',
             ]
-          : ['ca_list_tools', 'ca_find_project', 'ca_read_project_thread'],
+          : isReadOnlyStatus
+          ? [
+              'ca_list_tools',
+              'ca_list_projects',
+              'ca_find_project',
+              'ca_read_project_thread',
+              'ca_list_tasks',
+              'ca_list_approvals',
+              'ca_list_project_files',
+              'ca_memory_search',
+              'ca_get_brief',
+              'ca_list_recent_drafts',
+            ]
+          : (CapabilityPolicy.contractTools('project-manager').toList()
+              ..sort()),
       'allowedData': targetRole == 1
           ? ['public_web_evidence', 'item_objective']
+          : isReadOnlyStatus
+          ? ['project_status', 'project_brief']
           : ['project_brief', 'assigned_item'],
       'ownerConstraints': [
         ownerConstraints,
@@ -348,10 +388,12 @@ final class AssignmentService {
       'updatedAt': now,
     };
     workspace.delegations.insert(0, record);
-    workspace.task(
-      '${roles[targetRole]}: ${clip(instruction, 90)}',
-      project: projectId,
-    );
+    if (!isReadOnlyStatus) {
+      workspace.task(
+        '${roles[targetRole]}: ${clip(instruction, 90)}',
+        project: projectId,
+      );
+    }
     workspace.save();
     return (request: AssignmentRequest(record), error: null);
   }
@@ -544,12 +586,20 @@ final class AssignmentService {
         request.targetThread != '${request.projectId}/${request.targetRole}') {
       return 'The assignment scope changed. Nothing was copied back.';
     }
-    final item = workspace.contentItem(request.itemId);
-    if (item == null ||
-        item.archived ||
-        item.workspaceId != request.projectId ||
-        item.currentRevisionId != request.revisionId) {
-      return 'The assigned item or revision changed. Nothing was copied back.';
+    final isReadOnlyStatus =
+        request.record['readOnlyStatus'] == true &&
+        request.originThread == 'home' &&
+        request.targetRole == 0 &&
+        request.itemId.isEmpty &&
+        request.revisionId == null;
+    if (!isReadOnlyStatus) {
+      final item = workspace.contentItem(request.itemId);
+      if (item == null ||
+          item.archived ||
+          item.workspaceId != request.projectId ||
+          item.currentRevisionId != request.revisionId) {
+        return 'The assigned item or revision changed. Nothing was copied back.';
+      }
     }
     return null;
   }

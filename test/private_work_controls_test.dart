@@ -78,6 +78,10 @@ void main() {
         expect(p.job['status'], 'cancelled');
         await show();
         expect(find.widgetWithText(TextButton, 'Stop'), findsNothing);
+        if (!inProject) {
+          expect(find.widgetWithText(TextButton, 'Details'), findsNothing);
+          expect(find.byTooltip('Other private work'), findsNothing);
+        }
       } finally {
         await t.pumpWidget(const SizedBox());
         await t.runAsync(() async => p.close());

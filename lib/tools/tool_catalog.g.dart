@@ -31,10 +31,10 @@ const toolCatalog = <String, ToolSpec>{
   'ca_read_project_thread': ToolSpec(
     id: 'ca_read_project_thread',
     label: 'Read specialist conversation thread',
-    description: 'Read recent messages from a project specialist thread so Main Chat or Project Manager can inspect real specialist work.',
+    description: 'Read recent messages from a project specialist thread so Main Chat or Project Manager can inspect real specialist work. Active roles are Project manager and optional Researcher; Analyst, Social manager, Producer, Editor, and Designer are retired legacy roles kept only for inspecting historical transcripts — never ask the creator to add or delegate to them.',
     effect: ToolEffect.read,
     roles: ['creator-manager', 'project-manager'],
-    input: {'type': 'object', 'additionalProperties': false, 'required': ['projectId', 'role'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'itemId': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'role': {'type': 'string', 'enum': ['Project manager', 'Researcher', 'Analyst', 'Social manager', 'Producer', 'Editor', 'Designer']}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}}},
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['projectId', 'role'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'itemId': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'role': {'type': 'string', 'description': 'Active roles: Project manager, Researcher (when enabled). Analyst, Social manager, Producer, Editor, and Designer are retired legacy roles kept only to read historical threads.', 'enum': ['Project manager', 'Researcher', 'Analyst', 'Social manager', 'Producer', 'Editor', 'Designer']}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}}},
   ),
   'ca_create_project': ToolSpec(
     id: 'ca_create_project',
@@ -175,10 +175,10 @@ const toolCatalog = <String, ToolSpec>{
   'ca_delegate_to_role': ToolSpec(
     id: 'ca_delegate_to_role',
     label: 'Delegate to specialist role',
-    description: 'Hand a scoped task to a specialist chat inside a project. Returns the specialist\'s reply plus an evidence block listing only the steps and files the app itself recorded.',
+    description: 'Hand a scoped task to an active role inside a project (Project manager, or optional Researcher when enabled). Returns the reply plus an evidence block listing only the steps and files the app itself recorded. Analyst, Social manager, Producer, Editor, and Designer are retired legacy roles on migrated projects — never ask the creator to add them; Project manager executes planning, scripting, media, video rendering, captions, and covers directly using its own tools.',
     effect: ToolEffect.delegate,
     roles: ['creator-manager', 'project-manager'],
-    input: {'type': 'object', 'additionalProperties': false, 'required': ['projectId', 'role', 'instruction'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'role': {'type': 'string', 'enum': ['Project manager', 'Researcher', 'Analyst', 'Social manager', 'Producer', 'Editor', 'Designer']}, 'instruction': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'itemId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'revision': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'purpose': {'type': 'string', 'maxLength': 1000}, 'constraints': {'type': 'array', 'maxItems': 12, 'items': {'type': 'string', 'minLength': 1, 'maxLength': 1000}}, 'requestId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'deadlineSeconds': {'type': 'integer', 'minimum': 10, 'maximum': 210}, 'waitForReply': {'type': 'boolean'}}},
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['projectId', 'role', 'instruction'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'role': {'type': 'string', 'description': 'Active roles: Project manager, Researcher (when enabled). Analyst, Social manager, Producer, Editor, and Designer are retired legacy roles — do not ask the creator to add them.', 'enum': ['Project manager', 'Researcher', 'Analyst', 'Social manager', 'Producer', 'Editor', 'Designer']}, 'instruction': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'itemId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'revision': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'purpose': {'type': 'string', 'maxLength': 1000}, 'constraints': {'type': 'array', 'maxItems': 12, 'items': {'type': 'string', 'minLength': 1, 'maxLength': 1000}}, 'requestId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'deadlineSeconds': {'type': 'integer', 'minimum': 10, 'maximum': 210}, 'waitForReply': {'type': 'boolean'}}},
   ),
   'ca_web_search': ToolSpec(
     id: 'ca_web_search',
@@ -249,7 +249,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Save project source',
     description: 'Record a verified, disputed, or unverified source URL and claim inside a project.',
     effect: ToolEffect.write,
-    roles: ['project-manager'],
+    roles: ['creator-manager', 'project-manager'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['title'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'title': {'type': 'string', 'minLength': 1, 'maxLength': 200}, 'url': {'type': 'string', 'maxLength': 4000}, 'claim': {'type': 'string', 'maxLength': 4000}, 'status': {'type': 'string', 'enum': ['verified', 'disputed', 'unverified']}, 'note': {'type': 'string', 'maxLength': 4000}}},
   ),
   'ca_propose_sources': ToolSpec(
@@ -265,7 +265,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Get project shots',
     description: 'Read the ordered scene/shot plan for the active project.',
     effect: ToolEffect.read,
-    roles: ['project-manager', 'producer', 'editor'],
+    roles: ['creator-manager', 'project-manager', 'producer', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}}},
   ),
   'ca_set_shots': ToolSpec(
@@ -273,7 +273,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Save project shot list',
     description: 'Save an ordered scene/shot plan with durations, visuals, narration, captions, and asset status.',
     effect: ToolEffect.write,
-    roles: ['project-manager', 'producer', 'editor'],
+    roles: ['creator-manager', 'project-manager', 'producer', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['shots'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'shots': {'type': 'array', 'items': {'type': 'object', 'properties': {'durationSec': {'type': 'number'}, 'visual': {'type': 'string', 'maxLength': 4000}, 'narration': {'type': 'string', 'maxLength': 4000}, 'caption': {'type': 'string', 'maxLength': 4000}, 'assetStatus': {'type': 'string', 'enum': ['needed', 'ready', 'optional']}}, 'additionalProperties': false}, 'maxItems': 200}}},
   ),
   'ca_add_experiment': ToolSpec(
@@ -289,7 +289,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Generate voiceover audio (edge-tts)',
     description: 'Generate a free neural MP3 narration track via edge-tts and attach it as a project artifact.',
     effect: ToolEffect.media,
-    roles: ['project-manager', 'producer', 'editor'],
+    roles: ['creator-manager', 'project-manager', 'producer', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['text'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'text': {'type': 'string', 'minLength': 1, 'maxLength': 5000}, 'voice': {'type': 'string', 'maxLength': 4000}, 'rate': {'type': 'string', 'maxLength': 4000}, 'fileName': {'type': 'string', 'maxLength': 4000}}},
   ),
   'ca_transcribe_audio': ToolSpec(
@@ -297,7 +297,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Transcribe audio/video (Whisper)',
     description: 'Run local faster-whisper speech-to-text on an audio/video file inside Creator Agent outputs to produce SRT captions.',
     effect: ToolEffect.media,
-    roles: ['project-manager', 'producer', 'editor'],
+    roles: ['creator-manager', 'project-manager', 'producer', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['path'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'path': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'model': {'type': 'string', 'enum': ['tiny', 'base', 'small']}}},
   ),
   'ca_media_probe': ToolSpec(
@@ -305,7 +305,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Probe local media file',
     description: 'Inspect duration, dimensions, and audio stream presence of a local video or audio file via FFmpeg.',
     effect: ToolEffect.read,
-    roles: ['project-manager', 'editor'],
+    roles: ['creator-manager', 'project-manager', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['path'], 'properties': {'path': {'type': 'string', 'minLength': 1, 'maxLength': 4000}}},
   ),
   'ca_timeline': ToolSpec(
@@ -313,23 +313,23 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Edit a private timeline',
     description: 'Read the active item before editing. On explicit request only, import a current edit plan, edit at integer frames, preview or finish privately. Supply the version read. Optional ops use {op,id,start,end,assetId,sourceIn} for replace, {op,id,frame} for split or reorder, {op,id,text} for caption, {op,scale} for captionSize. For align use one op {op,id,referenceId} to measure audio or {op,id,sourceMarker,targetMarker} with supplied timeline frames. Never guess markers. Check status before reporting a render.',
     effect: ToolEffect.media,
-    roles: ['project-manager'],
-    input: {'type': 'object', 'additionalProperties': false, 'required': ['projectId', 'itemId', 'action'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'itemId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'action': {'type': 'string', 'enum': ['read', 'import', 'edit', 'preview', 'finish', 'status', 'pause', 'resume', 'retry', 'cancel', 'undo', 'redo', 'pin']}, 'version': {'type': 'integer', 'minimum': 1}, 'planVersion': {'type': 'integer', 'minimum': 1}, 'variant': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'captions': {'type': 'string', 'enum': ['clean', 'burned']}, 'ops': {'type': 'array', 'maxItems': 64, 'items': {'type': 'object'}}}},
+    roles: ['creator-manager', 'project-manager'],
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['itemId', 'action'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'itemId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'action': {'type': 'string', 'enum': ['read', 'import', 'edit', 'preview', 'finish', 'status', 'pause', 'resume', 'retry', 'cancel', 'undo', 'redo', 'pin']}, 'version': {'type': 'integer', 'minimum': 1}, 'planVersion': {'type': 'integer', 'minimum': 1}, 'variant': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'captions': {'type': 'string', 'enum': ['clean', 'burned']}, 'ops': {'type': 'array', 'maxItems': 64, 'items': {'type': 'object'}}}},
   ),
   'ca_analyze_footage': ToolSpec(
     id: 'ca_analyze_footage',
     label: 'Analyze project footage and plan shots',
     description: 'Measure project-relative footage locally, compare takes, flag missing coverage and rights, and save an inspectable edit plan and shot sheet. Does not render or upload media.',
     effect: ToolEffect.media,
-    roles: ['project-manager', 'producer', 'editor'],
-    input: {'type': 'object', 'additionalProperties': false, 'required': ['projectId', 'itemId', 'assets'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'itemId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'assets': {'type': 'array', 'maxItems': 12, 'items': {'type': 'object', 'additionalProperties': false, 'required': ['path'], 'properties': {'path': {'type': 'string', 'minLength': 1, 'maxLength': 1024}, 'assetId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'role': {'type': 'string', 'minLength': 1, 'maxLength': 80}, 'srtPath': {'type': 'string', 'minLength': 1, 'maxLength': 1024}, 'rightsStatus': {'type': 'string', 'enum': ['creatorOwned', 'ccLicensed', 'publicDomain', 'permittedReference', 'unknownReviewRequired', 'restrictedDoNotCopy']}}}}, 'analyzeOnly': {'type': 'boolean', 'default': true}, 'includeFullScript': {'type': 'boolean', 'default': false}, 'brief': {'type': 'object', 'additionalProperties': false, 'properties': {'shots': {'type': 'array', 'maxItems': 12, 'items': {'type': 'object', 'additionalProperties': false, 'required': ['shotRole', 'purpose', 'framing', 'action', 'durationSec', 'lighting', 'microphone'], 'properties': {'shotRole': {'type': 'string', 'minLength': 1, 'maxLength': 80}, 'purpose': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'framing': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'action': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'durationSec': {'type': 'number', 'minimum': 0.1, 'maximum': 600}, 'lighting': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'microphone': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'separateScreenAndFaceTracks': {'type': 'boolean'}}}}, 'fullScript': {'type': 'string', 'minLength': 1, 'maxLength': 4000}}}, 'visualReferences': {'type': 'array', 'maxItems': 12, 'items': {'type': 'object', 'additionalProperties': false, 'required': ['sourceLink', 'sceneSupported', 'suggestedUse'], 'properties': {'sourceLink': {'type': 'string', 'minLength': 1, 'maxLength': 2048}, 'sceneSupported': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'suggestedUse': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'attribution': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'license': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'primaryRightsEvidence': {'type': 'string', 'minLength': 1, 'maxLength': 1000}, 'evidenceRef': {'type': 'string', 'minLength': 1, 'maxLength': 1000}, 'documentedStatus': {'type': 'string', 'enum': ['creatorOwned', 'ccLicensed', 'publicDomain', 'permittedReference', 'unknownReviewRequired', 'restrictedDoNotCopy']}, 'competitorClip': {'type': 'boolean'}, 'restrictions': {'type': 'array', 'maxItems': 8, 'items': {'type': 'string', 'minLength': 1, 'maxLength': 400}}, 'alternatives': {'type': 'array', 'maxItems': 8, 'items': {'type': 'string', 'minLength': 1, 'maxLength': 400}}}}}, 'plannedBeats': {'type': 'array', 'maxItems': 12, 'items': {'type': 'string', 'minLength': 1, 'maxLength': 80}}}},
+    roles: ['creator-manager', 'project-manager', 'producer', 'editor'],
+    input: {'type': 'object', 'additionalProperties': false, 'required': ['itemId', 'assets'], 'properties': {'projectId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'itemId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'assets': {'type': 'array', 'maxItems': 12, 'items': {'type': 'object', 'additionalProperties': false, 'required': ['path'], 'properties': {'path': {'type': 'string', 'minLength': 1, 'maxLength': 1024}, 'assetId': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'role': {'type': 'string', 'minLength': 1, 'maxLength': 80}, 'srtPath': {'type': 'string', 'minLength': 1, 'maxLength': 1024}, 'rightsStatus': {'type': 'string', 'enum': ['creatorOwned', 'ccLicensed', 'publicDomain', 'permittedReference', 'unknownReviewRequired', 'restrictedDoNotCopy']}}}}, 'analyzeOnly': {'type': 'boolean', 'default': true}, 'includeFullScript': {'type': 'boolean', 'default': false}, 'brief': {'type': 'object', 'additionalProperties': false, 'properties': {'shots': {'type': 'array', 'maxItems': 12, 'items': {'type': 'object', 'additionalProperties': false, 'required': ['shotRole', 'purpose', 'framing', 'action', 'durationSec', 'lighting', 'microphone'], 'properties': {'shotRole': {'type': 'string', 'minLength': 1, 'maxLength': 80}, 'purpose': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'framing': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'action': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'durationSec': {'type': 'number', 'minimum': 0.1, 'maximum': 600}, 'lighting': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'microphone': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'separateScreenAndFaceTracks': {'type': 'boolean'}}}}, 'fullScript': {'type': 'string', 'minLength': 1, 'maxLength': 4000}}}, 'visualReferences': {'type': 'array', 'maxItems': 12, 'items': {'type': 'object', 'additionalProperties': false, 'required': ['sourceLink', 'sceneSupported', 'suggestedUse'], 'properties': {'sourceLink': {'type': 'string', 'minLength': 1, 'maxLength': 2048}, 'sceneSupported': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'suggestedUse': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'attribution': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'license': {'type': 'string', 'minLength': 1, 'maxLength': 400}, 'primaryRightsEvidence': {'type': 'string', 'minLength': 1, 'maxLength': 1000}, 'evidenceRef': {'type': 'string', 'minLength': 1, 'maxLength': 1000}, 'documentedStatus': {'type': 'string', 'enum': ['creatorOwned', 'ccLicensed', 'publicDomain', 'permittedReference', 'unknownReviewRequired', 'restrictedDoNotCopy']}, 'competitorClip': {'type': 'boolean'}, 'restrictions': {'type': 'array', 'maxItems': 8, 'items': {'type': 'string', 'minLength': 1, 'maxLength': 400}}, 'alternatives': {'type': 'array', 'maxItems': 8, 'items': {'type': 'string', 'minLength': 1, 'maxLength': 400}}}}}, 'plannedBeats': {'type': 'array', 'maxItems': 12, 'items': {'type': 'string', 'minLength': 1, 'maxLength': 80}}}},
   ),
   'ca_extract_frames': ToolSpec(
     id: 'ca_extract_frames',
     label: 'Extract video keyframes (FFmpeg)',
     description: 'Extract evenly spaced JPG review frames from a local video file via FFmpeg.',
     effect: ToolEffect.media,
-    roles: ['project-manager', 'editor', 'designer'],
+    roles: ['creator-manager', 'project-manager', 'editor', 'designer'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['path'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'path': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'count': {'type': 'integer', 'minimum': 1, 'maximum': 10}}},
   ),
   'ca_visuals': ToolSpec(
@@ -345,7 +345,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Generate Shorts cover / thumbnail PNG',
     description: 'Design a local PNG cover or thumbnail. Use editorial or spotlight for phone-checked typography without badges or background images. Square and feed use these layouts.',
     effect: ToolEffect.media,
-    roles: ['project-manager', 'designer'],
+    roles: ['creator-manager', 'project-manager', 'designer'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['title'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'title': {'type': 'string', 'minLength': 1, 'maxLength': 120}, 'subtitle': {'type': 'string', 'maxLength': 200}, 'badge': {'type': 'string', 'maxLength': 40}, 'layout': {'type': 'string', 'enum': ['editorial', 'spotlight']}, 'format': {'type': 'string', 'enum': ['short', 'landscape', 'square', 'feed']}, 'palette': {'type': 'string', 'enum': ['twilight', 'crimson', 'emerald', 'paper']}, 'backgroundImage': {'type': 'string', 'maxLength': 4000}}},
   ),
   'ca_render_hyperframes': ToolSpec(
@@ -353,7 +353,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Render HyperFrames MP4',
     description: 'Render a deterministic animated MP4 from project or supplied shots with optional voiceover. Choose width and height together: 1080x1920 (default), 1920x1080, 1080x1080 or 1080x1350.',
     effect: ToolEffect.media,
-    roles: ['project-manager', 'editor'],
+    roles: ['creator-manager', 'project-manager', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'title': {'type': 'string', 'maxLength': 4000}, 'theme': {'type': 'string', 'enum': ['twilight', 'editorial', 'emerald']}, 'audioPath': {'type': 'string', 'maxLength': 4000}, 'captionsPath': {'type': 'string', 'maxLength': 4000}, 'width': {'type': 'integer', 'enum': [1080, 1920]}, 'height': {'type': 'integer', 'enum': [1080, 1350, 1920]}, 'fps': {'type': 'integer', 'minimum': 8, 'maximum': 30}, 'shots': {'type': 'array', 'items': {'type': 'object', 'properties': {'durationSec': {'type': 'number'}, 'visual': {'type': 'string', 'maxLength': 4000}, 'narration': {'type': 'string', 'maxLength': 4000}, 'caption': {'type': 'string', 'maxLength': 4000}, 'intentionalPause': {'type': 'boolean'}, 'diagram': {'type': 'object'}}, 'additionalProperties': false}, 'maxItems': 200}}},
   ),
   'ca_scaffold_remotion': ToolSpec(
@@ -361,7 +361,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Scaffold Remotion React video project',
     description: 'Generate an editable Remotion React video project populated from the project\'s shot list.',
     effect: ToolEffect.media,
-    roles: ['editor'],
+    roles: ['creator-manager', 'project-manager', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'title': {'type': 'string', 'maxLength': 4000}}},
   ),
   'ca_assemble_timeline': ToolSpec(
@@ -369,7 +369,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Assemble a video timeline',
     description: 'Build a private cut with scene audio, optional replacement narration and timed SRT. Defaults to 1080x1920 with padding. Set even width and height for other formats.',
     effect: ToolEffect.media,
-    roles: ['project-manager', 'producer', 'editor'],
+    roles: ['creator-manager', 'project-manager', 'producer', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'audioPath': {'type': 'string', 'maxLength': 4000}, 'srtPath': {'type': 'string', 'maxLength': 4000}, 'width': {'type': 'integer', 'minimum': 64, 'maximum': 4096}, 'height': {'type': 'integer', 'minimum': 64, 'maximum': 4096}, 'fit': {'type': 'string', 'enum': ['pad', 'contain', 'cover']}, 'includeClipAudio': {'type': 'boolean'}, 'scenes': {'type': 'array', 'items': {'type': 'object', 'properties': {'path': {'type': 'string', 'maxLength': 4000}, 'durationSec': {'type': 'number'}}, 'additionalProperties': false}, 'maxItems': 200}}},
   ),
   'ca_computer_observe': ToolSpec(
@@ -433,7 +433,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Public-domain image search',
     description: 'Search royalty-free Wikimedia Commons & Openverse images (zero API key) for Shorts B-roll and history visuals.',
     effect: ToolEffect.network,
-    roles: ['project-manager', 'researcher', 'producer', 'editor', 'designer'],
+    roles: ['creator-manager', 'project-manager', 'researcher', 'producer', 'editor', 'designer'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['query'], 'properties': {'query': {'type': 'string', 'minLength': 1, 'maxLength': 200}, 'maxResults': {'type': 'integer', 'minimum': 1, 'maximum': 12}}},
   ),
   'ca_download_asset': ToolSpec(
@@ -441,7 +441,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Download public asset into project',
     description: 'Download a public image/audio/subtitle asset strictly inside the active project\'s output folder (SSRF-safe, 12MB max).',
     effect: ToolEffect.network,
-    roles: ['project-manager', 'researcher', 'producer', 'editor', 'designer'],
+    roles: ['creator-manager', 'project-manager', 'researcher', 'producer', 'editor', 'designer'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['url'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'url': {'type': 'string', 'minLength': 8, 'maxLength': 4000}, 'fileName': {'type': 'string', 'maxLength': 4000}}},
   ),
   'ca_list_shared_folder': ToolSpec(
@@ -497,7 +497,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'FFmpeg video edit',
     description: 'Run real local FFmpeg edits: trim, reframe_vertical (1080x1920), burn_captions (.srt), or normalize_audio.',
     effect: ToolEffect.media,
-    roles: ['project-manager', 'editor'],
+    roles: ['creator-manager', 'project-manager', 'editor'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['operation', 'path'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'operation': {'type': 'string', 'enum': ['trim', 'reframe_vertical', 'burn_captions', 'normalize_audio']}, 'path': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'startSec': {'type': 'number'}, 'durationSec': {'type': 'number'}, 'srtPath': {'type': 'string', 'maxLength': 4000}}},
   ),
   'ca_render_diagram': ToolSpec(
@@ -505,7 +505,7 @@ const toolCatalog = <String, ToolSpec>{
     label: 'Render visual diagram or chart PNG',
     description: 'Render a crisp 1280x720 or 1080x1920 explainer diagram or data chart PNG via Chromium.',
     effect: ToolEffect.media,
-    roles: ['project-manager', 'analyst', 'producer', 'designer'],
+    roles: ['creator-manager', 'project-manager', 'analyst', 'producer', 'designer'],
     input: {'type': 'object', 'additionalProperties': false, 'required': ['title', 'items'], 'properties': {'projectId': {'type': 'string', 'maxLength': 4000}, 'title': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'subtitle': {'type': 'string', 'maxLength': 4000}, 'format': {'type': 'string', 'enum': ['landscape', 'short']}, 'items': {'type': 'array', 'maxItems': 200, 'items': {'type': ['object', 'string']}}}},
   ),
   'ca_social_search': ToolSpec(

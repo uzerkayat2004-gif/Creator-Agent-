@@ -475,8 +475,25 @@ CreatorIntent readIntent(Workspace workspace, String text, {required String thre
           _in(verb, const {'make'});
       if (_in(verb, const {'record'}) && namedFormat(w.sublist(i + 1).join(' ')) == null) continue;
       if (verb == 'put' && !RegExp(r'\bput (?:\w+ )?(?:together|out)\b').hasMatch(w.sublist(i).join(' '))) continue;
-      if (verb == 'do' && i + 1 < w.length && const {'you', 'we', 'they', 'i', 'people', 'creators', 'viewers'}.contains(w[i + 1])) continue;
-      if (verb == 'do' && (object < 0 && !RegExp(r'^do (?:the |a |another |it|that|this|one|both)').hasMatch(w.sublist(i).join(' ')) || i > 0 && w[i - 1] == 'you')) continue;
+      if (verb == 'do') {
+        final tail = w.sublist(i).join(' ');
+        final before = i > 0 ? w[i - 1] : '';
+        final nearThing = object >= 0 && object <= i + 4;
+        if (RegExp(r'^do (?:one thing|(?:me |us )?a favou?r)\b').hasMatch(tail)) continue;
+        if (before == 'you' && !nearThing) continue;
+        if (i + 1 < w.length && const {'you', 'we', 'they', 'i', 'people', 'creators', 'viewers'}.contains(w[i + 1])) continue;
+        if (!nearThing && !RegExp(r'^do (?:the |a |another |it|that|this|one|both)\b').hasMatch(tail)) continue;
+        if (!nearThing && RegExp(r'^do (?:it|that|this)\b').hasMatch(tail)) {
+          // Modal/permission phrasing ("you can do that right now") and
+          // non-production verbs refer to checking or chatting, not drafting.
+          final modalBefore = const {'can', 'could', 'may', 'might', 'should', 'would', 'will', 'to'}.contains(before) ||
+              RegExp(r'\b(?:you|we) (?:can|could|may|might|should|would|will)(?: also| just| still| now| then)?$').hasMatch(w.sublist(0, i).join(' '));
+          final nonMakeClause = RegExp(
+            r'\b(?:check|find|look|read|see|review|inspect|search|verify|tell|ask|explain|help|remember|interview|learn|know|answer|connect|connected|login|sign in|signed in|accounts?|profiles?|information)\b',
+          ).hasMatch(c.raw.toLowerCase());
+          if (modalBefore || nonMakeClause) continue;
+        }
+      }
       if (verb == 'start' && !about && !RegExp(r'\bstart (?:making|producing|filming|on|with)\b').hasMatch(w.sublist(i).join(' '))) continue;
       if (_in(verb, const {'turn', 'convert', 'spin', 'develop'}) && !RegExp(r'\b(?:into|in to|as)\b').hasMatch(w.sublist(i).join(' '))) continue;
       final ideasFirst = ideas > i && (object < 0 || ideas < object) || ideas > i && RegExp(r'\b(?:list|some|few|\d+|more|ideas) (?:\w+ )?(?:ideas|angles|topics|concepts|hooks)\b').hasMatch(w.join(' '));

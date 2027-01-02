@@ -61,6 +61,7 @@ class EvidencePlan {
     this.need, {
     this.steps = const [],
     this.topic = '',
+    this.ideation = false,
     this.networks = const [],
     this.longForm,
     this.period,
@@ -72,6 +73,7 @@ class EvidencePlan {
   final EvidenceNeed need;
   final List<EvidenceStep> steps;
   final String topic;
+  final bool ideation;
   final List<String> networks;
 
   /// True for long videos only, false for short ones only, null for either.
@@ -99,6 +101,7 @@ class EvidencePlan {
 }
 
 const _filler = {
+  'thing', 'things', 'produce', 'producing', 'create', 'creating', 'sorts', 'today’s', "today's", 'suggest', 'recommend', 'tomorrow',
   'what', 'which', 'when', 'where', 'whether', 'right', 'really', 'people', 'about', 'under', 'these', 'those', 'this', 'that', 'them', 'there',
   'their', 'they', 'should', 'could', 'would', 'please', 'some', 'good', 'best', 'great', 'have', 'been', 'being', 'does', 'doing', 'with', 'from',
   'into', 'your', 'our', 'ours', 'mine', 'just', 'like', 'more', 'most', 'much', 'many', 'very', 'also', 'video', 'videos', 'short', 'shorts', 'reel',
@@ -150,6 +153,17 @@ String publicTopic(String text, {bool question = false}) {
   return (subject.isEmpty ? out : subject).take(7).join(' ');
 }
 
+/// "Today" can be a production deadline rather than a publication filter.
+/// Explicit rankings and reporting requests keep the strict trend checks.
+bool contentRecommendation(String text) {
+  final q = unquoted(normalizeCreatorText(text)).toLowerCase();
+  if (RegExp(r'\b(?:views|rank\w*|perform\w*|posted|published|uploaded|most watched|doing well|went viral|analytics|yesterday|last \d+)\b').hasMatch(q)) return false;
+  return RegExp(r'\b(?:what|which|best|ideas?|suggest|recommend)\b').hasMatch(q) &&
+      RegExp(r'\b(?:content|posts?|videos?|shorts?|reels?|ideas?|make|create|produce|film|shoot|record)\b').hasMatch(q) &&
+      RegExp(r'\b(?:today|tomorrow|this week|right now|tonight)\b').hasMatch(q) &&
+      RegExp(r'\b(?:(?:can|should|could) (?:i|we)|(?:i|we) (?:can|should|could)|ideas?|suggest|recommend|to (?:make|create|produce|post|film|shoot))\b').hasMatch(q);
+}
+
 /// Works out what an answer needs from its meaning, the project it belongs to
 /// and what is connected. Every step is one the role may run and the creator
 /// has not ruled out.
@@ -171,6 +185,7 @@ EvidencePlan planEvidence(
   DateTime Function(DateTime)? toLocal,
 }) {
   final at = now ?? DateTime.now(), local = toLocal ?? deviceLocal;
+  final ideas = contentRecommendation(text);
   final asked = limits ?? TurnLimits.parse(text);
   final own = unquoted(normalizeCreatorText(text)), low = own.toLowerCase();
   bool has(String p) => RegExp(p).hasMatch(low);
@@ -225,7 +240,8 @@ EvidencePlan planEvidence(
       topic: topic,
       networks: networks,
       longForm: switch (intent.format) { 'long_video' => true, 'short_video' when networks.contains('youtube') && has(r'\bshorts?\b') => false, _ => null },
-      period: AskedPeriod.read(low),
+      ideation: ideas && need == EvidenceNeed.trend,
+      period: AskedPeriod.read(ideas && need == EvidenceNeed.trend ? 'last seven days' : low),
       blockedBy: allowed.isNotEmpty || open.isEmpty
           ? ''
           : asked.noWeb || asked.noTools || asked.offlineOnly
@@ -278,7 +294,7 @@ EvidencePlan planEvidence(
       has(r'\b(?:show|find|search|look up|check|research|latest|recent)\b') && !intent.needsFreshEvidence) {
     return finish(EvidenceNeed.trend, const [], networks: const ['linkedin']);
   }
-  if (!intent.needsFreshEvidence && !suggesting && !followUp) {
+  if (!ideas && !intent.needsFreshEvidence && !suggesting && !followUp) {
     return EvidencePlan(
       const {CreatorGoal.saveOnly, CreatorGoal.setup}.contains(intent.goal) && routeCreatorTurn(own, agent, monidReady: monidReady, tregReady: tregReady).tools.every((t) => !_outside(t)) ? EvidenceNeed.supplied : EvidenceNeed.none,
     );
@@ -286,7 +302,7 @@ EvidencePlan planEvidence(
 
   final said = publicTopic(own, question: true);
   // With no subject, place or format there is nothing sensible to look up.
-  if (suggesting && !intent.needsFreshEvidence && said.isEmpty && projectTopic.isEmpty && intent.destinations.isEmpty && intent.format == null) return const EvidencePlan(EvidenceNeed.none);
+  if (!ideas && suggesting && !intent.needsFreshEvidence && said.isEmpty && projectTopic.isEmpty && intent.destinations.isEmpty && intent.format == null) return const EvidencePlan(EvidenceNeed.none);
   final topic = said.isNotEmpty && !has(r'\b(?:my|our) (?:niche|market|space|industry|field)\b') ? said : [said, projectTopic].where((x) => x.isNotEmpty).join(' ');
   final named = [
     ...intent.destinations,
@@ -306,8 +322,15 @@ EvidencePlan planEvidence(
   final social = [for (final n in networks) if (_socialNetworks.contains(n)) n];
   final onlyOther = networks.isNotEmpty && social.isEmpty;
   final label = intent.format == 'long_video' ? 'long form' : intent.format == 'carousel' ? 'carousel' : '';
+  if (ideas && !words && networks.isEmpty) {
+    final subject = topic.isEmpty ? '"creator economy" OR "social media trends"' : topic;
+    return finish(EvidenceNeed.trend, [
+      EvidenceStep('ca_web_search', {'query': '$subject when:7d', 'maxResults': 6, 'includeWiki': false}, 'recent_examples'),
+      EvidenceStep('ca_web_search', {'query': '$subject audience questions this week', 'maxResults': 5, 'includeWiki': false}, 'audience_needs'),
+    ], topic: topic);
+  }
   final base = topic.isEmpty ? 'popular creator videos' : topic;
-  final period = AskedPeriod.read(low), back = period?.daysBack(local(at));
+  final period = AskedPeriod.read(ideas ? 'last seven days' : low), back = period?.daysBack(local(at));
   // The sources only know rolling windows, so the one that covers the whole
   // period is asked for and each post's own date is checked afterwards.
   final posted = back == null ? null : back <= 1 ? 'yesterday' : back <= 7 ? 'this-week' : back <= 30 || period!.vague ? 'this-month' : null;
@@ -479,6 +502,10 @@ class EvidenceLedger {
 
   EvidenceStep? next() {
     if (level == Sufficiency.enough || lastReason == 'stop') return null;
+    if (plan.ideation && !plan.perNetwork &&
+        (rows.isNotEmpty || trace.length >= 3)) {
+      return null;
+    }
     // The same source is not asked again after it failed or refused.
     final down = {for (final t in trace) if (t['outcome'] == 'outage' || t['outcome'] == 'rate_limited') '${t['capability']}'.startsWith('ca_social_') ? '${t['capability']} ${t['network']}' : '${t['capability']}'};
     final open = [
@@ -691,6 +718,23 @@ class EvidenceLedger {
         return comments(Sufficiency.partial, 'comments_not_read', kept.take(3).toList());
       }
       return comments(Sufficiency.partial, 'web_page_only', kept, const ['the comments themselves']);
+    }
+    if (plan.ideation && plan.networks.isEmpty) {
+      // Examples inspire a recommendation. They don't establish a ranking.
+      final now = clock();
+      final usable = kept.where((r) {
+        if (r['engine'] == 'wikipedia' || RegExp(r'\b(?:sign in|log ?in|creator dashboard|creator hub)\b', caseSensitive: false).hasMatch('${r['title']}')) return false;
+        final span = rowSpan(r, now, toLocal);
+        return rowUrl(r).isNotEmpty && !rowDateBroken(r, now, toLocal) &&
+            (span == null || plan.period?.holds(span, toLocal(now)) != InPeriod.no);
+      }).toList();
+      if (usable.isEmpty) return const Verdict(Sufficiency.none, 'stale');
+      final dated = usable.where((r) => plan.period?.holds(rowSpan(r, now, toLocal), toLocal(now)) == InPeriod.yes).toList();
+      if (dated.isEmpty) return const Verdict(Sufficiency.none, 'unknown_date');
+      for (final r in dated) {
+        _unconfirmed[rowKey(r)] = 'comparative performance';
+      }
+      return Verdict(Sufficiency.partial, 'examples', rows: dated, gaps: const ['comparative performance']);
     }
     return _rank(kept, tool, args);
   }
@@ -1007,3 +1051,8 @@ class EvidenceLedger {
     return 'Not confirmed: ${gaps.join('; ')}.';
   }
 }
+
+/// A filtered answer must not leave empty headings or half a comparison.
+bool damagedResearchReply(String text) =>
+    RegExp(r'^(?:#{1,6}\s*\d+[.)]?\s*$|[ \t]*[-*]\s+.*\bvs\.\s*$)', multiLine: true).hasMatch(text) ||
+    text.split('\n').any((line) => '**'.allMatches(line).length.isOdd);

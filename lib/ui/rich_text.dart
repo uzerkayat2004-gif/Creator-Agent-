@@ -423,17 +423,31 @@ class _TableBlockView extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : 640.0;
-        // Give each column a comfortable minimum width so dense text wraps
-        // neatly instead of squeezing into 1-char vertical stacks.
-        final minColW = colCount <= 2 ? 110.0 : (colCount <= 3 ? 90.0 : 132.0);
-        final desiredW = (colCount * minColW).clamp(0.0, 1400.0);
+        // Size columns proportionally to their content so short labels like
+        // "Shot" or "Time" stay compact while description columns get room.
+        final weights = <double>[];
+        for (int c = 0; c < colCount; c++) {
+          var maxLen = headers[c].trim().length;
+          for (final row in rows) {
+            if (c < row.length) {
+              final len = row[c].trim().length;
+              if (len > maxLen) maxLen = len;
+            }
+          }
+          weights.add(maxLen.clamp(6, 96).toDouble());
+        }
+        final totalWeight = weights.fold<double>(0, (a, b) => a + b);
+        final minPerCol = <double>[
+          for (final w in weights)
+            (w <= 10 ? 54.0 : (w <= 20 ? 84.0 : (w <= 42 ? 140.0 : 210.0))),
+        ];
+        final desiredW = minPerCol.fold<double>(0, (a, b) => a + b).clamp(0.0, 1400.0);
         final needsScroll = desiredW > maxW + 1;
-        final tableMinW = needsScroll ? desiredW : maxW;
         final colWidths = <int, TableColumnWidth>{
           for (int c = 0; c < colCount; c++)
             c: needsScroll
-                ? FixedColumnWidth(tableMinW / colCount)
-                : const FlexColumnWidth(),
+                ? FixedColumnWidth(minPerCol[c])
+                : FlexColumnWidth(weights[c] / (totalWeight == 0 ? 1 : totalWeight)),
         };
 
         final table = Table(
@@ -499,7 +513,7 @@ class _TableBlockView extends StatelessWidget {
           child: needsScroll
               ? SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  child: SizedBox(width: tableMinW, child: table),
+                  child: SizedBox(width: desiredW, child: table),
                 )
               : table,
         );

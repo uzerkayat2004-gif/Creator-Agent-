@@ -20,6 +20,43 @@ export 'engine_events.dart';
 const openAiPrefix = 'openai/';
 const openAiDefaultModel = '${openAiPrefix}default';
 
+/// Launch configuration for full Antigravity CLI Studio execution inside a
+/// single project workspace. Leaving this null keeps Creator Agent's locked
+/// `--mode plan` posture (Main Chat, researcher, reviewer, dashboard, automated,
+/// and restricted turns).
+class StudioLaunchConfig {
+  const StudioLaunchConfig({
+    required this.workspaceDir,
+    this.sandbox = false,
+    this.allowMcp = true,
+    this.allowCreatorTools = true,
+    this.extraEnvPaths = const [],
+  });
+
+  final String workspaceDir;
+  final bool sandbox;
+  final bool allowMcp;
+  final bool allowCreatorTools;
+  final List<String> extraEnvPaths;
+
+  /// Deterministic binding stamp covering mode, workspace, sandbox, and MCP
+  /// flags so locked and Studio conversations never cross-resume.
+  String get stamp {
+    var norm = workspaceDir.replaceAll('\\', '/');
+    while (norm.length > 1 && norm.endsWith('/')) {
+      norm = norm.substring(0, norm.length - 1);
+    }
+    if (Platform.isWindows) norm = norm.toLowerCase();
+    return [
+      'studio',
+      contentHash(norm),
+      sandbox ? 'sb1' : 'sb0',
+      allowMcp ? 'mcp1' : 'mcp0',
+      allowCreatorTools ? 'ca1' : 'ca0',
+    ].join('|');
+  }
+}
+
 class AccountStatus {
   const AccountStatus({required this.openAi, required this.google});
 
@@ -47,16 +84,36 @@ class AccountStatus {
 /// Models get no shell, file or network permissions of their own. Every tool
 /// runs through the app's permission-checked tool host.
 class CreatorEngine extends ChangeNotifier {
+  /// Aligns provider MCP tool timeouts and silence watchdog with long local
+  /// video renders (e.g. `ca_render_hyperframes` ≈14 min, `ca_assemble_timeline` ≈10 min)
+  /// while remaining inside [turnLimit] (20 min).
+  static const mcpToolTimeoutSeconds = 900;
+
+  /// Studio mode (`agy.exe` building full custom animations, audio mastering,
+  /// and renders) gets a longer wall-clock ceiling while keeping the 15 min
+  /// silence watchdog so truly hung turns still abort.
+  static const studioPrintTimeoutSeconds = 2700;
+
   CreatorEngine({
     required this.dataDir,
     this.backend = const AccountBackend(),
-    this.turnSilenceLimit = const Duration(minutes: 4),
+    this.turnSilenceLimit = const Duration(seconds: mcpToolTimeoutSeconds),
     this.turnLimit = const Duration(minutes: 20),
+    this.studioTurnLimit = const Duration(minutes: 45),
   });
 
   /// Set by the app. Without it, providers can only answer in text.
   ToolServer? tools;
   static const _toolServer = 'creator', _toolKey = 'CREATOR_TOOLS_KEY';
+
+  /// Marker appended to ephemeral status Q&A tool-server keys so they never
+  /// overwrite or revoke a warm Studio session's MCP token.
+  static const qaKeyMarker = '#qa-';
+  static bool isQaSessionKey(String sessionKey) => sessionKey.contains(qaKeyMarker);
+  static String baseSessionKey(String sessionKey) {
+    final idx = sessionKey.indexOf(qaKeyMarker);
+    return idx >= 0 ? sessionKey.substring(0, idx) : sessionKey;
+  }
 
   final String dataDir;
   final AccountBackend backend;
@@ -64,6 +121,9 @@ class CreatorEngine extends ChangeNotifier {
 
   /// The longest one reply may take, however busy the provider looks.
   final Duration turnLimit;
+
+  /// The longest one Studio project reply may take before timing out.
+  final Duration studioTurnLimit;
 
   static const _stopped = 'The engine was stopped.';
   static const maxIdleChats = 3;
@@ -82,6 +142,7 @@ class CreatorEngine extends ChangeNotifier {
   StreamSubscription<Account>? _signIns;
 
   final Map<String, Future<_GoogleChat>> _google = {};
+  final Map<String, ({String directory, bool isStudio})> _googleDirs = {};
   final Map<String, _Turn> _turns = {};
 
   /// Which provider's program holds each chat's tool key.
@@ -127,9 +188,29 @@ class CreatorEngine extends ChangeNotifier {
     for (final key in _turns.keys.toList()) {
       _fail(key, _stopped);
     }
-    final open = _google.values.toList();
+    final openEntries = _google.entries.toList();
+    final dirEntries = Map<String, ({String directory, bool isStudio})>.of(_googleDirs);
     _google.clear();
-    await Future.wait(open.map((f) => f.then((c) => c.close(), onError: (_) {})));
+    _googleDirs.clear();
+    for (final key in _keys[Account.google]!.toList()) {
+      tools?.close(key);
+    }
+    _keys[Account.google]!.clear();
+    await Future.wait(
+      openEntries.map((entry) async {
+        _GoogleChat? chat;
+        try {
+          chat = await entry.value;
+          await chat.close();
+        } catch (_) {}
+        final info = dirEntries[entry.key];
+        if (chat != null) {
+          _removeGoogleTools(chat.cwd, isStudio: chat.isStudioWorkspace);
+        } else if (info != null) {
+          _removeGoogleTools(info.directory, isStudio: info.isStudio);
+        }
+      }),
+    );
     setPhase(EnginePhase.stopped);
   }
 
@@ -196,11 +277,19 @@ class CreatorEngine extends ChangeNotifier {
 
   int _cut(String sessionKey) => (_cuts[sessionKey] ?? 0) + _cutAll;
 
-  /// False once the account, privacy settings or owner changed, or the chat was
-  /// forgotten, after this reply started. Such a reply saves nothing to resume.
-  bool _live(_Turn turn) =>
-      turn.bound == _bound(turn.provider, turn.agentId, turn.model) && turn.cut == _cut(turn.sessionKey) &&
-      turn.grant?.stamp == _capabilityGrant(turn.sessionKey, turn.agentId)?.stamp;
+  /// False once the account, privacy settings, owner, or durable capability
+  /// boundary changed, or the chat was forgotten, after this reply started.
+  /// Such a reply saves nothing to resume.
+  bool _live(_Turn turn) {
+    final current = _capabilityGrant(turn.sessionKey, turn.agentId);
+    final grantOk = turn.grant?.scoped == true
+        ? (current?.scoped == true &&
+              current!.conversationStamp == turn.grant!.conversationStamp)
+        : (current?.scoped != true);
+    return turn.bound == _bound(turn.provider, turn.agentId, turn.model) &&
+        turn.cut == _cut(turn.sessionKey) &&
+        grantOk;
+  }
 
   /// Names the signed-in account behind a model. It changes when the account does.
   String accountMark(String model) {
@@ -307,25 +396,47 @@ class CreatorEngine extends ChangeNotifier {
     }
   }
 
-  /// The provider's own id for this chat, only while the owner, role, account,
-  /// model family and privacy settings are the ones it was saved under.
-  String? _conversation(String sessionKey, Account provider, String agentId, String model) {
+  /// The provider's own id for this chat, only while the hard security
+  /// boundaries (owner, role, account, model family, privacy settings, and
+  /// durable capability boundary) match. A temporary Studio vs locked mode
+  /// mismatch returns null WITHOUT dropping the saved Studio conversation.
+  String? _conversation(
+    String sessionKey,
+    Account provider,
+    String agentId,
+    String model, {
+    StudioLaunchConfig? studioConfig,
+  }) {
     final entry = _sessions[sessionKey];
     final found = entry?[provider.name];
     if (found == null) return null;
     final want = _binding(provider, agentId, model);
     final grant = _capabilityGrant(sessionKey, agentId);
+    final studioStamp = provider == Account.google ? studioConfig?.stamp : null;
+    final savedCapability = entry!['${provider.name}.capability'];
+    final capabilityMatches = grant?.scoped == true
+        ? grant!.matchesConversationStamp(savedCapability)
+        : savedCapability == null;
     final off = [
       for (final f in _boundBy)
-        if (entry!['${provider.name}.$f'] != want[f]) f,
+        if (entry['${provider.name}.$f'] != want[f]) f,
       if (!roleFitsSession(sessionKey, agentId)) 'thread',
-      if (entry!['${provider.name}.capability'] != (grant?.scoped == true ? grant!.stamp : null)) 'capability',
+      if (!capabilityMatches) 'capability',
       if (!_conversationId.hasMatch(found)) 'id',
     ];
-    if (off.isEmpty) return found;
-    log('A chat starts fresh with ${provider.owner}: ${off.join(', ')} no longer match.');
-    _drop(sessionKey, provider);
-    return null;
+    if (off.isNotEmpty) {
+      log('A chat starts fresh with ${provider.owner}: ${off.join(', ')} no longer match.');
+      _drop(sessionKey, provider);
+      return null;
+    }
+    if (entry['${provider.name}.studio'] != studioStamp) {
+      log(
+        'A chat runs a fresh ${provider.owner} turn without dropping the saved conversation: '
+        'studio mode differs.',
+      );
+      return null;
+    }
+    return found;
   }
 
   static final _conversationId = RegExp(r'^[\w-]{8,128}$');
@@ -463,13 +574,40 @@ class CreatorEngine extends ChangeNotifier {
   }
 
   /// Saves the provider's id for a chat, with what it must match to resume.
-  /// A reply that started before a change saves nothing.
+  /// A non-persistent turn, or a reply that started before a boundary change,
+  /// saves nothing. Never overwrites a saved Studio conversation with a
+  /// temporary locked or mismatched Studio turn.
   void _keep(_Turn turn, String? conversation) {
-    if (conversation == null || !_conversationId.hasMatch(conversation) || !_live(turn)) return;
+    if (!turn.persistConversation ||
+        conversation == null ||
+        !_conversationId.hasMatch(conversation) ||
+        !_live(turn)) {
+      return;
+    }
     final entry = _sessions[turn.sessionKey] ??= {}, name = turn.provider.name;
     final want = _binding(turn.provider, turn.agentId, turn.model);
-    final capability = turn.grant?.scoped == true ? turn.grant!.stamp : null;
-    if (entry[name] == conversation && entry['$name.capability'] == capability &&
+    final capability =
+        turn.grant?.scoped == true ? turn.grant!.conversationStamp : null;
+    final studio = turn.studioStamp;
+    final savedId = entry[name];
+    final savedStudio = entry['$name.studio'];
+    final savedCapability = entry['$name.capability'];
+    final capabilityStillCompatible = turn.grant?.scoped == true
+        ? turn.grant!.matchesConversationStamp(savedCapability)
+        : savedCapability == null;
+    final sameHardBinding = savedId != null &&
+        _conversationId.hasMatch(savedId) &&
+        capabilityStillCompatible &&
+        _boundBy.every((f) => entry['$name.$f'] == want[f]);
+    if (turn.provider == Account.google &&
+        sameHardBinding &&
+        savedStudio != null &&
+        savedStudio != studio) {
+      return;
+    }
+    if (savedId == conversation &&
+        savedCapability == capability &&
+        savedStudio == studio &&
         _boundBy.every((f) => entry['$name.$f'] == want[f])) {
       return;
     }
@@ -481,6 +619,11 @@ class CreatorEngine extends ChangeNotifier {
       entry.remove('$name.capability');
     } else {
       entry['$name.capability'] = capability;
+    }
+    if (studio == null) {
+      entry.remove('$name.studio');
+    } else {
+      entry['$name.studio'] = studio;
     }
     _saveSessions();
   }
@@ -548,8 +691,10 @@ class CreatorEngine extends ChangeNotifier {
 
   /// Removes a chat's private folder, where a provider program may have left
   /// files and where Google's program reads its tool key. Kept while in use.
+  /// Never touches a Studio project workspace directory.
   void _clearScratch(String sessionKey) {
     if (_turns.containsKey(sessionKey) || _google.containsKey(sessionKey)) return;
+    if (_googleDirs[sessionKey]?.isStudio == true) return;
     try {
       final dir = Directory([rootDir, 'work', contentHash(sessionKey)].join(Platform.pathSeparator));
       if (dir.existsSync()) dir.deleteSync(recursive: true);
@@ -559,20 +704,25 @@ class CreatorEngine extends ChangeNotifier {
   }
 
   /// Whether the provider still holds this chat, so context can stay short.
-  bool remembers(String sessionKey, String model) {
+  bool remembers(String sessionKey, String model, {StudioLaunchConfig? studioConfig}) {
     final provider = providerFor(model);
     if (provider == null) return false;
     // A chat's key names its role. Other keys resume under the role they were saved with.
     final role = roleOfSession(sessionKey) ?? _sessions[sessionKey]?['${provider.name}.role'] ?? '';
-    return _conversation(sessionKey, provider, role, model) != null;
+    return _conversation(sessionKey, provider, role, model, studioConfig: studioConfig) != null;
   }
 
   /// Opens the Google program for a chat ahead of its next message.
-  Future<void> warm({required String sessionKey, required String agentId, required String model}) async {
+  Future<void> warm({
+    required String sessionKey,
+    required String agentId,
+    required String model,
+    StudioLaunchConfig? studioConfig,
+  }) async {
     if (_disposed || !isReady || providerFor(model) != Account.google) return;
     if (backend.locate(Account.google) == null || _turns.containsKey(sessionKey)) return;
     try {
-      await _googleChat(sessionKey, agentId, model);
+      await _googleChat(sessionKey, agentId, model, studioConfig: studioConfig);
     } catch (e) {
       log('Could not prepare chat: $e');
     }
@@ -584,6 +734,8 @@ class CreatorEngine extends ChangeNotifier {
     required String message,
     required String model,
     String? effort,
+    StudioLaunchConfig? studioConfig,
+    bool persistConversation = true,
   }) async {
     if (!isReady) throw EngineException(lastError ?? 'The engine is not running.');
     if (_turns.containsKey(sessionKey)) {
@@ -596,6 +748,7 @@ class CreatorEngine extends ChangeNotifier {
     if (backend.locate(provider) == null) {
       throw EngineException('${provider.owner} is not set up on this PC. Open Models to set it up.');
     }
+    final activeStudio = provider == Account.google ? studioConfig : null;
     final used = _usable(provider, model, effort);
     final turn = _Turn(
       'run-${++_runCounter}-${DateTime.now().millisecondsSinceEpoch}',
@@ -606,16 +759,50 @@ class CreatorEngine extends ChangeNotifier {
       _bound(provider, agentId, model),
       _cut(sessionKey),
       _capabilityGrant(sessionKey, agentId),
+      studioStamp: activeStudio?.stamp,
+      persistConversation: persistConversation,
     );
     _turns[sessionKey] = turn;
-    final prompt = _conversation(sessionKey, provider, agentId, model) != null
+    final resuming = persistConversation &&
+        _conversation(
+              sessionKey,
+              provider,
+              agentId,
+              model,
+              studioConfig: activeStudio,
+            ) !=
+            null;
+    final prompt = resuming
         ? message
-        : '${roleBriefing(agentId)}\n\n$message';
+        : '${roleBriefing(agentId, fullStudio: activeStudio != null, workspaceDir: activeStudio?.workspaceDir)}\n\n$message';
     try {
       if (provider == Account.google) {
-        final chat = await _googleChat(sessionKey, agentId, model);
+        final _GoogleChat chat;
+        if (persistConversation) {
+          chat = await _googleChat(
+            sessionKey,
+            agentId,
+            model,
+            studioConfig: activeStudio,
+          );
+        } else {
+          final ephemeralToolKey = '$sessionKey$qaKeyMarker${turn.id}';
+          chat = await _openGoogle(
+            sessionKey,
+            agentId,
+            model,
+            turn.grant,
+            studioConfig: activeStudio,
+            persistConversation: false,
+            toolSessionKey: ephemeralToolKey,
+          );
+          turn.ephemeralChat = chat;
+        }
         if (turn.done) return ChatSendAck(runId: turn.id, status: 'started', model: model, effort: used);
         if (!_live(turn)) throw const EngineException('The assignment changed. Please retry.');
+        if (persistConversation && chat.conversationId != null) {
+          _keep(turn, chat.conversationId);
+        }
         chat.usedAt = DateTime.now();
         chat.process.stdin.writeln(jsonEncode({
           'event': 'user',
@@ -627,7 +814,9 @@ class CreatorEngine extends ChangeNotifier {
       }
     } catch (e) {
       _finish(turn);
-      if (provider == Account.google) unawaited(_closeGoogle(sessionKey));
+      if (provider == Account.google && persistConversation) {
+        unawaited(_closeGoogle(sessionKey));
+      }
       if (e is EngineException) rethrow;
       log('Send failed: $e');
       throw EngineException('Could not start ${provider.owner}. Check it in Models, then retry.');
@@ -639,32 +828,60 @@ class CreatorEngine extends ChangeNotifier {
   Future<void> chatAbort(String sessionKey) async {
     final turn = _turns[sessionKey];
     if (turn == null) return;
+    final ephemeral = turn.ephemeralChat;
+    final wasPersistent = turn.persistConversation;
     _finish(turn);
     turn.process?.kill();
-    await _closeGoogle(sessionKey);
+    if (ephemeral != null) {
+      await _closeEphemeralGoogle(sessionKey, ephemeral);
+    } else if (wasPersistent) {
+      await _closeGoogle(sessionKey);
+    }
   }
 
   // Google ------------------------------------------------------------------
 
-  Future<_GoogleChat> _googleChat(String sessionKey, String agentId, String model) async {
+  Future<_GoogleChat> _googleChat(
+    String sessionKey,
+    String agentId,
+    String model, {
+    StudioLaunchConfig? studioConfig,
+  }) async {
+    final studioStamp = studioConfig?.stamp;
     final open = _google[sessionKey];
     if (open != null) {
       final chat = await open;
-      if (!chat.closed && chat.model == model && chat.stamp == _bound(Account.google, agentId, model) &&
-          chat.capabilityStamp == _capabilityGrant(sessionKey, agentId)?.stamp) {
+      if (!chat.closed &&
+          chat.model == model &&
+          chat.stamp == _bound(Account.google, agentId, model) &&
+          chat.capabilityStamp == _capabilityGrant(sessionKey, agentId)?.stamp &&
+          chat.studioStamp == studioStamp) {
         return chat;
       }
       await _closeGoogle(sessionKey);
     }
-    final next = _openGoogle(sessionKey, agentId, model, _capabilityGrant(sessionKey, agentId));
+    final next = _openGoogle(
+      sessionKey,
+      agentId,
+      model,
+      _capabilityGrant(sessionKey, agentId),
+      studioConfig: studioConfig,
+    );
     _google[sessionKey] = next;
     try {
       final chat = await next;
-      // The account or privacy settings changed while the program was starting.
+      // The account, privacy, capability, or Studio settings changed while starting.
       if ((chat.stamp != _bound(Account.google, agentId, model) ||
-          chat.capabilityStamp != _capabilityGrant(sessionKey, agentId)?.stamp) && _google[sessionKey] == next) {
+              chat.capabilityStamp != _capabilityGrant(sessionKey, agentId)?.stamp ||
+              chat.studioStamp != studioStamp) &&
+          _google[sessionKey] == next) {
         await _closeGoogle(sessionKey);
-        return await _googleChat(sessionKey, agentId, model);
+        return await _googleChat(
+          sessionKey,
+          agentId,
+          model,
+          studioConfig: studioConfig,
+        );
       }
       return chat;
     } catch (_) {
@@ -673,11 +890,59 @@ class CreatorEngine extends ChangeNotifier {
     }
   }
 
-  /// Every permission is denied except the app's own tools, when offered.
-  static List<String> googleArguments(String model, {String? conversation, bool tools = false}) {
+  /// Locked mode denies every permission except the app's own tools, when offered.
+  /// Studio mode (when [studioConfig] is non-null) runs `accept-edits` scoped to
+  /// [StudioLaunchConfig.workspaceDir] with skills enabled and `--sandbox` only
+  /// when explicitly requested.
+  static List<String> googleArguments(
+    String model, {
+    String? conversation,
+    bool tools = false,
+    StudioLaunchConfig? studioConfig,
+  }) {
     final id = model.startsWith(googlePrefix) ? model.substring(googlePrefix.length) : model;
     if (!RegExp(r'^\w[\w.-]{1,99}$').hasMatch(id)) {
       throw const EngineException('That Google model name is not valid. Choose one in Models.');
+    }
+    // Security note: when studioConfig.sandbox is false, OS-level isolation
+    // is off, so keeping Studio away from Creator Agent's vault,
+    // shared-browser, and site-data directories is prompt-enforced rather than
+    // OS-sandboxed. App-mediated MCP calls remain hard-gated by the bridge,
+    // and agent browsing stays anonymous (fromAgent: true). Do not add
+    // unverified read_file/write_file deny entries here until verified against
+    // agy v1.6.7 (deny entries can override allow rules for workspace dirs).
+    if (studioConfig != null) {
+      final allowCreator = tools && studioConfig.allowCreatorTools;
+      final allow = <String>[
+        'command(*)',
+        'read_file(*)',
+        'write_file(*)',
+        'read_url(*)',
+        if (studioConfig.allowMcp)
+          'mcp(*)'
+        else if (allowCreator)
+          'mcp($_toolServer/*)',
+      ];
+      return [
+        '--mode', 'accept-edits',
+        '--add-dir', studioConfig.workspaceDir,
+        '--print-timeout', '${studioPrintTimeoutSeconds}s',
+        if (studioConfig.sandbox) '--sandbox',
+        '--settings', jsonEncode({
+          'permissions': {
+            'allow': allow,
+            // Verified on agy v1.6.7: `deny: ['mcp(*)']` overrides
+            // `allow: ['mcp(creator/*)']` and blocks Creator Agent's own tools,
+            // whereas omitting `deny` with only `allow: ['mcp(creator/*)']`
+            // allows `creator/*` and blocked an unallowed peer MCP server.
+            if (!studioConfig.allowMcp && !allowCreator) 'deny': ['mcp(*)'],
+          },
+        }),
+        '--input-format', 'stream-json',
+        '--output-format', 'stream-json',
+        '--model', id,
+        if (conversation != null) ...['--conversation', conversation],
+      ];
     }
     final denied = [
       'command', 'unsandboxed', 'read_file', 'write_file', 'read_url', 'execute_url',
@@ -699,18 +964,97 @@ class CreatorEngine extends ChangeNotifier {
     ];
   }
 
-  Future<_GoogleChat> _openGoogle(String sessionKey, String agentId, String model, CapabilityGrant? grant) async {
-    final conversation = _conversation(sessionKey, Account.google, agentId, model);
+  Future<_GoogleChat> _openGoogle(
+    String sessionKey,
+    String agentId,
+    String model,
+    CapabilityGrant? grant, {
+    StudioLaunchConfig? studioConfig,
+    bool persistConversation = true,
+    String? toolSessionKey,
+  }) async {
+    final conversation = persistConversation
+        ? _conversation(
+            sessionKey,
+            Account.google,
+            agentId,
+            model,
+            studioConfig: studioConfig,
+          )
+        : null;
     final stamp = _bound(Account.google, agentId, model);
     final watch = Stopwatch()..start();
-    final directory = _workDir(sessionKey);
-    _writeGoogleTools(directory, sessionKey, agentId, grant);
-    final process = await backend.start(
-      Account.google,
-      googleArguments(model, conversation: conversation, tools: _offersTools(grant)),
-      directory: directory,
+    final isStudio = studioConfig != null;
+    final directory = isStudio
+        ? studioConfig.workspaceDir
+        : persistConversation
+            ? _workDir(sessionKey)
+            : _ephemeralWorkDir(sessionKey);
+    if (isStudio) Directory(directory).createSync(recursive: true);
+    if (persistConversation) {
+      _googleDirs[sessionKey] = (directory: directory, isStudio: isStudio);
+    }
+    // Use a distinct `#qa-<turnId>` tool key for non-persistent turns so
+    // ephemeral PM status Q&A keeps read-only `ca_*` MCP tools without ever
+    // overwriting or revoking a warm Studio session's MCP key.
+    final effectiveToolKey = toolSessionKey ?? sessionKey;
+    final usesDistinctToolKey = effectiveToolKey != sessionKey;
+    final sharesWarmToolKey = !persistConversation &&
+        !usesDistinctToolKey &&
+        (_google.containsKey(sessionKey) || _keys[Account.google]!.contains(sessionKey));
+    final effectiveGrant = (isStudio && !studioConfig.allowCreatorTools) ||
+            sharesWarmToolKey
+        ? null
+        : usesDistinctToolKey
+            ? _capabilityGrant(effectiveToolKey, agentId)
+            : grant;
+    if (!sharesWarmToolKey) {
+      _writeGoogleTools(
+        directory,
+        effectiveToolKey,
+        agentId,
+        effectiveGrant,
+        isStudio: isStudio,
+      );
+    }
+    final envExtra = isStudio && studioConfig.extraEnvPaths.isNotEmpty
+        ? AccountBackend.pathOverride(backend.environment, studioConfig.extraEnvPaths)
+        : const <String, String>{};
+    final Process process;
+    try {
+      process = await backend.start(
+        Account.google,
+        googleArguments(
+          model,
+          conversation: conversation,
+          tools: _offersTools(effectiveGrant),
+          studioConfig: studioConfig,
+        ),
+        directory: directory,
+        extra: envExtra,
+      );
+    } catch (_) {
+      if (persistConversation) _googleDirs.remove(sessionKey);
+      if (!sharesWarmToolKey) {
+        if (_keys[Account.google]!.remove(effectiveToolKey)) {
+          tools?.close(effectiveToolKey);
+        }
+        _removeGoogleTools(directory, isStudio: isStudio);
+      }
+      rethrow;
+    }
+    final chat = _GoogleChat(
+      process,
+      model,
+      stamp,
+      grant?.stamp,
+      studioConfig?.stamp,
+      directory,
+      isStudio,
+      persistConversation: persistConversation,
+      ownsToolKey: !sharesWarmToolKey && _offersTools(effectiveGrant),
+      toolSessionKey: effectiveToolKey,
     );
-    final chat = _GoogleChat(process, model, stamp, grant?.stamp);
     chat.job.attach(process);
     process.stdout
         .transform(const Utf8Decoder(allowMalformed: true))
@@ -719,7 +1063,16 @@ class CreatorEngine extends ChangeNotifier {
           final item = _json(line);
           if (item == null) return;
           if (item['event'] == 'init') {
-            log('Google chat open in ${watch.elapsedMilliseconds} ms (${agentId}).');
+            final init = item['init'] is Map ? item['init'] as Map : null;
+            final initModel = init?['model']?.toString() ?? modelId(model);
+            final cwdRaw = init?['cwd']?.toString() ?? directory;
+            final cwdLeaf = cwdRaw
+                .split(RegExp(r'[\\/]'))
+                .lastWhere((s) => s.isNotEmpty, orElse: () => '');
+            log(
+              'Google chat open in ${watch.elapsedMilliseconds} ms ($agentId, '
+              '${isStudio ? 'studio' : 'locked'}, model: $initModel, cwd: $cwdLeaf).',
+            );
           }
           _onGoogle(sessionKey, chat, item);
         });
@@ -729,17 +1082,24 @@ class CreatorEngine extends ChangeNotifier {
     // A write to a program that just exited must not surface as an app error.
     unawaited(process.stdin.done.catchError((_) {}));
     unawaited(process.exitCode.then((code) => _onGoogleExit(sessionKey, chat, code)));
-    _closeIdle();
+    if (persistConversation) _closeIdle();
     return chat;
   }
 
   /// The program reads its tool servers from this folder. The key changes each
-  /// time and stops working when the chat closes.
-  void _writeGoogleTools(String directory, String sessionKey, String agentId, CapabilityGrant? grant) {
+  /// time and stops working when the chat closes. `.agents/mcp_config.json`
+  /// merges with global `~/.gemini/config/mcp_config.json` and plugin MCP servers.
+  void _writeGoogleTools(
+    String directory,
+    String sessionKey,
+    String agentId,
+    CapabilityGrant? grant, {
+    bool isStudio = false,
+  }) {
     final file = File([directory, '.agents', 'mcp_config.json'].join(Platform.pathSeparator));
     final server = tools, address = server?.address;
     if (server == null || address == null || grant == null || !_offersTools(grant)) {
-      if (file.existsSync()) file.deleteSync();
+      _removeGoogleTools(directory, isStudio: isStudio);
       return;
     }
     _keys[Account.codex]!.remove(sessionKey);
@@ -751,7 +1111,7 @@ class CreatorEngine extends ChangeNotifier {
           _toolServer: {
             'serverUrl': '$address',
             'headers': {'Authorization': 'Bearer ${server.open(sessionKey, agentId, grant: grant)}'},
-            'timeoutSeconds': 240,
+            'timeoutSeconds': mcpToolTimeoutSeconds,
             'tools': {
               for (final t in grant.tools) t: {'eager': true},
             },
@@ -762,20 +1122,104 @@ class CreatorEngine extends ChangeNotifier {
     );
   }
 
+  /// Removes ONLY `.agents/mcp_config.json` (and `.agents` if empty in Studio
+  /// mode). Never deletes a project's workspace directory.
+  void _removeGoogleTools(String directory, {required bool isStudio}) {
+    try {
+      final agentsDir = Directory([directory, '.agents'].join(Platform.pathSeparator));
+      final file = File([agentsDir.path, 'mcp_config.json'].join(Platform.pathSeparator));
+      if (file.existsSync()) file.deleteSync();
+      if (isStudio && agentsDir.existsSync()) {
+        try {
+          if (agentsDir.listSync(followLinks: false).isEmpty) agentsDir.deleteSync();
+        } on FileSystemException {
+          // Non-empty or still held open; never force-delete Studio folders.
+        }
+      }
+    } on FileSystemException {
+      // Removed with the scratch folder or on next close.
+    }
+  }
+
   void _onGoogle(String sessionKey, _GoogleChat chat, Map<String, dynamic> item) {
+    final init = item['init'] is Map ? item['init'] as Map : null;
+    final stepMap = item['step_update'] is Map ? item['step_update'] as Map : null;
     final result = item['result'] is Map ? item['result'] as Map : null;
-    final conversation = (item['conversation_id'] ?? result?['conversation_id'])?.toString() ?? '';
+    final conversation = (item['conversation_id'] ??
+            init?['conversation_id'] ??
+            stepMap?['conversation_id'] ??
+            result?['conversation_id'])
+        ?.toString() ??
+        '';
+    if (!chat.closed && conversation.isNotEmpty) {
+      chat.conversationId = conversation;
+    }
     final turn = _turns[sessionKey];
     if (chat.closed || turn == null) return;
     _watch(turn);
-    if (item['event'] == 'step_update') {
+    final event = item['event'];
+    // Persist immediately on init / step_update so a long turn that times out,
+    // errors, or aborts can still resume the exact same agy.exe conversation.
+    if (conversation.isNotEmpty &&
+        (event == 'init' || event == 'step_update')) {
+      _keep(turn, conversation);
+    }
+    if (event == 'error') {
+      final err = item['error'];
+      final raw = (err is Map ? err['message'] : err ?? item['message'])?.toString() ?? '';
+      _fail(sessionKey, raw);
+      return;
+    }
+    if (event == 'step_update') {
       final step = item['step_update'];
-      if (step is! Map || step['text_delta'] is! String) return;
+      if (step is! Map) return;
+      final stepType = step['step_type']?.toString();
+      if (stepType == 'tool') {
+        final toolInfo = step['tool_info'] is Map ? step['tool_info'] as Map : null;
+        final rawToolName = (step['tool_name'] ?? toolInfo?['name'])?.toString().trim() ?? '';
+        final toolName = rawToolName.isEmpty ? 'tool' : rawToolName;
+        final params = toolInfo?['parameters'] is Map ? toolInfo!['parameters'] as Map : const {};
+        final rawState = step['state']?.toString().toUpperCase() ?? '';
+        final output = toolInfo?['output']?.toString() ?? '';
+        final hasNonZeroExit = RegExp(
+          r'Command exited with code (?!0\b)\d+',
+          caseSensitive: false,
+        ).hasMatch(output);
+        final hasErrFlag =
+            step['error'] != null || toolInfo?['error'] != null || toolInfo?['is_error'] == true;
+        final String toolStatus;
+        if (rawState == 'ACTIVE') {
+          toolStatus = 'active';
+        } else if (rawState == 'ERROR' || rawState == 'FAILED' || rawState == 'CANCELLED') {
+          toolStatus = 'error';
+        } else if (rawState == 'DONE') {
+          toolStatus = (hasNonZeroExit || hasErrFlag) ? 'error' : 'done';
+        } else {
+          return;
+        }
+        final durSec = step['duration_seconds'];
+        final durationMs = durSec is num && durSec.isFinite && durSec >= 0
+            ? (durSec * 1000).round()
+            : null;
+        if (toolStatus == 'done') records.usedTool(turn.model);
+        _emit(
+          turn,
+          'tool',
+          toolName: toolName,
+          toolStatus: toolStatus,
+          activityLabel: humanizeNativeActivity(toolName, params),
+          isNativeTool: true,
+          durationMs: durationMs,
+        );
+        return;
+      }
+      if (stepType != null && stepType != 'agent_response') return;
+      if (step['text_delta'] is! String) return;
       turn.add(step['step_index'], step['text_delta'] as String);
       _show(turn);
       return;
     }
-    if (item['event'] != 'result') return;
+    if (event != 'result') return;
     final failed = RegExp('error|fail|cancel', caseSensitive: false)
         .hasMatch(result?['status']?.toString() ?? '');
     if (failed) {
@@ -785,16 +1229,155 @@ class CreatorEngine extends ChangeNotifier {
     if (conversation.isNotEmpty) _keep(turn, conversation);
     chat.usedAt = DateTime.now();
     final text = result?['response']?.toString().trim() ?? '';
-    _complete(turn, text.isEmpty ? turn.text.trim() : text);
+    final finalText = text.isEmpty ? turn.text.trim() : text;
+    if (finalText.isEmpty &&
+        turn.studioStamp != null &&
+        turn.age.elapsed >= const Duration(seconds: studioPrintTimeoutSeconds - 20)) {
+      _fail(sessionKey, 'timed out');
+      return;
+    }
+    _complete(turn, finalText);
+  }
+
+  /// Maps a native Antigravity tool call to a short, secret-free activity label.
+  @visibleForTesting
+  static String humanizeNativeActivity(String toolName, Map parameters) {
+    final lower = toolName.trim().toLowerCase();
+    if (lower == 'run_command') {
+      final cmd = (parameters['CommandLine'] ?? parameters['command'] ?? parameters['cmd'] ?? '')
+          .toString()
+          .toLowerCase();
+      if (cmd.contains('remotion')) return 'Rendering Remotion video…';
+      if (cmd.contains('hyperframes')) return 'Rendering animation…';
+      if (cmd.contains('ffmpeg')) return 'Rendering video…';
+      if (cmd.contains('ffprobe')) return 'Checking media…';
+      if (cmd.contains('edge-tts') || cmd.contains('edge_tts') || cmd.contains('piper') || cmd.contains('gtts')) {
+        return 'Generating voiceover…';
+      }
+      if (cmd.contains('faster-whisper') ||
+          cmd.contains('faster_whisper') ||
+          cmd.contains('whisper-cli') ||
+          RegExp(r'\bwhisper\b').hasMatch(cmd)) {
+        return 'Transcribing audio…';
+      }
+      if (cmd.contains('yt-dlp') || cmd.contains('yt_dlp')) return 'Fetching media…';
+      if (cmd.contains('moviepy')) return 'Editing video…';
+      if (RegExp(r'\bpython3?\b').hasMatch(cmd)) return 'Running script…';
+      if (RegExp(r'\b(?:npm|npx|pnpm|node)\b').hasMatch(cmd)) return 'Running build step…';
+      if (RegExp(r'\bgit\b').hasMatch(cmd)) return 'Checking project files…';
+      if (RegExp(r'get-childitem|\bls\b|\bdir\b').hasMatch(cmd)) return 'Inspecting project folder…';
+      return 'Running command…';
+    }
+    if (lower == 'write_file' ||
+        lower == 'edit_file' ||
+        lower == 'multi_edit' ||
+        lower == 'replace_file_content' ||
+        lower == 'create_file') {
+      final rawPath = (parameters['Path'] ?? parameters['TargetFile'] ?? parameters['path'] ?? '')
+          .toString();
+      final leaf = rawPath.split(RegExp(r'[\\/]')).last.toLowerCase();
+      if (RegExp(r'\.(?:tsx?|jsx?|mjs|cjs|css|html|svg)$').hasMatch(leaf)) {
+        return 'Writing animation code…';
+      }
+      if (leaf.endsWith('.py')) return 'Writing script…';
+      return lower == 'edit_file' || lower == 'multi_edit' || lower == 'replace_file_content'
+          ? 'Editing project file…'
+          : 'Writing project file…';
+    }
+    if (lower == 'read_file' || lower == 'view_file') return 'Reading project file…';
+    if (lower == 'list_dir' || lower == 'find_by_name' || lower == 'grep_search') {
+      return 'Inspecting project folder…';
+    }
+    if (lower == 'read_url' || lower == 'fetch_url' || lower == 'web_fetch') {
+      return 'Reading web page…';
+    }
+    if (lower == 'search_web' || lower == 'web_search') return 'Searching the web…';
+
+    String? server;
+    final mcpParen = RegExp(r'^mcp\(([^/)]+)/').firstMatch(lower);
+    final mcpDunder = RegExp(r'^mcp__([^_]+)__').firstMatch(lower);
+    final mcpSingle = RegExp(r'^mcp_([a-z0-9-]+)_').firstMatch(lower);
+    if (mcpParen != null) {
+      server = mcpParen.group(1);
+    } else if (mcpDunder != null) {
+      server = mcpDunder.group(1);
+    } else if (mcpSingle != null) {
+      server = mcpSingle.group(1);
+    } else {
+      for (final prefix in const [
+        'creator',
+        'zapier',
+        'mobbin',
+        'pascal',
+        'cloudflare',
+        'scientific-literature',
+        'structural-biology',
+      ]) {
+        if (lower == prefix || lower.startsWith('${prefix}_') || lower.startsWith('$prefix/')) {
+          server = prefix;
+          break;
+        }
+      }
+    }
+    if (server != null) {
+      return switch (server) {
+        'creator' => 'Updating Creator Agent…',
+        'zapier' => 'Using Zapier…',
+        'mobbin' => 'Using Mobbin…',
+        'pascal' => 'Using Pascal…',
+        'cloudflare' => 'Using Cloudflare…',
+        'scientific-literature' => 'Searching literature…',
+        'structural-biology' => 'Using biology tools…',
+        _ => () {
+          final safe = server!.replaceAll(RegExp(r'[^a-zA-Z0-9 -]'), ' ').trim();
+          if (safe.isEmpty) return 'Working…';
+          final clipped = safe.length > 24 ? safe.substring(0, 24).trim() : safe;
+          return 'Using ${clipped[0].toUpperCase()}${clipped.substring(1)}…';
+        }(),
+      };
+    }
+    return 'Working…';
   }
 
   void _onGoogleExit(String sessionKey, _GoogleChat chat, int code) {
     final expected = chat.closed;
     chat.release();
+    if (!chat.persistConversation) {
+      final toolKey = chat.toolSessionKey;
+      final ownsDistinctKey = toolKey != sessionKey;
+      if (chat.ownsToolKey &&
+          (ownsDistinctKey || !_google.containsKey(sessionKey)) &&
+          _keys[Account.google]!.remove(toolKey)) {
+        tools?.close(toolKey);
+      }
+      _removeGoogleTools(chat.cwd, isStudio: chat.isStudioWorkspace);
+      if (!chat.isStudioWorkspace) {
+        try {
+          final dir = Directory(chat.cwd);
+          if (dir.existsSync()) dir.deleteSync(recursive: true);
+        } on FileSystemException {
+          // Still held open briefly on Windows; safe to leave for temp cleanup.
+        }
+      }
+      if (!expected) {
+        final why = chat.errors.toString().trim();
+        log('Google ephemeral program closed (code $code). ${clip(why, 220)}');
+        final active = _turns[sessionKey];
+        if (active != null && identical(active.ephemeralChat, chat)) {
+          _fail(sessionKey, why);
+        }
+      }
+      return;
+    }
     final open = _google[sessionKey];
     if (open != null) {
       unawaited(open.then((c) {
-        if (identical(c, chat) && _google[sessionKey] == open) _google.remove(sessionKey);
+        if (identical(c, chat) && _google[sessionKey] == open) {
+          _google.remove(sessionKey);
+          _googleDirs.remove(sessionKey);
+          if (_keys[Account.google]!.remove(sessionKey)) tools?.close(sessionKey);
+          _removeGoogleTools(chat.cwd, isStudio: chat.isStudioWorkspace);
+        }
       }, onError: (_) {}));
     }
     if (expected) return;
@@ -807,19 +1390,53 @@ class CreatorEngine extends ChangeNotifier {
     }
   }
 
+  Future<void> _closeEphemeralGoogle(String sessionKey, _GoogleChat chat) async {
+    final toolKey = chat.toolSessionKey;
+    final ownsDistinctKey = toolKey != sessionKey;
+    if (chat.ownsToolKey &&
+        (ownsDistinctKey || !_google.containsKey(sessionKey)) &&
+        _keys[Account.google]!.remove(toolKey)) {
+      tools?.close(toolKey);
+    }
+    try {
+      await chat.close();
+    } catch (_) {}
+    _removeGoogleTools(chat.cwd, isStudio: chat.isStudioWorkspace);
+    if (!chat.isStudioWorkspace) {
+      try {
+        final dir = Directory(chat.cwd);
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      } on FileSystemException {
+        // Still held open briefly on Windows; safe to leave for temp cleanup.
+      }
+    }
+  }
+
   Future<void> _closeGoogle(String sessionKey) async {
     final open = _google.remove(sessionKey);
-    if (open == null) return;
+    final info = _googleDirs.remove(sessionKey);
+    if (open == null) {
+      if (info != null) _removeGoogleTools(info.directory, isStudio: info.isStudio);
+      return;
+    }
     if (_keys[Account.google]!.remove(sessionKey)) tools?.close(sessionKey);
+    _GoogleChat? chat;
     try {
-      await (await open).close();
+      chat = await open;
+      await chat.close();
     } catch (_) {}
     // The key in this file no longer works, and it is not left on disk either.
-    try {
-      final file = File([rootDir, 'work', contentHash(sessionKey), '.agents', 'mcp_config.json'].join(Platform.pathSeparator));
-      if (!_google.containsKey(sessionKey) && file.existsSync()) file.deleteSync();
-    } on FileSystemException {
-      // Removed with the folder later.
+    if (!_google.containsKey(sessionKey)) {
+      if (chat != null) {
+        _removeGoogleTools(chat.cwd, isStudio: chat.isStudioWorkspace);
+      } else if (info != null) {
+        _removeGoogleTools(info.directory, isStudio: info.isStudio);
+      } else {
+        _removeGoogleTools(
+          [rootDir, 'work', contentHash(sessionKey)].join(Platform.pathSeparator),
+          isStudio: false,
+        );
+      }
     }
   }
 
@@ -867,7 +1484,7 @@ class CreatorEngine extends ChangeNotifier {
         '-c', 'mcp_servers.$_toolServer.url="$toolAddress"',
         '-c', 'mcp_servers.$_toolServer.bearer_token_env_var="$_toolKey"',
         '-c', 'mcp_servers.$_toolServer.enabled_tools=${jsonEncode(toolNames)}',
-        '-c', 'mcp_servers.$_toolServer.tool_timeout_sec=240',
+        '-c', 'mcp_servers.$_toolServer.tool_timeout_sec=$mcpToolTimeoutSeconds',
         '-c', 'mcp_servers.$_toolServer.default_tools_approval_mode="approve"',
       ],
       if (conversation != null) ...['resume', conversation],
@@ -883,9 +1500,14 @@ class CreatorEngine extends ChangeNotifier {
     String? effort,
   ) async {
     final directory = _workDir(turn.sessionKey);
-    final toolAddress = _offersTools(turn.grant) ? tools?.address : null;
+    final sharesWarmGoogleKey =
+        !turn.persistConversation && _google.containsKey(turn.sessionKey);
+    final toolAddress =
+        (!sharesWarmGoogleKey && _offersTools(turn.grant)) ? tools?.address : null;
     // An open Google program holds this chat's earlier key, which opening replaces.
-    if (toolAddress != null) await _closeGoogle(turn.sessionKey);
+    if (toolAddress != null && turn.persistConversation) {
+      await _closeGoogle(turn.sessionKey);
+    }
     if (!_live(turn)) throw const EngineException('The assignment changed. Please retry.');
     final key = toolAddress == null ? null : tools!.open(turn.sessionKey, agentId, grant: turn.grant);
     if (key != null) _keys[Account.codex]!.add(turn.sessionKey);
@@ -894,7 +1516,9 @@ class CreatorEngine extends ChangeNotifier {
       codexArguments(
         model,
         directory,
-        conversation: _conversation(turn.sessionKey, Account.codex, agentId, model),
+        conversation: turn.persistConversation
+            ? _conversation(turn.sessionKey, Account.codex, agentId, model)
+            : null,
         effort: effort,
         toolAddress: toolAddress,
         toolNames: turn.grant?.tools.toList() ?? const [],
@@ -966,11 +1590,18 @@ class CreatorEngine extends ChangeNotifier {
   void _watch(_Turn turn) {
     turn.silence?.cancel();
     if (turn.done) return;
-    final left = turnLimit - turn.age.elapsed;
+    final limit = turn.studioStamp != null ? studioTurnLimit : turnLimit;
+    final left = limit - turn.age.elapsed;
     turn.silence = Timer(left < turnSilenceLimit ? left : turnSilenceLimit, () {
+      final ephemeral = turn.ephemeralChat;
+      final wasPersistent = turn.persistConversation;
       _fail(turn.sessionKey, 'timed out');
       turn.process?.kill();
-      unawaited(_closeGoogle(turn.sessionKey));
+      if (ephemeral != null) {
+        unawaited(_closeEphemeralGoogle(turn.sessionKey, ephemeral));
+      } else if (wasPersistent) {
+        unawaited(_closeGoogle(turn.sessionKey));
+      }
     });
   }
 
@@ -997,7 +1628,7 @@ class CreatorEngine extends ChangeNotifier {
   void _fail(String sessionKey, String raw) {
     final turn = _turns[sessionKey];
     if (turn == null || turn.done) return;
-    if (_lostConversation(raw)) {
+    if (turn.persistConversation && _lostConversation(raw)) {
       _drop(sessionKey, turn.provider);
     }
     if (raw.trim().isNotEmpty) log('Reply failed: ${clip(raw.trim(), 300)}');
@@ -1012,14 +1643,31 @@ class CreatorEngine extends ChangeNotifier {
     turn.silence?.cancel();
     turn.pending?.cancel();
     if (_turns[turn.sessionKey] == turn) _turns.remove(turn.sessionKey);
-    if (!_disposed && !_live(turn)) {
+    final ephemeral = turn.ephemeralChat;
+    if (ephemeral != null) {
+      turn.ephemeralChat = null;
+      unawaited(_closeEphemeralGoogle(turn.sessionKey, ephemeral));
+      return;
+    }
+    if (!_disposed && turn.persistConversation && !_live(turn)) {
       // It ran under settings that no longer hold: nothing of it stays open.
       final key = turn.sessionKey;
       unawaited(_closeGoogle(key).then((_) => _clearScratch(key)));
     }
   }
 
-  void _emit(_Turn turn, String state, {String? delta, String? message, String? error}) {
+  void _emit(
+    _Turn turn,
+    String state, {
+    String? delta,
+    String? message,
+    String? error,
+    String? toolName,
+    String? toolStatus,
+    String? activityLabel,
+    bool isNativeTool = false,
+    int? durationMs,
+  }) {
     if (_disposed) return;
     _events.add(EngineChatEvent(
       runId: turn.id,
@@ -1030,6 +1678,11 @@ class CreatorEngine extends ChangeNotifier {
       replace: delta != null,
       messageText: message,
       errorMessage: error,
+      toolName: toolName,
+      toolStatus: toolStatus,
+      activityLabel: activityLabel,
+      isNativeTool: isNativeTool,
+      durationMs: durationMs,
     ));
   }
 
@@ -1051,7 +1704,8 @@ class CreatorEngine extends ChangeNotifier {
     _ => ModelProof.failing,
   };
 
-  static const _signedOut = 'Your AI account is signed out. Open Models and sign in again.';
+  static const _signedOut =
+      'Your AI account is signed out. Open Models or Settings → Antigravity CLI and sign in again.';
   static const _limited =
       'Your plan limit is used up for now. Try again later or choose another model in Models.';
   static const _notOnPlan = 'That model is not available on your plan. Choose another one in Models.';
@@ -1061,7 +1715,7 @@ class CreatorEngine extends ChangeNotifier {
     if (_lostConversation(raw)) {
       return 'This chat could not be reopened with your AI. Press retry and it continues from your recent messages.';
     }
-    if (has(r'not (?:logged|signed) in|unauthori[sz]ed|\b401\b|sign.?in required|login required')) {
+    if (has(r'not (?:logged|signed) in|unauthori[sz]ed|\b401\b|sign.?in required|login required|authentication failed|waiting for authentication|auth(?:entication)? timed out')) {
       return _signedOut;
     }
     if (has(r'quota|rate.?limit|usage limit|resource.?exhausted|\b429\b')) {
@@ -1082,6 +1736,14 @@ class CreatorEngine extends ChangeNotifier {
   String _workDir(String sessionKey) {
     final dir = Directory(
       [rootDir, 'work', contentHash(sessionKey)].join(Platform.pathSeparator),
+    )..createSync(recursive: true);
+    return dir.path;
+  }
+
+  String _ephemeralWorkDir(String sessionKey) {
+    final dir = Directory(
+      [rootDir, 'work', '${contentHash(sessionKey)}-tmp-${DateTime.now().microsecondsSinceEpoch}']
+          .join(Platform.pathSeparator),
     )..createSync(recursive: true);
     return dir.path;
   }
@@ -1127,10 +1789,19 @@ class CreatorEngine extends ChangeNotifier {
       _finish(turn);
       turn.process?.kill();
     }
-    for (final open in _google.values) {
-      unawaited(open.then((c) => c.close(), onError: (_) {}));
-    }
+    final openEntries = _google.entries.toList();
+    final dirEntries = Map<String, ({String directory, bool isStudio})>.of(_googleDirs);
     _google.clear();
+    _googleDirs.clear();
+    for (final entry in openEntries) {
+      unawaited(entry.value.then((c) async {
+        await c.close();
+        _removeGoogleTools(c.cwd, isStudio: c.isStudioWorkspace);
+      }, onError: (_) {
+        final info = dirEntries[entry.key];
+        if (info != null) _removeGoogleTools(info.directory, isStudio: info.isStudio);
+      }));
+    }
     backend.cancelPending();
     unawaited(_events.close());
     super.dispose();
@@ -1138,14 +1809,32 @@ class CreatorEngine extends ChangeNotifier {
 }
 
 class _GoogleChat {
-  _GoogleChat(this.process, this.model, this.stamp, this.capabilityStamp);
+  _GoogleChat(
+    this.process,
+    this.model,
+    this.stamp,
+    this.capabilityStamp,
+    this.studioStamp,
+    this.cwd,
+    this.isStudioWorkspace, {
+    this.persistConversation = true,
+    this.ownsToolKey = true,
+    required this.toolSessionKey,
+  });
 
   final Process process;
   final String model;
   final String? capabilityStamp;
+  final String? studioStamp;
+  final String cwd;
+  final bool isStudioWorkspace;
+  final bool persistConversation;
+  final bool ownsToolKey;
+  final String toolSessionKey;
 
   /// The owner, role, account, model and privacy settings this program was started under.
   String stamp;
+  String? conversationId;
   final job = WindowsJob();
   final errors = StringBuffer();
   DateTime usedAt = DateTime.now();
@@ -1167,7 +1856,18 @@ class _GoogleChat {
 }
 
 class _Turn {
-  _Turn(this.id, this.sessionKey, this.model, this.provider, this.agentId, this.bound, this.cut, this.grant);
+  _Turn(
+    this.id,
+    this.sessionKey,
+    this.model,
+    this.provider,
+    this.agentId,
+    this.bound,
+    this.cut,
+    this.grant, {
+    this.studioStamp,
+    this.persistConversation = true,
+  });
 
   final String id;
   final String sessionKey;
@@ -1179,6 +1879,9 @@ class _Turn {
   String bound;
   final int cut;
   final CapabilityGrant? grant;
+  final String? studioStamp;
+  final bool persistConversation;
+  _GoogleChat? ephemeralChat;
   final age = Stopwatch()..start();
   Process? process;
   Timer? silence;
@@ -1191,6 +1894,7 @@ class _Turn {
   /// Each answer step restarts the visible text; only the last one is the reply.
   void add(Object? index, String delta) {
     if (step != index) {
+      if (delta.trim().isEmpty && text.trim().isNotEmpty) return;
       step = index;
       text = '';
     }

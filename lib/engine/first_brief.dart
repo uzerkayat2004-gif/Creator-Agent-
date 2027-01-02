@@ -4,7 +4,9 @@ const _briefLookups = 2;
 
 /// Projects looked up in one morning. The others wait their turn.
 const _briefProjectsADay = 2;
-const _briefFresh = Duration(hours: 12);
+// Only a same-local-day check can be reused during recovery.
+bool _checkedToday(Workspace ws, DateTime seen, DateTime instant) =>
+    day(ws.creatorLocal(seen)) == day(ws.creatorLocal(instant));
 
 /// One lookup of a morning: a project's topic on one of its platforms.
 typedef BriefCheck = ({String project, String platform});
@@ -34,12 +36,15 @@ extension FirstBrief on AgentController {
       return;
     }
     final since = DateTime.tryParse('${workspace.data['lastBriefAt']}');
-    if (!workspace.checkIn(instant, onFirstMessage: true)) return;
+    if (!workspace.checkIn(instant, onFirstMessage: true, prepareOnly: true)) return;
     final msg = workspace.messages('home').lastWhere((m) => m['source'] == 'Morning brief');
     final standard = workspace.brief(time);
     final body = '${msg['body']}';
     msg['reviews'] = body.startsWith(standard) ? body.substring(standard.length).trim() : '';
     msg['noRecall'] = true;
+    msg['briefPending'] = true;
+    msg['body'] = 'Still checking';
+    workspace.data.remove('dailyReport');
     workspace.data['briefDelivery'] = {
       'day': today,
       'state': 'preparing',
@@ -53,40 +58,59 @@ extension FirstBrief on AgentController {
       at: time,
       trigger: 'The first home message of the day.',
       checked: 'Projects, jobs, approvals, deadlines and saved results on this device, then public sources for your projects.',
-      changed: 'Added one report to Main chat.',
+      changed: 'Started reviewing production for the daily brief.',
       remains: step?.say ?? '',
       owner: step == null ? '' : step.why.join(' '),
     );
     unawaited(_refreshBrief(msg, instant, since, TurnLimits.parse(said)));
   }
 
+  /// Reuse a check in flight instead of racing it with an instant template.
+  /// A later explicit /brief updates the local production snapshot as well.
+  void _requestedBrief(String text) {
+    final instant = timeNow();
+    final today = day(workspace.creatorLocal(instant));
+    final delivery = workspace.data['briefDelivery'];
+    if (delivery is Map && delivery['state'] == 'preparing' && delivery['day'] == today) {
+      delivery['requested'] = true;
+      return;
+    }
+    final msg = workspace.add('home', 'Still checking', source: 'Morning brief', origin: 'local', state: 'local');
+    msg['noRecall'] = true;
+    msg['briefPending'] = true;
+    final since = DateTime.tryParse('${workspace.data['lastBriefAt']}');
+    workspace.data['briefDelivery'] = {
+      'day': today, 'state': 'preparing', 'messageId': msg['id'], 'requested': true,
+      'since': ?since?.toIso8601String(),
+    };
+    unawaited(_refreshBrief(msg, instant, since, TurnLimits.parse(text)));
+  }
+
   Future<void> _refreshBrief(Data msg, DateTime instant, DateTime? since, TurnLimits limits) async {
     final time = workspace.creatorLocal(instant);
     final today = day(time);
     _briefing = today;
+    try {
+      await _reviewProduction(msg, instant, since, limits);
+    } finally {
+      if (_briefing == today) {
+        _briefing = null;
+        if (!_disposed) _goalChanged();
+      }
+    }
+  }
+
+  Future<void> _reviewProduction(Data msg, DateTime instant, DateTime? since, TurnLimits limits) async {
+    final time = workspace.creatorLocal(instant);
+    final today = day(time);
     final wanted = limits.noWeb || limits.noTools || limits.offlineOnly || limits.privateTalk || limits.saveOnly
         ? const <BriefCheck>[]
         : _briefChecks(instant, limits);
     final all = _briefProjects();
     final notes = <String>[];
-    void write({required bool done}) {
-      msg['body'] = _briefBody(time, since, [
-        ...notes,
-        if (!done) '- Still checking public sources. This brief updates itself.',
-        if (done && wanted.isEmpty && (limits.noWeb || limits.offlineOnly || limits.noTools)) '- Public sources were left out, as you asked.',
-        if (done && wanted.isNotEmpty) ?_waiting(all, wanted),
-        if (done && wanted.isEmpty && all.isEmpty) '- No project has a topic and platform I can check in public.',
-      ], '${msg['reviews'] ?? ''}');
-      (workspace.data['dailyReport'] as Map?)?['body'] = msg['body'];
-      if (done) {
-        final d = workspace.data['briefDelivery'];
-        if (d is Map && d['day'] == today) d['state'] = 'delivered';
-      }
-      workspace.save();
-      _goalChanged();
-    }
-
-    write(done: wanted.isEmpty);
+    // The pending record is durable, but not a chat response.
+    msg['briefPending'] = true;
+    workspace.save();
     try {
       for (final c in wanted) {
         if (_disposed || allPaused) return;
@@ -98,9 +122,63 @@ extension FirstBrief on AgentController {
     } on Object {
       notes.add('- Some public sources could not be checked.');
     }
-    if (_disposed) return;
-    if (wanted.isNotEmpty) write(done: true);
-    _briefing = null;
+    // Give the normal send path time to register its reply, even offline.
+    await Future<void>.delayed(Duration.zero);
+    if (_disposed || allPaused) return;
+    final delivery = workspace.data['briefDelivery'];
+    if (delivery is! Map || delivery['messageId'] != msg['id'] || delivery['day'] != today) return;
+    if (wanted.isEmpty && (limits.noWeb || limits.offlineOnly || limits.noTools)) {
+      notes.add('- Public sources were left out, as you asked.');
+    } else if (wanted.isNotEmpty) {
+      final rest = _waiting(all, wanted);
+      if (rest != null) notes.add(rest);
+    } else if (all.isEmpty) {
+      notes.add('- No project has a topic and platform I can check in public.');
+    }
+    // Wait for the first question to settle before taking the final snapshot.
+    // A slow model must not block other chats or repeat the lookups.
+    final active = _activeRuns['home'];
+    if (active != null) {
+      final settled = Completer<void>();
+      void check() {
+        if (!settled.isCompleted && _activeRuns['home'] != active) settled.complete();
+      }
+      addListener(check);
+      try {
+        await settled.future.timeout(const Duration(minutes: 5), onTimeout: () {});
+      } finally {
+        removeListener(check);
+      }
+    }
+    if (_disposed || allPaused || workspace.data['briefDelivery'] != delivery ||
+        workspace.findMessageById('home', '${msg['id']}') != msg) {
+      return;
+    }
+    if (!workspace.dailyEnabled || phoneLink.isReader) {
+      workspace.messages('home').remove(msg);
+      delivery['state'] = 'skipped';
+    } else {
+      final body = _briefBody(time, since, notes, '${msg['reviews'] ?? ''}');
+      msg['body'] = body;
+      msg.remove('reviews');
+      msg.remove('briefPending');
+      if (delivery['requested'] != true && workspace.active.isEmpty && workspace.tasks.isEmpty &&
+          workspace.goals.isEmpty && workspace.pendingApprovals.isEmpty &&
+          workspace.rows('posts').isEmpty && workspace.rows('metrics').isEmpty &&
+          workspace.artifacts.isEmpty && notes.length <= 1 &&
+          releaseDesk.notices.isEmpty && !body.contains('## Weekly review') && !body.contains('## Monthly review')) {
+        msg['briefEmpty'] = true;
+      } else {
+        msg['at'] = now();
+        final history = workspace.messages('home');
+        history.remove(msg);
+        history.add(msg);
+      }
+      workspace.data['dailyReport'] = {'day': today, 'body': body};
+      delivery['state'] = 'delivered';
+    }
+    workspace.save();
+    _goalChanged();
   }
 
   /// Projects whose public topic may be checked: active, with research on and
@@ -179,7 +257,7 @@ extension FirstBrief on AgentController {
           final last = [for (final x in byTurn) ?x.tried].fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
           final worked = [for (final x in byTurn) ?x.seen].fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
           // Evidence from the last few hours is shown again without a lookup.
-          final fresh = byTurn.where((x) => x.worked != null && instant.difference(x.worked!) < _briefFresh).lastOrNull;
+          final fresh = byTurn.where((x) => x.worked != null && _checkedToday(workspace, x.worked!, instant)).lastOrNull;
           return (order: i, project: '${p['id']}', platform: fresh?.platform ?? byTurn.first.platform, fresh: fresh != null, tried: last, worked: worked);
         }(),
     ]..sort((a, b) {
@@ -250,7 +328,7 @@ extension FirstBrief on AgentController {
       return '- **$name** · $where posts on $topic, checked $when: ${top.join(', ')}.${gap.isEmpty ? '' : ' $gap'}';
     }
 
-    if (lastAt != null && last['rows'] is List && (last['rows'] as List).isNotEmpty && time.difference(lastAt) < _briefFresh) {
+    if (lastAt != null && last['rows'] is List && (last['rows'] as List).isNotEmpty && _checkedToday(workspace, lastAt, time)) {
       return line(last['rows'] as List, lastAt, '${last['gap'] ?? ''}');
     }
     // The turn is used up before the lookup starts, so a crash cannot make one
@@ -353,6 +431,33 @@ extension FirstBrief on AgentController {
     final due = [
       for (final t in ws.tasks.where((t) => t['done'] != true && t['due'] != null && '${t['due']}'.compareTo(today) <= 0).take(3)) '- ${t['text']} · ${t['due'] == today ? 'due today' : 'overdue since ${t['due']}'}',
     ];
+    // Inspect the live workspace after lookups, including work that spans days.
+    final production = <String>[];
+    final active = ws.active.where((p) => p['backlog'] != true).toList();
+    for (final project in active) {
+      final id = '${project['id']}';
+      final pieces = ws.itemsForWorkspace(id).where((v) => !v.archived).toList()
+        ..sort((a,b) => b.updatedAt.compareTo(a.updatedAt));
+      final sources = ws.projectSources(project).length;
+      final shots = (project['shots'] as List? ?? const []).length;
+      final detail = <String>[
+        Workspace.status(project),
+        if (pieces.isNotEmpty) '${clip(pieces.first.title, 70)} (${pieces.first.stage.replaceAll('_', ' ')})',
+        if (sources > 0) '$sources saved source${sources == 1 ? '' : 's'}',
+        if (shots > 0) '$shots planned shot${shots == 1 ? '' : 's'}',
+      ];
+      production.add('- **${clip('${project['name']}', 60)}** · ${detail.join(' · ')}');
+    }
+    final drafts = ws.rows('posts').where((p) => p['published'] != true &&
+        !const {'published', 'deleted', 'archived'}.contains(p['status'])).toList();
+    if (drafts.isNotEmpty) {
+      final destinations = drafts.expand((p) => FounderDrafts.draftChannels(p)).toSet();
+      production.add('- ${drafts.length} saved draft${drafts.length == 1 ? '' : 's'}${destinations.isEmpty ? '' : ' for ${destinations.join(' and ')}'}. Review before posting.');
+    }
+    for (final t in ws.tasks.where((t) => t['done'] != true &&
+        (t['due'] == null || '${t['due']}'.compareTo(today) > 0)).take(3)) {
+      production.add('- Open task · ${clip('${t['text']}', 100)}${t['due'] == null ? '' : ' (due ${t['due']})'}');
+    }
     final results = <String>[];
     for (final c in channels) {
       final mine = [for (final r in ws.rows('metrics')) if (r['channel'] == c && r['count'] != null) r]..sort((a, b) => '${b['day']}'.compareTo('${a['day']}'));
@@ -365,17 +470,25 @@ extension FirstBrief on AgentController {
     if (changed.isNotEmpty) out.add('\n### Since your last brief\n${changed.join('\n')}');
     if (running.isNotEmpty) out.add('\n### In progress\n${running.join('\n')}');
     if (due.isNotEmpty) out.add('\n### Deadlines\n${due.join('\n')}');
-    out.add('\n### Results\n${results.isEmpty ? 'No results are saved yet, so I cannot say how your posts are doing.' : results.join('\n')}');
+    if (production.isNotEmpty) out.add('\n### Production\n${production.join('\n')}');
+    if (results.isNotEmpty || needs.isNotEmpty) out.add('\n### Results\n${results.isEmpty ? 'No results are saved yet, so I cannot say how your posts are doing.' : results.join('\n')}');
     if (public.isNotEmpty) out.add('\n### Public updates\n${public.join('\n')}');
-    if (needs.isEmpty && changed.isEmpty && running.isEmpty && due.isEmpty) out.add('\nNothing changed in your own work since your last brief.');
+    if (production.isEmpty && needs.isEmpty && changed.isEmpty && running.isEmpty && due.isEmpty) out.add('\nNothing changed in your own work since your last brief.');
     final step = ws.rankedSteps(at).firstOrNull;
     if (step != null) out.add('\n### Next\n${step.say}${step.why.isEmpty ? '' : ' ${step.why.join(' ')}'}');
     final idle = step == null ? ws.active.where((p) => p['backlog'] != true && ws.itemsForWorkspace('${p['id']}').isEmpty).firstOrNull : null;
     if (idle != null) {
       final concept = ProjectBrief.of(idle)['concept'];
-      out.add('\n### Next\n${idle['name']} has no piece started. ${concept.isEmpty ? 'Tell me what the first one is about and I will start it.' : 'Ask me to make “$concept” in ${idle['name']} and I will start it.'}');
+      out.add('\n### Next\n${idle['name']} has no piece started. ${concept.isEmpty ? ws.projectSources(idle).isNotEmpty ? 'Choose one saved source and turn its strongest point into a hook and a shot list.' : 'Choose one viewer question and draft the opening before recording.' : 'Ask me to make “$concept” in ${idle['name']} and I will start it.'}');
     }
-    if (reviews.isNotEmpty) out.add('\n$reviews');
+    if (reviews.isNotEmpty) {
+      final useful = reviews.split(RegExp(r'\n(?=## )')).where((section) =>
+          !(section.contains('No posts logged in this period.') &&
+            section.contains('No data recorded in this period.')));
+      for (final review in useful) {
+        out.add('\n$review');
+      }
+    }
     return out.join('\n');
   }
 }

@@ -21,7 +21,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
       - name: Restore runtime component cache
         uses: actions/cache@v4
         with:
@@ -32,6 +32,12 @@ jobs:
       - name: Fetch bundled Windows runtime
         shell: pwsh
         run: .\tool\fetch-bundled-runtime.ps1
+      - name: Install dependencies and Windows engine
+        shell: pwsh
+        run: |
+          flutter config --enable-windows-desktop
+          flutter pub get
+          flutter precache --windows
       - name: Build desktop payload
         shell: pwsh
         run: .\tool\build-desktop.ps1
@@ -43,7 +49,9 @@ jobs:
       - name: Collect artifacts
         shell: pwsh
         run: |
-          $version = '${{ github.ref_name }}'.TrimStart('v')
+          $line = Get-Content -LiteralPath 'pubspec.yaml' | Where-Object { $_ -match '^version:' } | Select-Object -First 1
+          if ($line -notmatch '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)') { throw 'pubspec.yaml has no version like 1.2.3+4.' }
+          $version = $Matches[1]
           $out = Join-Path (Resolve-Path '..\output') "release-$version"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item (Join-Path $out 'Creator-Agent-Setup.exe') dist\

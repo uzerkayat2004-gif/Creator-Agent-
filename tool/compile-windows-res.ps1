@@ -22,8 +22,34 @@ if (Test-Path -LiteralPath $kits) {
 }
 $rc = $candidates | Select-Object -First 1
 if ($rc) {
+    # rc.exe needs Windows Kits include paths when invoked outside a VS Developer Prompt.
+    $rcArgs = @('/nologo', '/i', $PWD)
+    $kitsRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
+    $includeDirs = @()
+    if ($rc -match 'Windows Kits\\10\\bin\\([^\\]+)\\x64\\rc\.exe$') {
+        $sdkVer = $Matches[1]
+        foreach ($sub in 'um', 'shared', 'ucrt') {
+            $inc = Join-Path $kitsRoot "Include\$sdkVer\$sub"
+            if (Test-Path -LiteralPath $inc) { $includeDirs += $inc }
+        }
+    }
+    if ($includeDirs.Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $kitsRoot 'Include'))) {
+        $latestInc = Get-ChildItem -LiteralPath (Join-Path $kitsRoot 'Include') -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            Select-Object -First 1
+        if ($latestInc) {
+            foreach ($sub in 'um', 'shared', 'ucrt') {
+                $inc = Join-Path $latestInc.FullName $sub
+                if (Test-Path -LiteralPath $inc) { $includeDirs += $inc }
+            }
+        }
+    }
+    foreach ($inc in $includeDirs) {
+        $rcArgs += @('/i', $inc)
+    }
+    $rcArgs += @('/fo', $OutRes, (Join-Path $PWD 'tool\windows-version.rc'))
     # rc.exe resolves ICON paths from the current directory (the repo root).
-    & $rc /nologo /i $PWD /fo $OutRes (Join-Path $PWD 'tool\windows-version.rc')
+    & $rc @rcArgs
     if ($LASTEXITCODE) { throw 'Windows version resource compile failed' }
     Write-Output $OutRes
     return

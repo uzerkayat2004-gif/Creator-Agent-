@@ -117,6 +117,44 @@ class RuntimePaths {
     if (ffprobe != null) env['CREATOR_AGENT_FFPROBE'] = ffprobe;
     final whisper = engine('whisper-cli') ?? engine('main');
     if (whisper != null) env['CREATOR_AGENT_WHISPER'] = whisper;
+    final whisperModel = firstExisting([
+      for (final root in searchRoots) ...[
+        join(join(join(root, 'data'), 'engines'), 'ggml-small.bin'),
+        join(join(root, 'engines'), 'ggml-small.bin'),
+      ],
+    ]);
+    if (whisperModel != null) env['CREATOR_AGENT_WHISPER_MODEL'] = whisperModel;
+    final piperName = Platform.isWindows ? 'piper.exe' : 'piper';
+    final piper = engine('piper') ??
+        firstExisting([
+          for (final root in searchRoots) ...[
+            join(join(join(join(root, 'data'), 'piper'), 'piper'), piperName),
+            join(join(join(root, 'piper'), 'piper'), piperName),
+          ],
+        ]);
+    if (piper != null) env['CREATOR_AGENT_PIPER'] = piper;
+    final piperVoice = firstExisting([
+      for (final root in searchRoots) ...[
+        join(join(join(root, 'data'), 'engines'), 'en_US-lessac-medium.onnx'),
+        join(join(root, 'engines'), 'en_US-lessac-medium.onnx'),
+      ],
+    ]);
+    if (piperVoice != null) env['CREATOR_AGENT_PIPER_VOICE'] = piperVoice;
+    final nodeName = Platform.isWindows ? 'node.exe' : 'node';
+    final pathDirs = (Platform.environment['PATH'] ?? '')
+        .split(Platform.isWindows ? ';' : ':')
+        .map((dir) => dir.trim().replaceAll('"', ''))
+        .where((dir) => dir.isNotEmpty);
+    final node = engine('node') ??
+        firstExisting([
+          for (final dir in pathDirs) join(dir, nodeName),
+          if (Platform.isWindows)
+            join(
+              Platform.environment['ProgramFiles'] ?? r'C:\Program Files',
+              r'nodejs\node.exe',
+            ),
+        ]);
+    if (node != null) env['CREATOR_AGENT_NODE'] = node;
     final browsers = firstExistingDir([
       for (final root in searchRoots) join(join(root, 'data'), 'ms-playwright'),
       for (final root in searchRoots) join(root, 'ms-playwright'),

@@ -317,11 +317,45 @@ void main() {
       assignmentItem: (_) => null,
     );
     final caller = {'sessionKey': session(role), 'agentId': role};
+    final grant = withoutItem.capabilityGrant(session(role), role)!;
+    expect(grant.itemId, isNull);
+    expect(grant.profile, WorkspaceProfile.founderPresence);
+    expect(grant.stage, WorkflowStage.intake);
     final readiness = await withoutItem.dispatch('ca_list_tools', {}, caller);
-    expect(readiness['allowedTools'], isNot(contains('ca_record_draft')));
+    expect(readiness['allowedTools'], contains('ca_record_draft'));
+    expect(
+      (readiness['allowedTools'] as List).toSet().intersection({
+        'ca_video_edit',
+        'ca_render_hyperframes',
+        'ca_tts_generate',
+        'ca_assemble_timeline',
+        'ca_generate_cover',
+        'ca_scaffold_remotion',
+        'ca_propose_sources',
+        'ca_create_project',
+        'ca_list_projects',
+        'ca_get_brief',
+      }),
+      isEmpty,
+    );
     expect(
       (await withoutItem.dispatch('ca_record_draft', {}, caller))['error'],
-      contains('does not have permission'),
+      'Missing source.',
     );
+    for (final blocked in ['ca_video_edit', 'ca_propose_sources', 'ca_create_project']) {
+      expect(
+        (await withoutItem.dispatch(blocked, {}, caller))['error'],
+        contains('does not have permission'),
+        reason: blocked,
+      );
+    }
+    for (final unauthorized in ['researcher', 'social-manager', 'editor']) {
+      final other = {'sessionKey': session(unauthorized), 'agentId': unauthorized};
+      expect(
+        (await withoutItem.dispatch('ca_record_draft', {}, other))['error'],
+        contains('does not have permission'),
+        reason: unauthorized,
+      );
+    }
   });
 }

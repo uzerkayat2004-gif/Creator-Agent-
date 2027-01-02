@@ -26,7 +26,9 @@ import 'tool_caller.dart';
 import 'tool_catalog.g.dart';
 import 'tool_spec.dart';
 import '../engine/turn_policy.dart';
+import '../engine/workspace_artifacts.dart';
 import '../data/quality_gate.dart';
+import '../data/secret_vault.dart';
 import '../data/shared_folder.dart';
 import '../data/memory_brief.dart';
 import '../data/workspace.dart';
@@ -69,6 +71,7 @@ class CreatorBridgeServer {
     this.onTimeline,
     this.onSave,
     this.onDelegate,
+    this.projectActivity,
     this.runs,
   }) : computer = computer ?? ComputerUse(),
        _footage = FootageTool(
@@ -108,6 +111,7 @@ class CreatorBridgeServer {
   final Future<Data> Function(String thread, Data args, bool Function() current)? onTimeline;
   final void Function()? onSave;
   final DelegateHandler? onDelegate;
+  final Map<String, dynamic> Function(String projectId)? projectActivity;
 
   /// Where steps are recorded. Null only for callers without a saved run.
   final RunStore? runs;
@@ -350,6 +354,38 @@ class CreatorBridgeServer {
     }
     return _workspaceGrant(who.agentId, project, item);
   }
+
+  static const _localProjectWriteTools = {
+    'ca_delegate_to_role',
+    'ca_state_goal',
+    'ca_add_milestone',
+    'ca_toggle_milestone',
+    'ca_add_task',
+    'ca_complete_task',
+    'ca_reschedule_task',
+    'ca_add_source',
+    'ca_add_experiment',
+    'ca_memory_save',
+    'ca_request_approval',
+    'ca_record_draft',
+    'ca_revise_draft',
+    'ca_write_project_file',
+    'ca_copy_shared_file',
+    'ca_visuals',
+    'ca_set_shots',
+    'ca_tts_generate',
+    'ca_transcribe_audio',
+    'ca_video_edit',
+    'ca_timeline',
+    'ca_assemble_timeline',
+    'ca_render_hyperframes',
+    'ca_scaffold_remotion',
+    'ca_generate_cover',
+    'ca_render_diagram',
+    'ca_download_asset',
+    'ca_analyze_footage',
+    'ca_extract_frames',
+  };
 
   bool _usesAssignmentPolicy(Data project) =>
       project['workspacePolicy'] != null ||
@@ -646,7 +682,7 @@ class CreatorBridgeServer {
         aim.project != null &&
         _usesAssignmentPolicy(aim.project!) &&
         spec.writes &&
-        tool != 'ca_delegate_to_role') {
+        !_localProjectWriteTools.contains(tool)) {
       return refuse(
         'Use a workspace assignment for changes.',
         'Missing workspace assignment for $tool',
@@ -686,6 +722,7 @@ class CreatorBridgeServer {
     Map<String, dynamic> caller, {
     CapabilityGrant? grant,
   }) async {
+    args = _normalizeRoleArgs(tool, args);
     final (:who, :refusal) = _gate(tool, args, caller, grant: grant);
     if (refusal != null) return refusal;
     final accepted = _grantFor(who!, caller);
@@ -1063,10 +1100,10 @@ class CreatorBridgeServer {
               workspace,
               p,
             ).activeRoles.map((i) => roles[i]).toList(),
-            'artifacts': workspace.artifacts
-                .where((a) => a['projectId'] == p['id'])
-                .take(12)
-                .toList(),
+            'artifacts': _rankProjectArtifacts(
+              workspace.artifacts.where((a) => a['projectId'] == p['id']),
+              rootDir: toolkit.outputDirFor(p['id'].toString()).path,
+            ).take(12).toList(),
           },
         };
 
@@ -1077,27 +1114,71 @@ class CreatorBridgeServer {
           return {'ok': false, 'error': 'Access denied outside project scope.'};
         }
         final roleName = args['role']?.toString() ?? '';
-        final roleIdx = roles.indexOf(roleName);
+        final roleIdx = _resolveRoleIndex(roleName);
         if (roleIdx < 0) {
           return {'ok': false, 'error': 'Unknown role: $roleName'};
         }
+        final canonicalRole = roles[roleIdx];
         final limit = (args['limit'] is num)
             ? (args['limit'] as num).toInt().clamp(1, 20)
             : 10;
         final tk = '${p["id"]}/$roleIdx';
+        final activity = projectActivity?.call(p['id'].toString());
         final msgs = workspace
             .messages(tk)
-            .where(
-              (m) =>
-                  workspace.canRecall(m) ||
-                  (workspace.recallEnabled &&
-                      m['me'] == false &&
-                      m['origin'] == null &&
-                      m['source'] == roleName &&
-                      m['noRecall'] != true &&
-                      m['state'] == null &&
-                      !workspace.containsProtectedContent(m['body'])),
-            )
+            .where((m) {
+              if (!workspace.recallEnabled || m['noRecall'] == true) {
+                return false;
+              }
+              final body = m['body']?.toString() ?? '';
+              final err = m['errorDetail']?.toString() ?? '';
+              final combined = err.isEmpty ? body : '$body\n$err';
+              if (combined.trim().isEmpty) {
+                return m['state'] == 'streaming' || m['state'] == 'sending';
+              }
+              if (workspace.containsProtectedContent(combined) ||
+                  workspace.carriesForgotten(combined)) {
+                return false;
+              }
+              if (workspace.canRecall(m)) return true;
+              final origin = m['origin']?.toString() ?? '';
+              if (origin == 'local' &&
+                  m['state'] == 'local' &&
+                  m['source'] == null) {
+                return false;
+              }
+              if (origin == 'system' && m['delegationId'] == null) {
+                return false;
+              }
+              if (RegExp(
+                r'creator-(?:action|tool)|^\s*(?:/note\b|private note\b|do not remember\b|don.t remember\b|off the record\b)',
+                caseSensitive: false,
+              ).hasMatch(body)) {
+                return false;
+              }
+              final state = m['state']?.toString();
+              final isAllowedState =
+                  state == null ||
+                  const {
+                    'sent',
+                    'sending',
+                    'streaming',
+                    'complete',
+                    'recovered',
+                    'error',
+                    'aborted',
+                  }.contains(state);
+              if (!isAllowedState) return false;
+              if (origin == 'openclaw' ||
+                  origin == 'local' ||
+                  origin == 'system') {
+                return true;
+              }
+              return m['me'] == false &&
+                  origin.isEmpty &&
+                  (m['source'] == roleName || m['source'] == canonicalRole) &&
+                  state == null;
+            })
             .toList();
         final slice = msgs.length <= limit
             ? msgs
@@ -1105,20 +1186,53 @@ class CreatorBridgeServer {
         return {
           'ok': true,
           'project': p['name'],
-          'role': roleName,
+          'role': canonicalRole,
           'threadKey': tk,
-          'messages': slice
-              .map(
-                (m) => {
-                  'from': m['me'] == true
-                      ? 'Owner/Caller'
-                      : (m['source'] ?? roleName),
-                  'state': m['state'],
-                  'at': m['at'],
-                  'body': clip(m['body'].toString(), 600),
-                },
-              )
-              .toList(),
+          'activity': ?activity,
+          'messages': slice.map((m) {
+            final rawPaths = <String>[
+              if (m['artifactPaths'] is List)
+                for (final entry in m['artifactPaths'] as List)
+                  if (entry is String && entry.trim().isNotEmpty) entry.trim(),
+              if (m['artifactPath'] is String &&
+                  (m['artifactPath'] as String).trim().isNotEmpty)
+                (m['artifactPath'] as String).trim(),
+            ];
+            final safePaths = <String>[];
+            for (final raw in rawPaths) {
+              if (workspace.containsProtectedContent(raw) ||
+                  workspace.carriesForgotten(raw)) {
+                continue;
+              }
+              final redacted = SecretVault.redact(raw);
+              if (redacted.isNotEmpty) safePaths.add(redacted);
+            }
+            final partitioned = partitionArtifactsForDisplay(safePaths);
+            final primaryPaths = partitioned.inline.take(6).toList();
+            final primaryPath = primaryPaths.firstOrNull;
+            return {
+              'from': m['me'] == true
+                  ? 'Owner/Caller'
+                  : (m['source'] ?? canonicalRole),
+              'state': m['state'],
+              'at': m['at'],
+              'origin': ?m['origin'],
+              'automated': m['automated'] == true,
+              'body': clip(SecretVault.redact(m['body'].toString()), 600),
+              'artifactPath': ?primaryPath,
+              if (primaryPaths.isNotEmpty) 'artifactPaths': primaryPaths,
+              if (partitioned.supporting.isNotEmpty)
+                'supportingArtifactCount': partitioned.supporting.length,
+              if (m['errorDetail'] is String &&
+                  (m['errorDetail'] as String).trim().isNotEmpty &&
+                  !workspace.containsProtectedContent(m['errorDetail']) &&
+                  !workspace.carriesForgotten(m['errorDetail'].toString()))
+                'errorDetail': clip(
+                  SecretVault.redact(m['errorDetail'].toString()),
+                  300,
+                ),
+            };
+          }).toList(),
         };
 
       case 'ca_create_project':
@@ -1642,7 +1756,7 @@ class CreatorBridgeServer {
           return {'ok': false, 'error': 'Access denied outside project scope.'};
         }
         final roleName = args['role']?.toString() ?? '';
-        final roleIdx = roles.indexOf(roleName);
+        final roleIdx = _resolveRoleIndex(roleName);
         if (roleIdx < 0) {
           return {'ok': false, 'error': 'Unknown role: $roleName'};
         }
@@ -1675,8 +1789,8 @@ class CreatorBridgeServer {
               ? (args['constraints'] as List).map((e) => '$e').toList()
               : null,
           requestId: args['requestId']?.toString(),
-          deadlineSeconds: args['deadlineSeconds'] is int
-              ? args['deadlineSeconds'] as int
+          deadlineSeconds: args['deadlineSeconds'] is num
+              ? (args['deadlineSeconds'] as num).toInt()
               : null,
         );
 
@@ -2171,18 +2285,30 @@ class CreatorBridgeServer {
         ).run(args);
       case 'ca_timeline':
         final itemId = args['itemId'] as String;
+        final targetProjectId = requestedId.isEmpty
+            ? (scopedProjectId ?? '')
+            : requestedId;
         bool active() {
           final item = workspace.contentItem(itemId);
-          return !goalJob && who.agentId == 'project-manager' &&
-              requestedId == scopedProjectId && item != null &&
-              item.workspaceId == scopedProjectId && !item.archived &&
+          final project = targetProjectId.isEmpty
+              ? null
+              : workspace.find(targetProjectId);
+          final allowedCaller = who.isManager
+              ? project != null && project['closed'] != true
+              : who.agentId == 'project-manager' &&
+                  scopedProjectId != null &&
+                  targetProjectId == scopedProjectId;
+          return allowedCaller &&
+              item != null &&
+              item.workspaceId == targetProjectId &&
+              !item.archived &&
               (grant.itemId == null || grant.itemId == itemId) &&
               _gate(tool, args, caller, grant: grant).refusal == null;
         }
         if (!active()) return {'ok': false, 'error': 'Choose the active item in this project.'};
         if (args['action'] == 'read') {
           try {
-            final store = TimelineStore(toolkit.outputDirFor(requestedId));
+            final store = TimelineStore(toolkit.outputDirFor(targetProjectId));
             final t = store.load(itemId);
             return {
               'ok': true, 'version': t?.version, 'pinned': store.pinned(itemId),
@@ -2198,15 +2324,26 @@ class CreatorBridgeServer {
           }
         }
         if (onTimeline == null) return {'ok': false, 'error': 'Open this item in the editor.'};
-        return onTimeline!(who.thread, args, active);
+        final timelineArgs = requestedId.isEmpty
+            ? {...args, 'projectId': targetProjectId}
+            : args;
+        return onTimeline!(who.thread, timelineArgs, active);
       case 'ca_analyze_footage':
         final itemId = args['itemId'] as String;
+        final targetProjectId = requestedId.isEmpty
+            ? (scopedProjectId ?? '')
+            : requestedId;
         bool activeItem() {
           final item = workspace.contentItem(itemId);
-          return scopedProjectId != null &&
-              requestedId == scopedProjectId &&
+          final project = targetProjectId.isEmpty
+              ? null
+              : workspace.find(targetProjectId);
+          final allowedCaller = who.isManager
+              ? project != null && project['closed'] != true
+              : scopedProjectId != null && targetProjectId == scopedProjectId;
+          return allowedCaller &&
               item != null &&
-              item.workspaceId == scopedProjectId &&
+              item.workspaceId == targetProjectId &&
               !item.archived &&
               (grant.itemId == null || grant.itemId == itemId);
         }
@@ -2216,7 +2353,7 @@ class CreatorBridgeServer {
         try {
           return await _footage.run(
             args,
-            projectId: requestedId,
+            projectId: targetProjectId,
             itemId: itemId,
             restrictToItem: goalJob,
             checkScope: () {
@@ -2591,15 +2728,52 @@ class CreatorBridgeServer {
         final name = signInSites[site];
         if (name == null) return {'ok': false, 'error': 'Unknown site.'};
         if (accountBroker != null) {
-          if (_accountGrant(who, AccountOperation.read, provider: site) ==
-              null) {
+          if (!accountBroker!.localRecordsOnly) {
+            if (_accountGrant(who, AccountOperation.read, provider: site) ==
+                null) {
+              return _accountDenied;
+            }
+            return {
+              'ok': false,
+              'needsUser': true,
+              'error': 'Verify or renew the platform connection in Accounts. Browser sign-in does not authorize this operation.',
+            };
+          }
+          // `_localBroker` only guards saved local channel totals, not live
+          // browser sign-ins. Fail closed for non-managers and remote/delegated
+          // actors, and inspect only boolean `signIns` state without waking the
+          // browser daemon or exposing cookies/tokens.
+          if ((who.agentId != 'creator-manager' &&
+                  who.agentId != 'project-manager') ||
+              (accountActor?.call(who.thread) ??
+                      AccountActor.workspaceManager) !=
+                  AccountActor.workspaceManager) {
             return _accountDenied;
           }
-          return {
-            'ok': false,
-            'needsUser': true,
-            'error': 'Verify or renew the platform connection in Accounts. Browser sign-in does not authorize this operation.',
-          };
+          final pid = scopedProjectId ?? 'home';
+          final target = {'projectId': pid, 'role': inferredAgentId};
+          final signInKey = this.browser.shared
+              ? 'shared/$site'
+              : '$pid/$inferredAgentId/$site';
+          final saved =
+              (workspace.data['signIns'] as Map?)?[signInKey] == true;
+          final Map<String, dynamic> res = saved
+              ? {
+                  'ok': true,
+                  'signedIn': true,
+                  'message':
+                      'The creator already has a saved $name sign-in in Creator Agent\'s browser.',
+                }
+              : {
+                  'ok': true,
+                  'signedIn': false,
+                  'needsUser': true,
+                  'chatSignIn': true,
+                  'signIn': {...target, 'site': site},
+                  'message':
+                      'A "Sign in to $name" button is now under your reply. Tell the creator in one short sentence to press it and sign in to the account they want. Do not ask for a password or code, and do not say they are signed in.',
+                };
+          return _auditAndReturn(inferredAgentId, scopedProjectId, tool, res);
         }
         final pid = scopedProjectId ?? 'home';
         final target = {'projectId': pid, 'role': inferredAgentId};
@@ -2849,16 +3023,83 @@ class CreatorBridgeServer {
     return res;
   }
 
-  Map<String, dynamic> _projectSummary(Data p) => {
-    'id': p['id'],
-    'name': p['name'],
-    'kind': kinds[p['kind'] as int],
-    'closed': p['closed'] == true,
-    'progress': Workspace.progress(p),
-    'status': Workspace.status(p),
-    'itemId': workspace.itemForThread('${p['id']}/0')?.id,
-    'itemRevisionId': workspace
-        .itemForThread('${p['id']}/0')
-        ?.currentRevisionId,
-  };
+  static Map<String, dynamic> _normalizeRoleArgs(
+    String tool,
+    Map<String, dynamic> args,
+  ) {
+    if (tool != 'ca_delegate_to_role' && tool != 'ca_read_project_thread') {
+      return args;
+    }
+    final raw = args['role'];
+    if (raw is! String) return args;
+    final idx = _resolveRoleIndex(raw);
+    if (idx < 0 || roles[idx] == raw) return args;
+    return {...args, 'role': roles[idx]};
+  }
+
+  static int _resolveRoleIndex(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return -1;
+    final exact = roles.indexOf(trimmed);
+    if (exact >= 0) return exact;
+    final slug = trimmed.toLowerCase().replaceAll(RegExp(r'[\s_]+'), '-');
+    final byId = roleAgentIds.indexOf(slug);
+    if (byId >= 0) return byId;
+    final lower = trimmed.toLowerCase();
+    return roles.indexWhere((r) => r.toLowerCase() == lower);
+  }
+
+  static int _artifactRank(Data artifact) {
+    final raw = artifact['path'];
+    if (raw is! String || raw.trim().isEmpty) return 5;
+    final path = raw.trim();
+    final slash = path.lastIndexOf(RegExp(r'[/\\]'));
+    final name = slash >= 0 ? path.substring(slash + 1) : path;
+    final dot = name.lastIndexOf('.');
+    final ext = dot > 0 ? name.substring(dot).toLowerCase() : '';
+    if (WorkspaceSnapshot.videoExtensions.contains(ext)) return 0;
+    if (WorkspaceSnapshot.audioExtensions.contains(ext)) return 1;
+    if (isCoverOrThumbImage(path)) return 2;
+    if (WorkspaceSnapshot.imageExtensions.contains(ext)) return 3;
+    if (WorkspaceSnapshot.captionExtensions.contains(ext)) return 4;
+    return 5;
+  }
+
+  static List<Data> _rankProjectArtifacts(
+    Iterable<Data> items, {
+    required String rootDir,
+  }) {
+    final ranked = <({Data item, int rank, int index})>[];
+    var idx = 0;
+    for (final a in items) {
+      final path = a['path'];
+      if (path is String && isSupportingMediaPath(path, rootDir: rootDir)) {
+        continue;
+      }
+      ranked.add((item: a, rank: _artifactRank(a), index: idx++));
+    }
+    ranked.sort((a, b) {
+      final cmp = a.rank.compareTo(b.rank);
+      return cmp != 0 ? cmp : a.index.compareTo(b.index);
+    });
+    return ranked.map((e) => e.item).toList();
+  }
+
+  Map<String, dynamic> _projectSummary(Data p) {
+    final pid = p['id']?.toString() ?? '';
+    final activity = pid.isEmpty ? null : projectActivity?.call(pid);
+    return {
+      'id': p['id'],
+      'name': p['name'],
+      'kind': kinds[p['kind'] as int],
+      'closed': p['closed'] == true,
+      'progress': Workspace.progress(p),
+      'status': Workspace.status(p),
+      'itemId': workspace.itemForThread('$pid/0')?.id,
+      'itemRevisionId': workspace
+          .itemForThread('$pid/0')
+          ?.currentRevisionId,
+      'activity': ?activity,
+    };
+  }
 }

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:creator_agent/data/workspace.dart';
 import 'package:creator_agent/data/workspace_contracts.dart';
 import 'package:creator_agent/engine/agent_controller.dart';
+import 'package:creator_agent/engine/capability_policy.dart';
 import 'package:creator_agent/tools/creator_toolkit.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -210,9 +211,45 @@ print(json.dumps(result))
         ws.sessionKeyFor('$pid/0'),
         'project-manager',
       )!;
-      expect(grant.profile, isNotNull);
-      expect(grant.stage, isNotNull);
-      expect(grant.tools, isNot(contains('ca_video_edit')));
+      expect(grant.itemId, isNull);
+      expect(grant.profile, WorkspaceProfile.historyShorts);
+      expect(grant.stage, WorkflowStage.intake);
+      expect(
+        grant.tools,
+        containsAll([
+          'ca_video_edit',
+          'ca_tts_generate',
+          'ca_render_hyperframes',
+          'ca_generate_cover',
+          'ca_assemble_timeline',
+          'ca_scaffold_remotion',
+          'ca_record_draft',
+          'ca_timeline',
+        ]),
+      );
+      expect(
+        grant.tools.intersection({
+          'ca_propose_sources',
+          'ca_create_project',
+          'ca_list_projects',
+          'ca_get_brief',
+        }),
+        isEmpty,
+      );
+      expect(
+        grant.tools.where(
+          (t) => RegExp(r'publish|delete|spend|bypass').hasMatch(t),
+        ),
+        isEmpty,
+      );
+      expect(
+        grant.tools,
+        CapabilityPolicy.allowedTools(
+          roleId: 'project-manager',
+          profile: grant.profile!,
+          stage: grant.stage!,
+        ),
+      );
     },
   );
 

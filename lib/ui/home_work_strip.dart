@@ -29,7 +29,7 @@ Widget homeWorkStrip(AgentController ctrl, {VoidCallback? openModels}) {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            '${job['title'] ?? 'Private work'}',
+            '${job['title'] ?? 'Draft'}',
             style: label.copyWith(fontSize: 13.5),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,

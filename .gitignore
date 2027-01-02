@@ -58,3 +58,21 @@ app.*.map.json
 /android/.uuid
 /android/gradle/**/.uuid
 __pycache__/
+
+# Local databases, secrets, cookies, and temporary files
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.db
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*cookies*.json
+*cookies*.txt
+storage_state*.json
+*.tmp
+*.bak

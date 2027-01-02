@@ -20,6 +20,7 @@ const _hosts = <String, String>{
   'instagram.com': 'instagram',
   'facebook.com': 'facebook',
   'tiktok.com': 'tiktok',
+  'threads.com': 'threads',
   'threads.net': 'threads',
 };
 

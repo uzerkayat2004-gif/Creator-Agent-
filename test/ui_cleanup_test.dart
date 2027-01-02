@@ -132,7 +132,12 @@ void main() {
       expect(find.text('TikTok'), findsOneWidget);
       expect(find.text('Threads'), findsOneWidget);
       expect(find.text('Facebook'), findsOneWidget);
+      expect(find.text('No social accounts connected yet. Public research still works without signing in.'), findsNothing);
+      expect(find.text('My channels & handles'), findsOneWidget);
+      expect(find.text('Add handles'), findsOneWidget);
+      expect(find.text('Sign in'), findsNWidgets(3));
       expect(find.text('Sign in through the browser'), findsNWidgets(4));
+      expect(find.text('Optional: Direct auto-posting'), findsOneWidget);
       expect(find.text('Your channel results'), findsOneWidget);
       expect(find.text('Posting rules'), findsOneWidget);
       expect(tester.takeException(), isNull);
